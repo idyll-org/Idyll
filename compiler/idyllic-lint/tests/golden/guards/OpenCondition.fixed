@@ -1,0 +1,22 @@
+-- A condition that ends in an `if`, a `case` or a `let` keeps its
+-- parentheses as a guard: bare, it would take the guard's arrow as its
+-- own.
+pick : Bool -> Int -> Int
+pick b n
+  | (if b then n > 0 else n < 0) = 1
+  | (case n of
+    0 -> True
+    _ -> False) =
+    2
+  | (let m = n + 1 in m > 9) = 3
+  | n > 5 && (if b then True else False) = 4
+  | otherwise = 5
+
+pickAlt : Maybe Int -> Int
+pickAlt m =
+  case m of
+    Just n
+      | (if n > 0 then True else False) -> 1
+      | n < 0 -> 2
+      | otherwise -> 3
+    Nothing -> 0

@@ -28,7 +28,7 @@ come here (*front/'s features, to port*, below).
 tutorial's sessions), IdyllBoot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (IdyllBoot/'s sources grow
-with it), 181 corners of lexing and parsing, 110 of renaming, those 110
+with it), 193 corners of lexing and parsing, 110 of renaming, those 110
 with 28 more of dependency order, and 200 of checking; 34 of codata,
 parsed, renamed, put in order, checked and lowered; 29 of checking as
 Std, with Std's 79 modules; Std, as a package; 95 of checking with Std;
@@ -139,7 +139,9 @@ logos, from the Rust lexer's own patterns:
   tests do not run them. Scythe is pinned at
   `175d53967d67ea020cf9efa570aaff4d6edad8a1`; move the pin in
   `scripts/lexer.sh`, here and in `LexMachine.idl`'s header (which the
-  script writes) together.
+  script writes) together. The script also writes, under the header, the
+  `@allow` of the lints whose style Scythe's output is not held to, so
+  that `idyll lint --deny warnings` (which CI runs over IdyllBoot) passes.
 - `src/Scythe/Scan.idl` is the few pieces of Scythe's runtime the machine
   calls, copied, so that IdyllBoot needs nothing but Std. Scythe is MIT or
   Apache-2.0, at your option, as logos is: its notice and both licences are
@@ -225,7 +227,9 @@ as `validate`'s errors are. No program tells them apart (a part is read in
 an item that, given up, leaves nothing else to read it); the corners pin
 the nearest ones. Attributes Idyll does not read (`@token("+")`, #93's)
 are read, before an item and a constructor, and are an error unless the
-data type has a derive that is not built in, as the Rust parser has them.
+data type has a derive that is not built in, as the Rust parser has them;
+but `@allow("rule", ..)`, `idyll lint`'s (docs/LINT.md), is read past on
+any item, and refused if it names no rule or is given anything but strings.
 
 ## The renamer
 

@@ -76,7 +76,7 @@ use Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal
 
 -- A kind by its name, as the dumps write it (`IdyllBoot kinds`).
 @pub
-kindName : (k : Kind) -> String
+kindName : Kind -> String
 kindName Error = "Error"
 kindName Newline = "Newline"
 kindName Upper = "Upper"
@@ -145,5 +145,5 @@ record Tok = { kind : Kind, start : Int, stop : Int }
 
 -- A token of no width at `at`, as the layout pass makes its virtual ones.
 @pub
-tokAt : (kind : Kind) -> (at : Int) -> Tok
+tokAt : Kind -> Int -> Tok
 tokAt kind at = Tok { kind = kind, start = at, stop = at }

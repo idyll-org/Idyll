@@ -59,7 +59,7 @@ record Wrappers = {
   wrLets : Map Int Core,
   wrRecs : Map Int RecDef,
   wrCtors : Map Int CtorInfo,
-  wrNative : (u : Int) -> Maybe Int ! Checks,
+  wrNative : Int -> Maybe Int ! Checks,
   wrInstances : Ref (Map Int Bool),
   wrSteps : Ref Int
 }
@@ -71,10 +71,10 @@ record Wrappers = {
 -- is.
 @pub
 unwrapped
-   : (ck : Checked)
-  -> (program : Core)
-  -> (live : Map Int Bool)
-  -> (native : (u : Int) -> Maybe Int ! Checks)
+   : Checked
+  -> Core
+  -> Map Int Bool
+  -> (Int -> Maybe Int ! Checks)
   -> (Checked, Core, Map Int Bool) ! Checks
 unwrapped ck program live native =
   let base = 25
@@ -90,8 +90,8 @@ unwrapped ck program live native =
           wrSteps = newRef 0
         }
       changed = newRef False
-  in let rewritten = letsRewritten w program base n changed
-  in let recs = recsRewritten w live ck.ckRecDefs changed
+      rewritten = letsRewritten w program base n changed
+      recs = recsRewritten w live ck.ckRecDefs changed
   in if getRef changed
     then let ckAgain = { ck | ckRecDefs = recs }
          in (case prune ckAgain rewritten of (pruned, liveAgain) -> (ckAgain, pruned, liveAgain))
@@ -99,12 +99,13 @@ unwrapped ck program live native =
 
 -- The right-hand sides of the program's first `left` `let`s, the top-level
 -- definitions, by their place from `i`.
-letsOf : (c : Core) -> (left : Int) -> (i : Int) -> (acc : Map Int Core) -> Map Int Core
-letsOf (Let x rhs body) left i acc =
-  if left > 0 then letsOf body (left - 1) (i + 1) (M.insert i rhs acc) else acc
+letsOf : Core -> Int -> Int -> Map Int Core -> Map Int Core
+letsOf (Let x rhs body) left i acc
+  | left > 0 = letsOf body (left - 1) (i + 1) (M.insert i rhs acc)
+  | otherwise = acc
 letsOf c left i acc = acc
 
-liveRecs : (live : Map Int Bool) -> (ds : List RecDef) -> (acc : Map Int RecDef) -> Map Int RecDef
+liveRecs : Map Int Bool -> List RecDef -> Map Int RecDef -> Map Int RecDef
 liveRecs live Nil acc = acc
 liveRecs live (d :: rest) acc
   | M.member d.rdUnique live = liveRecs live rest (M.insert d.rdUnique d acc)
@@ -113,29 +114,18 @@ liveRecs live (d :: rest) acc
 -- The top-level definitions from the `depth`th, `left` of them, and what
 -- comes after them, rewritten: each sees those before it, and what is
 -- after them sees them all.
-letsRewritten
-   : (w : Wrappers)
-  -> (c : Core)
-  -> (depth : Int)
-  -> (left : Int)
-  -> (changed : Ref Bool)
-  -> Core ! Checks
-letsRewritten w (Let x rhs body) depth left changed =
-  if left > 0
-    then let rhs2 = rewrite w rhs depth depth changed
-         in Let x rhs2 (letsRewritten w body (depth + 1) (left - 1) changed)
-    else rewrite w (Let x rhs body) depth depth changed
+letsRewritten : Wrappers -> Core -> Int -> Int -> Ref Bool -> Core ! Checks
+letsRewritten w (Let x rhs body) depth left changed
+  | left > 0 =
+    let rhs2 = rewrite w rhs depth depth changed
+    in Let x rhs2 (letsRewritten w body (depth + 1) (left - 1) changed)
+  | otherwise = rewrite w (Let x rhs body) depth depth changed
 letsRewritten w c depth left changed = rewrite w c depth depth changed
 
 -- The live recursive definitions rewritten, each in its context: what it
 -- sees of the top-level definitions is those before the one it is in, and
 -- past those a level is a variable of its own.
-recsRewritten
-   : (w : Wrappers)
-  -> (live : Map Int Bool)
-  -> (ds : List RecDef)
-  -> (changed : Ref Bool)
-  -> List RecDef ! Checks
+recsRewritten : Wrappers -> Map Int Bool -> List RecDef -> Ref Bool -> List RecDef ! Checks
 recsRewritten w live Nil changed = Nil
 recsRewritten w live (d :: rest) changed
   | M.member d.rdUnique live =
@@ -143,7 +133,7 @@ recsRewritten w live (d :: rest) changed
     in d2 :: recsRewritten w live rest changed
   | otherwise = d :: recsRewritten w live rest changed
 
-min : (a : Int) -> (b : Int) -> Int
+min : Int -> Int -> Int
 min a b
   | a < b = a
   | otherwise = b
@@ -151,13 +141,7 @@ min a b
 -- `c`, in a context `depth` long whose first `top` levels are the
 -- builtins, the primitives and top-level definitions, rewritten; and
 -- `changed` set, if that made anything of it.
-rewrite
-   : (w : Wrappers)
-  -> (c : Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> (changed : Ref Bool)
-  -> Core ! Checks
+rewrite : Wrappers -> Core -> Int -> Int -> Ref Bool -> Core ! Checks
 rewrite w c depth top changed =
   C.transform (\(x : Core) (d : Int) -> visited w x d top changed) depth c
 
@@ -165,42 +149,30 @@ rewrite w c depth top changed =
 -- run, and is left as it is; of a note, only what it is on is rewritten,
 -- not the type it may hold; and an application given an instance is what
 -- it comes to, or what it applies and what it is given rewritten.
-visited
-   : (w : Wrappers)
-  -> (c : Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> (changed : Ref Bool)
-  -> Maybe Core ! Checks
-visited w c depth top changed =
-  if unrun c
-    then Just c
-    else (case c of
+visited : Wrappers -> Core -> Int -> Int -> Ref Bool -> Maybe Core ! Checks
+visited w c depth top changed
+  | unrun c = Just c
+  | otherwise =
+    case c of
       Core.Runtime n a -> Just (Core.Runtime n (rewrite w a depth top changed))
       App f a ->
         (case spineOf c Nil of
-          (head, args) ->
-            if anyInstance w args
-              then let given = rewrites w args depth top changed
-                   in let _ = setRef w.wrSteps steps
-                   in (case called w head given depth top of
-                     Just made -> let _ = setRef changed True in Just made
-                     Nothing -> Just (applied (rewrite w head depth top changed) given))
-              else Nothing)
-      _ -> Nothing)
+          (head, args)
+            | anyInstance w args ->
+              let given = rewrites w args depth top changed
+                  _ = setRef w.wrSteps steps
+              in (case called w head given depth top of
+                Just made -> let _ = setRef changed True in Just made
+                Nothing -> Just (applied (rewrite w head depth top changed) given))
+            | otherwise -> Nothing)
+      _ -> Nothing
 
-rewrites
-   : (w : Wrappers)
-  -> (cs : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> (changed : Ref Bool)
-  -> List Core ! Checks
+rewrites : Wrappers -> List Core -> Int -> Int -> Ref Bool -> List Core ! Checks
 rewrites w Nil depth top changed = Nil
 rewrites w (c :: rest) depth top changed =
   let c2 = rewrite w c depth top changed in c2 :: rewrites w rest depth top changed
 
-anyInstance : (w : Wrappers) -> (cs : List Core) -> Bool ! Checks
+anyInstance : Wrappers -> List Core -> Bool ! Checks
 anyInstance w Nil = False
 anyInstance w (c :: rest) =
   case asInstance w c of
@@ -211,48 +183,46 @@ anyInstance w (c :: rest) =
 -- fields, after its type parameters, and the level it is defined at. Each
 -- field is a name, a literal or a function, or another such, so that
 -- nothing is computed to make it.
-asInstance : (w : Wrappers) -> (c : Core) -> Maybe (List Core, Int) ! Checks
+asInstance : Wrappers -> Core -> Maybe (List Core, Int) ! Checks
 asInstance w (Opaque u x) =
   case M.lookup u w.wrRecs of
-    Just d ->
-      if d.rdLocal
-        then Nothing
-        else (case spineOf d.rdCore Nil of
+    Just d
+      | d.rdLocal -> Nothing
+      | otherwise ->
+        case spineOf d.rdCore Nil of
           (Opaque ctor y, fields) ->
             (case M.lookup ctor w.wrCtors of
-              Just info ->
-                if info.ciFields == 0 or lengthL fields != info.ciParams + info.ciFields
-                  then Nothing
-                  else if madeOfNothing w u fields then Just (fields, d.rdLvl) else Nothing
+              Just info
+                | info.ciFields == 0 or lengthL fields != info.ciParams + info.ciFields -> Nothing
+                | madeOfNothing w u fields -> Just (fields, d.rdLvl)
+                | otherwise -> Nothing
               Nothing -> Nothing)
-          _ -> Nothing)
+          _ -> Nothing
     Nothing -> Nothing
 asInstance w c = Nothing
 
 -- Whether making the record of the instance `u`, of `fields`, computes
 -- nothing: worked out once, and `False` while it is.
-madeOfNothing : (w : Wrappers) -> (u : Int) -> (fields : List Core) -> Bool ! Checks
+madeOfNothing : Wrappers -> Int -> List Core -> Bool ! Checks
 madeOfNothing w u fields =
   case M.lookup u (getRef w.wrInstances) of
     Just made -> made
     Nothing ->
       let _ = setRef w.wrInstances (M.insert u False (getRef w.wrInstances))
-      in let made = fieldsFree w fields
-      in let _ = setRef w.wrInstances (M.insert u made (getRef w.wrInstances)) in made
+          made = fieldsFree w fields
+          _ = setRef w.wrInstances (M.insert u made (getRef w.wrInstances))
+      in made
 
-fieldsFree : (w : Wrappers) -> (fs : List Core) -> Bool ! Checks
+fieldsFree : Wrappers -> List Core -> Bool ! Checks
 fieldsFree w Nil = True
-fieldsFree w (f :: rest) =
-  if isLambda f then fieldsFree w rest else if costsNothing w f then fieldsFree w rest else False
+fieldsFree w (f :: rest)
+  | isLambda f = fieldsFree w rest
+  | costsNothing w f = fieldsFree w rest
+  | otherwise = False
 
 -- What `head` is defined as, a top-level definition or a function that is
 -- what is called, and the level it is defined at.
-definition
-   : (w : Wrappers)
-  -> (head : Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe (Core, Int) ! Checks
+definition : Wrappers -> Core -> Int -> Int -> Maybe (Core, Int) ! Checks
 definition w (Var i x) depth top =
   let at = depth - i - 1
   in if at < 0 or at >= top or at < w.wrBase
@@ -262,20 +232,18 @@ definition w (Var i x) depth top =
       Nothing -> Nothing)
 definition w (Opaque u x) depth top =
   case M.lookup u w.wrRecs of
-    Just d -> if d.rdLocal then Nothing else Just (d.rdCore, d.rdLvl)
+    Just d
+      | d.rdLocal -> Nothing
+      | otherwise -> Just (d.rdCore, d.rdLvl)
     Nothing -> Nothing
-definition w head depth top = if isLambda head then Just (head, depth) else Nothing
+definition w head depth top
+  | isLambda head = Just (head, depth)
+  | otherwise = Nothing
 
 -- `head` given `args`, in a context `depth` long, as what it comes to if
 -- it is a wrapper given an instance, or a function an instance gave for a
 -- method; `Nothing` if an instance is left in it, or it is neither.
-called
-   : (w : Wrappers)
-  -> (head : Core)
-  -> (args : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe Core ! Checks
+called : Wrappers -> Core -> List Core -> Int -> Int -> Maybe Core ! Checks
 called w head args depth top =
   let left = getRef w.wrSteps
   in if left <= 0
@@ -284,41 +252,41 @@ called w head args depth top =
          in (case definition w head depth top of
            Just (core, lvl) ->
              (case lambdasOff core 0 of
-               (body, n) ->
-                 if n == 0 or lengthL args < n
-                   then Nothing
-                   else calledBody w body n (takeL args n) (dropL args n) lvl depth top)
+               (body, n)
+                 | n == 0 or lengthL args < n -> Nothing
+                 | otherwise -> calledBody w body n (takeL args n) (dropL args n) lvl depth top)
            Nothing -> Nothing)
 
 -- What a definition at `lvl` whose body past its `n` parameters is `body`
 -- comes to, given `given` and then `rest`.
 calledBody
-   : (w : Wrappers)
-  -> (body : Core)
-  -> (n : Int)
-  -> (given : List Core)
-  -> (rest : List Core)
-  -> (lvl : Int)
-  -> (depth : Int)
-  -> (top : Int)
+   : Wrappers
+  -> Core
+  -> Int
+  -> List Core
+  -> List Core
+  -> Int
+  -> Int
+  -> Int
   -> Maybe Core ! Checks
 calledBody w (Case scrut alts) n given rest lvl depth top =
   readOff w scrut alts n given rest depth top
-calledBody w body n given rest lvl depth top =
-  if onlyApplies w body then inlined w body n given rest lvl depth top else Nothing
+calledBody w body n given rest lvl depth top
+  | onlyApplies w body = inlined w body n given rest lvl depth top
+  | otherwise = Nothing
 
 -- A method, or a superclass, read off the record: that field of the
 -- instance, given the rest. A field that is a function defined inside the
 -- instance stays where it is.
 readOff
-   : (w : Wrappers)
-  -> (scrut : Core)
-  -> (alts : List CaseAlt)
-  -> (n : Int)
-  -> (given : List Core)
-  -> (rest : List Core)
-  -> (depth : Int)
-  -> (top : Int)
+   : Wrappers
+  -> Core
+  -> List CaseAlt
+  -> Int
+  -> List Core
+  -> List Core
+  -> Int
+  -> Int
   -> Maybe Core ! Checks
 readOff w (Var o x) (CaseAlt h name vars body :: Nil) n given rest depth top =
   case (if n - o - 1 < 0 then Nothing else nthL given (n - o - 1)) of
@@ -333,10 +301,9 @@ readOff w (Var o x) (CaseAlt h name vars body :: Nil) n given rest depth top =
                 else (case nthL fields (count - field - 1) of
                   Just f ->
                     (case lambdasOff f 0 of
-                      (within, k) ->
-                        if onlyApplies w within
-                          then settled w (moved f at depth Nil) rest depth top
-                          else Nothing)
+                      (within, k)
+                        | onlyApplies w within -> settled w (moved f at depth Nil) rest depth top
+                        | otherwise -> Nothing)
                   Nothing -> Nothing)
             _ -> Nothing)
         Nothing -> Nothing)
@@ -348,27 +315,26 @@ readOff w scrut alts n given rest depth top = Nothing
 -- not looked into; then, if it is small and computes what it is given as a
 -- call would, what is given put in, and the rest given to it.
 inlined
-   : (w : Wrappers)
-  -> (body : Core)
-  -> (n : Int)
-  -> (given : List Core)
-  -> (rest : List Core)
-  -> (lvl : Int)
-  -> (depth : Int)
-  -> (top : Int)
+   : Wrappers
+  -> Core
+  -> Int
+  -> List Core
+  -> List Core
+  -> Int
+  -> Int
+  -> Int
   -> Maybe Core ! Checks
 inlined w body n given rest lvl depth top =
   let known = knownOf w given n 0
   in case settled w (moved body lvl (depth + n) known) Nil (depth + n) top of
-    Just made ->
-      if applications made > largest
-        then Nothing
-        else if inOrder w made given (depth + n) top
-          then settledHead w (moved made depth depth given) rest depth top
-          else Nothing
+    Just made
+      | applications made > largest -> Nothing
+      | inOrder w made given (depth + n) top ->
+        settledHead w (moved made depth depth given) rest depth top
+      | otherwise -> Nothing
     Nothing -> Nothing
 
-knownOf : (w : Wrappers) -> (given : List Core) -> (n : Int) -> (i : Int) -> List Core ! Checks
+knownOf : Wrappers -> List Core -> Int -> Int -> List Core ! Checks
 knownOf w Nil n i = Nil
 knownOf w (a :: rest) n i =
   let k =
@@ -377,19 +343,13 @@ knownOf w (a :: rest) n i =
           else if isJust (asInstance w a) then shifted a n else Var (n - 1 - i) "x")
   in k :: knownOf w rest n (i + 1)
 
-isJust : {a : Type} -> (m : Maybe a) -> Bool
+isJust : {a : Type} -> Maybe a -> Bool
 isJust (Just x) = True
 isJust Nothing = False
 
 -- `c`, of a wrapper's body, given `rest`, with each call in it that is
 -- given an instance made what it comes to: `Nothing` if one is not.
-settled
-   : (w : Wrappers)
-  -> (c : Core)
-  -> (rest : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe Core ! Checks
+settled : Wrappers -> Core -> List Core -> Int -> Int -> Maybe Core ! Checks
 settled w c rest depth top =
   case spineOf c Nil of
     (head, args) ->
@@ -401,12 +361,7 @@ settled w c rest depth top =
             else settledHead w head all depth top
         Nothing -> Nothing)
 
-settledArgs
-   : (w : Wrappers)
-  -> (args : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe (List Core) ! Checks
+settledArgs : Wrappers -> List Core -> Int -> Int -> Maybe (List Core) ! Checks
 settledArgs w Nil depth top = Just Nil
 settledArgs w (a :: rest) depth top =
   let first =
@@ -422,140 +377,116 @@ settledArgs w (a :: rest) depth top =
 
 -- `f` given `args`, where `f` is settled: what it comes to, if it is a
 -- function an instance wrote out, or something else applied.
-settledHead
-   : (w : Wrappers)
-  -> (f : Core)
-  -> (args : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe Core ! Checks
+settledHead : Wrappers -> Core -> List Core -> Int -> Int -> Maybe Core ! Checks
 settledHead w f Nil depth top = Just f
-settledHead w f args depth top =
-  if isLambda f then called w f args depth top else Just (applied f args)
+settledHead w f args depth top
+  | isLambda f = called w f args depth top
+  | otherwise = Just (applied f args)
 
 -- Whether `body` does nothing but apply what it names to what it names,
 -- none of that a function defined inside it, which stays where it is.
-onlyApplies : (w : Wrappers) -> (body : Core) -> Bool ! Checks
-onlyApplies w body =
-  if unrun body
-    then True
-    else (case body of
+onlyApplies : Wrappers -> Core -> Bool ! Checks
+onlyApplies w body
+  | unrun body = True
+  | otherwise =
+    case body of
       Opaque u x ->
         (case M.lookup u w.wrRecs of
-          Just d -> if d.rdLocal then False else True
+          Just d
+            | d.rdLocal -> False
+            | otherwise -> True
           Nothing -> True)
       Var i x -> True
       Prim p -> True
       Core.Lit l -> True
       App f a -> onlyApplies w f and onlyApplies w a
-      _ -> False)
+      _ -> False
 
 -- Whether `made`, in a context whose last variables stand for `given`,
 -- computes what computes among them when a call given them would: each
 -- once, in order, and before it calls anything.
-inOrder
-   : (w : Wrappers)
-  -> (made : Core)
-  -> (given : List Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Bool ! Checks
+inOrder : Wrappers -> Core -> List Core -> Int -> Int -> Bool ! Checks
 inOrder w made given depth top =
   let met = reverseL (meets w made (lengthL given) depth top Nil) Nil
   in kept w given met (computing w given 0) False True
 
 -- The places of what computes among `given`, from `i`.
-computing : (w : Wrappers) -> (given : List Core) -> (i : Int) -> List Int ! Checks
+computing : Wrappers -> List Core -> Int -> List Int ! Checks
 computing w Nil i = Nil
-computing w (a :: rest) i =
-  if costsNothing w a then computing w rest (i + 1) else i :: computing w rest (i + 1)
+computing w (a :: rest) i
+  | costsNothing w a = computing w rest (i + 1)
+  | otherwise = i :: computing w rest (i + 1)
 
 -- Through what `made` meets, in order (a place of what is given, or
 -- `Nothing` where it calls something): whether each that computes is the
 -- next of `left`, and before anything is called.
-kept
-   : (w : Wrappers)
-  -> (given : List Core)
-  -> (met : List (Maybe Int))
-  -> (left : List Int)
-  -> (calls : Bool)
-  -> (ok : Bool)
-  -> Bool ! Checks
+kept : Wrappers -> List Core -> List (Maybe Int) -> List Int -> Bool -> Bool -> Bool ! Checks
 kept w given Nil left calls ok =
   case left of
     Nil -> ok
     _ -> False
 kept w given (Nothing :: rest) left calls ok = kept w given rest left True ok
-kept w given (Just i :: rest) left calls ok =
-  if (case nthL given i of { Just a -> costsNothing w a; Nothing -> False })
-    then kept w given rest left calls ok
-    else (case left of
+kept w given (Just i :: rest) left calls ok
+  | case nthL given i of { Just a -> costsNothing w a; Nothing -> False } =
+    kept w given rest left calls ok
+  | otherwise =
+    case left of
       Nil -> kept w given rest Nil calls False
-      j :: more -> kept w given rest more calls (ok and (if calls then False else j == i)))
+      j :: more -> kept w given rest more calls (ok and (if calls then False else j == i))
 
 -- Each of the context's last `n` variables that `c` uses, and (`Nothing`)
 -- each time it has called something, in the order it does, latest first,
 -- before `acc`. Given more than it takes, what is applied is called with
 -- what it takes, before the rest is computed; and one that is not known,
 -- with each.
-meets
-   : (w : Wrappers)
-  -> (c : Core)
-  -> (n : Int)
-  -> (depth : Int)
-  -> (top : Int)
-  -> (acc : List (Maybe Int))
-  -> List (Maybe Int) ! Checks
-meets w c n depth top acc =
-  if unrun c
-    then acc
-    else (case c of
+meets : Wrappers -> Core -> Int -> Int -> Int -> List (Maybe Int) -> List (Maybe Int) ! Checks
+meets w c n depth top acc
+  | unrun c = acc
+  | otherwise =
+    case c of
       Var i x
         | i < n -> Just (n - i - 1) :: acc
       App f a ->
         (case spineOf c Nil of
           (head, args) ->
             let headMet = meets w head n depth top acc
-            in let k = (case takes w head depth top of { Just t -> t; Nothing -> 1 })
+                k = (case takes w head depth top of { Just t -> t; Nothing -> 1 })
             in meetsArgs w args 0 (lengthL args) k n depth top headMet)
       -- (one that is no function is computed where it is named)
-      _ -> if costsNothing w c then acc else Nothing :: acc)
+      _
+        | costsNothing w c -> acc
+        | otherwise -> Nothing :: acc
 
 meetsArgs
-   : (w : Wrappers)
-  -> (args : List Core)
-  -> (i : Int)
-  -> (count : Int)
-  -> (k : Int)
-  -> (n : Int)
-  -> (depth : Int)
-  -> (top : Int)
-  -> (acc : List (Maybe Int))
+   : Wrappers
+  -> List Core
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> List (Maybe Int)
   -> List (Maybe Int) ! Checks
 meetsArgs w Nil i count k n depth top acc = acc
 meetsArgs w (a :: rest) i count k n depth top acc =
   let met = meets w a n depth top acc
-  in let after = (if i + 1 >= k or i + 1 == count then Nothing :: met else met)
+      after = (if i + 1 >= k or i + 1 == count then Nothing :: met else met)
   in meetsArgs w rest (i + 1) count k n depth top after
 
 -- How many arguments, erased ones too, `head` is given before it does
 -- anything, if that is known: a constructor, never.
-takes : (w : Wrappers) -> (head : Core) -> (depth : Int) -> (top : Int) -> Maybe Int ! Checks
-takes w (Opaque u x) depth top =
-  if M.member u w.wrCtors
-    then Just 9223372036854775807
-    else (case w.wrNative u of
+takes : Wrappers -> Core -> Int -> Int -> Maybe Int ! Checks
+takes w (Opaque u x) depth top
+  | M.member u w.wrCtors = Just 9223372036854775807
+  | otherwise =
+    case w.wrNative u of
       Just k -> Just k
-      Nothing -> lambdasOfDefinition w (Opaque u x) depth top)
+      Nothing -> lambdasOfDefinition w (Opaque u x) depth top
 takes w (Prim p) depth top = Just 2
 takes w head depth top = lambdasOfDefinition w head depth top
 
-lambdasOfDefinition
-   : (w : Wrappers)
-  -> (head : Core)
-  -> (depth : Int)
-  -> (top : Int)
-  -> Maybe Int ! Checks
+lambdasOfDefinition : Wrappers -> Core -> Int -> Int -> Maybe Int ! Checks
 lambdasOfDefinition w head depth top =
   case definition w head depth top of
     Just (core, lvl) -> (case lambdasOff core 0 of (body, n) -> Just n)
@@ -564,7 +495,7 @@ lambdasOfDefinition w head depth top =
 -- Whether computing `a` is nothing, so that it may be written as often as
 -- it is used, or not at all: a recursive definition that is no function is
 -- computed where it is named.
-costsNothing : (w : Wrappers) -> (a : Core) -> Bool ! Checks
+costsNothing : Wrappers -> Core -> Bool ! Checks
 costsNothing w a =
   case a of
     Var i x -> True
@@ -572,8 +503,10 @@ costsNothing w a =
     Prim p -> True
     Opaque u x ->
       (case M.lookup u w.wrRecs of
-        Just d ->
-          if d.rdLocal then False else if isLambda d.rdCore then True else isJust (asInstance w a)
+        Just d
+          | d.rdLocal -> False
+          | isLambda d.rdCore -> True
+          | otherwise -> isJust (asInstance w a)
         Nothing -> True)
     _ -> unrun a
 
@@ -582,18 +515,11 @@ costsNothing w a =
 -- variable of its own stays, one of `given` is what is given (what is
 -- erased without its note, which is round each place it is used already),
 -- and a definition before it is at the same level there.
-moved : (c : Core) -> (from : Int) -> (to : Int) -> (given : List Core) -> Core ! Checks
+moved : Core -> Int -> Int -> List Core -> Core ! Checks
 moved c from to given =
   let n = lengthL given in C.transform (\(x : Core) (d : Int) -> movedVar x d from to given n) 0 c
 
-movedVar
-   : (c : Core)
-  -> (d : Int)
-  -> (from : Int)
-  -> (to : Int)
-  -> (given : List Core)
-  -> (n : Int)
-  -> Maybe Core ! Checks
+movedVar : Core -> Int -> Int -> Int -> List Core -> Int -> Maybe Core ! Checks
 movedVar (Var i x) d from to given n
   | i < d = Nothing
   | i - d < n =
@@ -610,11 +536,11 @@ movedVar c d from to given n = Nothing
 
 -- How many applications `c` is made of, in what is run of it (the types
 -- its notes hold among it).
-applications : (c : Core) -> Int
-applications c =
-  if unrun c
-    then 0
-    else (case c of
+applications : Core -> Int
+applications c
+  | unrun c = 0
+  | otherwise =
+    case c of
       App f a -> 1 + applications f + applications a
       Lam x b -> applications b
       BoxIntro a -> applications a
@@ -630,22 +556,22 @@ applications c =
       Handle b r ops -> applications b + applications r + opApplications ops
       Core.Proj a d n -> applications a
       Core.Cocase ms -> methodApplications ms
-      _ -> 0)
+      _ -> 0
 
-methodApplications : (ms : List CoMethod) -> Int
+methodApplications : List CoMethod -> Int
 methodApplications Nil = 0
 methodApplications (CoMethod d name body :: rest) = applications body + methodApplications rest
 
-altApplications : (alts : List CaseAlt) -> Int
+altApplications : List CaseAlt -> Int
 altApplications Nil = 0
 altApplications (CaseAlt h name vars body :: rest) = applications body + altApplications rest
 
-opApplications : (ops : List OpClause) -> Int
+opApplications : List OpClause -> Int
 opApplications Nil = 0
 opApplications (OpClause o name e body :: rest) = applications body + opApplications rest
 
 -- Whether `c` is never run: a type, or what is erased.
-unrun : (c : Core) -> Bool
+unrun : Core -> Bool
 unrun (Core.Runtime Erased a) = True
 unrun (Pi x i g t dom cod) = True
 unrun (BoxTy a b) = True
@@ -654,46 +580,52 @@ unrun (Row ls ts) = True
 unrun c = False
 
 -- A lambda, through the note on it.
-isLambda : (c : Core) -> Bool
+isLambda : Core -> Bool
 isLambda (Lam x b) = True
 isLambda (Core.Runtime (Binds g t) (Lam x b)) = True
 isLambda c = False
 
 -- `c` past its leading lambdas, and how many there are, from `n`.
-lambdasOff : (c : Core) -> (n : Int) -> (Core, Int)
+lambdasOff : Core -> Int -> (Core, Int)
 lambdasOff (Lam x b) n = lambdasOff b (n + 1)
 lambdasOff (Core.Runtime (Binds g t) (Lam x b)) n = lambdasOff b (n + 1)
 lambdasOff c n = (c, n)
 
 -- `f` applied to `args`.
-applied : (f : Core) -> (args : List Core) -> Core
+applied : Core -> List Core -> Core
 applied f Nil = f
 applied f (a :: rest) = applied (App f a) rest
 
 -- `c`, made where `by` binders fewer are, put under them.
-shifted : (c : Core) -> (by : Int) -> Core ! Checks
+shifted : Core -> Int -> Core ! Checks
 shifted c by =
   C.transform (\(x : Core) (d : Int) ->
     (case x of
-      Var i n -> if i >= d then Just (Var (i + by) n) else Nothing
+      Var i n
+        | i >= d -> Just (Var (i + by) n)
+        | otherwise -> Nothing
       _ -> Nothing)) 0 c
 
-lengthL : {a : Type} -> (xs : List a) -> Int
+lengthL : {a : Type} -> List a -> Int
 lengthL Nil = 0
 lengthL (x :: rest) = 1 + lengthL rest
 
-takeL : {a : Type} -> (xs : List a) -> (k : Int) -> List a
+takeL : {a : Type} -> List a -> Int -> List a
 takeL Nil k = Nil
-takeL (x :: rest) k = if k <= 0 then Nil else x :: takeL rest (k - 1)
+takeL (x :: rest) k
+  | k <= 0 = Nil
+  | otherwise = x :: takeL rest (k - 1)
 
-dropL : {a : Type} -> (xs : List a) -> (k : Int) -> List a
+dropL : {a : Type} -> List a -> Int -> List a
 dropL Nil k = Nil
-dropL (x :: rest) k = if k <= 0 then x :: rest else dropL rest (k - 1)
+dropL (x :: rest) k
+  | k <= 0 = x :: rest
+  | otherwise = dropL rest (k - 1)
 
-appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
+appendL : {a : Type} -> List a -> List a -> List a
 appendL Nil ys = ys
 appendL (x :: rest) ys = x :: appendL rest ys
 
-reverseL : {a : Type} -> (xs : List a) -> (acc : List a) -> List a
+reverseL : {a : Type} -> List a -> List a -> List a
 reverseL Nil acc = acc
 reverseL (x :: rest) acc = reverseL rest (x :: acc)

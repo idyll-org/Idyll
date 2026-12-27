@@ -22,21 +22,23 @@ use Syntax.Use.*
 use Std.String as S
 
 -- `(a b c)`.
-sx : (parts : List String) -> String
+sx : List String -> String
 sx parts = "(" ++ S.join " " parts ++ ")"
 
-opt : {a : Type} -> (m : Maybe a) -> (f : (x : a) -> String) -> String
+opt : {a : Type} -> Maybe a -> (a -> String) -> String
 opt Nothing f = "-"
 opt (Just x) f = f x
 
-flag : (yes : String) -> (b : Bool) -> String
-flag yes b = if b then yes else "-"
+flag : String -> Bool -> String
+flag yes b
+  | b = yes
+  | otherwise = "-"
 
-mapL : {a b : Type} -> (f : (x : a) -> b) -> (xs : List a) -> List b
+mapL : {a b : Type} -> (a -> b) -> List a -> List b
 mapL f Nil = Nil
 mapL f (x :: rest) = f x :: mapL f rest
 
-appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
+appendL : {a : Type} -> List a -> List a -> List a
 appendL Nil ys = ys
 appendL (x :: rest) ys = x :: appendL rest ys
 
@@ -44,111 +46,112 @@ appendL (x :: rest) ys = x :: appendL rest ys
 -- Text
 -- ---------------------------------------------------------------------------
 
-hexDigit : (d : Int) -> String
+hexDigit : Int -> String
 hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
 
 -- `n` in lower-case hexadecimal.
 @terminating
-hex : (n : Int) -> String
-hex n = if n < 16 then hexDigit n else hex (n / 16) ++ hexDigit (n % 16)
+hex : Int -> String
+hex n
+  | n < 16 = hexDigit n
+  | otherwise = hex (n / 16) ++ hexDigit (n % 16)
 
 -- In quotes, with `\`, `"` and the control characters escaped; any other
 -- byte is itself.
 @pub
-quoted : (s : String) -> String ! Div
+quoted : String -> String ! Div
 quoted s = "\"" ++ S.concatAll (quotedFrom s 0 0) ++ "\""
 
 -- The pieces of `s` from `from`, the bytes from `run` to `i` not yet
 -- written.
-quotedFrom : (s : String) -> (run : Int) -> (i : Int) -> List String ! Div
-quotedFrom s run i =
-  if i >= stringByteLength s
-    then stringSlice s run i :: Nil
-    else let b = stringByteAt s i
-         in let esc = escapeByte b
-         in if S.isEmpty esc
-           then quotedFrom s run (i + 1)
-           else stringSlice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
+quotedFrom : String -> Int -> Int -> List String ! Div
+quotedFrom s run i
+  | i >= stringByteLength s = stringSlice s run i :: Nil
+  | otherwise =
+    let b = stringByteAt s i
+        esc = escapeByte b
+    in if S.isEmpty esc
+      then quotedFrom s run (i + 1)
+      else stringSlice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
 
-escapeByte : (b : Int) -> String
-escapeByte b =
-  if b == 92
-    then "\\\\"
-    else if b == 34
-      then "\\\""
-      else if b == 10
-        then "\\n"
-        else if b == 9
-          then "\\t"
-          else if b == 13 then "\\r" else if b < 32 or b == 127 then "\\u{" ++ hex b ++ "}" else ""
+escapeByte : Int -> String
+escapeByte b
+  | b == 92 = "\\\\"
+  | b == 34 = "\\\""
+  | b == 10 = "\\n"
+  | b == 9 = "\\t"
+  | b == 13 = "\\r"
+  | b < 32 or b == 127 = "\\u{" ++ hex b ++ "}"
+  | otherwise = ""
 
 -- A character as Rust's `{:?}` of it writes it in a string, inside its
 -- quotes.
-charText : (c : Int) -> String
-charText c =
-  if c == 9
-    then "\\t"
-    else if c == 13
-      then "\\r"
-      else if c == 10
-        then "\\n"
-        else if c == 92
-          then "\\\\"
-          else if c == 0
-            then "\\0"
-            else if c < 32 or c == 127 then "\\u{" ++ hex c ++ "}" else charString (charFromCode c)
+charText : Int -> String
+charText c
+  | c == 9 = "\\t"
+  | c == 13 = "\\r"
+  | c == 10 = "\\n"
+  | c == 92 = "\\\\"
+  | c == 0 = "\\0"
+  | c < 32 or c == 127 = "\\u{" ++ hex c ++ "}"
+  | otherwise = charString (charFromCode c)
 
 -- A character literal as `show_char` writes it.
 @pub
-showChar : (c : Int) -> String
-showChar c = if c == 39 then "'\\''" else if c == 34 then "'\"'" else "'" ++ charText c ++ "'"
+showChar : Int -> String
+showChar c
+  | c == 39 = "'\\''"
+  | c == 34 = "'\"'"
+  | otherwise = "'" ++ charText c ++ "'"
 
 -- ---------------------------------------------------------------------------
 -- Terms
 -- ---------------------------------------------------------------------------
 
 @pub
-literal : (l : Lit) -> String ! Div
+literal : Lit -> String ! Div
 literal Lit.Unit = "(lit ())"
 literal (Lit.Int n) = "(lit " ++ showInt n ++ ")"
-literal (Lit.Bool b) = if b then "(lit True)" else "(lit False)"
+literal (Lit.Bool b)
+  | b = "(lit True)"
+  | otherwise = "(lit False)"
 literal (Str s) = "(lit " ++ quoted s ++ ")"
 literal (Lit.Char c) = "(lit " ++ showChar c ++ ")"
 literal (Lit.Float f) = "(lit " ++ f ++ ")"
 literal (Lit.Float32 f) = "(lit " ++ f ++ ")"
 literal (Word b bits) = "(lit " ++ showInt bits ++ ")"
 
-icit : (i : Icit) -> String
+icit : Icit -> String
 icit Explicit = "e"
 icit Implicit = "i"
 icit Auto = "a"
 
-grade : (g : Grade) -> String ! Div
+grade : Grade -> String ! Div
 grade (Grade subject inType) = sx ("grade" :: term subject :: optTerm inType :: Nil)
 
-optTerm : (t : Maybe Term) -> String ! Div
+optTerm : Maybe Term -> String ! Div
 optTerm Nothing = "-"
 optTerm (Just t) = term t
 
-optGrade : (g : Maybe Grade) -> String ! Div
+optGrade : Maybe Grade -> String ! Div
 optGrade Nothing = "-"
 optGrade (Just g) = grade g
 
-param : (p : Param) -> String ! Div
+param : Param -> String ! Div
 param (Param name unbox g ty) =
   sx ("param" :: name :: flag "unbox" unbox :: optGrade g :: optTerm ty :: Nil)
 
-terms : (ts : List Term) -> List String ! Div
+terms : List Term -> List String ! Div
 terms Nil = Nil
 terms (t :: rest) = term t :: terms rest
 
 -- Each `(name value)`.
-termFields : (fs : List (String, Term)) -> List String ! Div
+termFields : List (String, Term) -> List String ! Div
 termFields Nil = Nil
 termFields ((x, t) :: rest) = sx (x :: term t :: Nil) :: termFields rest
 
 @pub
-term : (t : Term) -> String ! Div
+term : Term -> String ! Div
 term Universe = "Type"
 term (Var x) = x
 term (Term.Lit l) = literal l
@@ -181,19 +184,19 @@ term (Term.Cocase alts) = sx ("cocase" :: coAlts alts)
 term Search = "search"
 term (Resolved u x) = x ++ "@" ++ showInt u
 
-equations : (eqs : List (List Pat, Rhs)) -> List String ! Div
+equations : List (List Pat, Rhs) -> List String ! Div
 equations Nil = Nil
 equations ((ps, r) :: rest) = sx (sx (pats ps) :: rhs r :: Nil) :: equations rest
 
-pats : (ps : List Pat) -> List String ! Div
+pats : List Pat -> List String ! Div
 pats Nil = Nil
 pats (p :: rest) = pat p :: pats rest
 
-patFields : (fs : List (String, Pat)) -> List String ! Div
+patFields : List (String, Pat) -> List String ! Div
 patFields Nil = Nil
 patFields ((x, p) :: rest) = sx (x :: pat p :: Nil) :: patFields rest
 
-pat : (p : Pat) -> String ! Div
+pat : Pat -> String ! Div
 pat (Bind x) = param x
 pat Wild = "_"
 pat (Pat.Lit l) = literal l
@@ -205,45 +208,45 @@ pat (Pat.Record r fs) = sx ("precord" :: r :: patFields fs)
 pat (Pat.Implicit i q) = sx ("pimplicit" :: icit i :: pat q :: Nil)
 pat (Pat.Proj d) = sx ("pproj" :: d :: Nil)
 
-guards : (gs : List (Term, Term)) -> List String ! Div
+guards : List (Term, Term) -> List String ! Div
 guards Nil = Nil
 guards ((c, e) :: rest) = sx (term c :: term e :: Nil) :: guards rest
 
-rhs : (r : Rhs) -> String ! Div
+rhs : Rhs -> String ! Div
 rhs (Plain e) = sx ("=" :: term e :: Nil)
 rhs (Guarded gs) = sx ("guards" :: guards gs)
 rhs Impossible = "impossible"
 -- `(with e (wclause ... p rhs) (wclause (f ps) p rhs))`
 rhs (With e cs) = sx ("with" :: term e :: wclauses cs)
 
-wclauses : (cs : List WithClause) -> List String ! Div
+wclauses : List WithClause -> List String ! Div
 wclauses Nil = Nil
 wclauses (WithClause lhs q r :: rest) =
   let head = (case lhs of { Nothing -> "..."; Just (f, ps) -> sx (f :: sx (pats ps) :: Nil) })
   in sx ("wclause" :: head :: pat q :: rhs r :: Nil) :: wclauses rest
 
-altsOf : (alts : List Alt) -> List String ! Div
+altsOf : List Alt -> List String ! Div
 altsOf Nil = Nil
 altsOf (Alt p r :: rest) = sx ("alt" :: pat p :: rhs r :: Nil) :: altsOf rest
 
-coAlts : (alts : List CoAlt) -> List String ! Div
+coAlts : List CoAlt -> List String ! Div
 coAlts Nil = Nil
 coAlts (CoAlt d ps r :: rest) = sx (d :: sx (pats ps) :: rhs r :: Nil) :: coAlts rest
 
-clauses : (cs : List Clause) -> List String ! Div
+clauses : List Clause -> List String ! Div
 clauses Nil = Nil
 clauses (Clause op ps body :: rest) =
   sx ("clause" :: op :: sx (paramsOf ps) :: term body :: Nil) :: clauses rest
 
-paramsOf : (ps : List Param) -> List String ! Div
+paramsOf : List Param -> List String ! Div
 paramsOf Nil = Nil
 paramsOf (p :: rest) = param p :: paramsOf rest
 
-decls : (ds : List Decl) -> List String ! Div
+decls : List Decl -> List String ! Div
 decls Nil = Nil
 decls (d :: rest) = decl d :: decls rest
 
-decl : (d : Decl) -> String ! Div
+decl : Decl -> String ! Div
 decl (Sig f ty) = sx ("sig" :: f :: term ty :: Nil)
 decl (Def f ps ty r) = sx ("def" :: f :: sx (pats ps) :: optTerm ty :: rhs r :: Nil)
 decl (Native f ty) = sx ("native" :: f :: term ty :: Nil)
@@ -252,52 +255,52 @@ decl (Native f ty) = sx ("native" :: f :: term ty :: Nil)
 -- Declarations
 -- ---------------------------------------------------------------------------
 
-visibility : (v : Visibility) -> String
+visibility : Visibility -> String
 visibility Private = "private"
 visibility Super = "super"
 visibility Package = "package"
 visibility Public = "public"
 
-typeParams : (ps : List (String, Maybe Term)) -> List String ! Div
+typeParams : List (String, Maybe Term) -> List String ! Div
 typeParams Nil = Nil
 typeParams ((x, k) :: rest) = sx (x :: optTerm k :: Nil) :: typeParams rest
 
-ctors : (cs : List (String, Ctor)) -> List String ! Div
+ctors : List (String, Ctor) -> List String ! Div
 ctors Nil = Nil
 ctors ((c, Fields ts) :: rest) = sx (c :: sx ("fields" :: terms ts) :: Nil) :: ctors rest
 ctors ((c, Ctor.Sig ty) :: rest) = sx (c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
 
-defaultsOf : (ds : List (String, String, Bool)) -> List String
+defaultsOf : List (String, String, Bool) -> List String
 defaultsOf Nil = Nil
 defaultsOf ((m, name, function) :: rest) =
   sx (m :: name :: flag "function" function :: Nil) :: defaultsOf rest
 
-dataOf : (d : Data) -> String ! Div
+dataOf : Data -> String ! Div
 dataOf d =
   sx ("data" :: d.dname :: sx (typeParams d.dparams) :: optTerm d.kind :: sx (ctors d.ctors)
     :: opt d.dseq (\(p : (String, String)) ->
       case p of { (nil, cons) -> sx ("seq" :: nil :: cons :: Nil) })
     :: visibility d.dvis :: opt d.fields sx :: flag "trait" d.isTrait :: sx (defaultsOf d.defaults) :: Nil)
 
-opsOf : (os : List OpSig) -> List String ! Div
+opsOf : List OpSig -> List String ! Div
 opsOf Nil = Nil
 opsOf (OpSig name many ty :: rest) =
   sx ("op" :: name :: flag "many" many :: term ty :: Nil) :: opsOf rest
 
-effectOf : (e : Effect) -> String ! Div
+effectOf : Effect -> String ! Div
 effectOf e =
   sx ("effect" :: e.ename :: sx (typeParams e.eparams) :: sx (opsOf e.ops) :: visibility e.evis :: Nil)
 
-useOf : (u : Use) -> String
+useOf : Use -> String
 useOf (Use public path glob alias names) =
   sx ("use" :: flag "pub" public :: sx path :: flag "glob" glob :: opt alias (\(a : String) ->
     a) :: opt names sx :: Nil)
 
-lines : {a : Type} -> (f : (x : a) -> String ! Div) -> (xs : List a) -> List String ! Div
+lines : {a : Type} -> (a -> String ! Div) -> List a -> List String ! Div
 lines f Nil = Nil
 lines f (x :: rest) = f x :: lines f rest
 
-visLine : (p : (String, Visibility)) -> String
+visLine : (String, Visibility) -> String
 visLine (x, v) = sx ("vis" :: x :: visibility v :: Nil)
 
 -- A line for each part: whether it is linear, then its uses, data types,
@@ -305,28 +308,28 @@ visLine (x, v) = sx ("vis" :: x :: visibility v :: Nil)
 -- patterns and body,
 -- then each module inside it, its own lines indented under it.
 @pub
-program : (p : Program) -> String ! Div
+program : Program -> String ! Div
 program p = S.join "\n" (programLines p)
 
-programLines : (p : Program) -> List String ! Div
+programLines : Program -> List String ! Div
 programLines p =
   concatL (headLine p :: mapL useOf p.uses :: lines dataOf p.datas :: lines effectOf p.effects :: decls p.decls :: mapL visLine p.vis :: mapL (tagged "terminating") p.terminating :: mapL (tagged "hint") p.hints :: mapL (tagged "match_pattern") p.matchPatterns :: bodyLine p.body :: moduleLines p.modules :: Nil)
 
-headLine : (p : Program) -> List String
+headLine : Program -> List String
 headLine p = sx ("linear" :: (if p.linear then "true" else "false") :: Nil) :: Nil
 
-tagged : (tag : String) -> (x : String) -> String
+tagged : String -> String -> String
 tagged tag x = sx (tag :: x :: Nil)
 
-bodyLine : (b : Maybe Term) -> List String ! Div
+bodyLine : Maybe Term -> List String ! Div
 bodyLine Nothing = Nil
 bodyLine (Just e) = sx ("body" :: term e :: Nil) :: Nil
 
-concatL : {a : Type} -> (xss : List (List a)) -> List a
+concatL : {a : Type} -> List (List a) -> List a
 concatL Nil = Nil
 concatL (xs :: rest) = appendL xs (concatL rest)
 
-moduleLines : (ms : List (String, Program)) -> List String ! Div
+moduleLines : List (String, Program) -> List String ! Div
 moduleLines Nil = Nil
 moduleLines ((name, inner) :: rest) =
   sx ("module" :: name :: Nil) :: appendL (mapL (\(l : String) ->

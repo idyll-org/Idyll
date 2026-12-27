@@ -36,7 +36,7 @@ emptyLocked = Locked { lkName = "", lkSource = "", lkRev = "", lkTree = "", lkVe
 -- A value as a quoted string reads (`TomlText.tomlString`, escapes
 -- undone); one that is not, without every `"` at its front and its back,
 -- trimmed first.
-unquoteLock : (s : String) -> String ! Div
+unquoteLock : String -> String ! Div
 unquoteLock s =
   case tomlString s of
     Just t -> t
@@ -44,20 +44,19 @@ unquoteLock s =
 
 -- What a lockfile says: `Lock::parse`.
 @pub
-parseLock : (text : String) -> List Locked ! Div
+parseLock : String -> List Locked ! Div
 parseLock text = parseLines (P.lines text) True Nothing Nil
 
-finishLocked : (cur : Maybe Locked) -> (acc : List Locked) -> List Locked
-finishLocked (Just p) acc = if p.lkName != "" and p.lkRev != "" then p :: acc else acc
+finishLocked : Maybe Locked -> List Locked -> List Locked
+finishLocked (Just p) acc
+  | p.lkName != "" and p.lkRev != "" = p :: acc
+  | otherwise = acc
 finishLocked Nothing acc = acc
 
-parseLines
-   : (ls : List String)
-  -> (ok : Bool)
-  -> (cur : Maybe Locked)
-  -> (acc : List Locked)
-  -> List Locked ! Div
-parseLines Nil ok cur acc = if ok then L.reverse (finishLocked cur acc) else Nil
+parseLines : List String -> Bool -> Maybe Locked -> List Locked -> List Locked ! Div
+parseLines Nil ok cur acc
+  | ok = L.reverse (finishLocked cur acc)
+  | otherwise = Nil
 parseLines (raw :: rest) ok cur acc =
   let line = P.trim raw
   in if line == "" or S.startsWith "#" line
@@ -68,15 +67,14 @@ parseLines (raw :: rest) ok cur acc =
         Nothing -> parseLines rest ok cur acc
         Just (k, v) ->
           let key = P.trim k
-          in let value = unquoteLock (P.trim v)
+              value = unquoteLock (P.trim v)
           in (case cur of
-            Nothing ->
-              if key == "version"
-                then parseLines rest (value == "1") cur acc
-                else parseLines rest ok cur acc
+            Nothing
+              | key == "version" -> parseLines rest (value == "1") cur acc
+              | otherwise -> parseLines rest ok cur acc
             Just p -> parseLines rest ok (Just (lockField key value p)) acc)
 
-lockField : (key : String) -> (value : String) -> (p : Locked) -> Locked
+lockField : String -> String -> Locked -> Locked
 lockField "name" value p = { p | lkName = value }
 lockField "source" value p = { p | lkSource = value }
 lockField "rev" value p = { p | lkRev = value }
@@ -86,39 +84,40 @@ lockField key value p = p
 
 -- The entry for `name` from `source`, if there is one.
 @pub
-findLocked : (name : String) -> (source : String) -> (ps : List Locked) -> Maybe Locked ! Div
+findLocked : String -> String -> List Locked -> Maybe Locked ! Div
 findLocked name source ps = L.find (\(p : Locked) -> p.lkName == name and p.lkSource == source) ps
 
 -- An entry recorded, in place of an earlier one for it.
 @pub
-insertLocked : (e : Locked) -> (ps : List Locked) -> List Locked ! Div
+insertLocked : Locked -> List Locked -> List Locked ! Div
 insertLocked e Nil = e :: Nil
-insertLocked e (p :: rest) =
-  if p.lkName == e.lkName and p.lkSource == e.lkSource then e :: rest else p :: insertLocked e rest
+insertLocked e (p :: rest)
+  | p.lkName == e.lkName and p.lkSource == e.lkSource = e :: rest
+  | otherwise = p :: insertLocked e rest
 
 -- Only what `keep` names, by name and source.
 @pub
-retainLocked : (keep : List (String, String)) -> (ps : List Locked) -> List Locked ! Div
+retainLocked : List (String, String) -> List Locked -> List Locked ! Div
 retainLocked keep ps =
   L.filter (\(p : Locked) ->
     L.any (\(k : (String, String)) ->
       (case k of { (n, s) -> n == p.lkName and s == p.lkSource })) keep) ps
 
-compareLocked : (a : Locked) -> (b : Locked) -> Int ! Div
+compareLocked : Locked -> Locked -> Int ! Div
 compareLocked a b =
   let c = P.compareBytes a.lkName b.lkName
   in if c != 0 then c else P.compareBytes a.lkSource b.lkSource
 
 -- The lockfile's text: `Lock::render`.
 @pub
-renderLock : (ps : List Locked) -> String ! Div
+renderLock : List Locked -> String ! Div
 renderLock ps =
   "# Written by idyll. Commit this file: it is what makes a build on\n# another machine the build you tested. Change it with `idyll update`.\n\nversion = 1\n"
-    ++ S.concatAll (L.map renderLocked (P.sortWith compareLocked ps))
+    ++ (ps |> P.sortWith compareLocked |> L.map renderLocked |> S.concatAll)
 
 -- Every value quoted and escaped, so that none can end its line early and
 -- start another.
-renderLocked : (p : Locked) -> String ! Div
+renderLocked : Locked -> String ! Div
 renderLocked p =
   "\n[[package]]\nname = " ++ quote p.lkName ++ "\nsource = " ++ quote p.lkSource ++ "\n"
     ++ (case p.lkVersion of { Just v -> "version = " ++ quote v ++ "\n"; Nothing -> "" })
@@ -127,7 +126,7 @@ renderLocked p =
 
 -- The lockfile beside `dir`: `Idyll.lock`, or by its old name, or none.
 @pub
-loadLock : (dir : String) -> List Locked ! {Fs, Div}
+loadLock : String -> List Locked ! {Fs, Div}
 loadLock dir =
   case readToString (P.join dir lockFile) of
     Ok text -> parseLock text
@@ -139,20 +138,20 @@ loadLock dir =
 -- A source as the lockfile writes it, from a git URL and how a reference
 -- is written (`tag=v1`), if it is not the default branch.
 @pub
-sourceId : (url : String) -> (written : Maybe String) -> String
+sourceId : String -> Maybe String -> String
 sourceId url (Just r) = "git+" ++ url ++ "?" ++ r
 sourceId url Nothing = "git+" ++ url
 
 -- The source of an entry, for a message: `url (tag=v1)`.
 @pub
-describes : (source : String) -> String ! Div
+describes : String -> String ! Div
 describes source =
   case P.splitOnce 63 source of
     Just (url, r) -> withoutGit url ++ " (" ++ r ++ ")"
     Nothing -> withoutGit source
 
 -- `trim_start_matches("git+")`: every `git+` at the front.
-withoutGit : (s : String) -> String ! Div
+withoutGit : String -> String ! Div
 withoutGit s =
   case P.stripPrefix "git+" s of
     Just rest -> withoutGit rest
@@ -160,6 +159,6 @@ withoutGit s =
 
 -- What `--locked` says of what is not pinned.
 @pub
-lockChanged : (what : String) -> String
+lockChanged : String -> String
 lockChanged what =
   what ++ " is not what Idyll.lock pins, and `--locked` was given.\nRun `idyll update` to change the lockfile deliberately."

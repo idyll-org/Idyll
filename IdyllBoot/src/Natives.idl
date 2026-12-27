@@ -17,12 +17,14 @@ record NativeKind = { nkType : Bool, nkArity : Int, nkProofs : Int, nkEffect : M
 
 -- The native of that name, if there is one (`Native::from_name`).
 @pub
-nativeNamed : (name : String) -> Maybe NativeKind
+nativeNamed : String -> Maybe NativeKind
 nativeNamed name = findIn (" " ++ name ++ " ") table
 
-findIn : (key : String) -> (groups : List (String, NativeKind)) -> Maybe NativeKind
+findIn : String -> List (String, NativeKind) -> Maybe NativeKind
 findIn key Nil = Nothing
-findIn key ((names, k) :: rest) = if S.contains key names then Just k else findIn key rest
+findIn key ((names, k) :: rest)
+  | S.contains key names = Just k
+  | otherwise = findIn key rest
 
 -- The natives, a group of names (each between spaces) to each kind.
 -- Generated (see above): not to be edited by hand.
