@@ -2,7 +2,8 @@
 # never sees: twenty times as many, drawn from a seed of this run's own. A
 # failure says the seed, and how to run it again. Then the tests of known
 # bugs, which are not run on pull requests: any that passes now is named in
-# the run's summary, and can lose its `#[ignore]`.
+# the run's summary, and can lose its `#[ignore]`. And those of IdyllBoot/'s
+# comparisons that take too long for a pull request.
 
 name: properties
 
@@ -58,6 +59,18 @@ jobs:
           echo "seed $PROPTEST_RNG_SEED, $IDYLL_PROPS_TIMES times the cases" | tee -a "$GITHUB_STEP_SUMMARY"
           # shellcheck disable=SC2086 # (several words)
           cargo test --locked --release --no-fail-fast $TESTS
+
+  boot:
+    name: IdyllBoot, what takes longest
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: scripts/boot-tests.sh build "$RUNNER_TEMP/boot"
+      - run: scripts/boot-tests.sh night "$RUNNER_TEMP/boot"
 
   known-bugs:
     name: Known bugs

@@ -69,7 +69,9 @@ fewer than it should be, so that it cannot pass by finding nothing to check.
 
 Each night `.github/workflows/properties.yml` runs twenty times as many
 cases, from a seed of its own. Put what it finds in a corpus or a test, with
-the fix; until there is one, make it a known bug.
+the fix; until there is one, make it a known bug. It also runs those of
+`IdyllBoot/`'s comparisons that take too long for a pull request, the `night`
+of `scripts/boot-tests.sh`.
 
 ### Properties of the standard library
 

@@ -78,11 +78,17 @@ fn changed(text: &str, edits: &[Edit], hows: &[How]) -> Result<Changed, String> 
     let mut at = Written::new(text).ok_or("the program does not read in braces")?;
     let own = at.items().into_iter().filter_map(|i| i.defines).collect();
     let mut out = Changed { program: Housed::One(at.text.clone()), made: Vec::new(), called: Vec::new(), own };
+    // (once a type is said as it was found, `(a : [1] T)`, what `a` is given to
+    // may not take it more often: as `|>` may, for all it knows of what it is
+    // given to, and a function that a recursive one calls itself through)
+    let more = |e: &Edit, at: &Written, made: &[How]| {
+        matches!(e.how, How::PipedTo | How::PipedFrom | How::Through) && made.contains(&How::Signed) && at.text.contains(": [1] ")
+    };
     let last = |e: &&Edit| matches!(e.how, How::InModule | How::InFile | How::InPackage | How::SetOut);
     for e in edits.iter().filter(|e| !last(e)) {
         let from = hows.iter().position(|h| *h == e.how).unwrap_or(0);
         let next = hows.iter().cycle().skip(from).take(5).map(|&how| Edit { how, ..*e });
-        let Some((e, done)) = next.filter(|e| !last(&e)).find_map(|e| Some((e, e.apply(&at)?))) else { continue };
+        let Some((e, done)) = next.filter(|e| !last(&e) && !more(e, &at, &out.made)).find_map(|e| Some((e, e.apply(&at)?))) else { continue };
         let text = match done {
             Done::Text(text) => text,
             Done::Renamed { text, called } => {
