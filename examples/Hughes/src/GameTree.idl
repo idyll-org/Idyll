@@ -1,0 +1,220 @@
+-- Hughes' game tree, for noughts and crosses: every position that can
+-- follow, as a tree made only as far as it is looked at; that tree cut to a
+-- depth; and the best move found by minimax, then by alpha-beta, which
+-- skips whatever can't change the answer.
+--
+-- In Haskell the tree, the numbers and every list between them are lazy,
+-- so alpha-beta skips work with nothing said. Here each lazy part is a
+-- codata type, and the functions between them are written so that what they
+-- give is a `cocase`: a function that takes a lazy value apart before it is
+-- asked to works it all out.
+
+use Std.Collections.List as L
+use Std.Cmp (max, min)
+
+-- --- the tree ----------------------------------------------------------------
+
+-- A tree known by its label and its subtrees, each worked out when it is
+-- asked for.
+codata Rose (a : Type) where
+  Label : Rose a -> a
+  Kids : Rose a -> List (Rose a)
+
+-- Hughes' `reptree`: `a` at the root, and below it the trees of what `f`
+-- makes of it. The recursive call is given to `L.map`, which the checker
+-- can't see through, so it is vouched for.
+@terminating
+reptree : (a -> List a) -> a -> Rose a
+(reptree f a).Label = a
+(reptree f a).Kids = L.map (reptree f) (f a)
+
+-- The tree cut off `n` levels down.
+@terminating
+prune : Int -> Rose a -> Rose a
+(prune n t).Label = t.Label
+(prune n t).Kids
+  | n <= 0 = Nil
+  | otherwise = L.map (prune (n - 1)) t.Kids
+
+@terminating
+maptree : (a -> b) -> Rose a -> Rose b
+(maptree f t).Label = f t.Label
+(maptree f t).Kids = L.map (maptree f) t.Kids
+
+-- --- noughts and crosses ------------------------------------------------------
+
+-- Nine squares: 0 empty, 1 X, 2 O. X moves first.
+data Position = Position (List Int)
+
+empty : Position
+empty = Position (L.replicate 9 0)
+
+lines : List (Int, Int, Int)
+lines = #[(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+
+squares : List Int
+squares = #[0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+at : List Int -> Int -> Int
+at Nil i = 0
+at (c :: cs) i
+  | i <= 0 = c
+  | otherwise = at cs (i - 1)
+
+takes : List Int -> Int -> (Int, Int, Int) -> Bool
+takes b p (i, j, k) = at b i == p and at b j == p and at b k == p
+
+won : List Int -> Int -> Bool
+won b p = L.any (takes b p) lines
+
+toMove : List Int -> Int
+toMove b
+  | L.length (L.filter (\(c : Int) -> c == 0) b) % 2 == 1 = 1
+  | otherwise = 2
+
+place : Int -> Int -> (Int, Int) -> Int
+place i p (j, c)
+  | j == i = p
+  | otherwise = c
+
+moves : Position -> List Position
+moves (Position b)
+  | won b 1 or won b 2 = Nil
+  | otherwise =
+    squares
+      |> L.filter (\(i : Int) -> at b i == 0)
+      |> L.map (\(i : Int) -> Position (L.map (place i (toMove b)) (L.zip squares b)))
+
+gametree : Position -> Rose Position
+gametree p = reptree moves p
+
+-- Whether `p` could still take a line: the other player has no square of
+-- it.
+open : List Int -> Int -> (Int, Int, Int) -> Bool
+open b p (i, j, k) = free (at b i) p and free (at b j) p and free (at b k) p
+
+free : Int -> Int -> Bool
+free c p
+  | c == 3 - p = False
+  | otherwise = True
+
+-- How good a position is for X: a win 100, a loss -100, and otherwise the
+-- lines X could still take less those O could.
+static : Position -> Int
+static (Position b)
+  | won b 1 = 100
+  | won b 2 = 0 - 100
+  | otherwise = L.length (L.filter (open b 1) lines) - L.length (L.filter (open b 2) lines)
+
+-- --- minimax -----------------------------------------------------------------
+
+@terminating
+maximise : Rose Int -> Int
+maximise t =
+  case t.Kids of
+    Nil -> t.Label
+    k :: ks -> L.foldl max (minimise k) (L.map minimise ks)
+
+@terminating
+minimise : Rose Int -> Int
+minimise t =
+  case t.Kids of
+    Nil -> t.Label
+    k :: ks -> L.foldl min (maximise k) (L.map maximise ks)
+
+-- Hughes' `evaluate`: the best X can be sure of, `depth` moves ahead.
+evaluate : Int -> Position -> Int
+evaluate depth p = gametree p |> prune depth |> maptree static |> maximise
+
+-- --- alpha-beta --------------------------------------------------------------
+
+-- A list worked out only as far as it is looked at.
+codata Lazy (a : Type) where
+  Force : Lazy a -> Step a
+
+data Step (a : Type) = Done | More a (Lazy a)
+
+use Step.*
+
+nil : Lazy a
+nil.Force = Done
+
+@terminating
+minimum : Int -> Lazy Int -> Int
+minimum m xs =
+  case xs.Force of
+    Done -> m
+    More x rest -> minimum (min m x) rest
+
+@terminating
+maximum : Int -> Lazy Int -> Int
+maximum m xs =
+  case xs.Force of
+    Done -> m
+    More x rest -> maximum (max m x) rest
+
+-- The least number, if none is at most `pot`: Hughes' `minleq` and `min` in
+-- one walk. It stops at the first number at most `pot`. (Two walks, one to
+-- ask and one to take the least, would work the list out twice.)
+@terminating
+minAbove : Int -> Int -> Lazy Int -> Maybe Int
+minAbove pot m xs =
+  case xs.Force of
+    Done -> Just m
+    More x rest
+      | x <= pot -> Nothing
+      | otherwise -> minAbove pot (min m x) rest
+
+@terminating
+maxBelow : Int -> Int -> Lazy Int -> Maybe Int
+maxBelow pot m xs =
+  case xs.Force of
+    Done -> Just m
+    More x rest
+      | x >= pot -> Nothing
+      | otherwise -> maxBelow pot (max m x) rest
+
+-- Hughes' `mapmin`: the least of each list, leaving out every list with a
+-- number at most the best so far, since the maximiser won't choose it.
+mapmin : List (Lazy Int) -> Lazy Int
+(mapmin Nil).Force = Done
+(mapmin (nums :: rest)).Force = let m = minimum 1000 nums in More m (omitMin m rest)
+
+omitMin : Int -> List (Lazy Int) -> Lazy Int
+(omitMin pot Nil).Force = Done
+(omitMin pot (nums :: rest)).Force =
+  case minAbove pot 1000 nums of
+    Nothing -> (omitMin pot rest).Force
+    Just m -> More m (omitMin m rest)
+
+mapmax : List (Lazy Int) -> Lazy Int
+(mapmax Nil).Force = Done
+(mapmax (nums :: rest)).Force = let m = maximum (0 - 1000) nums in More m (omitMax m rest)
+
+omitMax : Int -> List (Lazy Int) -> Lazy Int
+(omitMax pot Nil).Force = Done
+(omitMax pot (nums :: rest)).Force =
+  case maxBelow pot (0 - 1000) nums of
+    Nothing -> (omitMax pot rest).Force
+    Just m -> More m (omitMax m rest)
+
+-- Hughes' `maximise'`, each a `cocase`, so a node's subtrees are looked at
+-- only once its first number is asked for. Written as `maximise' t = case
+-- t.Kids of ...`, every node's subtrees would be taken apart the moment
+-- `L.map` called it, and alpha-beta would skip nothing.
+@terminating
+maximise' : Rose Int -> Lazy Int
+(maximise' t).Force =
+  case t.Kids of
+    Nil -> More t.Label nil
+    l -> (mapmin (L.map minimise' l)).Force
+
+@terminating
+minimise' : Rose Int -> Lazy Int
+(minimise' t).Force =
+  case t.Kids of
+    Nil -> More t.Label nil
+    l -> (mapmax (L.map maximise' l)).Force
+
+alphabeta : Int -> Position -> Int
+alphabeta depth p = gametree p |> prune depth |> maptree static |> maximise' |> maximum (0 - 1000)
