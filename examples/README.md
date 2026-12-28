@@ -17,6 +17,7 @@ installed.
 | [`Vectors/`](Vectors) | Dependent types: matrices whose dimensions are in their types, an index checked once and then carried as a `Fin`, and a proof by induction |
 | [`Linear/`](Linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on a mutable array, and tickets that have to be redeemed exactly once |
 | [`Buffers/`](Buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end; indices proved in bounds; and the same functions as C, `idyllic --extract` |
+| [`Hughes/`](Hughes) | John Hughes' "Why Functional Programming Matters" in a strict language: Newton's square root, derivatives and integrals made to converge faster, and a game tree searched by minimax and alpha-beta, each an infinite producer glued to a consumer, written with codata; Fibonacci tied in a knot, and a search that stops at the first hit (`Std.Stream`) |
 | [`Threads/`](Threads) | Green threads (`Std.Thread`) and transactions (`Std.Stm`): `parMap`, a channel fed by two threads, transfers between accounts that `retry` until there is money, and `orElse`. Glade and Silo only: the reference interpreter runs no threads |
 
 `Euler` sets `backend = "silo"` for its debug profile: its sieve does

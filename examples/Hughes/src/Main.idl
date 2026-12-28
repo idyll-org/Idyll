@@ -1,0 +1,50 @@
+-- John Hughes' "Why Functional Programming Matters" (1990), in Idyll: his
+-- examples of gluing a producer to a consumer that decides how much of it
+-- to use. Idyll is strict, so what Haskell gets from laziness these get from
+-- codata (`Streams`, and the trees of `GameTree`), and one, a search that
+-- stops at the first hit, from `Std.Stream`'s generators.
+
+use Std.Console (printLines)
+use Std.Collections.List as L
+use Std.Stream as S
+use Std.Num.Float as F
+use Std.String (unwords)
+use Streams (take, within, fibs, fibsFrom)
+use Numeric (sqrt, relativeSqrt, differentiate, improve, super, integrate)
+use GameTree (evaluate, alphabeta, empty)
+
+floatShows : List Float -> String
+floatShows xs = xs |> L.map floatShow |> unwords
+
+square : Int -> Int
+square x = x * x
+
+-- A pipeline that stops at the first hit: `S.map` yields each square as it
+-- is asked for, and `S.find` stops asking at the first over 100. `L.find`
+-- over `L.map` would square all 1000 first.
+firstSquareOver : Int -> Maybe Int
+firstSquareOver n = S.find (\(y : Int) -> y > n) (\u -> S.map square (\v -> S.range 0 1000))
+
+showMaybe : Maybe Int -> String
+showMaybe (Just n) = showInt n
+showMaybe Nothing = "none"
+
+main : () -> () ! Eff
+main () =
+  printLines #[
+    "square root of 2: " ++ floatShow (sqrt 1.0 0.000001 2.0),
+    "square root of 2, relative: " ++ floatShow (relativeSqrt 1.0 0.000001 2.0),
+    "derivative of sin at 1: " ++ floatShows #[
+      within 0.0000000001 (differentiate 0.5 F.sin 1.0),
+      within 0.0000000001 (improve (differentiate 0.5 F.sin 1.0)),
+      within 0.0000000001 (super (differentiate 0.5 F.sin 1.0))
+    ],
+    "integral of sin from 0 to 4: " ++ floatShows #[
+      within 0.000001 (integrate F.sin 0.0 4.0),
+      within 0.000001 (improve (integrate F.sin 0.0 4.0))
+    ],
+    "noughts and crosses, 4 moves ahead: minimax " ++ showInt (evaluate 4 empty) ++ ", alpha-beta " ++ showInt (alphabeta 4 empty),
+    "Fibonacci, tied in a knot: " ++ (fibs |> take 10 |> L.map showInt |> unwords),
+    "Fibonacci, each once: " ++ (fibsFrom 0 1 |> take 10 |> L.map showInt |> unwords),
+    "first square over 100: " ++ showMaybe (firstSquareOver 100)
+  ]

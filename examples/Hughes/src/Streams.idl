@@ -1,0 +1,74 @@
+-- Infinite streams, as codata: a stream is known by what can be observed of
+-- it, its `Head` and its `Tail`, and each is worked out when it is asked
+-- for. This is the glue of John Hughes' "Why Functional Programming
+-- Matters" (1990): a producer that never stops, and a consumer that decides
+-- how much of it to look at.
+--
+-- A codata value is not a lazy list. Nothing is kept: a `Tail` observed
+-- twice is worked out twice. A consumer that walks a stream once pays for
+-- each element once; one that looks back at an element it has passed works
+-- it out again.
+
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+-- `a`, `f a`, `f (f a)`, ...: Hughes' `repeat`.
+repeat : (a -> a) -> a -> Stream a
+(repeat f a).Head = a
+(repeat f a).Tail = repeat f (f a)
+
+map : (a -> b) -> Stream a -> Stream b
+(map f s).Head = f s.Head
+(map f s).Tail = map f s.Tail
+
+zipWith : (a -> b -> c) -> Stream a -> Stream b -> Stream c
+(zipWith f s t).Head = f s.Head t.Head
+(zipWith f s t).Tail = zipWith f s.Tail t.Tail
+
+second : Stream a -> a
+second s = s.Tail.Head
+
+-- The first `n` elements.
+take : Int -> Stream a -> List a
+take n s
+  | n <= 0 = Nil
+  | otherwise = s.Head :: take (n - 1) s.Tail
+
+absolute : Float -> Float
+absolute x
+  | x < 0.0 = 0.0 - x
+  | otherwise = x
+
+-- The first element within `eps` of the one before it. A stream that never
+-- settles is walked for ever, so this has `Div`, as Hughes' has no type to
+-- say.
+within : Float -> Stream Float -> Float ! Div
+within eps s
+  | absolute (s.Head - s.Tail.Head) <= eps = s.Tail.Head
+  | otherwise = within eps s.Tail
+
+-- The same, with the difference taken relative to the element.
+relative : Float -> Stream Float -> Float ! Div
+relative eps s
+  | absolute (s.Head / s.Tail.Head - 1.0) <= eps = s.Tail.Head
+  | otherwise = relative eps s.Tail
+
+plus : Int -> Int -> Int
+plus x y = x + y
+
+-- The Fibonacci numbers tied in a knot, defined from themselves, as
+-- `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)` is in Haskell. The checker
+-- can't see that a call given to `zipWith` is productive, so it is vouched
+-- for. With nothing kept, the n-th number works the ones before it out again
+-- each time: it takes time that grows as the numbers do.
+@terminating
+fibs : Stream Int
+fibs.Head = 0
+fibs.Tail.Head = 1
+fibs.Tail.Tail = zipWith plus fibs fibs.Tail
+
+-- The same numbers, each worked out once: what the knot has to be untied to.
+fibsFrom : Int -> Int -> Stream Int
+(fibsFrom a b).Head = a
+(fibsFrom a b).Tail = fibsFrom b (a + b)
