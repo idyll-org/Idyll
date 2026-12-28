@@ -4894,7 +4894,7 @@ helperShape nn
   | nn == "envVar" = Just (Str :: Str :: Nil, False)
   | nn == "processStatus" or nn == "processStdout" or nn == "processStderr" =
     Just (Ptr :: Nil, False)
-  | nn == "threadSpawn" = Just (Ptr :: Nil, True)
+  | nn == "threadSpawn" or nn == "delay" or nn == "force" or nn == "fix" = Just (Ptr :: Nil, True)
   | otherwise = Nothing
 
 -- What a native with no primitive is called as, and its parameters (its
@@ -5161,9 +5161,79 @@ makeNative l nn sym =
                                _ =
                                  pushDef l (nativeDef sym d a (bnd f Ptr :: Nil) k (Prim "threadSpawn" (Producer.Desc elem :: v f :: Nil) (kv :: Nil)))
                            in Just ()
-                      else if (case helperShape nn of { Just x -> True; Nothing -> False })
-                        then let _ = makeFfi l nn sym in Just ()
-                        else Nothing
+                      else if nn == "delay" or nn == "force" or nn == "fix"
+                        then let _ = makeThunk l nn sym d a k in Just ()
+                        else if (case helperShape nn of { Just x -> True; Nothing -> False })
+                          then let _ = makeFfi l nn sym in Just ()
+                          else Nothing
+
+-- A thunk's `delay`, `force` or `fix`, as a `def` generic in `a` (`d` its
+-- descriptor, `k` its continuation). A thunk is one of the runtime's cells
+-- holding a closure of `()`: the one it was made with until it is forced,
+-- and from then on one that gives what that gave (`docs/CUT.md`), so it has
+-- no primitive of its own.
+makeThunk : Lw -> String -> Symbol -> String -> String -> String -> () ! Checks
+makeThunk l nn sym d a k
+  | nn == "delay" =
+    let f = name l "f"
+    in pushDef l (nativeDef sym d a (bnd f Ptr :: Nil) k (Prim "newRef" (Var f :: Nil) (Consumer.Var k :: Nil)))
+  -- a knot: the cell made first, then given a closure of `()` that gives the
+  -- cell to `f`
+  | nn == "fix" =
+    let f = name l "f"
+        t = name l "t"
+        g = name l "g"
+        u = name l "u"
+        w = name l "u"
+        k2 = name l "k"
+        tied =
+          Cocase (K.Method {
+            mtName = "apply",
+            mtParams = bnd w Rep.Unit :: Nil,
+            mtConts = k2 :: Nil,
+            mtRow = Just noEffects,
+            mtBody = Statement.Cut
+              (Var f)
+              (Consumer.Method "apply" (Var t :: Nil) (Consumer.Var k2 :: Nil))
+          } :: Nil)
+        set =
+          Prim
+            "setRef"
+            (Var t :: Var g :: Nil)
+            (bindTo u Rep.Unit (Statement.Cut (Var t) (Consumer.Var k)) :: Nil)
+        body =
+          Prim "newRef" (Var f :: Nil) (bindTo t Ptr (Statement.Cut tied (bindTo g Ptr set)) :: Nil)
+    in pushDef l (nativeDef sym d a (bnd f Ptr :: Nil) k body)
+  -- `force`: the cell's closure applied, and what it gives kept in the cell
+  -- as a closure that gives it
+  | otherwise =
+    let t = name l "t"
+        f = name l "f"
+        x = name l "v"
+        kept = name l "kept"
+        u = name l "u"
+        w = name l "u"
+        k2 = name l "k"
+        given =
+          Cocase (K.Method {
+            mtName = "apply",
+            mtParams = bnd w Rep.Unit :: Nil,
+            mtConts = k2 :: Nil,
+            mtRow = Just noEffects,
+            mtBody = Statement.Cut (Var x) (Consumer.Var k2)
+          } :: Nil)
+        set =
+          Prim
+            "setRef"
+            (Var t :: Var kept :: Nil)
+            (bindTo u Rep.Unit (Statement.Cut (Var x) (Consumer.Var k)) :: Nil)
+        keep = Statement.Cut given (bindTo kept Ptr set)
+        run =
+          Statement.Cut
+            (Var f)
+            (Consumer.Method "apply" (Producer.Unit :: Nil) (bindTo x (Rep.Var a) keep :: Nil))
+        body = Prim "getRef" (Var t :: Nil) (bindTo f Ptr run :: Nil)
+    in pushDef l (nativeDef sym d a (bnd t Ptr :: Nil) k body)
 
 -- What `Std.Ffi` and `Std.Process` hand the runtime and are answered with,
 -- which are the runtime's tuples: made of their parts, or one part taken

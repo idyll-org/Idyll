@@ -8355,8 +8355,8 @@ isLinear t ty =
       in if native == Just "MArray"
         then True
         else -- (an array is as linear as what it holds, which each read of it
-        -- would give again)
-        let array = native == Just "Array"
+        -- would give again; and so is a thunk, which each force gives again)
+        let array = native == Just "Array" or native == Just "Thunk"
         in if (if array then False else (if M.member u (getRef t.datas) then False else True))
           then False
           else dataIsLinear t u or anyLinearArg t spine
@@ -8476,14 +8476,13 @@ hiddenIn t ((l, dom) :: rest) result
   | otherwise = hiddenIn t rest result
 
 -- Whether `ty` is the type variable at `a`, or has it among the arguments
--- of a data type or an array, or in a box.
+-- of a data type, an array or a thunk, or in a box.
 shows : Tc -> Value -> Int -> Bool ! Checks
 shows t ty a =
   case force t ty of
     Rigid l n spine -> l == a and (case spine of { Nil -> True; _ -> False })
     Opaque u n spine
-      | M.member u (getRef t.datas) or M.lookup u (getRef t.natives) == Just "Array" ->
-        anyShows t (appArgs spine) a
+      | M.member u (getRef t.datas) or T.holdsAsSeen t u -> anyShows t (appArgs spine) a
       | otherwise -> False
     BoxTy g inner -> shows t inner a
     Value.Comp inner r -> shows t inner a
@@ -8904,6 +8903,7 @@ uncompactableIn t ty seen =
           | native == "Task" -> Just "a thread"
           | native == "Channel" -> Just "a channel"
           | native == "TVar" -> Just "a TVar"
+          | native == "Thunk" -> Just "a thunk"
           | native == "Compact" -> Nothing
           | otherwise -> firstUncompactable t args seen
         Nothing

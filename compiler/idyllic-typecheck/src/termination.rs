@@ -91,6 +91,7 @@ use super::value::{Elim, Env, Spine, Value};
 use super::{Checker, Ctx};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use idyllic_builtins::Native;
 
 /// A recursive definition that may unfold.
 #[derive(Clone)]
@@ -1090,6 +1091,28 @@ impl<'a, 'f> Walk<'a, 'f> {
                 // applied gives is what its body does, but what it is given
                 // it may observe as often as it likes)
                 let mut given = None;
+                // (a thunk is a `cocase` with one destructor, `force`: what
+                // `delay`'s function gives is observed once more than the
+                // thunk, and what `force` is given once more than what it
+                // gives)
+                if let Core::Opaque(u, _) = head {
+                    let native = self.chk.natives.get(u).map(|n| n.native);
+                    match (native, args.last()) {
+                        (Some(Native::ThunkDelay), Some(Core::Lam(_, body))) if args.len() == 2 => {
+                            self.term(args[0], lvl);
+                            self.found.corecursive |= credit.is_some();
+                            self.credit = credit.map(|k| k + 1);
+                            self.under(1, None, body, lvl);
+                            self.credit = credit;
+                            return;
+                        }
+                        (Some(Native::ThunkForce), Some(t)) if args.len() == 2 => {
+                            self.term(args[0], lvl);
+                            return self.term_at(credit.map(|k| k - 1), t, lvl);
+                        }
+                        _ => {}
+                    }
+                }
                 if let Core::Opaque(u, _) = head {
                     let member = match self.callees {
                         Callees::Group(index, arities) => index.get(u).map(|&to| (to, arities[to])),
