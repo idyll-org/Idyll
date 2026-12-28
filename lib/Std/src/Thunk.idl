@@ -1,0 +1,75 @@
+-- Thunks: a value put off until it is first asked for, then kept.
+--
+--   use Std.Thunk (Thunk, delay, force)
+--
+--   data Fibs where
+--     Cell : Int -> Thunk Fibs -> Fibs
+--
+--   fibsFrom : Int -> Int -> Fibs
+--   fibsFrom a b = Cell a (delay (\u -> fibsFrom b (a + b)))
+--
+-- Idyll works an argument out before the call it is given to. `delay f`
+-- does not: it keeps `f`, and `force` works `f ()` out the first time it
+-- is asked, keeps what it gave, and hands that back every time after,
+-- without running `f` again. So a value several readers look at costs one
+-- working out, where a `codata` value, or a function of `()`, works its
+-- answer out at every observation.
+--
+-- A thunk is Idris' `Lazy`, made explicit: Idyll inserts no `delay` or
+-- `force` for you. What is put off is pure, `() -> a`: whether an effect
+-- happened once or twice would otherwise depend on who looked first.
+--
+-- What it may hold. A thunk is shared, so `f` captures nothing linear (a
+-- function given for a parameter that may be used more than once never
+-- does). A thunk of a linear type is linear itself, as an array of one is:
+-- it is forced at most once, and nothing linear is ever handed out twice.
+-- A thunk holds a function, so no compact region holds one.
+--
+-- A call put off inside `delay` is made when the thunk is forced, so the
+-- productivity check takes `delay` as it takes a `cocase` with one
+-- destructor, and `force` as that destructor: `fibsFrom` above needs
+-- nothing said of its recursion.
+--
+-- Knots. A definition that refers to itself is worked out again wherever
+-- it is used, so a structure that looks back at itself, Hughes' `fibs = 0
+-- : 1 : zipWith (+) fibs (tail fibs)`, is tied through a thunk instead,
+-- with `fix`: the thunk is handed to what makes it, and each part is made
+-- once.
+--
+--   fibs : () -> Fibs ! Div
+--   fibs u = force (fix knot)
+--     where
+--       knot self = Cell 0 (delay (\v -> Cell 1 (delay (\w -> both self))))
+--       both self = zipAdd (force self) (rest (force self))
+
+-- A value of type `a`, put off.
+@pub
+@native
+Thunk : Type -> Type
+
+-- `f ()`, put off until `force` asks for it.
+@pub
+@native
+delay : {a : Type} -> (() -> a) -> Thunk a
+
+-- What `t` gives: worked out the first time, then kept.
+@pub
+@native
+force : {a : Type} -> (t : [1] Thunk a) -> a
+
+-- A thunk of what `f` gives, given the thunk itself: a knot tied through
+-- it. Forcing the thunk inside `f` before `f` has given anything goes round
+-- for ever, so this is `Div`.
+@pub
+@native
+fix : {a : Type} -> (Thunk a -> a) -> Thunk a ! Div
+
+-- `x` as a thunk, with nothing left to work out.
+@pub
+ready : {a : Type} -> a -> Thunk a
+ready x = delay (\u -> x)
+
+-- `f` of what `t` gives, put off as `t` is.
+@pub
+map : {a b : Type} -> (a -> b) -> Thunk a -> Thunk b
+map f t = delay (\u -> f (force t))

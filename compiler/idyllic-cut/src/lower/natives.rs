@@ -33,7 +33,7 @@ impl Lower<'_> {
             Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => (&[Rep::Ptr], false),
             Native::EnvVarOf => (&[Rep::Str, Rep::Str], false),
             Native::ProcessStatus | Native::ProcessStdout | Native::ProcessStderr => (&[Rep::Ptr], false),
-            Native::ThreadSpawn => (&[Rep::Ptr], true),
+            Native::ThreadSpawn | Native::ThunkDelay | Native::ThunkForce | Native::ThunkFix => (&[Rep::Ptr], true),
             _ => return None,
         };
         let desc = generic.then_some(Param::Desc);
@@ -267,6 +267,67 @@ impl Lower<'_> {
                 let f = self.name("f");
                 let body = Statement::Prim("threadSpawn".into(), vec![Producer::Desc(elem.clone()), var(&f)], vec![kv()]);
                 self.defs.push(def(symbol, vec![Binder { name: f, rep: Rep::Ptr }], &k, body));
+            }
+            // a thunk is a cell holding a closure of `()`: the one it was
+            // made with until it is forced, and from then on one that gives
+            // what that gave (the runtime's cells, `docs/CUT.md`, so no
+            // primitive of its own)
+            Native::ThunkDelay => {
+                let f = self.name("f");
+                let body = Statement::Prim("newRef".into(), vec![var(&f)], vec![kv()]);
+                self.defs.push(def(symbol, vec![Binder { name: f, rep: Rep::Ptr }], &k, body));
+            }
+            // a knot: the cell made first, then given a closure of `()` that
+            // gives the cell to `f`
+            Native::ThunkFix => {
+                let (f, t, g, u, w, k2) = (self.name("f"), self.name("t"), self.name("g"), self.name("u"), self.name("u"), self.name("k"));
+                let tied = Producer::Cocase(vec![Method {
+                    name: "apply".into(),
+                    params: vec![Binder { name: w, rep: Rep::Unit }],
+                    conts: vec![k2.clone()],
+                    row: Some(EffectRow::default()),
+                    body: Statement::Cut(var(&f), Consumer::Method("apply".into(), vec![var(&t)], vec![Consumer::Var(k2)])),
+                }]);
+                let body = Statement::Prim(
+                    "newRef".into(),
+                    vec![var(&f)],
+                    vec![bind(&t, Rep::Ptr, Statement::Cut(
+                        tied,
+                        bind(&g, Rep::Ptr, Statement::Prim(
+                            "setRef".into(),
+                            vec![var(&t), var(&g)],
+                            vec![bind(&u, Rep::Unit, Statement::Cut(var(&t), kv()))],
+                        )),
+                    ))],
+                );
+                self.defs.push(def(symbol, vec![Binder { name: f, rep: Rep::Ptr }], &k, body));
+            }
+            Native::ThunkForce => {
+                let (t, f, v, kept, u, w, k2) = (self.name("t"), self.name("f"), self.name("v"), self.name("kept"), self.name("u"), self.name("u"), self.name("k"));
+                let given = Producer::Cocase(vec![Method {
+                    name: "apply".into(),
+                    params: vec![Binder { name: w, rep: Rep::Unit }],
+                    conts: vec![k2.clone()],
+                    row: Some(EffectRow::default()),
+                    body: Statement::Cut(var(&v), Consumer::Var(k2)),
+                }]);
+                let keep = Statement::Cut(
+                    given,
+                    bind(&kept, Rep::Ptr, Statement::Prim(
+                        "setRef".into(),
+                        vec![var(&t), var(&kept)],
+                        vec![bind(&u, Rep::Unit, Statement::Cut(var(&v), kv()))],
+                    )),
+                );
+                let body = Statement::Prim(
+                    "getRef".into(),
+                    vec![var(&t)],
+                    vec![bind(&f, Rep::Ptr, Statement::Cut(
+                        var(&f),
+                        Consumer::Method("apply".into(), vec![Producer::Unit], vec![bind(&v, elem.clone(), keep)]),
+                    ))],
+                );
+                self.defs.push(def(symbol, vec![Binder { name: t, rep: Rep::Ptr }], &k, body));
             }
             Native::FfiArgOf
             | Native::FfiAnswerInt

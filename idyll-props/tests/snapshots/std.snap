@@ -2500,6 +2500,14 @@ type Host : (e : Effect) -> Type
 type Remote : (e : Effect) -> Type
 yieldNow : () -> () ! Thread
 
+# Std.Thunk
+Thunk : Type -> Type
+delay : {a : Type} -> (() -> a) -> Thunk a
+fix : {a : Type} -> (Thunk a -> a) -> Thunk a ! Div
+force : {a : Type} -> (t : [1] Thunk a) -> a
+map : {a : Type} -> {b : Type} -> (a -> b) -> Thunk a -> Thunk b
+ready : {a : Type} -> a -> Thunk a
+
 # Std.Time
 DateTime.day : (self : [0..1] DateTime) -> Int
 DateTime.hour : (self : [0..1] DateTime) -> Int

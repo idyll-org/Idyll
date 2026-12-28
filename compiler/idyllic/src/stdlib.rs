@@ -101,6 +101,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Test.Property", include_str!("../../../lib/Std/src/Test/Property.idl")),
     ("Terminal", include_str!("../../../lib/Std/src/Terminal.idl")),
     ("Thread", include_str!("../../../lib/Std/src/Thread.idl")),
+    ("Thunk", include_str!("../../../lib/Std/src/Thunk.idl")),
     ("Time", include_str!("../../../lib/Std/src/Time.idl")),
     ("Tls", include_str!("../../../lib/Std/src/Tls.idl")),
     ("Tuple", include_str!("../../../lib/Std/src/Tuple.idl")),
