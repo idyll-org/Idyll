@@ -1,0 +1,86 @@
+-- Hughes' numerical examples: a square root by Newton-Raphson, and
+-- derivatives and integrals whose approximations are made to converge
+-- faster. Each is a stream of better and better answers, and a consumer
+-- (`within`) that says when one is good enough.
+
+use Streams (Stream, repeat, map, zipWith, second, within, relative)
+use Std.Cmp (max)
+use Std.Num.Float as F
+
+-- --- square roots ------------------------------------------------------------
+
+next : Float -> Float -> Float
+next n x = (x + n / x) / 2.0
+
+sqrt : Float -> Float -> Float -> Float ! Div
+sqrt a0 eps n = within eps (repeat (next n) a0)
+
+relativeSqrt : Float -> Float -> Float -> Float ! Div
+relativeSqrt a0 eps n = relative eps (repeat (next n) a0)
+
+-- --- derivatives -------------------------------------------------------------
+
+easydiff : (Float -> Float) -> Float -> Float -> Float
+easydiff f x h = (f (x + h) - f x) / h
+
+halve : Float -> Float
+halve x = x / 2.0
+
+differentiate : Float -> (Float -> Float) -> Float -> Stream Float
+differentiate h0 f x = map (easydiff f x) (repeat halve h0)
+
+-- --- making a stream converge faster ------------------------------------------
+
+pow2 : Int -> Float
+pow2 n
+  | n <= 0 = 1.0
+  | otherwise = 2.0 * pow2 (n - 1)
+
+-- Each element with the error term of order `n` taken out, from it and the
+-- one after it.
+elimerror : Int -> Stream Float -> Stream Float
+(elimerror n s).Head = (s.Tail.Head * pow2 n - s.Head) / (pow2 n - 1.0)
+(elimerror n s).Tail = elimerror n s.Tail
+
+-- The order of the error, estimated from the first three elements. Once a
+-- stream has settled, `b - c` is 0 and the ratio is not a number, and an
+-- estimate below 1 would divide by 0: either way, 1 does.
+order : Stream Float -> Int
+order s =
+  let a = s.Head
+      b = s.Tail.Head
+      c = s.Tail.Tail.Head
+  in orderOf ((a - c) / (b - c) - 1.0)
+
+orderOf : Float -> Int
+orderOf q
+  | F.isFinite q and q > 0.0 = max 1 (F.round (F.ln q / F.ln 2.0))
+  | otherwise = 1
+
+improve : Stream Float -> Stream Float
+improve s = elimerror (order s) s
+
+-- The second element of each stream in `s`, `improve s`, `improve (improve
+-- s)`, ...: each is improved once more than the one before. Nothing is kept,
+-- so each level works out again every level under it.
+super : Stream Float -> Stream Float
+super s = map second (repeat improve s)
+
+-- --- integrals ---------------------------------------------------------------
+
+add : Float -> Float -> Float
+add x y = x + y
+
+-- The trapezium rule over `a` to `b`, then over each half, added up, and so
+-- on: `fa` and `fb` are `f a` and `f b`, worked out once. The corecursive
+-- call is given to `zipWith`, which the checker can't see through.
+@terminating
+integ : (Float -> Float) -> Float -> Float -> Float -> Float -> Stream Float
+(integ f a b fa fb).Head = (fa + fb) * (b - a) / 2.0
+(integ f a b fa fb).Tail = zipWith add (integ f a m fa fm) (integ f m b fm fb)
+  where
+    m = (a + b) / 2.0
+    fm = f m
+
+integrate : (Float -> Float) -> Float -> Float -> Stream Float
+integrate f a b = integ f a b (f a) (f b)

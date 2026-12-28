@@ -27,7 +27,16 @@ boot_links_as_this_compiler_does
 boot_lexes_and_lays_out_as_this_compiler_does
 boot_parses_as_this_compiler_does
 '
-last=3
+part3='
+boot_builds_as_the_driver_does
+boot_embeds_as_this_compiler_does
+boot_embeds_in_a_package_as_this_compiler_does
+boot_evaluates_as_idyll_eval
+boot_expands_macros_as_this_compiler_does
+boot_runs_as_the_driver_does
+boot_runs_out_of_fuel_as_idyll_eval
+'
+last=4
 
 usage() {
   sed -n 's/^#   //p' "$0" >&2
@@ -53,7 +62,7 @@ part() {
   chmod +x "$dir/tests" "$dir/IdyllBoot"
   # a name that is no test's would be run by no part, and say nothing
   all=$("$dir/tests" --list | sed -n 's/: test$//p')
-  for name in $part1 $part2; do
+  for name in $part1 $part2 $part3; do
     printf '%s\n' "$all" | grep -qx "$name" || { echo "boot-tests.sh: there is no test $name" >&2; exit 1; }
   done
   # where cargo runs them, on the stack it gives them (.cargo/config.toml)
@@ -64,9 +73,10 @@ part() {
   case $1 in
     1) exec "$dir/tests" --exact $part1 ;;
     2) exec "$dir/tests" --exact $part2 ;;
+    3) exec "$dir/tests" --exact $part3 ;;
     "$last")
       skip=
-      for name in $part1 $part2; do skip="$skip --skip $name"; done
+      for name in $part1 $part2 $part3; do skip="$skip --skip $name"; done
       exec "$dir/tests" --exact $skip
       ;;
     *) usage ;;

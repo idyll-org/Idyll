@@ -89,6 +89,19 @@ fn effects_are_handled_each_their_own_way() {
 }
 
 #[test]
+fn hughes_glues_producers_to_consumers() {
+    assert_eq!(
+        printed("Hughes"),
+        "square root of 2: 1.414213562373095\nsquare root of 2, relative: 1.414213562373095\n\
+         derivative of sin at 1: 0.5403022766113281 0.5403023058897816 0.5403023058681575\n\
+         integral of sin from 0 to 4: 1.6536434894438221 1.6536433204755645\n\
+         noughts and crosses, 4 moves ahead: minimax 1, alpha-beta 1\n\
+         Fibonacci, tied in a knot: 0 1 1 2 3 5 8 13 21 34\nFibonacci, each once: 0 1 1 2 3 5 8 13 21 34\n\
+         first square over 100: 121\n"
+    );
+}
+
+#[test]
 fn vectors_multiply_matrices_of_the_right_sizes() {
     assert_eq!(
         printed("Vectors"),
