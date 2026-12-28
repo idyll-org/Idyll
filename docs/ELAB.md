@@ -12,7 +12,8 @@ Derives are built, in the Rust compiler (`compiler/idyllic/src/derive.rs`,
 `compiler/idyllic/tests/derives.rs`, `lib/Std/src/Elab.idl`): what is marked
 **(v1)** is so today. What says **Later**, or *next*, is not built: a derive
 can't ask the compiler about types yet, `@derive` is the only place `Elab`
-runs, and a derive runs again at every build. IdyllBoot/ runs none.
+runs, and a derive runs again at every build. IdyllBoot/ runs them as
+the Rust compiler does (*Bootstrap*).
 
 ## What a derive is
 
@@ -296,11 +297,17 @@ capture are possible.
 
 ## Bootstrap
 
-`IdyllBoot/` reads `@derive` and keeps the attributes a derive reads, but runs
-no derive written in Idyll: a package that uses one is beyond it, and it says
-so (`Build.idl`). The reflected types and `runDerive` are Std's, so they are
-shared; what it needs is the expansion step between its parser and renamer,
-and an evaluator for Core to run derives on.
+`IdyllBoot/` runs derives written in Idyll as the Rust compiler does
+(`IdyllBoot/src/Derives.idl`, IdyllBoot/README.md's *Derives*): between
+its parser and renamer, each found by its renamer
+(`Rename.findDerives`), the declaration reflected, `runDerive` checked,
+linked and run on its port of the reference interpreter (`Machine.idl`),
+with the same steps and watch, and what it wrote read and added beside the
+data type, every error the compiler's. The reflected types and
+`runDerive` are Std's, so they are shared. `tests/boot.rs`'s
+`boot_derives_as_this_compiler_does` holds what its derives write and say
+to the compiler's, and packages that use derives are built and run by
+both.
 
 ## Tooling
 

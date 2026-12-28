@@ -332,12 +332,14 @@ say : Ex -> Diag -> () ! Mut
 say ex d = setRef ex.exSaid (d :: getRef ex.exSaid)
 
 -- Where the next file starts: a byte after the last one.
+@pub
 nextBase : List SFile -> Int ! Div
 nextBase Nil = 0
 nextBase (f :: Nil) = f.sfBase + stringByteLength f.sfText + 1
 nextBase (f :: rest) = nextBase rest
 
 -- The file an offset is in, and the offset within it (`locate`).
+@pub
 locate : List SFile -> Int -> Maybe (SFile, Int) ! Div
 locate files offset =
   case L.find (\(f : SFile) -> f.sfBase <= offset) (L.reverse files) of
@@ -347,6 +349,7 @@ locate files offset =
     Nothing -> Nothing
 
 -- Whether `k` is where a character of `s` starts, or its end.
+@pub
 boundary : String -> Int -> Bool ! Div
 boundary s k =
   k == 0 or k == stringByteLength s or (k < stringByteLength s and (stringByteAt s k < 128 or stringByteAt s k >= 192))
@@ -425,6 +428,7 @@ lastL (x :: Nil) = Just x
 lastL (x :: rest) = lastL rest
 
 -- `Lexer` of `Scythe.Lexer`.
+@pub
 lastSegment : String -> String ! Div
 lastSegment name = case lastL (S.split "." name) of { Just s -> s; Nothing -> name }
 
@@ -469,6 +473,7 @@ hexDigit d
   | otherwise = charString (charFromCode (55 + d))
 
 -- Items as the Idyll list of them (`list`).
+@pub
 listOf : List String -> String ! Div
 listOf items = "(" ++ S.concatAll (L.map (\(x : String) -> "(" ++ x ++ ") :: ") items) ++ "Nil)"
 
@@ -848,10 +853,12 @@ data Expansion
   | Failed (Maybe (Int, Int)) String
 
 -- A constructor, by the last part of its name, and its fields.
+@pub
 conOf : Val -> Maybe (String, List Val) ! Div
 conOf (Val.Con n name tag fields) = Just (lastSegment name, fields)
 conOf v = Nothing
 
+@pub
 listVal : Val -> Maybe (List Val) ! Div
 listVal (Val.Con n name tag Nil) = Just Nil
 listVal (Val.Con n name tag (x :: rest :: Nil)) =
@@ -860,11 +867,13 @@ listVal (Val.Con n name tag (x :: rest :: Nil)) =
     Nothing -> Nothing
 listVal v = Nothing
 
+@pub
 strVal : Val -> Maybe String
 strVal (Val.Str s) = Just s
 strVal v = Nothing
 
 -- Each of `xs` read, if every one is.
+@pub
 allOf : {a b : Type} -> (a -> Maybe b ! e) -> List a -> Maybe (List b) ! e
 allOf f Nil = Just Nil
 allOf f (x :: rest) =
@@ -1053,6 +1062,7 @@ data Ran = Written (List MTok) | Waiting | Failed
 -- What a macro's program came to: checked, and linked; that it was not,
 -- with what the renamer said first if it said anything; or what boot/
 -- cannot do.
+@pub
 data Checking = Ready Checked | Unread String | Beyond String
 
 use Checking (Ready, Unread)
@@ -1061,8 +1071,23 @@ use Checking (Ready, Unread)
 -- dependencies and linked with them (`pipeline::build` at `Stage::Link`).
 programChecked : Ex -> String -> Checking ! Eff
 programChecked ex text =
+  checkedProgram ex.exBase ex.exAll ex.exDirect ex.exFirst (ex.exPackage ++ "'macro") text
+
+-- A program of one module, `text`, compiled as the package `name` against
+-- `all` and `direct`, naming its things from `first`, and linked with them
+-- (`pipeline::build` at `Stage::Link`): what runs a macro or a derive.
+@pub
+checkedProgram
+   : Base
+  -> List Package
+  -> List (String, Package)
+  -> Int
+  -> String
+  -> String
+  -> Checking ! Eff
+checkedProgram base all direct first name text =
   let toks = laidTokens text
-      elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) ex.exAll
+      elsewhere = L.concatMap (\(p : Package) -> p.pkFixities) all
   in case fixityTable (L.append elsewhere (declaredEach text toks)) of
     (table, True) -> Unread ""
     (table, False) ->
@@ -1072,26 +1097,25 @@ programChecked ex text =
           let modules = (Nil, ast, Nothing) :: Nil
               directNames =
                 L.map (\(np : (String, Package)) ->
-                  (case np of { (x, p) -> (x, p.pkNames) })) ex.exDirect
-          in (case renameSaying (ex.exPackage ++ "'macro") modules directNames (maxI ex.exFirst firstUser) True (packageMentionsVisibility modules) Nil of
+                  (case np of { (x, p) -> (x, p.pkNames) })) direct
+          in (case renameSaying name modules directNames (maxI first firstUser) True (packageMentionsVisibility modules) Nil of
             (Nothing, said) -> Unread said
             (Just m, said) ->
               (case m.mexports of
                 e :: more -> Checking.Beyond "what C may call (`@export`)"
                 Nil ->
-                  let first = checkEntry ex.exBase ex.exAll (sccModule m) False
+                  let once = checkEntry base all (sccModule m) False
                       again =
-                        (case first of
-                          (d, ck, Nil) -> first
-                          (d, ck, ahead) ->
-                            checkEntry ex.exBase ex.exAll (sccModuleWith m ahead) False)
+                        (case once of
+                          (d, ck, Nil) -> once
+                          (d, ck, ahead) -> checkEntry base all (sccModuleWith m ahead) False)
                   in (case again of
                     (d, ck, ahead)
                       | S.startsWith "(unsupported" d ->
                         Checking.Beyond (S.drop (S.take d (S.byteLength d - 1)) 13)
                       | otherwise ->
                         (case checkedErrors ck of
-                          Nil -> Ready (linked ck ex.exAll)
+                          Nil -> Ready (linked ck all)
                           es -> Unread "")))))
 
 -- The type a macro has, as the errors say it.
@@ -1400,6 +1424,7 @@ expandPackage base name all direct first files laid =
            Nothing -> Expanded final changed (L.reverse (getRef ex.exSaid)) (getRef ex.exFiles)
 
 -- The modules' files, each a byte after the last.
+@pub
 filesFrom : List (String, String) -> Int -> List SFile ! Div
 filesFrom Nil b = Nil
 filesFrom ((n, t) :: rest) b =
@@ -1556,10 +1581,12 @@ dropL k (x :: rest)
   | k <= 0 = x :: rest
   | otherwise = dropL (k - 1) rest
 
+@pub
 fileLine : SFile -> String ! Div
 fileLine f =
   "file " ++ plainQuoted f.sfName ++ " " ++ showInt f.sfBase ++ " " ++ plainQuoted f.sfText
 
+@pub
 diagLine : Diag -> String ! Div
 diagLine (Diag err message labels help) =
   (if err
@@ -1575,6 +1602,7 @@ couldNot message =
     Just k -> S.take message (k + stringByteLength "! could not be run")
     Nothing -> message
 
+@pub
 labelText : (Int, Int, String) -> String ! Div
 labelText (a, b, m) = " @" ++ showInt a ++ "-" ++ showInt b ++ " " ++ plainQuoted m
 
@@ -1584,6 +1612,7 @@ moduleLine (k, ts) =
     " " ++ showInt t.mtStart ++ "-" ++ showInt t.mtEnd ++ ":" ++ kindName t.mtKind) (V.toList ts))
 
 -- Text in quotes as the harness's `plain_quoted` writes it.
+@pub
 plainQuoted : String -> String ! Div
 plainQuoted s = "\"" ++ (s |> S.chars |> L.map plainChar |> S.concatAll) ++ "\""
 

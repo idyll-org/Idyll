@@ -191,7 +191,10 @@ record PackageNames = {
   pnMatchPatterns : List Int,
   -- its codata types, whose destructors are in `pnFields` as a record's
   -- projections are
-  pnCodatas : List Int
+  pnCodatas : List Int,
+  -- the derives among its exports, its own and those it gives on: each
+  -- one's unique, its name, and the function it runs (`@derive_macro`)
+  pnDerives : List (Int, String, Int)
 }
 
 use Id.*

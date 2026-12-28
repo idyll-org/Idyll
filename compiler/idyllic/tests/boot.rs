@@ -3022,6 +3022,55 @@ fn expand_case(text: &str) -> String {
     out.join("\n")
 }
 
+/// What the derives written in Idyll of a build write and say, held to
+/// this compiler's (docs/ELAB.md): a build of each package of the tree's
+/// `derives/` (`driver::derive_cases`): `tests/derives.rs`'s programs, and
+/// corners, those whose derive runs out of steps, gives up, writes what is
+/// not Idyll or an expression, is not in scope or is no derive among them.
+#[test]
+fn boot_derives_as_this_compiler_does() {
+    let t = DriverTree::new("derive");
+    agree_on(boot(), &["derive"], &[], &driver::derive_cases(&t.dir), derive_case, trimmed);
+}
+
+/// What `derive` writes of a case (see [`boot_derives_as_this_compiler_does`]):
+/// a line `package NAME` for each package of the build that has derives
+/// written in Idyll, in the order they are compiled, then each file its
+/// derives wrote and what they said; or what stopped the build.
+fn derive_case(text: &str) -> String {
+    let (entry, config) = driver::build_config(text);
+    let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+    let built = match idyll::pipeline::derivations(&entry, config, &opts) {
+        Ok(b) => b,
+        Err(d) => return format!("(stopped) {}", d.msg),
+    };
+    let mut out = Vec::new();
+    for (name, derived) in built {
+        let Some(d) = derived else { continue };
+        out.push(format!("package {name}"));
+        for (file, base, text) in &d.files {
+            out.push(format!("file {} {base} {}", plain_quoted(file), plain_quoted(text)));
+        }
+        for d in &d.diagnostics {
+            // (of a derive's program that did not check, only that it could
+            // not be run: what IdyllBoot/'s checker says is not this one's)
+            let cut = d.message.find(") could not run ").and_then(|k| d.message[k..].find(": ").map(|j| k + j));
+            let message = cut.map_or(d.message.clone(), |k| d.message[..k].to_string());
+            let mut line = format!("{} {}", if d.is_error() { "error" } else { "warning" }, plain_quoted(&message));
+            for l in &d.labels {
+                line.push_str(&format!(" @{}-{} {}", l.span.start, l.span.end, plain_quoted(&l.message)));
+            }
+            if cut.is_none() {
+                for h in &d.help {
+                    line.push_str(&format!(" help {}", plain_quoted(h)));
+                }
+            }
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
 /// What a build does when it is run on Glade, held to what `idyll run`
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for

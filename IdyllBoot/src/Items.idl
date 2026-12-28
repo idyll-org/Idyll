@@ -7,7 +7,7 @@
 
 use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, Infinity, Mod, TypeKeyword, Codata, In, Where, And, Or, Of, If, Then, Else)
-use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Decl, Ctor, Data, OpSig, Effect, Use, Program, substitute)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Decl, Ctor, Data, OpSig, Effect, Use, Program, SAttr, ForDerive, substitute)
 use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Syntax.Visibility.*
@@ -21,9 +21,10 @@ use Syntax.Decl.*
 use Syntax.Ctor (Fields)
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Parse (P, Res, Env, cfgAttr, cfgAttrs, otherAttr, ctorAttrs, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf, tupleTerm)
+use Parse (P, Res, Env, cfgAttr, cfgAttrs, keptAttr, ctorAttrs, spanned, hereNamed, hereWithin, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf, tupleTerm)
 use Parse.Res.*
 use Literal as L
+use Dump as D
 use Cfg (Cfg, CfgAttr, enabled)
 use Std.Collections.Vector as V
 use Std.String as S
@@ -41,10 +42,12 @@ use Std.Either.Either.*
 -- record with the instances `@derive` writes (after a record's
 -- projections), or a fixity declaration, which is nothing to the program.
 -- A data type says too whether a constructor of it kept other attributes
--- than `@cfg`, for a derive to read.
+-- than `@cfg`, for a derive to read. Where a data type or a record is
+-- written is said with what is put before it in a name made from it
+-- (`Parse.hereWithin`).
 data Item
-  = Data Data Int Bool
-  | Record Data (List Decl) Int
+  = Data Data (String, Int) Bool
+  | Record Data (List Decl) (String, Int)
   | Effect Effect
   | Decl Decl
   | Use Use
@@ -65,21 +68,23 @@ data Attr
   | Hint
   | MatchPattern
   | Linear
-  | Derive (List String)
+  -- each derive named, and where
+  | Derive (List (String, Int, Int))
   -- `@derive_macro(Lexer)`: the function is the derive `Lexer`
   | DeriveMacro String
   | Cfg CfgAttr
   -- `@allow("guards")`, `idyll lint`'s, which the compiler has nothing to
   -- do with (docs/LINT.md): whether it is well formed, one or more strings
   | Allow Bool
-  | Other
+  | Other SAttr
 
 -- An item with what its attributes say: how visible it is, and whether it
 -- is `@terminating`, `@linear` came before it, `@hint`, `@match_pattern`,
--- `@test`, `@export`,
+-- `@test`, `@export`, `@derive_macro` (the derive its function is),
 -- and the `@cfg`s on it, which must all hold for it to be compiled.
 record At = {
   item : Item,
+  amacro : Maybe String,
   avis : Maybe Visibility,
   aterm : Bool,
   alin : Bool,
@@ -136,11 +141,11 @@ record Seen = {
   shint : Bool,
   smatch : Bool,
   slin : Bool,
-  sderive : Maybe (List String),
+  sderive : Maybe (List (String, Int, Int)),
   smacro : Maybe String,
   sexport : Maybe (Maybe String, Bool),
   scfg : List CfgAttr,
-  sother : Bool
+  sothers : List SAttr
 }
 
 seen : List Attr -> Seen -> Maybe Seen
@@ -180,7 +185,7 @@ seen (DeriveMacro x :: rest) s
 seen (Attr.Cfg c :: rest) s = seen rest { s | scfg = snoc s.scfg c }
 seen (Allow True :: rest) s = seen rest s
 seen (Allow False :: rest) s = Nothing
-seen (Other :: rest) s = seen rest { s | sother = True }
+seen (Other a :: rest) s = seen rest { s | sothers = snoc s.sothers a }
 
 attributed : List Attr -> Item -> Maybe At
 attributed attrs item =
@@ -197,7 +202,7 @@ attributed attrs item =
     smacro = Nothing,
     sexport = Nothing,
     scfg = Nil,
-    sother = False
+    sothers = Nil
   }) of
     Nothing -> Nothing
     Just s ->
@@ -215,10 +220,11 @@ attributed attrs item =
                   Just item4 ->
                     -- attributes Idyll does not read are a derive's, and only where
                     -- there is one to read them
-                    if (s.sother or ctorOthers item3) and not (userDerived s.sderive item4)
+                    if (isCons s.sothers or ctorOthers item3) and not (userDerived s.sderive item4)
                       then Nothing
                       else Just (At {
-                        item = item4,
+                        item = forDerive s item4,
+                        amacro = s.smacro,
                         avis = s.svis,
                         aterm = s.sterm,
                         alin = s.slin,
@@ -235,15 +241,30 @@ ctorOthers (Item.Data d at others) = others
 ctorOthers other = False
 
 -- Whether `@derive` names a derive written in Idyll, for a data type.
-userDerived : Maybe (List String) -> Item -> Bool
-userDerived (Just ts) (Derived d is) = anyUser ts
+userDerived : Maybe (List (String, Int, Int)) -> Item -> Bool
+userDerived (Just ts) (Derived d is) = isCons (userDerives ts)
 userDerived traits item = False
 
-anyUser : List String -> Bool
-anyUser Nil = False
-anyUser (t :: rest)
-  | builtinDerive t = anyUser rest
-  | otherwise = True
+-- The derives named that are not the compiler's own, in order.
+userDerives : List (String, Int, Int) -> List (String, Int, Int)
+userDerives Nil = Nil
+userDerives ((t, from, to) :: rest)
+  | builtinDerive t = userDerives rest
+  | otherwise = (t, from, to) :: userDerives rest
+
+-- What a data type keeps for the derives written in Idyll it names (its
+-- derives, and its attributes the compiler does not read); nothing, if it
+-- names none.
+forDerive : Seen -> Item -> Item
+forDerive s (Derived d is) =
+  case (d.dfor, s.sderive) of
+    (Just fd, Just ts)
+      | isCons (userDerives ts) ->
+        Derived { d | dfor = Just { fd | fdNames = userDerives ts, fdAttrs = s.sothers } } is
+    _ -> Derived { d | dfor = Nothing } is
+forDerive s (Item.Data d at others) = Item.Data { d | dfor = Nothing } at others
+forDerive s (Record d ps at) = Record { d | dfor = Nothing } ps at
+forDerive s item = item
 
 -- `@native f : a`: a signature with nothing to define it.
 nativeOf : Seen -> Item -> Maybe Item
@@ -289,7 +310,7 @@ visible s item =
           _ -> Just item
 
 -- The instances `@derive` writes, beside the data type.
-derivedOf : Maybe (List String) -> Item -> Maybe Item
+derivedOf : Maybe (List (String, Int, Int)) -> Item -> Maybe Item
 derivedOf Nothing item = Just item
 derivedOf (Just ts) (Item.Data d at others) =
   case derivedAll d at ts 0 of
@@ -304,9 +325,9 @@ derivedOf (Just ts) (Record d ps at)
       Nothing -> Nothing
 derivedOf (Just ts) other = Nothing
 
-derivedAll : Data -> Int -> List String -> Int -> Maybe (List Item)
+derivedAll : Data -> (String, Int) -> List (String, Int, Int) -> Int -> Maybe (List Item)
 derivedAll d at Nil k = Just Nil
-derivedAll d at (t :: rest) k
+derivedAll d at ((t, from, to) :: rest) k
   | builtinDerive t =
     case derived d at t k of
       Nothing -> Nothing
@@ -429,8 +450,8 @@ lengthOf (x :: rest) = 1 + lengthOf rest
 
 -- The instance of trait `t` that `@derive` writes for `d`, the `k`th it
 -- derives, `d` written at `at`: `derived` of the Rust parser.
-derived : Data -> Int -> String -> Int -> Maybe Item
-derived d at t k =
+derived : Data -> (String, Int) -> String -> Int -> Maybe Item
+derived d (within, at) t k =
   case fieldCounts (isSome d.fields) d.ctors of
     Nothing -> Nothing
     Just cs ->
@@ -448,7 +469,7 @@ derived d at t k =
                   case p of { (x, kd) -> var x }) d.dparams)
               types = mentioned (fieldTypes d.ctors) (filterTypes d.dparams)
               head = foldAuto t types (app (var t) whole)
-          in instanceParts Nothing head es (at + k)
+          in instanceParts Nothing head es (within ++ showInt (at + k))
 
 foldApps : Term -> List Term -> Term
 foldApps f Nil = f
@@ -602,7 +623,8 @@ recordParts name params fields =
           fields = Just (mapList (\(f : (String, Term)) -> case f of { (x, t) -> x }) fields),
           isTrait = False,
           defaults = Nil,
-          isCodata = False
+          isCodata = False,
+          dfor = Nothing
         }
   in (d, projections name whole fields fields Nil 0)
 
@@ -789,13 +811,13 @@ isFunction _ = False
 
 -- An instance's definition: the record of its methods, each method's
 -- equations as one term.
-instanceParts : Maybe String -> Term -> List Decl -> Int -> Maybe Item
+instanceParts : Maybe String -> Term -> List Decl -> String -> Maybe Item
 instanceParts name head entries at =
   case traitOf (pastAuto head) Nil of
     Nothing -> Nothing
     Just (trait, args) ->
       let named = isSome name
-          iname = case name of { Just x -> x; Nothing -> "#instance@" ++ showInt at }
+          iname = case name of { Just x -> x; Nothing -> "#instance@" ++ at }
       in case grouped entries Nil of
         Nothing -> Nothing
         Just methods ->
@@ -892,16 +914,19 @@ dataItem e i n =
       field =
         choice (via (namedAny (Upper :: Lower :: QualUpper :: QualLower :: Nil)) var :: via (just TypeKeyword) (\t ->
           Universe) :: unit :: parenthesised :: Nil)
-      name = orElse upper (parens constructor)
+      name = orElse (spanned upper) (parens (spanned constructor))
       -- a constructor's attributes: its `@cfg`s, which say whether it is one
       -- at all, and any other, for a derive to read, which go with it
       ctor =
         bind (both ctorAttrs (both name (many field))) (\p ->
-          case p of { ((cfgs, others), (c, fs)) -> kept cfgs (c, Fields fs, others) })
+          case p of {
+            ((cfgs, others), ((c, from, to), fs)) -> kept cfgs (c, Fields fs, others, (from, to)) })
       ctors = right (just Eq) (sepBy True False ctor (just Bar))
       sig =
         bind (both ctorAttrs (both (left name (just Colon)) term)) (\p ->
-          case p of { ((cfgs, others), (c, ty)) -> kept cfgs (c, Ctor.Sig ty, others) })
+          case p of {
+            ((cfgs, others), ((c, from, to), ty)) ->
+              kept cfgs (c, Ctor.Sig ty, others, (from, to)) })
       sigs = items sig
       body =
         via (optional (orElse (via ctors (\cs ->
@@ -911,9 +936,9 @@ dataItem e i n =
       -- `codata T where D : T -> a`: a type of destructors, each written
       -- with its whole type, the value observed its first explicit argument
       keyword = orElse (via (just Kind.Data) (\t -> False)) (via (just Codata) (\t -> True))
-  in (bind (both (both (both (both (both here keyword) upper) (many typeParam)) (optional (right (just Colon) term))) body) (\p ->
+  in (bind (both (both (both (both (both hereWithin keyword) (spanned upper)) (many typeParam)) (optional (right (just Colon) term))) body) (\p ->
     case p of
-      (((((at, co), name2), params), kind), (fs, cs)) ->
+      (((((at, co), (name2, nameFrom, nameTo)), params), kind), (fs, cs)) ->
         let d =
               Item.Data
                 (Data {
@@ -926,12 +951,14 @@ dataItem e i n =
                   fields = Nothing,
                   isTrait = False,
                   defaults = Nil,
-                  isCodata = co
+                  isCodata = co,
+                  dfor = Just (givenOf (nameFrom, nameTo) (mapList ctorAt cs) (mapList ctorAttrsOf cs))
                 })
                 at
                 (anyOthers cs)
         in -- "a codata type is declared by its destructors' types"
         if co and fs then complain d else pure d)) e i n
+    |> spansIn e i
 
 -- A destructor's type, its first argument, the value observed, at `[0..1]`
 -- if it says no grade (docs/CODATA.md).
@@ -957,15 +984,80 @@ justs Nil = Nil
 justs (Just x :: rest) = x :: justs rest
 justs (Nothing :: rest) = justs rest
 
-ctorsOf : List (String, Ctor, Bool) -> List (String, Ctor)
+ctorsOf : List (String, Ctor, List SAttr, (Int, Int)) -> List (String, Ctor)
 ctorsOf Nil = Nil
-ctorsOf ((c, shape, others) :: rest) = (c, shape) :: ctorsOf rest
+ctorsOf ((c, shape, others, at) :: rest) = (c, shape) :: ctorsOf rest
 
-anyOthers : List (String, Ctor, Bool) -> Bool
+anyOthers : List (String, Ctor, List SAttr, (Int, Int)) -> Bool
 anyOthers Nil = False
-anyOthers ((c, shape, others) :: rest)
-  | others = True
+anyOthers ((c, shape, others, at) :: rest)
+  | isCons others = True
   | otherwise = anyOthers rest
+
+-- What a derive is given of a data type, but for the derives it names,
+-- its attributes and where its terms are, which come later: where its name
+-- is, each constructor's, and their attributes.
+givenOf : (Int, Int) -> List (Int, Int) -> List (List SAttr) -> ForDerive
+givenOf name ctors attrs =
+  ForDerive {
+    fdNames = Nil,
+    fdAttrs = Nil,
+    fdCtorAttrs = attrs,
+    fdName = name,
+    fdCtors = ctors,
+    fdSpanOf = \(t : Term) -> Nothing
+  }
+
+ctorAttrsOf : (String, Ctor, List SAttr, (Int, Int)) -> List SAttr
+ctorAttrsOf (c, shape, others, at) = others
+
+ctorAt : (String, Ctor, List SAttr, (Int, Int)) -> (Int, Int)
+ctorAt (c, shape, others, at) = at
+
+-- A data type or a record read from `i` on, with where a term of it is
+-- written: the shortest run of its tokens that reads as that term, the
+-- leftmost of those (a term written in parentheses is where it is inside
+-- them, as the Rust parser has it).
+spansIn : Env -> Int -> Res Item -> Res Item
+spansIn e i (Yes item j m) = Yes (withSpans (spanFinder e i j) item) j m
+spansIn e i No = No
+
+withSpans : (Term -> Maybe (Int, Int) ! Div) -> Item -> Item
+withSpans f (Item.Data d at others) = Item.Data (spannedData f d) at others
+withSpans f (Record d ps at) = Record (spannedData f d) ps at
+withSpans f item = item
+
+spannedData : (Term -> Maybe (Int, Int) ! Div) -> Data -> Data
+spannedData f d =
+  case d.dfor of
+    Just fd -> { d | dfor = Just { fd | fdSpanOf = f } }
+    Nothing -> d
+
+spanFinder : Env -> Int -> Int -> Term -> Maybe (Int, Int) ! Div
+spanFinder e i j t = spanOfLength e i j (D.term t) 1
+
+spanOfLength : Env -> Int -> Int -> String -> Int -> Maybe (Int, Int) ! Div
+spanOfLength e i j want len
+  | len > j - i = Nothing
+  | otherwise =
+    case spanAt e i (j - len) want len of
+      Just s -> Just s
+      Nothing -> spanOfLength e i j want (len + 1)
+
+-- The first run of `len` tokens from `a` on, up to `last`, that reads as
+-- the term dumped as `want`.
+spanAt : Env -> Int -> Int -> String -> Int -> Maybe (Int, Int) ! Div
+spanAt e a last want len
+  | a > last = Nothing
+  | otherwise =
+    let cut = { e | toks = V.take e.toks (a + len) }
+    in case term cut a 0 of
+      Yes t k 0
+        | k == a + len and D.term t == want ->
+          (case (V.get e.toks a, V.get e.toks (a + len - 1)) of
+            (Just x, Just y) -> Just (x.start, y.stop)
+            _ -> Nothing)
+      _ -> spanAt e (a + 1) last want len
 
 -- `record Point = { x : Int, y : Int }`.
 recordItem : P Item
@@ -974,10 +1066,13 @@ recordItem e i n =
   let field =
         bind (both cfgAttrs (both (left lower (just Colon)) term)) (\p ->
           case p of { (cfgs, f) -> kept cfgs f })
-  in (via (both (both (both here (right (word Lower "record") upper)) (left (many typeParam) (just Eq))) (braces (sepBy False True field (just Comma)))) (\p ->
+  in (via (both (both (both hereWithin (right (word Lower "record") (spanned upper))) (left (many typeParam) (just Eq))) (braces (sepBy False True field (just Comma)))) (\p ->
     case p of
-      (((at, name), params), fields) ->
-        case recordParts name params (justs fields) of { (d, ps) -> Record d ps at })) e i n
+      (((at, (name, from, to)), params), fields) ->
+        case recordParts name params (justs fields) of
+          (d, ps) ->
+            Record { d | dfor = Just (givenOf (from, to) ((from, to) :: Nil) Nil) } ps at)) e i n
+    |> spansIn e i
 
 -- `trait Describe (a : Type) where` and its methods.
 traitItem : P Item
@@ -993,8 +1088,8 @@ traitItem e i n =
             defaults = defsOf entries2
         in case traitParts name params supers sigs defaults of
           (d, ps)
-            | allDefaultsMethods defaults sigs -> pure (Record d ps 0)
-            | otherwise -> complain (Record d ps 0))) e i n
+            | allDefaultsMethods defaults sigs -> pure (Record d ps ("", 0))
+            | otherwise -> complain (Record d ps ("", 0)))) e i n
 
 sigsOf : List Decl -> List (String, Term)
 sigsOf Nil = Nil
@@ -1019,7 +1114,7 @@ allDefaultsMethods (other :: rest) sigs = allDefaultsMethods rest sigs
 instanceItem : P Item
 instanceItem e i n =
   let entries = items decl
-  in (bind (both (both (both here (right (word Lower "instance") (optional (left lower (just Colon))))) (left term (just Where))) (block entries)) (\p ->
+  in (bind (both (both (both hereNamed (right (word Lower "instance") (optional (left lower (just Colon))))) (left term (just Where))) (block entries)) (\p ->
     case p of
       (((at, name), head), entries2) ->
         case instanceParts name head entries2 at of
@@ -1141,7 +1236,7 @@ exportAttr w =
 deriveAttr : P Attr
 deriveAttr =
   -- a derive's name, or its path, `Scythe.Lexer`
-  let derive = orElse upper (named QualUpper)
+  let derive = spanned (orElse upper (named QualUpper))
   in via (right (just Kind.At) (right (word Lower "derive") (parens (sepBy True False derive (just Comma))))) Derive
 
 -- `@derive_macro(Lexer)`
@@ -1151,14 +1246,14 @@ macroAttr =
 
 attribute : P Attr
 attribute =
-  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via otherAttr otherOf :: Nil)) (optional semi)
+  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via keptAttr otherOf :: Nil)) (optional semi)
 
 -- An attribute Idyll does not read: `@allow`, the linter's, which takes
 -- one or more strings, or another, for a derive to read.
-otherOf : (String, List Lit) -> Attr
-otherOf (name, args)
-  | name == "allow" = Allow (not (isNil args) and allStrings args)
-  | otherwise = Other
+otherOf : SAttr -> Attr
+otherOf a
+  | a.saName == "allow" = Allow (not (isNil a.saArgs) and allStrings a.saArgs)
+  | otherwise = Other a
 
 allStrings : List Lit -> Bool
 allStrings Nil = True
@@ -1178,6 +1273,7 @@ item e i n =
           Nothing ->
             complain (At {
               item = Item.Decl (Sig "_" Hole),
+              amacro = Nothing,
               avis = Nothing,
               aterm = False,
               alin = False,
@@ -1212,7 +1308,8 @@ empty =
     matchPatterns = Nil,
     body = Nothing,
     modules = Nil,
-    exports = Nil
+    exports = Nil,
+    deriveMacros = Nil
   }
 
 snoc : {a : Type} -> List a -> a -> List a
@@ -1287,7 +1384,11 @@ buildKept cfg a rest nested p =
               Just (Just c, False) ->
                 { p2 | exports = snoc p2.exports (f, c) }; Just (Nothing, False) ->
                 { p2 | exports = snoc p2.exports (f, f) }; _ -> p2 })
-      in buildFrom cfg Nothing rest nested p3
+          p4 =
+            (case a.amacro of
+              Just x -> { p3 | deriveMacros = snoc p3.deriveMacros (f, x) }
+              Nothing -> p3)
+      in buildFrom cfg Nothing rest nested p4
     Item.Use u -> buildFrom cfg Nothing rest nested { p | uses = snoc p.uses u }
     Fixity -> buildFrom cfg Nothing rest nested p
     -- (an instance is a hint, unless it is named; and judged as any

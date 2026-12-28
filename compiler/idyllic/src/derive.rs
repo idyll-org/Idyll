@@ -38,6 +38,32 @@ const FUEL: u64 = 2_000_000_000;
 /// What the derives of a package mean: `programs` are its modules, as
 /// parsed, all of them, since one may give on with `@pub use` what another
 /// brings in.
+/// What a package's derives wrote and said, as the front of the pipeline
+/// ran them: each file they wrote, its name, where it starts and its text,
+/// and what they said, but for what the lexer and the parser said of what
+/// they wrote. What the bootstrap compiler's derives are held to
+/// (`tests/boot.rs`).
+#[doc(hidden)]
+pub struct Derived {
+    pub files: Vec<(String, usize, String)>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+thread_local! {
+    /// Where [`recording`] keeps what the derives run under it came to.
+    static RECORDED: std::cell::RefCell<Option<Vec<Derived>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `f` comes to, and what the derives it runs wrote and said, the
+/// last package's that had any; nothing if none had.
+#[doc(hidden)]
+pub fn recording<R>(f: impl FnOnce() -> R) -> (R, Option<Derived>) {
+    let outer = RECORDED.with(|r| r.replace(Some(Vec::new())));
+    let out = f();
+    let recorded = RECORDED.with(|r| r.replace(outer)).and_then(|mut all| all.pop());
+    (out, recorded)
+}
+
 pub(crate) fn find(package: &PackageSource, deps: Deps<'_>, programs: &[&Program]) -> Found {
     if !programs.iter().any(|p| has_derives(p)) {
         return Found::new();
@@ -65,10 +91,19 @@ pub(crate) fn expand(
     if !programs.iter().any(has_derives) {
         return;
     }
-    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0 };
+    let (written, before) = (sources.files().len(), diagnostics.len());
+    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0, foreign: Vec::new() };
     for (m, program) in package.modules.iter().zip(programs.iter_mut()) {
         run.module(&mut m.path.clone(), program);
     }
+    let Runner { sources, diagnostics, foreign, .. } = run;
+    RECORDED.with(|r| {
+        if let Some(all) = r.borrow_mut().as_mut() {
+            let files = sources.files()[written..].iter().map(|f| (f.name.clone(), f.base, f.text.clone())).collect();
+            let said = diagnostics.iter().enumerate().skip(before).filter(|(k, _)| !foreign.contains(k)).map(|(_, d)| d.clone()).collect();
+            all.push(Derived { files, diagnostics: said });
+        }
+    });
 }
 
 pub(crate) fn has_derives(p: &Program) -> bool {
@@ -86,6 +121,9 @@ struct Runner<'a, 'd> {
     /// where the next derive's `fresh` names are numbered from, so that no
     /// two derives in the package make the same one
     fresh: i64,
+    /// which of `diagnostics` the lexer and the parser said of what a
+    /// derive wrote (for [`recording`])
+    foreign: Vec<usize>,
 }
 
 /// The package the program that runs a derive finds its function in, which
@@ -205,11 +243,13 @@ impl Runner<'_, '_> {
                     self.diagnostics.push(Diagnostic::warning(format!("derive {}: {w}", name.node)).label(at, w));
                 }
                 let file = format!("<derived {} for {}>", short(&name.node), data.node.name.node);
+                let lexing = self.diagnostics.len();
                 let lexed = pipeline::lex(self.sources, &file, &written, self.diagnostics);
                 let before = self.diagnostics.len();
                 // a module has one type of this name, with one `i`th derive
                 let within = format!("{}:{i}", data.node.name.node);
                 let program = pipeline::parse_derived(&within, &lexed, self.fixities, &self.package.cfg, self.diagnostics);
+                self.foreign.extend(lexing..self.diagnostics.len());
                 if self.diagnostics.len() > before || program.is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(format!("what @derive({}) wrote is not Idyll", name.node)).label(at, format!("{function} wrote {file}")),

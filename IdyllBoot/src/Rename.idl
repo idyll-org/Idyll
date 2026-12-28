@@ -59,6 +59,7 @@ use Hir.HEffect.*
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Collections.List as L
 
 -- What renaming does: change the renamer's cells, walk trees, and read
 -- the files `includeStr` embeds.
@@ -170,8 +171,34 @@ record Rn = {
   -- it by
   rExports : Ref (List (Int, String)),
   -- each file `includeStr` embedded, as its path was read, with its text
-  rEmbedded : Ref (List (String, String))
+  rEmbedded : Ref (List (String, String)),
+  -- the derives, this package's and those of the packages it depends on:
+  -- each one's name and the function it runs, by its unique
+  rDerives : Ref (Map Int (String, Int)),
+  -- what each name in a `@derive(..)` means, by the module it is written
+  -- in and where, latest first (`RenameResult::derives`)
+  rDerivesUsed : Ref (List ((List String, Int, Int), Found)),
+  -- the first name a path found that its module keeps from this one, and
+  -- that module, while a derive's path is looked up
+  rPrivate : Ref (Maybe (String, String)),
+  -- the first unique of the package's own (`first_unique`)
+  rOwnFrom : Ref Int
 }
+
+-- What a name in `@derive(..)` means (`Result<usize, NoDerive>`): the
+-- function the derive runs; or that nothing brought one of that name in,
+-- with the modules a `use` could bring one from, nearest first; that its
+-- module keeps it (its name and the module); that several are in scope,
+-- each as a path says it; or that it is the package's own.
+@pub
+data Found
+  = Runs Int
+  | NoneInScope (List String)
+  | PrivateTo String String
+  | Several (List String)
+  | OwnDerive
+
+use Found.*
 
 -- What a dotted path names: a module, a directory of modules with no module
 -- of its own (in a package), or a name.
@@ -390,7 +417,11 @@ newRn u =
     rPackage = newRef "Main",
     rDeps = newRef Nil,
     rExports = newRef Nil,
-    rEmbedded = newRef Nil
+    rEmbedded = newRef Nil,
+    rDerives = newRef M.empty,
+    rDerivesUsed = newRef Nil,
+    rPrivate = newRef Nothing,
+    rOwnFrom = newRef firstUser
   }
 
 fresh : Rn -> Int ! Renames
@@ -787,7 +818,8 @@ stepPath r seg (Module m) =
     Just t -> Just t
     Nothing ->
       (case M.lookup seg mo.moExports of
-        Just (u, vis) -> let _ = (if visible r m vis then () else complain r) in Just (Name u)
+        Just (u, vis) ->
+          let _ = (if visible r m vis then () else notVisible r seg m) in Just (Name u)
         Nothing ->
           (case memberOfNamesake r m seg of
             Just u -> Just (Name u)
@@ -865,7 +897,85 @@ importEach r ((x, u) :: rest) public =
 -- `use M`, `use M as C`, `use M (a, b)`: another module's names; `use
 -- T.*` and `use T (C, D)`: a type's constructors, bare: `rename_use`.
 renameUse : Rn -> Use -> () ! Renames
-renameUse r (Use public path glob alias names) =
+renameUse r (Use public path glob alias names)
+  | isNothingM names and notB glob and lengthL path > 1 and deriveAlone r public path alias = ()
+  | otherwise = useTarget r (Use public path glob alias names)
+
+-- `use Scythe.Lexer`, the one name: a derive, and whatever else is called
+-- that. Whether the path names a derive and nothing else, which is then
+-- brought (or what is wrong with it said).
+deriveAlone : Rn -> Bool -> List String -> Maybe String -> Bool ! Renames
+deriveAlone r public path alias =
+  case path |> S.join "." |> deriveKey |> S.split "." |> privately r of
+    (Just (Name d), private) ->
+      let alone = isNothingM (quietly r path)
+          last = lastOr "" path
+          _ =
+            (case (private, alias) of
+              (Just pm, a)
+                | alone -> complain r
+                | otherwise -> ()
+              (Nothing, Just a)
+                | alone -> complain r
+                | otherwise -> ()
+              (Nothing, Nothing) -> importName r (deriveKey last) d public)
+      in alone
+    _ -> False
+
+-- What a path names, and the first name on it its module keeps from this
+-- one, nothing it finds wrong said (what a derive's path finds).
+privately : Rn -> List String -> (Maybe Target, Maybe (String, String)) ! Renames
+privately r path =
+  let errs = getRef r.rErrs
+      first = getRef r.rFirst
+      was = getRef r.rPrivate
+      _ = setRef r.rPrivate Nothing
+      found = resolvePath r path
+      private = getRef r.rPrivate
+      _ = setRef r.rPrivate was
+      _ = setRef r.rErrs errs
+      _ = setRef r.rFirst first
+  in (found, private)
+
+-- What a path names, and nothing said where it names nothing: anything
+-- wrong on the way is that it names nothing (`quietly`).
+quietly : Rn -> List String -> Maybe Target ! Renames
+quietly r path =
+  let errs = getRef r.rErrs
+      first = getRef r.rFirst
+      found = resolvePath r path
+      wrong = getRef r.rErrs > errs
+      _ = setRef r.rErrs errs
+      _ = setRef r.rFirst first
+  in if wrong then Nothing else found
+
+-- Something of module `m`'s that the current module may not see: an
+-- error, and the first such a derive's path finds.
+notVisible : Rn -> String -> Int -> () ! Renames
+notVisible r x m =
+  let _ =
+        (case getRef r.rPrivate of
+          Nothing -> setRef r.rPrivate (Just (x, moduleName r m))
+          Just pm -> ())
+  in complain r
+
+-- A module, as a `use` writes it (`module_name`): the package's name for
+-- the root, and another package's name in front of its modules.
+moduleName : Rn -> Int -> String ! Renames
+moduleName r m =
+  let mo = getMod r m
+      package =
+        (if mo.moPackage == 0
+          then getRef r.rPackage
+          else (case nth (getRef r.rDeps) (mo.moPackage - 1) of { Just d -> d; Nothing -> "" }))
+  in case mo.moPath of
+    Nil -> package
+    path
+      | mo.moPackage == 0 -> S.join "." path
+      | otherwise -> package ++ "." ++ S.join "." path
+
+useTarget : Rn -> Use -> () ! Renames
+useTarget r (Use public path glob alias names) =
   case resolvePath r path of
     Nothing -> ()
     Just (Space k p) -> complain r
@@ -885,7 +995,7 @@ renameUse r (Use public path glob alias names) =
               Nothing
                 | isNothingM alias or glob -> visibleExports r m (M.toList (getMod r m).moExports)
                 | otherwise -> Nil)
-      in importFrom r m wanted public
+      in importFrom r m wanted public (isJustM names)
     Just (Name t) ->
       (case M.lookup t (getRef r.rCtors) of -- `use M.x`: the one name
         Nothing
@@ -908,15 +1018,45 @@ visibleExports r m ((x, (u, vis)) :: rest)
   | visible r m vis = x :: visibleExports r m rest
   | otherwise = visibleExports r m rest
 
-importFrom : Rn -> Int -> List String -> Bool -> () ! Renames
-importFrom r m Nil public = ()
-importFrom r m (x :: rest) public =
-  let _ =
-        (case M.lookup x (getMod r m).moExports of
-          Just (v, vis) ->
-            let _ = (if visible r m vis then () else complain r) in importName r x v public
-          Nothing -> complain r)
-  in importFrom r m rest public
+-- Each of `names` from module `m`: a name listed (`listing`) is a
+-- derive's too, if the module has one of that name, and of the two what
+-- may be seen is brought (and of the two, what anyone may see is what a
+-- `@pub use` gives anyone, if either is).
+importFrom : Rn -> Int -> List String -> Bool -> Bool -> () ! Renames
+importFrom r m Nil public listing = ()
+importFrom r m (x :: rest) public listing =
+  let key = deriveKey x
+      derive = (if listing then M.lookup key (getMod r m).moExports else Nothing)
+      nameVis = visOfExport (M.lookup x (getMod r m).moExports)
+      deriveVis = visOfExport derive
+      derived =
+        (case derive of
+          Just (d, vis)
+            | visible r m vis -> let _ = importName r key d (ofTwo public vis nameVis) in Just True
+            | otherwise -> Just False
+          Nothing -> Nothing)
+      _ =
+        (case (M.lookup x (getMod r m).moExports, derived) of
+          (Just (v, vis), Just True)
+            | visible r m vis -> importName r x v (ofTwo public vis deriveVis)
+            | otherwise -> ()
+          (Just (v, vis), d) ->
+            let _ = (if visible r m vis then () else complain r)
+            in importName r x v (ofTwo public vis deriveVis)
+          (Nothing, Just True) -> ()
+          (Nothing, d) -> complain r)
+  in importFrom r m rest public listing
+
+visOfExport : Maybe (Int, Visibility) -> Maybe Visibility
+visOfExport (Just (u, vis)) = Just vis
+visOfExport Nothing = Nothing
+
+-- Whether a name brought with `@pub use` is given on: a public one is,
+-- and so is one whose namesake (a derive's and a name's) is not public.
+ofTwo : Bool -> Visibility -> Maybe Visibility -> Bool
+ofTwo public Public other = public
+ofTwo public vis (Just Public) = False
+ofTwo public vis other = public
 
 importCtors : Rn -> List String -> List (String, Int) -> Bool -> () ! Renames
 importCtors r Nil cs public = ()
@@ -930,6 +1070,151 @@ importCtors r (x :: rest) cs public =
 useAll : Rn -> List Use -> () ! Renames
 useAll r Nil = ()
 useAll r (u :: rest) = let _ = renameUse r u in useAll r rest
+
+-- ---------------------------------------------------------------------------
+-- Derives
+-- ---------------------------------------------------------------------------
+
+-- What each derive written in Idyll a data type names means.
+useDerives : Rn -> Data -> () ! Renames
+useDerives r d =
+  case d.dfor of
+    Just fd -> L.foldl (\(u : ()) (x : (String, Int, Int)) -> useDerive r x) () fd.fdNames
+    Nothing -> ()
+
+-- The derive a name in `@derive(..)` means, written from `from` to `to`, for
+-- the pipeline to run (`use_derive`). Not finding one is the pipeline's to
+-- say, which runs it first.
+useDerive : Rn -> (String, Int, Int) -> () ! Renames
+useDerive r (name, from, to) =
+  let key = deriveKey name
+      looked =
+        (if S.contains "." name
+          then (case privately r (S.split "." key) of
+            (Just (Name u), private) -> (u :: Nil, private)
+            (other, private) -> (Nil, private))
+          else (case meaningsOf r key of
+            Just us -> (us, Nothing)
+            Nothing ->
+              (case lookup r key of { Just u -> (u :: Nil, Nothing); Nothing -> (Nil, Nothing) })))
+      ownFrom = getRef r.rOwnFrom
+      derives = getRef r.rDerives
+      -- one of the package's own cannot be run here: another is meant (its
+      -- function's number says whose it is)
+      imported =
+        \(u : Int) -> (case M.lookup u derives of { Just (x, f) -> f < ownFrom; Nothing -> False })
+      meant =
+        (case looked of
+          (found0, private) ->
+            let found = (if L.any imported found0 then L.filter imported found0 else found0)
+            in (case (found, private) of
+              (any, Just (x, owner)) -> PrivateTo (withoutDeriveMark x) owner
+              (Nil, Nothing) ->
+                NoneInScope (modulesGiving r (deriveKey (lastOr name (S.split "." name))) Nothing)
+              (u :: Nil, Nothing)
+                | imported u -> Runs (case M.lookup u derives of { Just (x, f) -> f; Nothing -> u })
+                | otherwise -> OwnDerive
+              (several, Nothing) -> Several (derivePaths r derives several)))
+      written = (if current r >= 0 then (getMod r (current r)).moPath else Nil)
+  in setRef r.rDerivesUsed (((written, from, to), meant) :: getRef r.rDerivesUsed)
+
+-- A derive's key as its name: `Hidden` of `#derive@Hidden`.
+withoutDeriveMark : String -> String ! Div
+withoutDeriveMark x
+  | S.startsWith "#derive@" x = withoutDeriveMark (S.drop x 8)
+  | otherwise = x
+
+-- Each of several derives as a path says it: by the nearest module that
+-- gives it, if any does.
+derivePaths : Rn -> Map Int (String, Int) -> List Int -> List String ! Renames
+derivePaths r derives Nil = Nil
+derivePaths r derives (u :: rest) =
+  case M.lookup u derives of
+    Just (x, f) ->
+      (case modulesGiving r (deriveKey x) (Just u) of
+        m :: more -> (m ++ "." ++ x) :: derivePaths r derives rest
+        Nil -> x :: derivePaths r derives rest)
+    Nothing -> derivePaths r derives rest
+
+-- The other packages' modules that give anyone what they have under `key`
+-- (that unique, if `want` says one), as a `use` names them: the shortest
+-- paths first (`modules_giving`).
+modulesGiving : Rn -> String -> Maybe Int -> List String ! Renames
+modulesGiving r key want =
+  let found =
+        L.concatMap (\(im : (Int, Mod)) ->
+          (case im of
+            (i, m)
+              | m.moPackage != 0 and givesPublicly m key want ->
+                (lengthL m.moPath, moduleName r i) :: Nil
+              | otherwise -> Nil)) (numbered 0 (getRef r.rMods))
+  in L.map (\(p : (Int, String)) -> (case p of { (n, x) -> x })) (sortGiving found)
+
+numbered : {a : Type} -> Int -> List a -> List (Int, a)
+numbered k Nil = Nil
+numbered k (x :: rest) = (k, x) :: numbered (k + 1) rest
+
+givesPublicly : Mod -> String -> Maybe Int -> Bool
+givesPublicly m key want =
+  case M.lookup key m.moExports of
+    Just (u, vis)
+      | (case want of { Just w -> w == u; Nothing -> True }) ->
+        L.any (\(e : (String, (Int, Visibility))) ->
+          (case e of { (x, (v, Public)) -> v == u; _ -> False })) (M.toList m.moExports)
+      | otherwise -> False
+    Nothing -> False
+
+-- By the length of the path, then the name (an insertion sort: few
+-- modules give one).
+sortGiving : List (Int, String) -> List (Int, String)
+sortGiving Nil = Nil
+sortGiving (x :: rest) = insertGiving x (sortGiving rest)
+
+insertGiving : (Int, String) -> List (Int, String) -> List (Int, String)
+insertGiving x Nil = x :: Nil
+insertGiving (n, a) ((k, b) :: rest)
+  | n < k or (n == k and stringCompare a b <= 0) = (n, a) :: (k, b) :: rest
+  | otherwise = (k, b) :: insertGiving (n, a) rest
+
+-- What each `@derive(..)` of a package means (`find_derives`): its modules'
+-- `use`s read as renaming the package reads them, before the package has
+-- what its derives write, and so before it can be renamed. By the module
+-- each is written in and where (latest first).
+@pub
+findDerives
+   : String
+  -> List (List String, Program, Maybe String)
+  -> List (String, PackageNames)
+  -> Int
+  -> List ((List String, Int, Int), Found) ! Renames
+findDerives name modules deps first =
+  let outlines =
+        L.map (\(m : (List String, Program, Maybe String)) ->
+          (case m of { (path, p, dir) -> (path, outline p, dir) })) modules
+      r = newRn ()
+      _ = renameIn r name outlines deps first True (packageMentionsVisibility outlines) Nil
+  in getRef r.rDerivesUsed
+
+-- A module's `use`s, the derives it has and those it uses (`outline`).
+outline : Program -> Program ! Div
+outline p =
+  { emptyProgram |
+    datas = L.map outlineData (L.filter hasDerives p.datas),
+      uses = p.uses,
+      vis = p.vis,
+      deriveMacros = p.deriveMacros,
+      modules = L.map (\(m : (String, Program)) ->
+        (case m of { (x, q) -> (x, outline q) })) p.modules }
+
+hasDerives : Data -> Bool
+hasDerives d =
+  case d.dfor of
+    Just fd -> notB (L.isEmpty fd.fdNames)
+    Nothing -> False
+
+outlineData : Data -> Data
+outlineData d =
+  { d | ctors = Nil, dparams = Nil, kind = Nothing, dseq = Nothing, fields = Nothing, defaults = Nil }
 
 -- ---------------------------------------------------------------------------
 -- Records
@@ -2112,7 +2397,8 @@ ownCtor r (Id x u) c =
 -- its constructors' fields.
 renameDatas : Rn -> List Data -> List (Id, List Id) -> List HData ! Renames
 renameDatas r (d :: rest) ((name, cs) :: names) =
-  let _ = push r
+  let _ = useDerives r d
+      _ = push r
       params = typeParams r d.dparams
       knd = optType r d.kind
       hcs = renameCtors r d.ctors cs
@@ -2302,6 +2588,7 @@ bindProgram r p decls =
       defs = bindDecls r decls
       _ = noteRecords r p.datas dataNames
       _ = noteMarks r p defs
+      _ = bindDerives r p.deriveMacros
   in Bound {
     bDatas = p.datas,
     bDataNames = dataNames,
@@ -2309,6 +2596,33 @@ bindProgram r p decls =
     bDefs = defs,
     bNatives = natives
   }
+
+-- The derives the program has, each named by its attribute: a unique of
+-- its function's own, and none of the program's numbers (`derive_unique`).
+bindDerives : Rn -> List (String, String) -> () ! Renames
+bindDerives r Nil = ()
+bindDerives r ((f, x) :: rest) =
+  let function = (case M.lookup f (innermost r) of { Just u -> u; Nothing -> fresh r })
+      u = function + deriveBit
+      key = deriveKey x
+      s = innermost r
+      _ = (if M.member key s then complain r else ())
+      _ = setInnermost r (M.insert key u s)
+      _ = setRef r.rDerives (M.insert u (x, function) (getRef r.rDerives))
+  in bindDerives r rest
+
+-- Set in a derive's unique, and in no other's (`DERIVE`).
+deriveBit : Int
+deriveBit = 4611686018427387904
+
+-- What the name of a derive is bound under (`derive_key`): a derive has a
+-- namespace of its own, so that one `use` may bring a trait and the derive
+-- that writes its instances. `Lexer`, or `Scythe.Lexer`.
+@pub
+deriveKey : String -> String ! Div
+deriveKey name =
+  let segs = S.split "." name
+  in S.join "." (appendL (dropLast segs) (("#derive@" ++ lastOr name segs) :: Nil))
 
 renameNatives : Rn -> List (Id, Term) -> List (Id, HTerm) ! Renames
 renameNatives r Nil = Nil
@@ -2342,8 +2656,10 @@ exportModule r i p b =
       effects = effectExports p.effects b.bEffectNames
       defs = defExports p.vis b.bDefs
       natives = nativeExports p.vis b.bNatives
+      -- a derive is as visible as the function it runs
+      derives = deriveExports r p.vis p.deriveMacros
       m = getMod r i
-      all = concat4 datas effects defs natives
+      all = appendL (concat4 datas effects defs natives) derives
       qualifier = S.join "." m.moPath
       _ =
         (if S.isEmpty qualifier
@@ -2383,6 +2699,17 @@ defExports : List (String, Visibility) -> List Def -> List (Id, Visibility)
 defExports declared Nil = Nil
 defExports declared (Def eqs (Id x u) sig :: rest) =
   (Id x u, visOf x declared) :: defExports declared rest
+
+deriveExports
+   : Rn
+  -> List (String, Visibility)
+  -> List (String, String)
+  -> List (Id, Visibility) ! Renames
+deriveExports r declared Nil = Nil
+deriveExports r declared ((f, x) :: rest) =
+  case M.lookup (deriveKey x) (getRef r.rOwn) of
+    Just u -> (Id (deriveKey x) u, visOf f declared) :: deriveExports r declared rest
+    Nothing -> deriveExports r declared rest
 
 nativeExports : List (String, Visibility) -> List (Id, Term) -> List (Id, Visibility)
 nativeExports declared Nil = Nil
@@ -2633,8 +2960,20 @@ renameSaying
   -> List PackageNames
   -> (Maybe HModule, String) ! Renames
 renameSaying name modules deps first root visMentioned siblings =
-  let r = newRn ()
-      _ = setRef r.rPackage name
+  renameIn (newRn ()) name modules deps first root visMentioned siblings
+
+renameIn
+   : Rn
+  -> String
+  -> List (List String, Program, Maybe String)
+  -> List (String, PackageNames)
+  -> Int
+  -> Bool
+  -> Bool
+  -> List PackageNames
+  -> (Maybe HModule, String) ! Renames
+renameIn r name modules deps first root visMentioned siblings =
+  let _ = setRef r.rPackage name
       all = lifted r modules 0
       ms = pairsOf all
       _ = setRef r.rVisMentioned visMentioned
@@ -2645,6 +2984,7 @@ renameSaying name modules deps first root visMentioned siblings =
       _ = (if getRef r.rNext < first then setRef r.rNext first else ())
       _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ())
       own = getRef r.rNext
+      _ = setRef r.rOwnFrom own
       p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram })
       -- for the sake of one-liners, a root that is nothing but `let ... in
       -- body` is taken as those declarations and that body
@@ -2777,7 +3117,8 @@ emptyProgram =
     matchPatterns = Nil,
     body = Nothing,
     modules = Nil,
-    exports = Nil
+    exports = Nil,
+    deriveMacros = Nil
   }
 
 anyMentionsVisibility : List (List String, Program) -> Bool ! Div
@@ -2825,7 +3166,12 @@ takeAllNames r ((x, names) :: rest) =
       _ =
         setRef r.rMatchPatterns (insertAll (truePairs names.pnMatchPatterns) (getRef r.rMatchPatterns))
       _ = setRef r.rCodatas (insertAll (truePairs names.pnCodatas) (getRef r.rCodatas))
+      _ = setRef r.rDerives (insertAll (derivePairs names.pnDerives) (getRef r.rDerives))
   in takeAllNames r rest
+
+derivePairs : List (Int, String, Int) -> List (Int, (String, Int))
+derivePairs Nil = Nil
+derivePairs ((d, x, f) :: rest) = (d, (x, f)) :: derivePairs rest
 
 insertAll : {a : Type} -> List (Int, a) -> Map Int a -> Map Int a
 insertAll Nil m = m
@@ -2860,8 +3206,24 @@ namesGiven r ms own ds es =
     pnSupers = ownIn own (dataUniques ds) (getRef r.rSupers),
     pnMethods = ownMethods own (M.toList (getRef r.rMethods)),
     pnMatchPatterns = ownKeys own (M.toList (getRef r.rMatchPatterns)),
-    pnCodatas = ownCodatas own ds
+    pnCodatas = ownCodatas own ds,
+    -- (those it gives on as well: who uses one may not depend on the
+    -- package that has it)
+    pnDerives = derivesGiven (getRef r.rDerives |> M.toList) (givenUniques (takeL (lengthL ms) (getRef r.rMods)))
   }
+
+-- Every unique the modules give.
+givenUniques : List Mod -> Map Int Bool
+givenUniques Nil = M.empty
+givenUniques (m :: rest) =
+  L.foldl (\(acc : Map Int Bool) (e : (String, (Int, Visibility))) ->
+    (case e of { (x, (u, vis)) -> M.insert u True acc })) (givenUniques rest) (M.toList m.moExports)
+
+derivesGiven : List (Int, (String, Int)) -> Map Int Bool -> List (Int, String, Int)
+derivesGiven Nil given = Nil
+derivesGiven ((d, (x, f)) :: rest) given
+  | M.member d given = (d, x, f) :: derivesGiven rest given
+  | otherwise = derivesGiven rest given
 
 -- The package's own codata types.
 ownCodatas : Int -> List HData -> List Int
