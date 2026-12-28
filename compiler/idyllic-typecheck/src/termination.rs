@@ -84,7 +84,7 @@
 //! top-level groups are made transparent: one nested under a binder is
 //! identified by its binding site, so its instances could not be told apart.
 
-use super::core::{CaseAlt, Core, Head, Lvl};
+use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::follow::Graph;
 use super::judging::{after_term, Group};
 use super::value::{Elim, Env, Spine, Value};
@@ -1097,7 +1097,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 // gives)
                 if let Core::Opaque(u, _) = head {
                     let native = self.chk.natives.get(u).map(|n| n.native);
-                    match (native, args.last()) {
+                    match (native, args.last().map(|f| bare(f))) {
                         (Some(Native::ThunkDelay), Some(Core::Lam(_, body))) if args.len() == 2 => {
                             self.term(args[0], lvl);
                             self.found.corecursive |= credit.is_some();
@@ -1167,6 +1167,14 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Core::Error => {}
         }
     }
+}
+
+/// A term without the notes on it, which mean nothing here.
+fn bare(mut c: &Core) -> &Core {
+    while let Core::Runtime(Note::Binds { .. } | Note::At(_), inner) = c {
+        c = inner;
+    }
+    c
 }
 
 /// A term without what is run before it (see [`super::judging`]).

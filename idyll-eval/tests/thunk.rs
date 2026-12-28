@@ -140,3 +140,85 @@ fn no_region_holds_a_thunk() {
     let errors = refused(src);
     assert!(errors.iter().any(|e| e.contains("thunk")), "{errors:?}");
 }
+
+const STREAM: &str = "\
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+use Stream.*
+
+tail : Stream a -> Stream a
+tail (Cons x t) = t
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+map : (a -> b) -> Stream a -> Stream b
+map f (Cons x t) = Cons (f x) (map f t)
+
+nth : Int -> Stream a -> a
+nth n (Cons x t)
+  | n < 1 = x
+  | otherwise = nth (n - 1) t
+
+";
+
+// the module's own example: a knot tied with `fix`, each number made once
+#[test]
+fn a_knot_needs_no_delay_or_force_written() {
+    let src = format!(
+        "{STREAM}use Std.Thunk (fix, force)\n\n\
+         zipWith : (a -> b -> c) -> Stream a -> Stream b -> Stream c\n\
+         zipWith f (Cons x s) (Cons y t) = Cons (f x y) (zipWith f s t)\n\n\
+         knot : Thunk (Stream Int) -> Stream Int\n\
+         knot self = Cons 0 (Cons 1 (zipWith (\\x y -> x + y) self (tail self)))\n\n\
+         fibs : () -> Stream Int ! Div\nfibs u = force (fix knot)\n\n"
+    );
+    let (v, steps) = run(&format!("{src}nth 50 (fibs ())\n"));
+    let (_, start) = run(&format!("{src}0\n"));
+    assert_eq!(v, "12586269025");
+    assert!(steps - start < 20_000, "{} steps", steps - start);
+}
+
+// as Idris does: where a `Thunk a` is wanted, an `a` is put off, and where
+// an `a` is, a `Thunk a` is forced; `nats` is productive with nothing said
+#[test]
+fn delay_and_force_are_put_in_where_the_types_say() {
+    assert_eq!(run(&format!("{STREAM}nth 5 (map (\\x -> x * 10) (nats 1))\n")).0, "60");
+    assert_eq!(run(&format!("{STREAM}case tail (nats 7) of\n  Cons x t -> x\n")).0, "8");
+}
+
+// a function of yours that takes a thunk skips what it does not look at,
+// as `and` does
+#[test]
+fn an_argument_put_off_is_never_worked_out_if_not_looked_at() {
+    let src = format!(
+        "{COSTLY}myAnd : Bool -> Thunk Bool -> Bool\nmyAnd a b\n  | a = force b\n  | otherwise = False\n\n"
+    );
+    let (v, lazy) = run(&format!("{src}myAnd False (spin 100000 == 7)\n"));
+    let (_, plain) = run(&format!("{src}False\n"));
+    assert_eq!(v, "False");
+    assert!(lazy - plain < 100, "{lazy} steps, against {plain}");
+    assert_eq!(run(&format!("{src}myAnd True (spin 10 == 7)\n")).0, "True");
+}
+
+// a thunk of a function is applied, and one of data matched, as what it holds
+#[test]
+fn a_thunk_is_forced_where_what_it_holds_is_used() {
+    let src = "use Std.Thunk (Thunk, delay)\n\n\
+               twice : Thunk (Int -> Int) -> Int\ntwice f = f (f 1)\n\n\
+               first : Thunk (List Int) -> Int\nfirst xs = case xs of\n  y :: ys -> y\n  Nil -> 0\n\n\
+               twice (\\x -> x + 3) + first (5 :: Nil)\n";
+    assert_eq!(run(src).0, "12");
+}
+
+// what is put off captures nothing linear, and does nothing
+#[test]
+fn what_cannot_be_put_off_is_not() {
+    let linear = format!("{STREAM}keep : (x : [1] Int) -> Thunk Int\nkeep x = x\n\n0\n");
+    let errors = refused(&linear);
+    assert!(errors.iter().any(|e| e.contains("usage mismatch")), "{errors:?}");
+    let effect = "use Std.Thunk (Thunk)\nuse Std.Console (putStrLn)\n\n\
+                  later : () -> Thunk () ! Console\nlater u = putStrLn \"now\"\n\n0\n";
+    assert!(!refused(effect).is_empty());
+}
