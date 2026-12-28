@@ -2394,8 +2394,9 @@ impl Typer {
             }
             // the alternatives are all of one type, or it would be noted: so
             // whichever says what it is. One that only says what it is in
-            // that alternative (an `Of b` where `b` is `True`) says it of all
-            // of them if they all do, and is what it is there if not
+            // that alternative (an `Of b` where `b` is `True`, or a function
+            // that gives one) says it of all of them if they all do, and is
+            // what it is there if not
             Core::Case(scrutinee, alts) => {
                 let mut first: Option<(Rc<Value>, Option<Rc<Value>>)> = None;
                 let mut alike = alts.len() > 1;
@@ -2403,15 +2404,17 @@ impl Typer {
                     let inner = self.inside(s, scrutinee, alt);
                     let Some(found) = self.ty(&inner, &alt.body) else { continue };
                     let Some(t) = self.outside(s, &inner, found.clone()) else { continue };
+                    let there = || self.outside(s, &inner, self.matched_in(&inner.only_since(s), &found));
                     if !self.rep(s, &t).is_unknown() {
-                        return Some(t);
+                        // (a type that has nothing in it is one everywhere)
+                        let plain = matches!(&*t, Value::LitTy(_)) || matches!(&*t, Value::Opaque(_, _, sp) if sp.is_empty());
+                        if plain || there().is_none_or(|there| self.same(&t, &there)) {
+                            return Some(t);
+                        }
                     }
                     match &first {
                         Some((t1, _)) => alike &= self.same(t1, &t),
-                        None => {
-                            let there = self.matched_in(&inner.only_since(s), &found);
-                            first = Some((t, self.outside(s, &inner, there)));
-                        }
+                        None => first = Some((t, there())),
                     }
                 }
                 let (t, there) = first?;

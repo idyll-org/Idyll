@@ -1004,7 +1004,8 @@ impl Gen<'_> {
         }
         let mut env = env.quiet(self.often(env));
         let erased = std::mem::take(&mut env.erased);
-        env.unseen = erased.iter().map(|(x, _)| *x).collect();
+        // (and what was erased where this is, in another such place)
+        env.unseen.extend(erased.iter().map(|(x, _)| *x));
         env.vars.extend(erased);
         term(ty.clone(), Is::Erased(self.term(&env, ty, depth.min(1))))
     }
