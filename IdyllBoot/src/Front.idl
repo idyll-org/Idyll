@@ -56,22 +56,45 @@ parsedOf cfg src = parsedWith cfg Nothing src
 -- file declares.
 @pub
 parsedWith : Cfg -> Maybe (List (String, Fixity)) -> String -> Parsed ! Div
-parsedWith cfg table src =
+parsedWith cfg table src = parsedWithin cfg table "" src
+
+-- `parsedWith`, of text that is not a module's file but what a derive
+-- wrote into it: the names made from where something is written have
+-- `within` before the place (`parse_derived`).
+@pub
+parsedWithin : Cfg -> Maybe (List (String, Fixity)) -> String -> String -> Parsed ! Div
+parsedWithin cfg table within src =
   let lx = lexed src
       laid = laidOut src (Lexed.toks lx)
   in if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) ->
     if literalOk src t then False else True) (Lexed.toks lx)
     then Refused
-    else parsedLaid cfg table src (V.filter (\(t : Tok) -> t.kind != Newline) laid.out)
+    else parsedLaidWithin cfg table within src (V.filter (\(t : Tok) -> t.kind != Newline) laid.out)
 
 -- Tokens laid out, their newlines left out, parsed: each token's text is
 -- `src`'s where it says it is (what macros wrote, put in place, is read
 -- so: `Macros.readable`).
 @pub
 parsedLaid : Cfg -> Maybe (List (String, Fixity)) -> String -> Vector Tok -> Parsed ! Div
-parsedLaid cfg table src written =
+parsedLaid cfg table src written = parsedLaidWithin cfg table "" src written
+
+parsedLaidWithin
+   : Cfg
+  -> Maybe (List (String, Fixity))
+  -> String
+  -> String
+  -> Vector Tok
+  -> Parsed ! Div
+parsedLaidWithin cfg table within src written =
   let fixities = (case table of { Just t -> t; Nothing -> declared src written })
-      env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg }
+      env =
+        Env {
+          src = src,
+          toks = negatives src written,
+          fixities = fixities,
+          cfg = cfg,
+          within = within
+        }
   -- what would nest the parser deeper than the passes after it can go is
   -- refused, and not parsed; and so is what, parsed, nests deeper than that
   -- (see `Depth`)

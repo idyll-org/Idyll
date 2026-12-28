@@ -140,7 +140,30 @@ record Data = {
   fields : Maybe (List String),
   isTrait : Bool,
   defaults : List (String, String, Bool),
-  isCodata : Bool
+  isCodata : Bool,
+  dfor : Maybe ForDerive
+}
+
+-- An attribute the compiler keeps for a derive, `@token("+")`: its name,
+-- its literals, and where it is written (from its `@`).
+@pub
+record SAttr = { saName : String, saArgs : List Lit, saFrom : Int, saTo : Int }
+
+-- What a derive written in Idyll is given of a data type that asks for one
+-- (docs/ELAB.md), beside the declaration: the derives it names that are
+-- not the compiler's own, each where it is written; the attributes the
+-- compiler keeps for them, the type's and each constructor's; where its
+-- name and each constructor's is written; and where a term of it is
+-- written, for one a derive is given as its text (`Raw`). Where is a byte
+-- of the text parsed, until `Derives` places it.
+@pub
+record ForDerive = {
+  fdNames : List (String, Int, Int),
+  fdAttrs : List SAttr,
+  fdCtorAttrs : List (List SAttr),
+  fdName : (Int, Int),
+  fdCtors : List (Int, Int),
+  fdSpanOf : Term -> Maybe (Int, Int) ! Div
 }
 
 -- An operation: its name, whether it may resume more than once, its type.
@@ -176,7 +199,10 @@ record Program = {
   matchPatterns : List String,
   body : Maybe Term,
   modules : List (String, Program),
-  exports : List (String, String)
+  exports : List (String, String),
+  -- each derive the program has (`@derive_macro`): the function it runs,
+  -- and its name
+  deriveMacros : List (String, String)
 }
 
 use Lit (Str, Word)

@@ -323,6 +323,7 @@ fn package(dir: &Path, manifest: &str, module: &str, text: &str) {
 /// under `dir`.
 pub fn tree(dir: &Path) {
     macros(&dir.join("macros"));
+    derives(&dir.join("derives"));
     let w = |rel: &str, text: &str| write(&dir.join(rel), text);
     // common::fixtures
     w("common/App/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
@@ -763,6 +764,272 @@ const MACRO_PROGRAMS: &[(&str, &str)] = &[
     ("rules-waiting", "use Macros (doubler, recall, remember)\n\nv : Int\nv = recall!(z) + twice!(1)\n\ndoubler! {}\n\nremember! { z = 3 }\n\nv\n"),
 ];
 
+/// `derives/`: `Derives`, a package of derives written in Idyll
+/// (`tests/derives.rs`'s, and corners), `Kit`, which gives some of them on,
+/// and a package of each program that uses them: what `derive_cases`
+/// builds.
+fn derives(dir: &Path) {
+    let manifest = |name: &str, deps: &str| {
+        let mut m = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        if !deps.is_empty() {
+            m.push_str("\n[dependencies]\n");
+        }
+        if deps.contains('d') {
+            m.push_str("Derives = { path = \"../Derives\" }\n");
+        }
+        if deps.contains('k') {
+            m.push_str("Kit = { path = \"../Kit\" }\n");
+        }
+        m
+    };
+    package(&dir.join("Derives"), &manifest("Derives", ""), "Lib.idl", DERIVES_LIB);
+    package(&dir.join("Kit"), &manifest("Kit", "d"), "Lib.idl", GIVEN_ON);
+    for (name, deps, text) in DERIVE_PROGRAMS {
+        package(&dir.join(name), &manifest("App", deps), "Main.idl", text);
+    }
+    // a derive in a module of a package of several, read in parts
+    package(&dir.join("modules"), &manifest("App", "d"), "Main.idl", "use App.Shapes (Shape, countShape)\n\ncountShape\n");
+    write(&dir.join("modules/src/Shapes.idl"), "use Derives (Names)\n\n@derive(Names)\n@pub\ndata Shape = Dot | Line\n");
+}
+
+/// `derive` cases: a build of each package of `derives/`, and of one whose
+/// derive runs out of steps, written here (no other differential builds it:
+/// it takes minutes).
+pub fn derive_cases(dir: &Path) -> Vec<(String, String)> {
+    let at = dir.join("derives");
+    let mut out = Vec::new();
+    for name in ["Derives", "Kit", "modules"].into_iter().chain(DERIVE_PROGRAMS.iter().map(|(name, ..)| *name)) {
+        out.push((case_name("derive", dir, &at.join(name)), format!("entry {}\n", at.join(name).display())));
+    }
+    let spin = dir.join("derives-spin");
+    package(&spin, "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../derives/Derives\" }\n", "Main.idl", "use Derives (Spin)\n\n@derive(Spin)\ndata T = A\n\n1\n");
+    out.push((case_name("derive", dir, &spin), format!("entry {}\n", spin.display())));
+    out
+}
+
+/// The derives of `derives/Derives`: `tests/derives.rs`'s, and corners.
+const DERIVES_LIB: &str = r#"
+use Std.Elab (Data, Decl, Elab, Ctor, Clause, Pat, Term, Lit)
+use Std.Elab.Term.*
+use Std.Elab.Name.*
+use Std.Elab.Clause.*
+use Std.Elab.Decl.*
+use Std.Elab as E
+
+-- `countT`, how many constructors `T` has, and `nameOfT`, each one's name,
+-- or what its `@label(..)` says
+@pub
+@derive_macro(Names)
+deriveNames : Data -> List Decl ! Elab
+deriveNames d =
+  let
+    t = E.dataName d
+    pub = E.visibilityAttrs (E.dataVisibility d)
+  in Sig pub ("count" ++ t) (local "Int")
+    :: Def ("count" ++ t) (Clause Nil (E.int (len (E.dataCtors d))) :: Nil)
+    :: E.fun pub ("nameOf" ++ t) (E.arrow (E.dataType d) (local "String")) (clauses t (E.dataCtors d))
+
+local : String -> Term
+local x = Var (Local x)
+
+len : List Ctor -> Int
+len Nil = 0
+len (c :: rest) = 1 + len rest
+
+clauses : String -> List Ctor -> List Clause ! Elab
+clauses t Nil = Nil
+clauses t (c :: rest) = Clause (Pat.Con (Local (t ++ "." ++ E.ctorName c)) (wilds (E.ctorFields c)) :: Nil) (E.str (label c)) :: clauses t rest
+
+wilds : List Term -> List Pat
+wilds Nil = Nil
+wilds (f :: rest) = Pat.Wild :: wilds rest
+
+label : Ctor -> String ! Elab
+label c = case E.attrsNamed "label" (E.ctorAttrs c) of
+  Nil -> E.ctorName c
+  (E.Lit.Str s :: Nil) :: more -> s
+  _ -> E.failAt (E.ctorName c) "@label takes one string"
+
+-- `fieldsT : String`, the first constructor's fields as reflected and
+-- rendered again: what a derive is given of a type
+@pub
+@derive_macro(Fields)
+deriveFields : Data -> List Decl ! Elab
+deriveFields d = case E.dataCtors d of
+  Nil -> E.fail "no constructors"
+  c :: rest -> Source ("fields" ++ E.dataName d ++ " : String\nfields" ++ E.dataName d ++ " = " ++ E.renderLit (E.Lit.Str (joined (E.ctorFields c)))) :: Nil
+
+joined : List Term -> String
+joined Nil = ""
+joined (t :: Nil) = E.renderTerm t
+joined (t :: rest) = E.renderTerm t ++ " | " ++ joined rest
+
+-- what a derive with a bug writes
+@pub
+@derive_macro(Broken)
+deriveBroken : Data -> List Decl ! Elab
+deriveBroken d = Source ("broken : Int\nbroken = \"not a number\"") :: Nil
+
+-- helpers named apart, with `fresh`
+@pub
+@derive_macro(Twice)
+deriveTwice : Data -> List Decl ! Elab
+deriveTwice d =
+  let
+    go = E.fresh "go"
+    t = E.dataName d
+    w = E.warn ("twice is a toy")
+  in Sig Nil go (E.arrow (local "Int") (local "Int"))
+    :: Def go (Clause (Pat.Var "n" :: Nil) (App (App (E.global "Std.Num.Int.max") (local "n")) (E.int 2)) :: Nil)
+    :: Sig Nil ("twice" ++ t) (local "Int")
+    :: Def ("twice" ++ t) (Clause Nil (App (local go) (E.int 1)) :: Nil)
+    :: Nil
+
+-- a derive and a type of one name, in namespaces of their own
+@pub
+data Tag = Tag Int
+
+@pub
+@derive_macro(Tag)
+tagged : Data -> List Decl ! Elab
+tagged d = Source ("@pub\ntagOf" ++ E.dataName d ++ " : Derives.Tag\ntagOf" ++ E.dataName d ++ " = Derives.Tag.Tag " ++ showInt (len (E.dataCtors d))) :: Nil
+
+-- two that each write an instance, at the same place in their text
+@pub
+trait Size a where
+  size : a -> Int
+
+@pub
+@derive_macro(Size)
+deriveSize : Data -> List Decl ! Elab
+deriveSize d = Source ("instance Derives.Size " ++ E.dataName d ++ " where\n  size x = " ++ showInt (len (E.dataCtors d))) :: Nil
+
+@pub
+trait Label a where
+  labelled : a -> String
+
+@pub
+@derive_macro(Label)
+deriveLabel : Data -> List Decl ! Elab
+deriveLabel d = Source ("instance Derives.Label " ++ E.dataName d ++ " where\n  labelled x = " ++ E.renderLit (E.Lit.Str (E.dataName d))) :: Nil
+
+-- one nobody else may have
+@derive_macro(Hidden)
+hidden : Data -> List Decl ! Elab
+hidden d = Nil
+
+-- a type anyone may have, whose derive nobody may
+@pub
+data Half = Half
+
+@derive_macro(Half)
+half : Data -> List Decl ! Elab
+half d = Nil
+
+-- not a derive at all
+@pub
+@derive_macro(Wrong)
+deriveWrong : Int -> Int
+deriveWrong n = n
+
+-- what runs away
+@pub
+@derive_macro(Spin)
+deriveSpin : Data -> List Decl ! Elab
+deriveSpin d = let n = countDown 100000000000 in Nil
+
+@terminating
+countDown : Int -> Int
+countDown n = if n <= 0 then 0 else countDown (n - 1)
+
+-- what writes what is not Idyll
+@pub
+@derive_macro(Garbled)
+deriveGarbled : Data -> List Decl ! Elab
+deriveGarbled d = Source "\"never closed" :: Nil
+
+-- what writes an expression
+@pub
+@derive_macro(Expr)
+deriveExpr : Data -> List Decl ! Elab
+deriveExpr d = Source "1 + 2" :: Nil
+
+-- what gives up, at the type and anywhere
+@pub
+@derive_macro(Refuse)
+deriveRefuse : Data -> List Decl ! Elab
+deriveRefuse d = E.failAt (E.dataName d) "not this type"
+
+@pub
+@derive_macro(Never)
+deriveNever : Data -> List Decl ! Elab
+deriveNever d = E.fail "never"
+
+-- what writes a module, with a derive of its own
+@pub
+@derive_macro(Nest)
+deriveNest : Data -> List Decl ! Elab
+deriveNest d = Source ("module Nest" ++ E.dataName d ++ " where\n  @derive(Names)\n  data Inner = In\n\n  @pub\n  nested : Int\n  nested = 1\n") :: Nil
+"#;
+
+/// A package that gives on the derives of another, and one of its own of a
+/// name the other has (`tests/derives.rs`'s).
+const GIVEN_ON: &str = "@pub\nuse Derives (Names, Tag)\n@pub\nuse Kit.Inner (Both)\nuse Std.Elab (Data, Decl, Elab)\n\n\
+                        @pub\n@derive_macro(Fields)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n\n\
+                        module Inner where\n  use Std.Elab (Data, Decl, Elab)\n\n  @pub\n  data Both = Both\n\n  \
+                        @pub(pkg)\n  @derive_macro(Both)\n  both : Data -> List Decl ! Elab\n  both d = Nil\n";
+
+/// The programs of `derives/`, each a package that depends on `Derives`
+/// (`d`), `Kit` (`k`) or neither: `tests/derives.rs`'s, and corners.
+const DERIVE_PROGRAMS: &[(&str, &str, &str)] = &[
+    ("names", "d", "use Derives (Names)\n\n@derive(Names, PartialEq)\ndata Shape a = @label(\"dot\") Dot | Circle Int | Box a a\n\n(countShape, nameOfShape (Shape.Box 1 2), nameOfShape (Shape.Dot {Int}), Shape.Circle {Int} 1 == Shape.Circle 1)\n"),
+    ("inner", "d", "module Inner where\n  use Derives as D\n  use D (Names)\n\n  @derive(Names)\n  @pub data Light = Red | Green\n\nInner.countLight\n"),
+    ("fields", "d", "use Derives (Fields)\n\n@derive(Fields)\ndata Op = Op ((x : [1] Int) -> Int ! {Div}) (List (Maybe String))\n\nfieldsOp\n"),
+    ("fields-raw", "d", "use Derives (Fields)\n\n@derive(Fields)\ndata R = R (let b = Int in b) (Pair Int  String) (List 2.5) (Array Int)\n\nfieldsR\n"),
+    ("twice", "d", "use Derives (Twice)\n\ngo : Int -> Int\ngo n = 100\n\nmax : Int -> Int -> Int\nmax a b = 0 - 1\n\n@derive(Twice)\ndata T = A\n\n(twiceT, go 1)\n"),
+    ("label-wrong", "d", "use Derives (Names)\n\n@derive(Names)\ndata T = @label(1) A | B\n\n1\n"),
+    ("label-float", "d", "use Derives (Names)\n\n@derive(Names)\ndata T = A | @label(1.5) B\n\n1\n"),
+    ("attr-float", "d", "use Derives (Names)\n\n@derive(Names)\n@size(2.5, \"a\")\ndata T = A\n\n1\n"),
+    ("missing", "d", "@derive(Names)\ndata T = A\n\n1\n"),
+    ("nowhere", "d", "@derive(Nmaes)\ndata T = A\n\n1\n"),
+    ("no-dependency", "", "@derive(Names)\ndata T = A\n\n1\n"),
+    ("wrong", "d", "use Derives (Wrong)\n\n@derive(Wrong)\ndata T = A\n\n1\n"),
+    ("old", "d", "use Derives (deriveNames)\n\n@derive(Names)\ndata T = A\n\n1\n"),
+    ("use-all", "d", "use Derives\n\n@derive(Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("use-glob", "d", "use Derives.*\n\n@derive(Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("use-alias-list", "d", "use Derives as D (Names)\n\n@derive(Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("use-one", "d", "use Derives.Names\n\n@derive(Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("use-alias", "d", "use Derives as D\n\n@derive(D.Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("use-path", "d", "@derive(Derives.Names, PartialEq)\ndata T = A | B\n\n(countT, T.A == T.B)\n"),
+    ("tag", "d", "use Derives (Tag)\n\n@derive(Tag)\ndata T = A | B\n\nn : Tag -> Int\nn (Tag.Tag k) = k\n\nn tagOfT\n"),
+    ("own-type", "d", "use Derives (Names)\n\ndata Names = None\n\n@derive(Names)\ndata T = A | B\n\ncountT\n"),
+    ("half", "d", "use Derives (Half)\n\n@derive(Half)\ndata T = A\n\n1\n"),
+    ("hidden", "d", "@derive(Derives.Hidden)\ndata T = A\n\n1\n"),
+    ("through", "k", "use Kit (Names)\n\n@derive(Names)\ndata T = A | B\n\ncountT\n"),
+    ("kept", "k", "use Kit (Both)\n\n@derive(Both)\ndata T = A Both\n\n1\n"),
+    ("two-ways", "dk", "use Kit (Names)\nuse Derives (Names)\n\n@derive(Names)\ndata T = A | B\n\ncountT\n"),
+    ("two", "dk", "use Kit (Fields)\nuse Derives (Fields)\n\n@derive(Fields)\ndata T = A Int\n\n1\n"),
+    ("told", "dk", "use Kit (Fields)\nuse Derives (Fields)\n\n@derive(Derives.Fields)\ndata T = A Int\n\nfieldsT\n"),
+    ("own", "", "use Std.Elab (Data, Decl, Elab)\n\n@derive_macro(None)\nnone : Data -> List Decl ! Elab\nnone d = Nil\n\n@derive(None)\ndata T = A\n\n1\n"),
+    ("own-public", "", "module Kit where\n  use Std.Elab (Data, Decl, Elab)\n\n  @pub\n  @derive_macro(Mine)\n  mine : Data -> List Decl ! Elab\n  mine d = Nil\n\nuse App.Kit (Mine)\n\n@derive(Kit.Mine)\n@pub\ndata T = A\n\n1\n"),
+    ("own-and-theirs", "d", "use Derives (Names)\nuse Std.Elab (Data, Decl, Elab)\n\n@derive_macro(Names)\nmine : Data -> List Decl ! Elab\nmine d = Nil\n\n@derive(Names)\ndata T = A | B\n\ncountT\n"),
+    ("macro-written", "d", "use Derives (Names)\n\nmacro both where\n  ($d:ident) => @derive($d) data Q = Yy; module In where { @derive($d) @pub data Z = Zz }\n\nboth!(Names)\n\ncountQ\n"),
+    ("macro-fields", "d", "use Derives (Fields)\n\nmacro wrap where\n  ($t:ident) => @derive(Fields) data $t = A (let b = Int in b) (Maybe   Int)\n\nwrap!(Q)\n\nfieldsQ\n"),
+    ("broken", "d", "use Derives (Broken)\n\n@derive(Broken)\ndata T = A\n\n1\n"),
+    ("cfg-ctors", "d", "use Derives (Names)\n\n@derive(Names)\ndata T = @label(\"a\") A | @cfg(fast) @label(\"t\") Turbo | @label(\"b\") @cfg(not(fast)) B\n\n(countT, nameOfT T.A, nameOfT T.B)\n"),
+    ("cfg-sigs", "d", "use Derives (Names)\n\n@derive(Names)\ndata T : Type where\n  @label(\"a\") A : T\n  @cfg(fast)\n  @label(\"t\") Turbo : T\n  @label(\"b\") @cfg(any(not(fast), test)) B : T\n\n(countT, nameOfT T.B)\n"),
+    ("record", "d", "use Derives (Fields, Names)\n\n@derive(Fields, Names)\n@pub\nrecord P = { x : Int, y : List String }\n\n(fieldsP, countP)\n"),
+    ("size", "d", "use Derives (Size, size)\n\n@derive(Size)\ndata Light = Red | Green\n\n@derive(Size)\ndata Coin = Heads | Tails | Edge\n\n(size Light.Red, size Coin.Edge)\n"),
+    ("size-label", "d", "use Derives (Size, size, Label, labelled)\n\n@derive(Size, Label)\ndata Light = Red | Green\n\n(size Light.Red, labelled Light.Red)\n"),
+    ("beside", "d", "instance Derives.Label Light where\n  labelled x = \"mine\"\n\n@derive(Derives.Size)\ndata Light = Red | Green\n\n(Derives.labelled Light.Red, Derives.size Light.Red)\n"),
+    ("reflect", "", "use Std.Macro (Reflect)\nuse Std.Macro as M\n\n@derive(Reflect, PartialEq)\ndata Shape a = Dot | Circle Int | Box a (List a)\n\n(M.readDatum (M.datumOf (Shape.Box \"lid\" (\"a\" :: Nil))) == Ok (Shape.Box \"lid\" (\"a\" :: Nil)), case (M.readDatum (M.Datum.Tag \"Circle\" Nil) : Result String (Shape Int)) of { Ok s -> \"read\"; Err e -> e })\n"),
+    ("garbled", "d", "use Derives (Garbled)\n\n@derive(Garbled)\ndata T = A\n\n1\n"),
+    ("expression", "d", "use Derives (Expr)\n\n@derive(Expr)\ndata T = A\n\n1\n"),
+    ("refuse", "d", "use Derives (Refuse)\n\n@derive(Refuse)\ndata T = A\n\n1\n"),
+    ("never", "d", "use Derives (Never, Names)\n\n@derive(Never, Names)\ndata T = A\n\ncountT\n"),
+    ("nest", "d", "use Derives (Nest)\n\n@derive(Nest)\ndata T = A\n\n1\n"),
+];
+
 /// `run` cases of the tree's own (the rest are the repository's,
 /// `repo_cases`): `parted/App`, which matches on the match patterns of each
 /// of a dependency's parts, and programs of `macros/`.
@@ -771,6 +1038,11 @@ pub fn tree_run_cases(dir: &Path) -> Vec<(String, String)> {
     // and programs that call macros (docs/MACROS.md)
     for name in ["vec", "consts", "recall", "getter", "rules-declare", "literals", "same-laid", "doubler"] {
         let at = dir.join("macros").join(name);
+        out.push((case_name("run", dir, &at), format!("entry {}\n", at.display())));
+    }
+    // and programs that use derives written in Idyll (docs/ELAB.md)
+    for name in ["names", "inner", "fields", "twice", "use-alias", "tag", "through", "told", "cfg-sigs", "record", "size-label", "beside", "reflect", "modules"] {
+        let at = dir.join("derives").join(name);
         out.push((case_name("run", dir, &at), format!("entry {}\n", at.display())));
     }
     out

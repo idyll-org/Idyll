@@ -128,7 +128,7 @@ use Copies (copiesCheck)
 use CutRead (readProgram)
 use Front (Parsed, parsedOf)
 use Front.Parsed.*
-use Build (Ready, ready, cutCase, expandCase)
+use Build (Ready, ready, cutCase, expandCase, deriveCase)
 use Run (buildPackage, runPackage, runCase)
 use Machine (Evaluated, Val, evaluateIn, show, errorText)
 use Machine.Evaluated.*
@@ -311,6 +311,7 @@ run "workspace" o files = dumpAll workspaceCase files
 run "resolve" o files = dumpAll resolveCase files
 run "cut" o files = cutAll files
 run "expand" o files = expandAll files
+run "derive" o files = deriveAll files
 run "runcase" o files = runAll files
 run pass o files = badUsage ()
 
@@ -561,6 +562,15 @@ expandAll : List String -> () ! Eff
 expandAll files =
   case ready () of
     Done rd -> dumpAllEff (expandCase rd.rdPrep rd.rdStd) files
+    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
+    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+
+-- What each case's build has its derives write and say
+-- (`Build.deriveCase`), after Std is compiled, once.
+deriveAll : List String -> () ! Eff
+deriveAll files =
+  case ready () of
+    Done rd -> dumpAllEff (deriveCase rd.rdPrep rd.rdStd) files
     Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
     Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 

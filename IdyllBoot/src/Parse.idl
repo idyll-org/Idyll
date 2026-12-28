@@ -19,7 +19,7 @@
 
 use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, Cocase, TypeKeyword, Let, In, Where, And, Or, Of, If, Then, Else)
-use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, tuple)
+use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, SAttr, tuple)
 use Syntax.Lit (Str)
 use Syntax.Icit.*
 use Syntax.Grade.*
@@ -57,7 +57,17 @@ data Fixity = Fixity Assoc Int
 -- What a parse reads: the source, its tokens (laid out, no newlines), the
 -- operators' fixities, and what its `@cfg` conditions are tested against.
 @pub
-record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity), cfg : Cfg }
+--
+-- `within` is put before the place a name is made from (an instance's, a
+-- section's): nothing in a module's own text, and `T:0:` in what a derive
+-- wrote, the first of type `T`'s (`parse_derived`'s `WITHIN`).
+record Env = {
+  src : String,
+  toks : Vector Tok,
+  fixities : List (String, Fixity),
+  cfg : Cfg,
+  within : String
+}
 
 -- A parse: nothing, or what it made, where it stopped, and how many errors
 -- it found on the way.
@@ -213,6 +223,31 @@ ahead p =
 end : P ()
 end = \e i n -> if i >= V.len e.toks then Yes () i n else No
 
+-- Where the next token starts, as a name made from it says it
+-- (`in_file`): after `within`.
+@pub
+hereNamed : P String
+hereNamed =
+  \e i n -> case here e i n of { Yes at j m -> Yes (e.within ++ showInt at) j m; No -> No }
+
+-- Where the next token starts, and what is put before it in a name made
+-- from it (`within`).
+@pub
+hereWithin : P (String, Int)
+hereWithin = \e i n -> case here e i n of { Yes at j m -> Yes (e.within, at) j m; No -> No }
+
+-- `p`, and where what it read starts and ends in the source.
+@pub
+spanned : {a : Type} -> P a -> P (a, Int, Int)
+spanned p =
+  \e i n ->
+    case p e i n of
+      No -> No
+      Yes x j m ->
+        let from = (case V.get e.toks i of { Just t -> t.start; Nothing -> stringByteLength e.src })
+            to = (case V.get e.toks (j - 1) of { Just t -> t.stop; Nothing -> from })
+        in Yes (x, from, to) j m
+
 -- Where the next token starts in the source.
 @pub
 here : P Int
@@ -364,9 +399,9 @@ tuplePattern Nil = Wild
 
 -- A section, `(+ 1)` or `(1 +)`: a function of the operand it is missing,
 -- named from where it is written.
-section : String -> Maybe Term -> Maybe Term -> Int -> Term
+section : String -> Maybe Term -> Maybe Term -> String -> Term
 section op lhs rhs at =
-  let x = "#section@" ++ showInt at
+  let x = "#section@" ++ at
       l = case lhs of { Just t -> t; Nothing -> var x }
       r = case rhs of { Just t -> t; Nothing -> var x }
   in Lam (Param x False Nothing Nothing) (binary l op r)
@@ -739,23 +774,37 @@ attrName e i n =
     Yes t j m -> Yes (textOf e t) j m
     No -> No
 
--- A constructor's attributes, in any order, each on a line of its own or
--- on the constructor's: its `@cfg`s, and whether it has any other.
+-- Any other attribute, as a derive is given it: where it is written too.
 @pub
-ctorAttrs : P (List CfgAttr, Bool)
+keptAttr : P SAttr
+keptAttr =
+  via (spanned otherAttr) (\p ->
+    case p of {
+      ((name, args), from, to) ->
+        SAttr { saName = name, saArgs = args, saFrom = from, saTo = to } })
+
+-- A constructor's attributes, in any order, each on a line of its own or
+-- on the constructor's: its `@cfg`s, and the others, for a derive to read.
+@pub
+ctorAttrs : P (List CfgAttr, List SAttr)
 ctorAttrs =
-  via (many (left (orElse (via cfgAttr Just) (via otherAttr (\x ->
-    Nothing))) (optional semi))) (\ys -> (justs ys, hasNothing ys))
+  via (many (left (orElse (via cfgAttr Cond) (via keptAttr Kept)) (optional semi))) (\ys ->
+    (conds ys, keptOnes ys))
 
-justs : {a : Type} -> List (Maybe a) -> List a
-justs Nil = Nil
-justs (Just x :: rest) = x :: justs rest
-justs (Nothing :: rest) = justs rest
+-- A constructor's attribute: a `@cfg`, or one kept for a derive.
+data CtorAttr = Cond CfgAttr | Kept SAttr
 
-hasNothing : {a : Type} -> List (Maybe a) -> Bool
-hasNothing Nil = False
-hasNothing (Nothing :: rest) = True
-hasNothing (Just x :: rest) = hasNothing rest
+use CtorAttr (Cond, Kept)
+
+conds : List CtorAttr -> List CfgAttr
+conds Nil = Nil
+conds (Cond c :: rest) = c :: conds rest
+conds (Kept a :: rest) = conds rest
+
+keptOnes : List CtorAttr -> List SAttr
+keptOnes Nil = Nil
+keptOnes (Cond c :: rest) = keptOnes rest
+keptOnes (Kept a :: rest) = a :: keptOnes rest
 
 -- ---------------------------------------------------------------------------
 -- Negative numbers
@@ -900,9 +949,9 @@ binder e i n =
 
 -- A lambda's binder, or `{x}` or `@{x}`, or a pattern in parentheses or a
 -- record's: each as a pattern, with where it starts.
-lambdaBinder : P (List (Int, Pat))
+lambdaBinder : P (List (String, Pat))
 lambdaBinder e i n =
-  (bind here (\at ->
+  (bind hereNamed (\at ->
     mapP (mapList (\(p : Pat) -> (at, p))) (choice (
       mapP (mapList Bind) binder
         :: via (braces lower) (\x -> Pat.Implicit Implicit (bindPat x) :: Nil)
@@ -1318,8 +1367,8 @@ decl e i n =
           if S.contains "." s then refuse else pure s)))) operand) rhsP) (\p ->
           case p of { (((l, op), r), rhs) -> Def op (l :: r :: Nil) Nothing rhs })
       wild =
-        via (both (left (both (left here (just Underscore)) (optional (right (just Colon) comp))) (just Eq)) term) (\p ->
-          case p of { ((at, ty), body) -> Def ("#_@" ++ showInt at) Nil ty (Plain body) })
+        via (both (left (both (left hereNamed (just Underscore)) (optional (right (just Colon) comp))) (just Eq)) term) (\p ->
+          case p of { ((at, ty), body) -> Def ("#_@" ++ at) Nil ty (Plain body) })
       sig = via (both (left defName (just Colon)) comp) (\p -> case p of { (f, ty) -> Sig f ty })
       copattern =
         via (both copatternLhs plainRhs) (\p ->
@@ -1434,10 +1483,10 @@ atom0 e i n =
     -- `(+)`
       :: mapP var (parens operatorName)
     -- `(+ 1)`
-      :: via (both here (parens (both chainOperator term))) (\p ->
+      :: via (both hereNamed (parens (both chainOperator term))) (\p ->
         case p of { (at, (op, r)) -> section op Nothing (Just r) at })
     -- `(e)`, a tuple `(a, b)`, or a section `(1 +)`
-      :: bind (both here (parens (both (sepBy True False term (just Comma)) (optional chainOperator)))) (\p ->
+      :: bind (both hereNamed (parens (both (sepBy True False term (just Comma)) (optional chainOperator)))) (\p ->
         case p of
           (at, (items, op)) ->
             case op of
@@ -1590,25 +1639,26 @@ lambda e i n =
   (via (both (right (just BackSlash) (many1 lambdaBinder)) (right (just RArrow) term)) (\p ->
     case p of { (groups, body) -> lambdaOf (concatList groups) body })) e i n
 
-isImplicitPat : (Int, Pat) -> Bool
+isImplicitPat : (String, Pat) -> Bool
 isImplicitPat (at, Pat.Implicit i q) = True
 isImplicitPat _ = False
 
 -- `\{a} x -> e` names an implicit argument, which only an equation's
 -- patterns can: such a lambda is one equation.
-lambdaOf : List (Int, Pat) -> Term -> Term
+lambdaOf : List (String, Pat) -> Term -> Term
 lambdaOf pats body
   | anyList isImplicitPat pats =
-    Equations ((mapList (\(p : (Int, Pat)) -> case p of { (at, q) -> q }) pats, Plain body) :: Nil)
+    Equations ((mapList (\(p : (String, Pat)) ->
+      case p of { (at, q) -> q }) pats, Plain body) :: Nil)
   | otherwise = lams pats body
 
 -- A parameter for each pattern; one that is not a name matched by a
 -- `case` on its parameter, named from where it is.
-lams : List (Int, Pat) -> Term -> Term
+lams : List (String, Pat) -> Term -> Term
 lams Nil body = body
 lams ((at, Bind p) :: rest) body = Lam p (lams rest body)
 lams ((at, other) :: rest) body =
-  let x = "#match@" ++ showInt at
+  let x = "#match@" ++ at
   in Lam (Param x False Nothing Nothing) (Case (var x) (Alt other (Plain (lams rest body)) :: Nil))
 
 -- A line of a `let` block or a `where` clause: a declaration, or a pattern

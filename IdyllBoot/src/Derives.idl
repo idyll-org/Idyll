@@ -1,0 +1,643 @@
+-- Derives written in Idyll (`compiler/idyllic/src/derive.rs`,
+-- docs/ELAB.md): `@derive(Lexer)` on a data type runs the function that
+-- `@derive_macro(Lexer)` makes the derive `Lexer`, an ordinary Idyll
+-- function from a package this one depends on, while the package is
+-- compiled.
+--
+-- It happens between parsing and renaming. For each data type with such a
+-- derive:
+--
+-- 1. the derive is found as the renamer finds any name, through the
+--    module's `use`s or by its path (`Rename.findDerives`);
+-- 2. the declaration is written as an Idyll expression that builds its
+--    `Std.Elab.Data` value (`reflectData`);
+-- 3. a program of one expression, `Std.Elab.runDerive f (..) n`, is checked
+--    against the package's dependencies and linked with them, `f` being the
+--    derive's function, named by a package of its own, `Derive'`;
+-- 4. it is run on the reference machine (`Machine.idl`), its memory
+--    watched, which answers the declarations the derive wrote, rendered as
+--    source by `Std.Elab.render`, or how the derive gave up;
+-- 5. that source is read as a file of its own, `<derived Lexer for Token>`,
+--    and its declarations are added to the module, beside the data type.
+--
+-- Places are the compiler's, as the macros' are (`Macros.idl`): a file
+-- each derive wrote comes after the package's modules and what its macros
+-- wrote, in the order they were written.
+
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Data, Ctor, Program, SAttr, ForDerive)
+use Syntax.Icit.*
+use Syntax.Visibility.*
+use Syntax.Grade.*
+use Syntax.Param.*
+use Syntax.Term (Universe, Var, Pi, Lam, App, IApp, Ann, Hole, Box, Inf, Range, Eff, Row, Array)
+use Syntax.Ctor (Fields)
+use Front (Parsed, parsedWithin)
+use Front.Parsed.*
+use Parse (Fixity)
+use Rename (Found, findDerives, firstUser)
+use Rename.Found.*
+use Hir (PackageNames)
+use Check (Base)
+use Packages (Package, emptyPackage)
+use Machine (Val, Evaluated, EvalError, evaluateWatched, errorText)
+use Machine.EvalError (OutOfFuel)
+use Macros (Diag, SFile, Checking, checkedProgram, watch, quote, listOf, nextBase, locate, boundary, conOf, listVal, strVal, allOf, fileLine, labelText, plainQuoted)
+use Macros.Diag.*
+use Cfg (Cfg)
+use Dump (showChar)
+use World as W
+use Std.Bool (not)
+use Std.String as S
+use Std.Collections.List as L
+
+-- The steps a derive may take before it is taken to have run away
+-- (`FUEL`): Scythe's lexer derive, which builds a minimised automaton,
+-- takes about 3 · 10^8.
+@pub
+deriveFuel : Int
+deriveFuel = 2000000000
+
+-- What running a package's derives came to: nothing to run; each module
+-- with what its derives wrote added, what was said, and every file, those
+-- the derives wrote last; or what boot/ cannot do, once a derive's program
+-- has it.
+@pub
+data Derived = Untouched | Derived (List Program) (List Diag) (List SFile) | Beyond String
+
+use Derived (Untouched)
+
+-- A package's derives as they run (`Runner`): what their programs are
+-- checked against, what each `@derive(..)` means, and the Refs of what
+-- they have so far.
+record Dr = {
+  drBase : Base,
+  drAll : List Package,
+  drDirect : List (String, Package),
+  drFirst : Int,
+  drPackage : String,
+  drCfg : Cfg,
+  drTable : List (String, Fixity),
+  drFound : List ((List String, Int, Int), Found),
+  -- where the next derive's `fresh` names are numbered from, so that no
+  -- two derives in the package make the same one
+  drFresh : Ref Int,
+  drFiles : Ref (List SFile),
+  -- what was said, latest first
+  drSaid : Ref (List Diag),
+  drBeyond : Ref (Maybe String)
+}
+
+say : Dr -> Diag -> () ! Mut
+say dr d = setRef dr.drSaid (d :: getRef dr.drSaid)
+
+-- An error said, with its labels and its help, and nothing for it.
+refused : {a : Type} -> Dr -> String -> List (Int, Int, String) -> List String -> Maybe a ! Mut
+refused dr message labels help = let _ = say dr (Diag True message labels help) in Nothing
+
+-- Whether a program has a data type with a derive written in Idyll
+-- (`has_derives`).
+@pub
+hasDerives : Program -> Bool ! Div
+hasDerives p =
+  L.any dataDerives p.datas or L.any (\(m : (String, Program)) ->
+    (case m of { (x, q) -> hasDerives q })) p.modules
+
+dataDerives : Data -> Bool ! Div
+dataDerives d =
+  case d.dfor of
+    Just fd -> not (L.isEmpty fd.fdNames)
+    Nothing -> False
+
+-- Run every derive of a package's modules (`find`, then `expand`): `paths`
+-- are the modules' paths and `programs` the modules, parsed and placed
+-- (`placed`), the root first; `files` every file so far; `table` the
+-- fixities the package is read with whole, and `cfg` what its `@cfg`s are
+-- tested against. The package is checked against `all` and `direct`,
+-- naming its things from `first`.
+@pub
+derivePackage
+   : Base
+  -> String
+  -> List Package
+  -> List (String, Package)
+  -> Int
+  -> Cfg
+  -> List (String, Fixity)
+  -> List SFile
+  -> List (List String)
+  -> List Program
+  -> Derived ! Eff
+derivePackage base name all direct first cfg table files paths programs
+  | not (L.any hasDerives programs) = Untouched
+  | otherwise =
+    let directNames =
+          L.map (\(np : (String, Package)) -> (case np of { (x, p) -> (x, p.pkNames) })) direct
+        found =
+          findDerives name (L.map (\(pp : (List String, Program)) ->
+            (case pp of {
+              (path, p) ->
+                (path, p, Nothing) })) (L.zip paths programs)) directNames (maxI first firstUser)
+        dr =
+          Dr {
+            drBase = base,
+            drAll = all,
+            drDirect = direct,
+            drFirst = first,
+            drPackage = name,
+            drCfg = cfg,
+            drTable = table,
+            drFound = found,
+            drFresh = newRef 0,
+            drFiles = newRef files,
+            drSaid = newRef Nil,
+            drBeyond = newRef Nothing
+          }
+        derived =
+          L.map (\(pp : (List String, Program)) ->
+            (case pp of { (path, p) -> deriveModule dr path p })) (L.zip paths programs)
+    in case getRef dr.drBeyond of
+      Just w -> Derived.Beyond w
+      Nothing -> Derived derived (L.reverse (getRef dr.drSaid)) (getRef dr.drFiles)
+
+maxI : Int -> Int -> Int
+maxI a b
+  | a > b = a
+  | otherwise = b
+
+-- The derives of the module at `path` and of the modules written inside it,
+-- those its derives wrote among them (`module`).
+deriveModule : Dr -> List String -> Program -> Program ! Eff
+deriveModule dr path p =
+  let withData =
+        L.foldl (\(q : Program) (d : Data) ->
+          (case d.dfor of
+            Just fd ->
+              L.foldl (\(q2 : Program) (ni : ((String, Int, Int), Int)) ->
+                (case ni of
+                  ((x, from, to), i) ->
+                    (case deriveOne dr path d fd (x, from, to) i of
+                      Just written -> added dr q2 written (from, to)
+                      Nothing -> q2))) q (numbered fd.fdNames 0)
+            Nothing -> q)) p (L.filter dataDerives p.datas)
+  in { withData |
+    modules =
+      L.map (\(m : (String, Program)) ->
+        (case m of {
+          (x, inner) -> (x, deriveModule dr (L.append path (x :: Nil)) inner) })) withData.modules }
+
+numbered : {a : Type} -> List a -> Int -> List (a, Int)
+numbered Nil k = Nil
+numbered (x :: rest) k = (x, k) :: numbered rest (k + 1)
+
+-- `Lexer` of `Scythe.Lexer`.
+short : String -> String ! Div
+short name =
+  case L.reverse (S.split "." name) of
+    x :: rest -> x
+    Nil -> name
+
+-- What `@derive(..)` written in module `path` from `from` to `to` means:
+-- what nothing was found for has no derive in scope.
+foundAt : Dr -> List String -> Int -> Int -> Found
+foundAt dr path from to =
+  case L.find (\(kf : ((List String, Int, Int), Found)) ->
+    (case kf of { ((p, a, b), f) -> a == from and b == to and p == path })) dr.drFound of
+    Just (k, f) -> f
+    Nothing -> NoneInScope Nil
+
+-- The function `@derive(name)` runs, and its name; or nothing, and why
+-- there is none is said (`function`).
+function : Dr -> List String -> (String, Int, Int) -> Maybe (Int, String) ! {Mut, Div}
+function dr path (name, from, to) =
+  let x = short name
+  in case foundAt dr path from to of
+    Runs f -> Just (f, symbolOf dr f x)
+    NoneInScope (m :: more) ->
+      refused dr ("no derive " ++ name ++ " in scope") ((from, to, "used here") :: Nil) (("bring it in by its name: use " ++ m ++ " (" ++ x ++ ")") :: Nil)
+    NoneInScope Nil ->
+      refused dr ("no derive " ++ name ++ " in scope") ((from, to, "used here") :: Nil) (("a derive is a function marked @derive_macro(" ++ x ++ "), of type " ++ deriveType ++ ", in a package this one depends on (docs/ELAB.md)") :: Nil)
+    PrivateTo y owner ->
+      refused dr (y ++ " is private to " ++ owner) ((from, to, "used here") :: Nil) ("a derive is as visible as the function that it runs: @pub, for another package to use it" :: Nil)
+    Several paths ->
+      refused dr ("two derives named " ++ x ++ " are in scope") ((from, to, S.join " or " paths) :: Nil) (("write the one meant with its path: @derive(" ++ firstOr x paths ++ ")") :: Nil)
+    OwnDerive ->
+      refused dr ("the derive " ++ x ++ " is defined in this package") ((from, to, "a derive is run while the package using it is compiled, so it comes from another") :: Nil) Nil
+
+-- The last segment of the path of a dependency's definition `f`, as its
+-- symbols have it; `x` if none has it.
+symbolOf : Dr -> Int -> String -> String ! Div
+symbolOf dr f x =
+  case L.find (\(s : (Int, (String, String))) -> fstOf s == f) (L.concatMap (\(p : Package) ->
+    p.pkCode.cdSymbols) dr.drAll) of
+    Just (u, (pkg, symbol)) -> short symbol
+    Nothing -> x
+
+fstOf : (Int, (String, String)) -> Int
+fstOf (u, pp) = u
+
+firstOr : String -> List String -> String
+firstOr x (p :: more) = p
+firstOr x Nil = x
+
+-- A package that has nothing and gives one name, `run`, which is the
+-- function `f` of some other (`running`).
+running : Int -> Package
+running f =
+  let names = emptyPackage.pkNames
+  in { emptyPackage |
+    pkName = "Derive'",
+      pkNames = { names | pnModules = Nil :: Nil, pnExports = (Nil, "run", f, Public) :: Nil } }
+
+-- The type a derive's function has, as the errors say it.
+deriveType : String
+deriveType = "Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab"
+
+-- Run `@derive(name)`, the `i`th of `d`'s derives, on it: the declarations
+-- it wrote, read, or nothing if it gave up (and that is said) (`derive`).
+deriveOne
+   : Dr
+  -> List String
+  -> Data
+  -> ForDerive
+  -> (String, Int, Int)
+  -> Int
+  -> Maybe Program ! Eff
+deriveOne dr path d fd (name, from, to) i
+  | isJustB (getRef dr.drBeyond) = Nothing
+  | otherwise =
+    case function dr path (name, from, to) of
+      Nothing -> Nothing
+      Just (f, called) ->
+        (case reflectData dr d fd of
+          Wrong a b why ->
+            refused dr ("@derive(" ++ name ++ ") cannot be given this declaration: " ++ why) ((a, b, why) :: Nil) Nil
+          Text reflected ->
+            let text =
+                  "Std.Elab.runDerive Derive'.run (" ++ reflected ++ ") " ++ showInt (getRef dr.drFresh) ++ "\n"
+                direct = L.append dr.drDirect (("Derive'", running f) :: Nil)
+            in ran dr d fd (name, from, to) i called (checkedProgram dr.drBase dr.drAll direct dr.drFirst (dr.drPackage ++ "'derive") text))
+
+isJustB : {a : Type} -> Maybe a -> Bool
+isJustB (Just x) = True
+isJustB Nothing = False
+
+-- What a derive's program came to, run.
+ran
+   : Dr
+  -> Data
+  -> ForDerive
+  -> (String, Int, Int)
+  -> Int
+  -> String
+  -> Checking
+  -> Maybe Program ! Eff
+ran dr d fd (name, from, to) i called checking =
+  case checking of
+    Checking.Beyond w -> let _ = setRef dr.drBeyond (Just w) in Nothing
+    Checking.Unread problem ->
+      refused dr ("@derive(" ++ name ++ ") could not run " ++ called ++ ": " ++ problem) ((from, to, called ++ " should be a " ++ deriveType) :: Nil) Nil
+    Checking.Ready ck ->
+      (case evaluateWatched ck deriveFuel (W.captured ()) (watch ()) of
+        Nothing -> Nothing
+        Just (Evaluated.Failed e) ->
+          refused dr ("@derive(" ++ name ++ ") did not finish: " ++ stopped e) ((from, to, called ++ " stopped here") :: Nil) Nil
+        Just (Evaluated.Answered v steps) ->
+          answered dr d fd (name, from, to) i called (readResult v))
+
+-- Why a run stopped, as a derive's error says it.
+stopped : EvalError -> String ! Div
+stopped OutOfFuel = "it took more than " ++ showInt deriveFuel ++ " steps"
+stopped other = errorText other
+
+-- What a derive answered, said or read (`derive`, past the run).
+answered
+   : Dr
+  -> Data
+  -> ForDerive
+  -> (String, Int, Int)
+  -> Int
+  -> String
+  -> Answer
+  -> Maybe Program ! Eff
+answered dr d fd (name, from, to) i called answer =
+  case answer of
+    Gave Nothing why -> refused dr ("derive " ++ name ++ ": " ++ why) ((from, to, why) :: Nil) Nil
+    Gave (Just c) why ->
+      (case namedAt d fd c (from, to) of
+        (a, b) ->
+          refused dr ("derive " ++ name ++ ": " ++ why) ((a, b, why) :: (from, to, "the derive that said so") :: Nil) Nil)
+    Unreadable ->
+      refused dr ("@derive(" ++ name ++ ") answered something that is not a derive's answer") ((from, to, "here") :: Nil) Nil
+    Wrote warnings source next ->
+      let _ = setRef dr.drFresh next
+          _ =
+            L.foldl (\(u : ()) (w : String) ->
+              say dr (Diag False ("derive " ++ name ++ ": " ++ w) ((from, to, w) :: Nil) Nil)) () warnings
+          file = "<derived " ++ short name ++ " for " ++ d.dname ++ ">"
+          base = nextBase (getRef dr.drFiles)
+          written = SFile { sfName = file, sfText = source, sfBase = base }
+          _ = setRef dr.drFiles (L.append (getRef dr.drFiles) (written :: Nil))
+      -- a module has one type of this name, with one `i`th derive
+      in case parsedWithin dr.drCfg (Just dr.drTable) (d.dname ++ ":" ++ showInt i ++ ":") source of
+        Parsed p -> Just (placed (\(x : Int) -> base + x) (\(x : Int) -> base + x) p)
+        Refused ->
+          refused dr ("what @derive(" ++ name ++ ") wrote is not Idyll") ((from, to, called ++ " wrote " ++ file) :: Nil) Nil
+
+-- Where the constructor a derive gave up at is written, or the type, by
+-- its name; where the derive is, if neither is called that.
+namedAt : Data -> ForDerive -> String -> (Int, Int) -> (Int, Int) ! Div
+namedAt d fd c at
+  | c == d.dname = fd.fdName
+  | otherwise =
+    case L.find (\(cs : ((String, Ctor), (Int, Int))) ->
+      ctorName cs == c) (L.zip d.ctors fd.fdCtors) of
+      Just (cx, span) -> span
+      Nothing -> at
+
+ctorName : ((String, Ctor), (Int, Int)) -> String
+ctorName ((x, shape), span) = x
+
+-- Add what a derive wrote to the module (`add`): the instances it wrote
+-- are taken to end, as those the compiler writes for `@derive` are.
+added : Dr -> Program -> Program -> (Int, Int) -> Program ! {Mut, Div}
+added dr p written (from, to) =
+  let _ =
+        (case written.body of
+          Just e ->
+            say dr (Diag True "a derive wrote an expression; it may only write declarations" ((from, to, "this derive") :: Nil) Nil)
+          Nothing -> ())
+      w = vouched written
+  in { p |
+    datas = L.append p.datas w.datas,
+      effects = L.append p.effects w.effects,
+      decls = L.append p.decls w.decls,
+      uses = L.append p.uses w.uses,
+      vis = L.append p.vis w.vis,
+      terminating = L.append p.terminating w.terminating,
+      exports = L.append p.exports w.exports,
+      hints = L.append p.hints w.hints,
+      matchPatterns = L.append p.matchPatterns w.matchPatterns,
+      deriveMacros = L.append p.deriveMacros w.deriveMacros,
+      modules = L.append p.modules w.modules }
+
+vouched : Program -> Program ! Div
+vouched p =
+  { p | judged = Nil, modules = L.map (\(m : (String, Program)) ->
+    (case m of { (x, q) -> (x, vouched q) })) p.modules }
+
+-- ---------------------------------------------------------------------------
+-- Places
+-- ---------------------------------------------------------------------------
+
+-- A program whose data types say where their derives and what they are
+-- given are written as a byte of the text parsed, saying it as the
+-- compiler's places: `start` places where something starts, `stop` where
+-- it ends.
+@pub
+placed : (Int -> Int) -> (Int -> Int) -> Program -> Program ! Div
+placed start stop p =
+  { p |
+    datas = L.map (placedData start stop) p.datas,
+      modules = L.map (\(m : (String, Program)) ->
+        (case m of { (x, q) -> (x, placed start stop q) })) p.modules }
+
+placedData : (Int -> Int) -> (Int -> Int) -> Data -> Data ! Div
+placedData start stop d =
+  case d.dfor of
+    Nothing -> d
+    Just fd ->
+      let span = \(ab : (Int, Int)) -> (case ab of { (a, b) -> (start a, stop b) })
+          attr = \(a : SAttr) -> { a | saFrom = start a.saFrom, saTo = stop a.saTo }
+          spanOf = fd.fdSpanOf
+      in { d |
+        dfor =
+          Just { fd |
+            fdNames = L.map (\(n : (String, Int, Int)) ->
+              (case n of { (x, a, b) -> (x, start a, stop b) })) fd.fdNames,
+              fdAttrs = L.map attr fd.fdAttrs,
+              fdCtorAttrs = L.map (\(as : List SAttr) -> L.map attr as) fd.fdCtorAttrs,
+              fdName = span fd.fdName,
+              fdCtors = L.map span fd.fdCtors,
+              fdSpanOf = \(t : Term) ->
+                (case spanOf t of { Just ab -> Just (span ab); Nothing -> Nothing }) } }
+
+-- ---------------------------------------------------------------------------
+-- The declaration, as an expression that builds its `Std.Elab.Data`
+-- ---------------------------------------------------------------------------
+
+-- What a declaration is written as: its text, or where something in it is
+-- that a derive cannot be given, and why.
+data Reflected = Text String | Wrong Int Int String
+
+use Reflected.*
+
+elab : String -> String
+elab ctor = "Std.Elab." ++ ctor
+
+-- `x`, if there is one, as `Just (..)` of it written by `f`.
+maybeOf : {a : Type} -> (a -> String ! e) -> Maybe a -> String ! e
+maybeOf f (Just x) = "(Just (" ++ f x ++ "))"
+maybeOf f Nothing = "Nothing"
+
+visibility : Visibility -> String
+visibility Private = elab "Visibility.Private"
+visibility Super = elab "Visibility.Super"
+visibility Package = elab "Visibility.Package"
+visibility Public = elab "Visibility.Public"
+
+icitOf : Icit -> String
+icitOf Explicit = elab "Icit.Explicit"
+icitOf Implicit = elab "Icit.Implicit"
+icitOf Auto = elab "Icit.Auto"
+
+subject : Grade -> Term
+subject (Grade s inType) = s
+
+-- `reflect_data`.
+reflectData : Dr -> Data -> ForDerive -> Reflected ! {Mut, Div}
+reflectData dr d fd =
+  case reflectAttrs fd.fdAttrs of
+    Wrong a b why -> Wrong a b why
+    Text attrs ->
+      let params = L.map (reflectParam dr fd) d.dparams
+      in case reflectCtors dr fd d.ctors 0 Nil of
+        Wrong a b why -> Wrong a b why
+        Text ctors ->
+          Text (S.join " " (elab "Data.Data" :: attrs :: visibility d.dvis :: quote d.dname :: listOf params :: ctors :: Nil))
+
+reflectParam : Dr -> ForDerive -> (String, Maybe Term) -> String ! {Mut, Div}
+reflectParam dr fd (x, k) =
+  elab "Param.Param" ++ " " ++ quote x ++ " " ++ maybeOf (reflectTerm dr fd) k
+
+reflectCtors
+   : Dr
+  -> ForDerive
+  -> List (String, Ctor)
+  -> Int
+  -> List String
+  -> Reflected ! {Mut, Div}
+reflectCtors dr fd Nil i acc = Text (listOf (L.reverse acc))
+reflectCtors dr fd ((name, shape) :: rest) i acc =
+  case reflectAttrs (case nth fd.fdCtorAttrs i of { Just as -> as; Nothing -> Nil }) of
+    Wrong a b why -> Wrong a b why
+    Text attrs ->
+      let ctor =
+            (case shape of
+              Fields fs ->
+                elab "Ctor.Ctor" ++ " " ++ attrs ++ " " ++ quote name ++ " " ++ listOf (L.map (reflectTerm dr fd) fs)
+              Ctor.Sig ty ->
+                elab "Ctor.Sig" ++ " " ++ attrs ++ " " ++ quote name ++ " (" ++ reflectTerm dr fd ty ++ ")")
+      in reflectCtors dr fd rest (i + 1) (ctor :: acc)
+
+nth : {a : Type} -> List a -> Int -> Maybe a
+nth Nil k = Nothing
+nth (x :: rest) k
+  | k <= 0 = Just x
+  | otherwise = nth rest (k - 1)
+
+reflectAttrs : List SAttr -> Reflected ! Div
+reflectAttrs attrs = reflectAttrsFrom attrs Nil
+
+reflectAttrsFrom : List SAttr -> List String -> Reflected ! Div
+reflectAttrsFrom Nil acc = Text (listOf (L.reverse acc))
+reflectAttrsFrom (a :: rest) acc =
+  case allOf reflectLit a.saArgs of
+    Just args ->
+      reflectAttrsFrom rest ((elab "Attr.Attr" ++ " " ++ quote a.saName ++ " " ++ listOf args) :: acc)
+    Nothing ->
+      Wrong
+        a.saFrom
+        a.saTo
+        ("@" ++ a.saName ++ " has an argument a derive cannot be given: a derive's attributes take strings, characters, whole numbers and True or False")
+
+reflectLit : Lit -> Maybe String ! Div
+reflectLit Lit.Unit = Just (elab "Lit.Unit")
+reflectLit (Lit.Int n)
+  | n < 0 = Just (elab "Lit.Int" ++ " (0 - " ++ S.drop (showInt n) 1 ++ ")")
+  | otherwise = Just (elab "Lit.Int" ++ " " ++ showInt n)
+reflectLit (Lit.Bool b) = Just (elab "Lit.Bool" ++ (if b then " True" else " False"))
+reflectLit (Lit.Str s) = Just (elab "Lit.Str" ++ " " ++ quote s)
+reflectLit (Lit.Char c) = Just (elab "Lit.Char" ++ " " ++ showChar c)
+reflectLit other = Nothing
+
+-- A term, reflected; what `Std.Elab.Term` has no constructor for is given
+-- as its source text, `Raw` (`reflect_term`).
+reflectTerm : Dr -> ForDerive -> Term -> String ! {Mut, Div}
+reflectTerm dr fd t =
+  let go = reflectTerm dr fd
+  in case t of
+    Universe -> elab "Term.Universe"
+    Var x -> elab "Term.Var" ++ " (" ++ elab "Name.Local" ++ " " ++ quote x ++ ")"
+    Term.Lit l ->
+      (case reflectLit l of
+        Just r -> elab "Term.Lit" ++ " (" ++ r ++ ")"
+        Nothing -> raw dr fd t)
+    Pi binder icit grade dom cod ->
+      S.join " " (elab "Term.Pi" :: maybeOf quote binder :: icitOf icit :: maybeOf (\(g : Grade) ->
+        go (subject g)) grade :: ("(" ++ go dom ++ ")") :: ("(" ++ go cod ++ ")") :: Nil)
+    Lam (Param x False Nothing ty) body ->
+      elab "Term.Lam" ++ " " ++ quote x ++ " " ++ maybeOf go ty ++ " (" ++ go body ++ ")"
+    App f a -> elab "Term.App" ++ " (" ++ go f ++ ") (" ++ go a ++ ")"
+    IApp f a -> elab "Term.ImplicitApp" ++ " (" ++ go f ++ ") (" ++ go a ++ ")"
+    Ann e ty -> elab "Term.Ann" ++ " (" ++ go e ++ ") (" ++ go ty ++ ")"
+    Hole -> elab "Term.Hole"
+    Box e -> elab "Term.Boxed" ++ " (" ++ go e ++ ")"
+    Inf -> elab "Term.Inf"
+    Range a b -> elab "Term.Range" ++ " (" ++ go a ++ ") (" ++ go b ++ ")"
+    Eff a e -> elab "Term.Eff" ++ " (" ++ go a ++ ") (" ++ go e ++ ")"
+    Row labels tail -> elab "Term.Row" ++ " " ++ listOf (L.map go labels) ++ " " ++ maybeOf go tail
+    Array items -> elab "Term.Array" ++ " " ++ listOf (L.map go items)
+    _ -> raw dr fd t
+
+-- A term as its source text, `_` where that cannot be read.
+raw : Dr -> ForDerive -> Term -> String ! {Mut, Div}
+raw dr fd t =
+  let text =
+        (case fd.fdSpanOf t of
+          Just (a, b) ->
+            (case locate (getRef dr.drFiles) a of
+              Just (f, at)
+                | b >= a and at + (b - a) <= stringByteLength f.sfText and boundary f.sfText at and boundary f.sfText (at + (b - a)) ->
+                  stringSlice f.sfText at (at + (b - a))
+                | otherwise -> "_"
+              Nothing -> "_")
+          Nothing -> "_")
+  in elab "Term.Raw" ++ " " ++ quote text
+
+-- ---------------------------------------------------------------------------
+-- What the derive answered
+-- ---------------------------------------------------------------------------
+
+-- `runDerive`'s answer: the warnings, the source and where `fresh` names go
+-- on from; that the derive gave up, at a constructor or the type (by its
+-- name) or not, and why; or something else.
+data Answer = Wrote (List String) String Int | Gave (Maybe String) String | Unreadable
+
+use Answer.*
+
+-- `Ok (warnings, source, next)`, or `Err (Failure at why)` (`read_result`).
+readResult : Val -> Answer ! Div
+readResult v =
+  case conOf v of
+    Just ("Ok", triple :: Nil) ->
+      (case conOf triple of
+        Just (c, ws :: rest :: Nil) ->
+          (case conOf rest of
+            Just (c2, source :: next :: Nil) ->
+              (case (listVal ws, strVal source, next) of
+                (Just wl, Just s, Val.Int n) ->
+                  (case allOf strVal wl of
+                    Just warnings -> Wrote warnings s n
+                    Nothing -> Unreadable)
+                _ -> Unreadable)
+            _ -> Unreadable)
+        _ -> Unreadable)
+    Just ("Err", failure :: Nil) ->
+      (case conOf failure of
+        Just (c, at :: why :: Nil) ->
+          (case (conOf at, strVal why) of
+            (Just (j, x :: Nil), Just w) ->
+              (case strVal x of { Just ctor -> Gave (Just ctor) w; Nothing -> Unreadable })
+            (other, Just w) -> Gave Nothing w
+            _ -> Unreadable)
+        _ -> Unreadable)
+    _ -> Unreadable
+
+-- ---------------------------------------------------------------------------
+-- What the tests compare
+-- ---------------------------------------------------------------------------
+
+-- What a package's derives came to, as `tests/boot.rs`'s `derive_case`
+-- writes the compiler's: each file a derive wrote (those after the first
+-- `before`), then what was said.
+@pub
+derivedDump : Int -> Derived -> String ! Div
+derivedDump before (Derived programs said files) =
+  S.join "\n" (L.append (L.map fileLine (dropL before files)) (L.map deriveLine said))
+derivedDump before other = ""
+
+dropL : {a : Type} -> Int -> List a -> List a
+dropL k Nil = Nil
+dropL k (x :: rest)
+  | k <= 0 = x :: rest
+  | otherwise = dropL (k - 1) rest
+
+-- A diagnostic as the harness writes it: of a derive's program that did
+-- not check, only that it could not be run.
+deriveLine : Diag -> String ! Div
+deriveLine (Diag err message labels help) =
+  case S.indexOf ") could not run " message of
+    Just k ->
+      let rest = S.drop message k
+          cut =
+            (case S.indexOf ": " rest of { Just j -> S.take message (k + j); Nothing -> message })
+      in kind err ++ plainQuoted cut ++ S.concatAll (L.map labelText labels)
+    Nothing ->
+      kind err ++ plainQuoted message ++ S.concatAll (L.map labelText labels) ++ S.concatAll (L.map helpText help)
+
+helpText : String -> String ! Div
+helpText h = " help " ++ plainQuoted h
+
+kind : Bool -> String
+kind True = "error "
+kind False = "warning "
