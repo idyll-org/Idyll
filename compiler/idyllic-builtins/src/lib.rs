@@ -457,6 +457,17 @@ pub enum Native {
     CompactAdd,
     /// `{a : Type} -> Compact a -> Int`: the bytes the region holds
     CompactSize,
+    /// `Thunk : Type -> Type`: a value put off until it is first asked
+    /// for, then kept (see `Std.Thunk`)
+    Thunk,
+    /// `{a : Type} -> (() -> a) -> Thunk a`: `f ()` put off
+    ThunkDelay,
+    /// `{a : Type} -> Thunk a -> a`: what the thunk gives, worked out the
+    /// first time it is asked for and kept for every time after
+    ThunkForce,
+    /// `{a : Type} -> (Thunk a -> a) -> Thunk a ! Div`: a thunk of what `f`
+    /// gives of the thunk itself, a knot tied through it
+    ThunkFix,
     /// An operation on numbers of one type, `int8Add : Int8 -> Int8 ->
     /// Int8`: what the prelude's instances for the sized integers and
     /// the floats are made of (see [`num`]).
@@ -465,7 +476,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 80] = [
+    pub const NAMED: [Native; 84] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -546,6 +557,10 @@ impl Native {
         Native::CompactGet,
         Native::CompactAdd,
         Native::CompactSize,
+        Native::Thunk,
+        Native::ThunkDelay,
+        Native::ThunkForce,
+        Native::ThunkFix,
     ];
 
     /// Every native there is.
@@ -638,6 +653,10 @@ impl Native {
             Native::CompactGet => "getCompact",
             Native::CompactAdd => "compactAdd",
             Native::CompactSize => "compactSize",
+            Native::Thunk => "Thunk",
+            Native::ThunkDelay => "delay",
+            Native::ThunkForce => "force",
+            Native::ThunkFix => "fix",
         }
     }
 
@@ -647,7 +666,7 @@ impl Native {
 
     /// A type constructor, rather than an operation: erased at run time.
     pub fn is_type(self) -> bool {
-        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact)
+        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact | Native::Thunk)
     }
 
     /// A type whose values are linear: never shared, so changed in place
@@ -657,12 +676,14 @@ impl Native {
     }
 
     /// An operation whose type ends in an effect the runtime does itself:
-    /// a cell's, `Mut`; a thread's or a channel's, `Thread`; and a
+    /// a cell's, `Mut`; a knot's, `Div`; a thread's or a channel's, `Thread`; and a
     /// transaction's, `Stm`. What it does is seen, so it is no function of
     /// its arguments.
     pub fn effect(self) -> Option<&'static str> {
         Some(match self {
             Native::NewRef | Native::GetRef | Native::SetRef => "Mut",
+            // (a knot may be tied so that forcing it goes round for ever)
+            Native::ThunkFix => "Div",
             Native::ThreadSpawn
             | Native::ThreadAwait
             | Native::ThreadYield
@@ -715,7 +736,7 @@ impl Native {
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
-            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact => 0,
+            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact | Native::Thunk => 0,
             Native::ThreadSpawn
             | Native::ThreadAwait
             | Native::ThreadYield
@@ -764,7 +785,10 @@ impl Native {
             | Native::ProcessStderr
             | Native::CompactMake
             | Native::CompactGet
-            | Native::CompactSize => 1,
+            | Native::CompactSize
+            | Native::ThunkDelay
+            | Native::ThunkForce
+            | Native::ThunkFix => 1,
             Native::ArrayAt
             | Native::ArrayPush
             | Native::ArrayConcat

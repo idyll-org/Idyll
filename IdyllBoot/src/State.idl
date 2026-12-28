@@ -391,7 +391,8 @@ setRecursions t m = let a = getRef t.aside in setRef t.aside { a | aRecursions =
 -- Which of each data type's and effect's parameters one of it may be
 -- widened in, as subtyping does (the Rust `covariant_params`, see
 -- `Positivity.idl`): those it uses strictly positively, but never inside
--- what is changed in place; of the native types, an array's only.
+-- what is changed in place; of the native types, an array's and a thunk's
+-- only.
 @pub
 covariantOf : Tc -> Map Int (List Bool) ! Checks
 covariantOf t = (getRef t.aside).aCovariant
@@ -399,6 +400,15 @@ covariantOf t = (getRef t.aside).aCovariant
 @pub
 setCovariant : Tc -> Map Int (List Bool) -> () ! Checks
 setCovariant t m = let a = getRef t.aside in setRef t.aside { a | aCovariant = m }
+
+-- Whether `u` is a native type that holds what it is given, and is never
+-- changed in place as seen: an array or a thunk.
+@pub
+holdsAsSeen : Tc -> Int -> Bool ! Checks
+holdsAsSeen t u =
+  case M.lookup u (getRef t.natives) of
+    Just name -> name == "Array" or name == "Thunk"
+    Nothing -> False
 
 -- What is to have one effect of each head, checked once the definition is
 -- closed and every row variable in it found (`handlers.rs`'s `RowWant`),

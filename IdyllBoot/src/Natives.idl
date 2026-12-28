@@ -30,21 +30,21 @@ findIn key ((names, k) :: rest)
 -- Generated (see above): not to be edited by hand.
 table : List (String, NativeKind)
 table =
-  (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar Compact ",
+  (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar Compact Thunk ",
     NativeKind { nkType = True, nkArity = 0, nkProofs = 0, nkEffect = Nothing }) ::
     (" arrayLen arrayPop arrayFromList arrayToList marrayLen marrayFreeze marrayThaw " ++
       " stringByteLength stringToChars charsToString charCode charFromCode stringHash charHash " ++
       " boolHash stringToBytes bytesToString bytesToHex bytesFromHex ffiAnswerInt ffiAnswerFloat " ++
       " ffiAnswerText processStatus processStdout processStderr compact getCompact compactSize " ++
-      " intToFloat intBitNot intPopCount intHash int8Show int8ToInt int8FromInt int8ToFloat " ++
-      " int8BitNot int8PopCount int8Hash int16Show int16ToInt int16FromInt int16ToFloat " ++
-      " int16BitNot int16PopCount int16Hash int32Show int32ToInt int32FromInt int32ToFloat " ++
-      " int32BitNot int32PopCount int32Hash uint8Show uint8ToInt uint8FromInt uint8ToFloat " ++
-      " uint8BitNot uint8PopCount uint8Hash uint16Show uint16ToInt uint16FromInt uint16ToFloat " ++
-      " uint16BitNot uint16PopCount uint16Hash uint32Show uint32ToInt uint32FromInt uint32ToFloat " ++
-      " uint32BitNot uint32PopCount uint32Hash uint64Show uint64ToInt uint64FromInt uint64ToFloat " ++
-      " uint64BitNot uint64PopCount uint64Hash floatShow floatToFloat32 floatFloor floatHash " ++
-      " float32Show float32ToFloat float32Floor float32Hash ",
+      " delay force intToFloat intBitNot intPopCount intHash int8Show int8ToInt int8FromInt " ++
+      " int8ToFloat int8BitNot int8PopCount int8Hash int16Show int16ToInt int16FromInt " ++
+      " int16ToFloat int16BitNot int16PopCount int16Hash int32Show int32ToInt int32FromInt " ++
+      " int32ToFloat int32BitNot int32PopCount int32Hash uint8Show uint8ToInt uint8FromInt " ++
+      " uint8ToFloat uint8BitNot uint8PopCount uint8Hash uint16Show uint16ToInt uint16FromInt " ++
+      " uint16ToFloat uint16BitNot uint16PopCount uint16Hash uint32Show uint32ToInt uint32FromInt " ++
+      " uint32ToFloat uint32BitNot uint32PopCount uint32Hash uint64Show uint64ToInt uint64FromInt " ++
+      " uint64ToFloat uint64BitNot uint64PopCount uint64Hash floatShow floatToFloat32 floatFloor " ++
+      " floatHash float32Show float32ToFloat float32Floor float32Hash ",
       NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Nothing }) ::
     (" arrayAt ",
       NativeKind { nkType = False, nkArity = 2, nkProofs = 1, nkEffect = Nothing }) ::
@@ -80,4 +80,6 @@ table =
       NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Stm" }) ::
     (" stmWrite ",
       NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Just "Stm" }) ::
+    (" fix ",
+      NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Div" }) ::
     Nil

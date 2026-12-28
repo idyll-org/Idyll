@@ -80,6 +80,7 @@ stdSources =
     ("Test.Property", includeStr "../../lib/Std/src/Test/Property.idl") ::
     ("Terminal", includeStr "../../lib/Std/src/Terminal.idl") ::
     ("Thread", includeStr "../../lib/Std/src/Thread.idl") ::
+    ("Thunk", includeStr "../../lib/Std/src/Thunk.idl") ::
     ("Time", includeStr "../../lib/Std/src/Time.idl") ::
     ("Tls", includeStr "../../lib/Std/src/Tls.idl") ::
     ("Tuple", includeStr "../../lib/Std/src/Tuple.idl") ::

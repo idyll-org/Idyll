@@ -1118,25 +1118,49 @@ levelsFrom l n
   | otherwise = l :: levelsFrom (l + 1) (n - 1)
 
 termApp : Walk -> Core -> Int -> () ! {Mut, Div}
-termApp w c lvl =
-  case spineOf c Nil of
-    (head, args) ->
-      -- (a constructor's fields are what it gives; what a function applied
-      -- gives is what its body does, but what it is given it may observe as
-      -- often as it likes)
-      let given =
-            (case head of
-              Opaque u x ->
-                (case (w.wGraph, M.lookup u w.wIndex) of
-                  (Nothing, Just to) ->
-                    let s = summary w (M.getOr 0 to w.wArities) (somes args) lvl
-                        _ = setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
-                    in Nothing
-                  _
-                    | M.member u (getRef w.wT.ctors) -> getRef w.wCredit
-                    | otherwise -> Nothing)
-              _ -> let _ = term w head lvl in Nothing)
-      in termAllAt w given args lvl
+termApp w c lvl = case spineOf c Nil of (head, args) -> termSpine w head args lvl
+
+-- (a thunk is a `cocase` with one destructor, `force`: what `delay`'s
+-- function gives is observed once more than the thunk, and what `force` is
+-- given once more than what it gives)
+termSpine : Walk -> Core -> List Core -> Int -> () ! {Mut, Div}
+termSpine w (Opaque u x) (ty :: t :: Nil) lvl
+  | M.lookup u (getRef w.wT.natives) == Just "delay" = delayed w (Opaque u x) ty t (bare t) lvl
+  | M.lookup u (getRef w.wT.natives) == Just "force" =
+    let _ = term w ty lvl in termAt w (minusOne (getRef w.wCredit)) t lvl
+termSpine w head args lvl = termCall w head args lvl
+
+-- `delay` given `t`, and `t` without its notes: a function's body is
+-- observed once more than the thunk, and anything else is an argument like
+-- any other.
+delayed : Walk -> Core -> Core -> Core -> Core -> Int -> () ! {Mut, Div}
+delayed w head ty t (Lam y body) lvl =
+  let credit = getRef w.wCredit
+      _ = term w ty lvl
+      _ = (case credit of { Just k -> setRef w.wCorecursive True; Nothing -> () })
+      _ = setRef w.wCredit (plusOne credit)
+      _ = under w 1 Nothing body lvl
+  in setRef w.wCredit credit
+delayed w head ty t fn lvl = termCall w head (ty :: t :: Nil) lvl
+
+termCall : Walk -> Core -> List Core -> Int -> () ! {Mut, Div}
+termCall w head args lvl =
+  -- (a constructor's fields are what it gives; what a function applied gives
+  -- is what its body does, but what it is given it may observe as often as
+  -- it likes)
+  let given =
+        (case head of
+          Opaque u x ->
+            (case (w.wGraph, M.lookup u w.wIndex) of
+              (Nothing, Just to) ->
+                let s = summary w (M.getOr 0 to w.wArities) (somes args) lvl
+                    _ = setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
+                in Nothing
+              _
+                | M.member u (getRef w.wT.ctors) -> getRef w.wCredit
+                | otherwise -> Nothing)
+          _ -> let _ = term w head lvl in Nothing)
+  in termAllAt w given args lvl
 
 somes : List Core -> List (Maybe Core)
 somes Nil = Nil

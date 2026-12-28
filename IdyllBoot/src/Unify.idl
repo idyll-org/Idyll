@@ -61,9 +61,10 @@ subtype t l actual0 expected0 =
       (a, Comp b e) -> subtype t l actual b
       -- A data type holds what its parameters are where it uses them strictly
       -- positively, so one of it fits where the same type is wanted with a
-      -- parameter its own fits; so does an array, never changed in place. Not
-      -- a native type that may be (a `Ref`), not a data type with one in it
-      -- (`data Cell a = Cell (Ref a)`), and not an index: see `covariantOf`.
+      -- parameter its own fits; so does an array or a thunk, never changed in
+      -- place. Not a native type that may be (a `Ref`), not a data type with
+      -- one in it (`data Cell a = Cell (Ref a)`), and not an index: see
+      -- `covariantOf`.
       (Opaque u n sa, Opaque v n2 sb)
         | u == v and V.lengthL sa == V.lengthL sb and holdsItsParams t u and allApps sa and allApps sb ->
           subtypeArgs t l (case M.lookup u (T.covariantOf t) of {
@@ -85,9 +86,9 @@ widens t v =
     _ -> False
 
 -- Whether a type constructor holds what its parameters are, and no more: a
--- data type, or an array.
+-- data type, an array or a thunk.
 holdsItsParams : Tc -> Int -> Bool ! Checks
-holdsItsParams t u = M.member u (getRef t.datas) or M.lookup u (getRef t.natives) == Just "Array"
+holdsItsParams t u = M.member u (getRef t.datas) or T.holdsAsSeen t u
 
 allApps : List Elim -> Bool
 allApps Nil = True
