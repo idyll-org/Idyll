@@ -154,3 +154,41 @@ fn an_instance_of_another_module_is_found_whatever_their_names() {
     let printed = common::on_big_stack(|| common::printed(&pipeline::build(&dir, Profile::Debug, &common::OPTS)));
     assert_eq!(printed, "O(A(Z3))\n");
 }
+
+/// A package that depends, by path, on one that exports functions to C
+/// (`@export`), as a game's scripts depend on Mira's bindings, and exports
+/// its own: its tests are a program to run, not a library of those exports,
+/// and all of them run. They once ran none, as the program carried the
+/// exports, and so was built as a library.
+#[test]
+fn the_tests_of_a_package_whose_dependency_exports_all_run() {
+    let root = std::env::temp_dir().join(format!("idyll-test-{}-exports", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    common::write(&root.join("Bindings/Idyll.toml"), "[package]\nname = \"Bindings\"\nversion = \"0.1.0\"\n");
+    common::write(
+        &root.join("Bindings/src/Lib.idl"),
+        "@pub\ndouble : Int -> Int\ndouble n = n * 2\n\n@export\nabi_version : (u : ()) -> Int\nabi_version u = 1\n",
+    );
+    common::write(
+        &root.join("Game/Idyll.toml"),
+        "[package]\nname = \"Game\"\nversion = \"0.1.0\"\n\n[dependencies]\nBindings = { path = \"../Bindings\" }\n",
+    );
+    common::write(
+        &root.join("Game/src/Main.idl"),
+        "use Std.Test (assertEq)\nuse Bindings (double)\n\n\
+         @test\ndoubles : () -> () ! Test\ndoubles u = assertEq (double 2) 4 \"doubling\"\n\n\
+         @test\naddsUp : () -> () ! Test\naddsUp u = assertEq (1 + 2) 3 \"sums\"\n\n\
+         @export\nload : (u : ()) -> Int\nload u = 0\n",
+    );
+    let dir = root.join("Game");
+    let told = common::on_big_stack(|| {
+        let out = pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &TestSelection::default());
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+        let linked = idyllic::pipeline::link_compiled(&out.packages(), &common::OPTS);
+        let cut = linked.cut.expect("lowered");
+        assert!(!idyllic::runtime::is_library(&cut), "the tests were built as a library");
+        idyll::testing::run_each(&cut, 2).expect("run")
+    });
+    let names: Vec<(&str, bool)> = told.iter().map(|t| (t.name.as_str(), t.passed)).collect();
+    assert_eq!(names, [("doubles", true), ("addsUp", true)]);
+}
