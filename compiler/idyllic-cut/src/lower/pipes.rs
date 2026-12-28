@@ -18,8 +18,18 @@
 //! bound first, `let y = x in f y`. Where either only makes a value (a
 //! variable, a function, a function of the program's given fewer values
 //! than it takes), nothing tells the two orders apart, and it is `f x`.
+//!
+//! That `let` puts a variable before those `f` binds, and a function defined
+//! in `f` finds what it is defined under by its level ([`RecDef::lvl`]): so
+//! what is called there is a copy of it, defined under `y` too
+//! ([`Pipes::under`]).
 
 use super::*;
+use std::cell::{Cell, RefCell};
+
+/// Where the uniques of the copies made here start: above any the program
+/// has, and below those of [`COPIES`].
+const UNDER: usize = COPIES >> 1;
 
 /// What the rewriting needs to know of the program.
 struct Pipes<'a> {
@@ -33,7 +43,14 @@ struct Pipes<'a> {
     /// anything, by its place among them
     lets: Vec<usize>,
     /// the same, of each recursive definition, by its unique
-    recs: HashMap<usize, usize>,
+    recs: RefCell<HashMap<usize, usize>>,
+    /// the local recursive definitions, by their uniques
+    local: RefCell<HashMap<usize, RecDef>>,
+    /// the copies made, in order, with what each is of and the level the
+    /// variable more is at; and by those
+    copies: RefCell<Vec<(usize, usize, usize)>>,
+    copied: RefCell<HashMap<(usize, usize), usize>>,
+    next: Cell<usize>,
     ctors: &'a HashMap<usize, idyllic_typecheck::CtorInfo>,
 }
 
@@ -57,11 +74,24 @@ pub(super) fn direct(tc: &mut TypeCheckResult, program: Rc<Core>, live: HashSet<
         lets.push(parameters(rhs));
         c = body;
     }
-    let recs = tc.rec_defs.iter().map(|d| (d.unique, parameters(&d.core))).collect();
-    let pipes = Pipes { forward, backward, base, lets, recs, ctors: &tc.ctors };
+    let recs: HashMap<usize, usize> = tc.rec_defs.iter().map(|d| (d.unique, parameters(&d.core))).collect();
+    let local = tc.rec_defs.iter().filter(|d| d.local).map(|d| (d.unique, d.clone())).collect();
+    // (a program lowered twice has the first time's)
+    let next = tc.rec_defs.iter().map(|d| d.unique + 1).max().unwrap_or(0).max(UNDER);
+    let pipes = Pipes {
+        forward,
+        backward,
+        base,
+        lets,
+        recs: RefCell::new(recs),
+        local: RefCell::new(local),
+        copies: RefCell::default(),
+        copied: RefCell::default(),
+        next: Cell::new(next),
+        ctors: &tc.ctors,
+    };
     // (each top-level definition sees those before it, and what is after
     // them sees them all: past those, a level is a variable of its own)
-    let top = |d: &RecDef| d.from.min(d.lvl);
     // (a program that pipes nothing, as most do, is left as it is, rather
     // than made again)
     let n = tc.toplevel.len();
@@ -71,12 +101,23 @@ pub(super) fn direct(tc: &mut TypeCheckResult, program: Rc<Core>, live: HashSet<
     let program = pipes.lets_rewritten(&program, base, n);
     let rec_defs: Vec<Option<Rc<Core>>> =
         tc.rec_defs.iter().map(|d| live.contains(&d.unique).then(|| pipes.rewrite(&d.core, d.lvl, top(d)))).collect();
+    let (copies, mut local) = (pipes.copies.into_inner(), pipes.local.into_inner());
     for (d, core) in tc.rec_defs.iter_mut().zip(rec_defs) {
         if let Some(core) = core {
             d.core = core;
         }
     }
+    for (copy, of, level) in copies {
+        let d = local.remove(&copy).expect("a copy that was made");
+        tc.typer.declare_copy(of, copy, d.lvl - 1, |l| if l < level { l } else { l + 1 });
+        tc.rec_defs.push(d);
+    }
     idyllic_typecheck::prune::prune_program(tc, &program)
+}
+
+/// Where the variables of the top-level definition `d` is, or is in, start.
+fn top(d: &RecDef) -> usize {
+    d.from.min(d.lvl)
 }
 
 /// How many lambdas `c` is, one inside the next, before anything else: how
@@ -187,9 +228,42 @@ impl Pipes<'_> {
         if Some(at) == self.backward || self.value(x) || self.only_makes(f, depth, top) {
             return Some(rest.iter().fold(apply(f.clone(), x), apply));
         }
-        let rest: Vec<Rc<Core>> = rest.iter().map(|a| shifted(a, 1)).collect();
-        let call = apply(shifted(f, 1), &Rc::new(Core::Var(0, "x".into())));
+        let rest: Vec<Rc<Core>> = rest.iter().map(|a| self.under(&shifted(a, 1), depth)).collect();
+        let call = apply(self.under(&shifted(f, 1), depth), &Rc::new(Core::Var(0, "x".into())));
         Some(Rc::new(Core::Let("x".into(), x.clone(), rest.iter().fold(call, apply))))
+    }
+
+    /// `c`, which there is a variable more before now, at `level`, with a copy
+    /// of each recursive definition that is in it, defined after that: one is
+    /// if there are more variables than `level` where it is defined.
+    fn under(&self, c: &Rc<Core>, level: usize) -> Rc<Core> {
+        c.transform(0, &|c, _| {
+            let Core::Opaque(u, x) = &**c else { return None };
+            let within = self.local.borrow().get(u).is_some_and(|d| d.lvl > level);
+            within.then(|| Rc::new(Core::Opaque(self.copy(*u, level), x.clone())))
+        })
+    }
+
+    /// The copy of the recursive definition `u` that has a variable more
+    /// before it, at `level`, its pipes made applications.
+    fn copy(&self, u: usize, level: usize) -> usize {
+        if let Some(copy) = self.copied.borrow().get(&(u, level)) {
+            return *copy;
+        }
+        let copy = self.next.replace(self.next.get() + 1);
+        // (there before what is in it is looked at, as it may call itself)
+        self.copied.borrow_mut().insert((u, level), copy);
+        self.copies.borrow_mut().push((copy, u, level));
+        let d = self.local.borrow()[&u].clone();
+        let takes = self.recs.borrow()[&u];
+        self.recs.borrow_mut().insert(copy, takes);
+        let own = d.lvl - level;
+        // (a copy's are already)
+        let core = if u < UNDER { self.rewrite(&d.core, d.lvl, top(&d)) } else { d.core.clone() };
+        let core = self.under(&shifted_under(&core, 1, own), level);
+        let ty = d.ty.as_ref().map(|ty| shifted_under(ty, 1, own));
+        self.local.borrow_mut().insert(copy, RecDef { unique: copy, lvl: d.lvl + 1, core, ty, ..d });
+        copy
     }
 
     /// Whether computing `c` does nothing but make a value.
@@ -206,7 +280,7 @@ impl Pipes<'_> {
         let (head, args) = spine(f);
         let takes = match &**head {
             Core::Var(..) => Self::top_level(head, depth, top).and_then(|at| at.checked_sub(self.base)).and_then(|j| self.lets.get(j).copied()),
-            Core::Opaque(u, _) => self.recs.get(u).copied(),
+            Core::Opaque(u, _) => self.recs.borrow().get(u).copied(),
             _ => None,
         };
         takes.is_some_and(|n| args.len() < n) && args.iter().all(|a| self.value(a))
