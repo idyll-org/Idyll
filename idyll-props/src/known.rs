@@ -10,12 +10,13 @@
 /// A bug, and whether what a failure says is it.
 type Known = (&'static str, fn(&str) -> bool);
 
-const KNOWN: [Known; 5] = [
+const KNOWN: [Known; 6] = [
     ("known_bug_effects_found_under_a_pattern_are_told", overflows),
     ("known_bug_a_type_worked_out_is_the_type", mismatched),
     ("known_bug_effects_not_known_yet_are_not_many", resumed),
     ("known_bug_a_number_matched_is_of_the_type_its_row_says", taken_for_int),
     ("known_bug_a_constructors_type_matches_on_a_later_type", moved_before),
+    ("known_bug_a_type_is_found_in_an_alternative", taken_too_soon),
 ];
 
 /// The test of the known bug that a failure says, if it says one.
@@ -58,12 +59,27 @@ fn moved_before(why: &str) -> bool {
 fn taken_for_int(why: &str) -> bool {
     each_error(why, |e| {
         let two = e.split_once("this has the effects ").and_then(|(_, rest)| rest.lines().next()?.split_once(", but its type allows "));
-        let words = |effects: &'_ str| effects.split([' ', '(', ')', ',', '{', '}']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
-        let number = |w: &str| ["Int", "UInt", "Float"].iter().any(|n| w.strip_prefix(n).is_some_and(|bits| bits.bytes().all(|b| b.is_ascii_digit())));
-        let known = |effects: &'_ str| words(effects.split_once(" | ?").map_or(effects, |(known, _)| known));
-        let Some((is, says)) = two.map(|(is, says)| (known(is), words(says))) else { return false };
-        e.starts_with("effects not allowed") && is.len() == says.len() && is != says && is.iter().zip(&says).all(|(a, b)| a == b || (a == "Int" && number(b)))
+        let known = |effects: &'_ str| effects.split_once(" | ?").map_or(effects.to_string(), |(known, _)| known.to_string());
+        e.starts_with("effects not allowed") && two.is_some_and(|(is, says)| but_for_numbers(&known(is), says, "Int"))
     })
+}
+
+/// That a type is of an `Int` or a `Float` where it was to be of another
+/// number, which a literal was taken for before that was found.
+fn taken_too_soon(why: &str) -> bool {
+    each_error(why, |e| {
+        let two = e.split_once("-- expected ").and_then(|(_, rest)| rest.lines().next()?.split_once(", but this has type "));
+        e.starts_with("type mismatch") && two.is_some_and(|(says, is)| ["Int", "Float"].iter().any(|taken| but_for_numbers(is, says, taken)))
+    })
+}
+
+/// Whether `is` and `says` are one but that `is` has `taken`, a number's
+/// type, where `says` has another's.
+fn but_for_numbers(is: &str, says: &str, taken: &str) -> bool {
+    let words = |text: &'_ str| text.split([' ', '(', ')', ',', '{', '}']).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let number = |w: &str| ["Int", "UInt", "Float"].iter().any(|n| w.strip_prefix(n).is_some_and(|bits| bits.bytes().all(|b| b.is_ascii_digit())));
+    let (is, says) = (words(is), words(says));
+    is.len() == says.len() && is != says && is.iter().zip(&says).all(|(a, b)| a == b || (a == taken && number(b)))
 }
 
 /// Whether a function written out is given something in `text`, as `f` is in
@@ -118,6 +134,16 @@ mod tests {
         assert!(bug(&of("{Ef0 Int | ?0 x _}", "Ef0 UInt16")).is_some());
         for (is, says) in [("{Log | ?0 x _}", "St Int"), ("St Int", "Log"), ("St Int", "St String"), ("St Bool", "St Int"), ("St Int, Log", "St UInt16")] {
             assert_eq!(bug(&of(is, says)), None, "{is} and {says}");
+        }
+    }
+
+    #[test]
+    fn a_literal_taken_too_soon_is_known() {
+        let of = |says: &str, is: &str| format!("Error: type mismatch\n  `-------- expected {says}, but this has type {is}\n----'\n: Int\n");
+        assert_eq!(bug(&of("D0 (Maybe Float32)", "D0 (Maybe Float)")), Some("known_bug_a_type_is_found_in_an_alternative"));
+        assert!(bug(&of("Maybe UInt8", "Maybe Int")).is_some());
+        for (says, is) in [("Maybe Float", "Maybe Float32"), ("Maybe Int", "Maybe Bool"), ("Maybe Float32", "Float"), ("String", "Int")] {
+            assert_eq!(bug(&of(says, is)), None, "{says} and {is}");
         }
     }
 
