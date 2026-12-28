@@ -1167,10 +1167,21 @@ evens n = cocase
         section: Section::Effects,
         text: &[
             "What a function does besides give a result goes after its type:",
-            "`a -> b ! e`. The row `e` lists its effects; with none there is",
-            "none, and the function is total.",
+            "`a -> b ! e`. The row `e` is the effects it may have: one, `Div`,",
+            "or several in braces, `{Div, Abort}`. `{}` is none, and so is",
+            "leaving the row off: a function type with no row is a promise",
+            "that calling it does nothing but compute.",
+            "",
+            "A lambda's row is whatever its body does, and a signature has to",
+            "allow what its equations do. A function with fewer effects fits",
+            "where more are allowed. A row can be a variable, `e`: whatever",
+            "effects the function it is given has.",
         ],
-        examples: &[ok("Int -> Int ! Div"), ok("{e : Effect} -> (Int -> Int ! e) -> Int ! e")],
+        examples: &[
+            ok("Int -> Int ! Div"),
+            ok("Int -> Int ! {Div, Abort}"),
+            ok("{e : Effect} -> (Int -> Int ! e) -> Int ! e"),
+        ],
     },
     Step {
         title: "Div",
@@ -1224,17 +1235,54 @@ use IEq.*"),
         title: "Your own effects",
         section: Section::Effects,
         text: &[
-            "`effect` declares an effect and its operations. Calling one",
-            "performs it; `handle` says what that does, and `k` in a clause",
-            "is the rest of the computation, to go on with.",
+            "`effect` declares an effect and its operations, each with what",
+            "it takes and what it gives. Calling an operation performs it,",
+            "and that is all: what it does is up to a handler. At the top of",
+            "a program only the runtime's effects are handled, so `sum3 ()`",
+            "alone has an `Ask` nothing answers. And a signature with no row",
+            "allows no effects, so one that asks has to say `! Ask`.",
+            "",
+            "`handle e with` has a clause for each operation, `op x k -> ..`:",
+            "`x` is what the operation was given, and `k` is the rest of the",
+            "computation from the operation on, waiting for its answer.",
+            "`k 10` answers `ask ()` with `10` and goes on. The handler stays",
+            "in force for the rest, so each of the three asks comes to it, and",
+            "the `handle` as a whole no longer has `Ask` in its row.",
         ],
         examples: &[
             ok("effect Ask where
   ask : () -> Int"),
             ok("sum3 : () -> Int ! Ask
 sum3 () = ask () + ask () + ask ()"),
+            rejected("sum3 ()", "unhandled effects"),
+            rejected("quiet : () -> Int
+quiet () = ask ()", "effects not allowed"),
             ok("handle sum3 () with
   ask _ k -> k 10"),
+        ],
+    },
+    Step {
+        title: "What operations take",
+        section: Section::Effects,
+        text: &[
+            "An operation takes as many arguments as its type has arrows, and",
+            "its clause names each before `k`: `emit x k -> ..`. An argument",
+            "comes to the clause at the grade the operation takes it at, so",
+            "the clause must use it that often, `_` included. `emit` takes",
+            "its `x` at `[1]`, so a clause for it uses `x` exactly once; to",
+            "let a handler ignore an argument, or use it twice, the operation",
+            "says so in its type, as `note` does with `[]`.",
+        ],
+        examples: &[
+            ok("effect Sink where
+  emit : (x : [1] Int) -> Int
+  note : (s : [] String) -> ()"),
+            rejected("handle emit 1 with
+  emit _ k -> k 0
+  note s k -> k ()", "usage mismatch"),
+            ok("handle emit 20 + emit 1 with
+  emit x k -> k (x * 2)
+  note s k -> k ()"),
         ],
     },
     Step {
@@ -1242,8 +1290,10 @@ sum3 () = ask () + ask () + ask ()"),
         section: Section::Effects,
         text: &[
             "A clause that never uses `k` is an exception: what it gives is",
-            "what the whole `handle` gives. `return` says what becomes of",
-            "the value when there is no exception.",
+            "what the whole `handle` gives, and the rest of the computation",
+            "is dropped. `return` says what becomes of the value when the",
+            "computation finishes instead. `Std.Exn` has this ready made:",
+            "`throw`, and `catch` and `toResult` to handle it.",
         ],
         examples: &[
             ok("effect Fail where
@@ -1266,6 +1316,11 @@ safeDiv a b
             "clause itself. More than once needs the operation to allow it,",
             "with `@many`. Unmarked, an operation is resumed at most once,",
             "which is what lets it run on a stack.",
+            "",
+            "The mark is on the operation, not the handler, because the code",
+            "that performs it is compiled knowing nothing of the handler that",
+            "will take it. `Coin`'s `toss` is unmarked, so a handler may not",
+            "resume it twice.",
         ],
         examples: &[
             ok("effect Choose where
@@ -1276,6 +1331,44 @@ pick ()
   | otherwise = 10"),
             ok("handle pick () with
   flip _ k -> k True + k False"),
+            ok("effect Coin where
+  toss : () -> Bool"),
+            rejected("handle (if toss () then 1 else 2) with
+  toss _ k -> k True + k False", "toss is resumed more than once"),
+        ],
+    },
+    Step {
+        title: "State, threaded by a handler",
+        section: Section::Effects,
+        text: &[
+            "A clause's answer is the whole `handle`'s, so a handler that",
+            "answers with a function can thread a value through: each clause",
+            "takes the state so far, `\\s -> ..`, and calls `k` with what the",
+            "operation gives back and the state to go on with. `return` ends",
+            "it, here dropping the state, and the `handle` is applied to the",
+            "state to start from. `tick` reads the count and adds one, so two",
+            "ticks from `10` give `10 + 11`.",
+            "",
+            "`Std.State` is this effect, `get` and `put`, with `runState`.",
+        ],
+        examples: &[
+            ok("effect Counter where
+  current : () -> Int
+  set : Int -> ()"),
+            ok("tick : () -> Int ! Counter
+tick () =
+  let n = current ()
+      _ = set (n + 1)
+  in n"),
+            ok("(handle tick () + tick () with
+  return x -> \\s -> x
+  current _ k -> \\s -> k s s
+  set s2 k -> \\s -> k () s2) 10"),
+            ok("use Std.State as St"),
+            ok("St.runState 10 (\\() ->
+  let n = St.get ()
+      _ = St.put (n * 2)
+  in n + 1)"),
         ],
     },
     Step {
@@ -1310,6 +1403,26 @@ noisy n = let _ = log () in n"),
 compose f g x = f (g x)"),
             ok("both () = compose noisy sum3 ()"),
             ok("handle (handle both () with { ask _ k -> k 1 }) with { log _ k -> k () }"),
+        ],
+    },
+    Step {
+        title: "Handling one effect of several",
+        section: Section::Effects,
+        text: &[
+            "A row can end in a variable beside effects it names,",
+            "`{Ask | e}`: `Ask`, and whatever else. A handler takes out the",
+            "effect it handles and leaves the rest, so `runAsk` answers the",
+            "asks of what it is given and gives back the rest of its row.",
+            "`both` asks and logs, so `runAsk 10 both` still logs, and needs",
+            "a handler of `Log` around it.",
+        ],
+        examples: &[
+            ok("runAsk : Int -> (() -> a ! {Ask | e}) -> a ! e
+runAsk n f = handle f () with
+  ask _ k -> k n"),
+            rejected("runAsk 10 both", "unhandled effects"),
+            ok("handle runAsk 10 both with
+  log _ k -> k ()"),
         ],
     },
     Step {
@@ -1473,6 +1586,137 @@ main () = let _ = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
             ok("use Std.Collections.List (length)"),
             ok("use Std.Collections.Array (length)"),
             ok("(length (1 :: 2 :: Nil), length #[4; 5])"),
+        ],
+    },
+    Step {
+        title: "Modules in a file",
+        section: Section::Modules,
+        text: &[
+            "A module is a namespace: what it declares is its own, and reaches",
+            "another module only through a `use`. Most modules are files, but",
+            "a small one can be written inside another's file, indented under",
+            "`module M where`. It is then the module `M` under the file's,",
+            "exactly as if it were a file beside it, and needs a `use` like",
+            "any other. Even inside, its constructors are under their type,",
+            "so it says `use Shape.*` too.",
+            "",
+            "At the prompt a module block lasts for its own entry, so each",
+            "example here is one entry, the block and its uses together.",
+        ],
+        examples: &[ok("module Shapes where
+  data Shape = Circle Int | Square Int
+
+  use Shape.*
+
+  area : Shape -> Int
+  area (Circle r) = 3 * r * r
+  area (Square w) = w * w
+
+use Shapes (Shape, area)
+use Shapes.Shape.*
+
+area (Circle 2)")],
+    },
+    Step {
+        title: "What a use brings",
+        section: Section::Modules,
+        text: &[
+            "- `use M`: every name `M` gives, bare; constructors stay under",
+            "  their types.",
+            "- `use M as C`: `C.x` for each, and nothing bare.",
+            "- `use M (a, T)`: just those, bare. `use M as C (a)` does both.",
+            "- `use M.T (K)` and `use M.T.*`: constructors of `T`, bare.",
+            "",
+            "A name can also be written in full with no `use` at all. What a",
+            "`use` brings is for the module it is in: the next one says what",
+            "it wants for itself.",
+        ],
+        examples: &[ok("module Shapes where
+  data Shape = Circle Int | Square Int
+
+  use Shape.*
+
+  area : Shape -> Int
+  area (Circle r) = 3 * r * r
+  area (Square w) = w * w
+
+use Shapes as S
+
+(S.area (S.Shape.Square 3), Shapes.area (Shapes.Shape.Circle 1))")],
+    },
+    Step {
+        title: "Visibility",
+        section: Section::Modules,
+        text: &[
+            "A name is seen by its own module and the modules inside it, until",
+            "it says more: `@pub(super)` for its parent's too, `@pub(pkg)` for",
+            "the whole package, `@pub` for everyone who depends on it. A",
+            "type's constructors and fields go with the type, a trait's",
+            "methods with the trait.",
+            "",
+            "A package that never mentions visibility has none, so small",
+            "programs need no marks. The moment one declaration is marked,",
+            "the rules hold for all of them: once `balance` is `@pub`,",
+            "`secret` is `Bank`'s own.",
+        ],
+        examples: &[
+            ok("module Bank where
+  balance : Int
+  balance = secret + 1
+
+  secret : Int
+  secret = 41
+
+Bank.secret"),
+            rejected("module Bank where
+  @pub
+  balance : Int
+  balance = secret + 1
+
+  secret : Int
+  secret = 41
+
+Bank.secret", "secret is private to Bank"),
+            ok("module Bank where
+  @pub
+  balance : Int
+  balance = secret + 1
+
+  secret : Int
+  secret = 41
+
+Bank.balance"),
+        ],
+    },
+    Step {
+        title: "Passing names on",
+        section: Section::Modules,
+        text: &[
+            "A plain `use` keeps what it brings to itself. `@pub use` gives it",
+            "on to whoever uses this module, which is how a library's root",
+            "gathers its surface from its modules, and how Std's prelude is",
+            "made. A path inside a file starts at the file's top, so `Outer`",
+            "reaches its own `Inner` as `Outer.Inner`.",
+        ],
+        examples: &[
+            rejected("module Outer where
+  module Inner where
+    @pub
+    deep : Int
+    deep = 7
+
+  use Outer.Inner (deep)
+
+Outer.deep", "Outer has no deep"),
+            ok("module Outer where
+  module Inner where
+    @pub
+    deep : Int
+    deep = 7
+
+  @pub use Outer.Inner (deep)
+
+Outer.deep"),
         ],
     },
     Step {
