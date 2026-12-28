@@ -1466,8 +1466,10 @@ impl Gen<'_> {
             return None;
         }
         // (a handler that gives back a function would have to say what
-        // calling it may do)
-        if matches!(t, Ty::Fun(..)) && !env.row.is_empty() {
+        // calling it may do; and its clauses, functions of what is still to
+        // come, would make it one to be called once, which where it goes may
+        // not be: `linear.rs`, *Call-once functions*)
+        if matches!(t, Ty::Fun(..)) {
             return None;
         }
         let e = self.pick(&can);

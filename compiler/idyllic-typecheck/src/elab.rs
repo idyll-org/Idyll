@@ -2310,6 +2310,7 @@ impl Checker {
     pub(super) fn infer(&mut self, ctx: &Ctx, t: &hir::Term) -> (Rc<Core>, VTy, Usage) {
         // (the function of an application is no call of its own)
         let head = std::mem::take(&mut self.in_head);
+        let once_here = std::mem::take(&mut self.once_here);
         // headed by a name with several meanings: the one that fits
         if let Some(elaborated) = self.overloaded(ctx, t, None) {
             return self.placed_call(ctx, t, head, elaborated);
@@ -2384,13 +2385,18 @@ impl Checker {
                 let (_, vsig) = self.check_type(ctx, sig);
                 // what is applied where it is written is called that once:
                 // `((handle .. : s -> a) first)` may hold what may be used
-                // once (`linear.rs`, *Call-once functions*)
-                let vsig = match head && matches!(&*self.force(vsig.clone()), Value::Pi { icit: Icit::Explicit, .. }) {
-                    true => Rc::new(Value::Once(vsig)),
-                    false => vsig,
-                };
-                let (e_c, usage) = self.check(ctx, e, vsig.clone());
-                (e_c, vsig, usage)
+                // once (`linear.rs`, *Call-once functions*); it is a function
+                // to be called once only if it does hold such a thing
+                if (head || once_here) && matches!(&*self.force(vsig.clone()), Value::Pi { icit: Icit::Explicit, .. }) {
+                    let before = std::mem::take(&mut self.arg_once);
+                    let (e_c, usage) = self.check(ctx, e, Rc::new(Value::Once(vsig.clone())));
+                    let holds = std::mem::replace(&mut self.arg_once, before);
+                    let ty = if holds { Rc::new(Value::Once(vsig)) } else { vsig };
+                    (e_c, ty, usage)
+                } else {
+                    let (e_c, usage) = self.check(ctx, e, vsig.clone());
+                    (e_c, vsig, usage)
+                }
             }
             TermKind::Inf => (Core::grade(Grade::INF), grade_ty(), Usage::none()),
             TermKind::Range(lo, hi) => {
@@ -3008,7 +3014,10 @@ impl Checker {
                 Value::Flex(..) => {
                     let (core, ty, usage) = self.infer(ctx, t);
                     let ty = match &*self.force(ty.clone()) {
-                        Value::Once(inner) => inner.clone(),
+                        Value::Once(inner) => {
+                            self.arg_once = true;
+                            inner.clone()
+                        }
                         _ => ty,
                     };
                     if self.subtype(ctx.lvl, ty.clone(), f.clone()) {
@@ -3202,6 +3211,9 @@ impl Checker {
             // cannot be that one, which is in `Type 1`, and then the term is
             // instantiated after all.
             _ => {
+                // (an ascription given where a function to be called once
+                // may go may say what such a function is)
+                self.once_here = accept_once && matches!(t.kind, TermKind::Ann(..));
                 let (core, actual, mut usage) = self.infer(ctx, t);
                 // (a meta applied to something is a type to be worked out
                 // from what it is applied to, not a bare unknown)
@@ -3214,22 +3226,15 @@ impl Checker {
                 // each calls (`linear.rs`, *Call-once functions*)
                 let (actual_f, expected_f) = (self.force(actual.clone()), self.force(expected.clone()));
                 let once = matches!(&*actual_f, Value::Once(_));
+                // (where it is taken, what is compared is what it calls)
+                let once_fits = accept_once || matches!(&*expected_f, Value::Once(_));
                 let (actual, expected) = match (&*actual_f, &*expected_f) {
                     (Value::Once(a), Value::Once(b)) => (a.clone(), b.clone()),
                     (_, Value::Once(b)) => (actual, b.clone()),
+                    (Value::Once(a), _) if accept_once => (a.clone(), expected.clone()),
                     _ => (actual, expected.clone()),
                 };
-                // (where it is taken, what is compared is what it calls)
-                let expected = match once && accept_once {
-                    true => Rc::new(Value::Once(expected)),
-                    false => expected,
-                };
-                let expected_f = self.force(expected.clone());
-                let (actual, expected) = match (&*self.force(actual.clone()), &*expected_f) {
-                    (Value::Once(a), Value::Once(b)) => (a.clone(), b.clone()),
-                    _ => (actual, expected),
-                };
-                if once && matches!(&*self.force(expected.clone()), Value::Pi { icit: Icit::Explicit, .. }) && !matches!(&*expected_f, Value::Once(_)) {
+                if once && !once_fits && matches!(&*self.force(expected.clone()), Value::Pi { icit: Icit::Explicit, .. }) {
                     // (a function to be called once, where it may be called again)
                     self.error_in(ctx, nid, TypeErrorKind::CalledOnce { holds: None });
                     (Rc::new(Core::Error), usage)

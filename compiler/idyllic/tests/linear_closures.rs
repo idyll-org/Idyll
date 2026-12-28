@@ -154,6 +154,17 @@ fn a_function_applied_where_it_is_written_may_be_said_to_be_one_that_may_be_call
     let threaded = "threaded : (() -> Array Int ! Ask) -> Int -> Array Int\n\
                     threaded b n =\n  ((handle b () with\n    return x -> \\(s : Int) -> x\n    ask u k -> \\(s : Int) -> k s s) : Int -> Array Int)\n    n\n\n";
     assert_eq!(value(&format!("{ASK}{threaded}threaded body 3\n")), "#[3; 0]");
+    // a clause that gives back what resuming gave, the function itself
+    let resumed = "threaded : (() -> Array Int ! Ask) -> Int -> Array Int\n\
+                   threaded b n =\n  ((handle b () with\n    return x -> \\(s : Int) -> x\n    ask u k -> k 5) : Int -> Array Int)\n    n\n\n";
+    assert_eq!(value(&format!("{ASK}{resumed}threaded body 3\n")), "#[5; 0]");
+    // and so where `|>` applies it, which calls what it is given the once
+    let piped = "threaded : (() -> Array Int ! Ask) -> Int -> Array Int\n\
+                 threaded b n =\n  n |> ((handle b () with\n    return x -> \\(s : Int) -> x\n    ask u k -> \\(s : Int) -> k s s) : Int -> Array Int)\n\n";
+    assert_eq!(value(&format!("{ASK}{piped}threaded body 4\n")), "#[4; 0]");
+    // and one that holds nothing may be called again, given part of what it takes
+    let pick = "pick : Int -> Bool\npick = ((\\(u : Int) -> \\(n : Int) -> n > 0) : Int -> Int -> Bool) 0\n\n";
+    assert_eq!(value(&format!("{pick}(pick 3, pick 0)\n")), "(True, False)");
     // not where it is kept
     let kept = "threaded : (() -> Array Int ! Ask) -> Int -> Array Int\n\
                 threaded b =\n  ((handle b () with\n    return x -> \\(s : Int) -> x\n    ask u k -> \\(s : Int) -> k s s) : Int -> Array Int)\n\n";

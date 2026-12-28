@@ -1782,6 +1782,9 @@ pub struct Checker {
     accept_once: bool,
     given_once: bool,
     arg_once: bool,
+    /// Whether the ascription being inferred is given where a function to
+    /// be called once may go, as one applied where it is written is.
+    once_here: bool,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -2264,6 +2267,7 @@ fn check_module_as(
         accept_once: false,
         given_once: false,
         arg_once: false,
+        once_here: false,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
