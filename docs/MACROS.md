@@ -36,8 +36,10 @@ package's bindings, with calls set aside until what they look up is defined;
 the editor; and the errors below (`compiler/idyllic/tests/macros.rs`).
 
 Not built: notation; bindings that cross packages; hygiene by marks; a cache
-of expansions. And IdyllBoot/ expands no macros: a package that calls or
-declares one is beyond it, and it says so.
+of expansions. IdyllBoot/ expands macros as the compiler does
+(`IdyllBoot/src/Macros.idl`, held to `macros.rs` by `tests/boot.rs`), and
+runs them on its own port of the reference interpreter; what differs is in
+IdyllBoot/README.md, *Macros*.
 
 ## Calls
 

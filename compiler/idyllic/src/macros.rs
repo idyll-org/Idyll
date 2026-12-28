@@ -79,7 +79,8 @@ fn resident() -> Option<u64> {
 /// answers may too, up to here.
 const DEPTH: usize = 64;
 
-type Tok = Spanned<Token>;
+#[doc(hidden)]
+pub type Tok = Spanned<Token>;
 
 /// Expand every macro call in `files`, the package's modules as laid out.
 pub(crate) fn expand(
@@ -90,10 +91,56 @@ pub(crate) fn expand(
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    expand_noting(package, deps, opts, files, sources, diagnostics, &mut Vec::new());
+}
+
+/// What a package's expansion came to (see [`expanded`]): each file it
+/// wrote, with where it starts and what it says; what the expansion said
+/// itself (not what the lexer said of a file a macro wrote); and each
+/// module's tokens, expanded.
+#[doc(hidden)]
+pub struct Expanded {
+    pub files: Vec<(String, usize, String)>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub modules: Vec<Vec<Tok>>,
+}
+
+/// The macros of `package` expanded against `deps`, as the front of the
+/// pipeline expands them, and what that came to; nothing if it has none.
+/// What the bootstrap compiler's expansion is held to (`tests/boot.rs`).
+#[doc(hidden)]
+pub fn expanded(package: &PackageSource, deps: Deps<'_>) -> Option<Expanded> {
+    pipeline::with_std(&package.name, deps, |deps| {
+        let mut diagnostics = Vec::new();
+        let mut sources = SourceMap::default();
+        let mut files: Vec<Lexed> = package.modules.iter().map(|m| pipeline::lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
+        let (written, before) = (sources.files().len(), diagnostics.len());
+        let mut foreign = Vec::new();
+        if !expand_noting(package, deps, &pipeline::MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics, &mut foreign) {
+            return None;
+        }
+        let files_written = sources.files()[written..].iter().map(|f| (f.name.clone(), f.base, f.text.clone())).collect();
+        let said = diagnostics.into_iter().enumerate().skip(before).filter(|(k, _)| !foreign.contains(k)).map(|(_, d)| d).collect();
+        Some(Expanded { files: files_written, diagnostics: said, modules: files.into_iter().map(|f| f.tokens).collect() })
+    })
+}
+
+/// [`expand`], noting in `foreign` which of `diagnostics` the lexer said of
+/// a file a macro wrote; whether there was anything to expand.
+fn expand_noting(
+    package: &PackageSource,
+    deps: Deps<'_>,
+    opts: &Options,
+    files: &mut [Lexed],
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+    foreign: &mut Vec<usize>,
+) -> bool {
     if !files.iter().any(|f| !calls_in(&f.tokens).is_empty() || f.tokens.iter().any(|t| matches!(&t.node, Token::LowerIdent(m) if m == Soft::Macro.word()))) {
-        return;
+        return false;
     }
     let mut run = Expander {
+        foreign,
         package,
         deps,
         opts,
@@ -160,6 +207,7 @@ pub(crate) fn expand(
     for (i, call, written) in done {
         splice(&mut files[i].tokens, &call, written);
     }
+    true
 }
 
 /// A call: the name's token, the `!`, and the bracketed run, `start..end`
@@ -289,6 +337,8 @@ enum Ran {
 }
 
 struct Expander<'a, 'd> {
+    /// which of `diagnostics` the lexer said of a file a macro wrote
+    foreign: &'a mut Vec<usize>,
     package: &'a PackageSource,
     deps: Deps<'d>,
     opts: &'a Options,
@@ -565,6 +615,7 @@ impl Expander<'_, '_> {
         let name = format!("<expanded {}! at {}:{line}>", call.name, short(&file_name));
         let before = self.diagnostics.len();
         let lexed = pipeline::lex(self.sources, &name, &out.text, self.diagnostics);
+        self.foreign.extend(before..self.diagnostics.len());
         if self.diagnostics.len() > before {
             self.diagnostics.push(Diagnostic::error(format!("what {}! wrote is not Idyll", call.name)).label(call.at, format!("it wrote {name}")));
             return Ran::Failed;

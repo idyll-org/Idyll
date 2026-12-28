@@ -20,7 +20,8 @@ come here (*front/'s features, to port*, below).
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 34 of codata (docs/CODATA-PORT.md), and the 83 of `@cfg` under each configuration and the 35 of `includeStr`; none but those is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 95 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close, 35 those the audit's fixes close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Wrappers.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum, 2 of Std's pipes and 3 of small functions of a trait at a known instance, shown (`LOWER_CORNERS`); and on the 34 corners of codata (`CODATA_CORNERS`), 17 lowered and 17 not; the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and the 34 of codata, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
-| Evaluation | `Machine.idl`, `World.idl` | done: the reference interpreter (`idyll-eval`), the machine that runs a macro's call and a derive written in Idyll, ported step for step, frames, order, erasure, steps counted and all, with the captured world of `idyllic-world` (`World.idl`); what every program does run on it, linked as `Linking` has it, in a million steps (what it printed, and printed as errors, its answer as the REPL shows it and the steps it took, or why it stopped, in the same words), agrees with `idyll_eval::evaluate_in` on every program, the 4 programs of `idyll-eval`'s `tests/codata.rs`, the 34 corners of codata, the corners of `LOWER_CORNERS` and 25 of its own (`EVAL_CORNERS`: handlers, the world, the natives, what stops a run, what is shown); and on those 25 with one step, 300, as many as each takes and one fewer, the run stopped for want of steps at the same step; the macro expander and the derives written in Idyll, which call it, are the next stage |
+| Evaluation | `Machine.idl`, `World.idl` | done: the reference interpreter (`idyll-eval`), the machine that runs a macro's call and a derive written in Idyll, ported step for step, frames, order, erasure, steps counted and all, with the captured world of `idyllic-world` (`World.idl`); what every program does run on it, linked as `Linking` has it, in a million steps (what it printed, and printed as errors, its answer as the REPL shows it and the steps it took, or why it stopped, in the same words), agrees with `idyll_eval::evaluate_in` on every program, the 4 programs of `idyll-eval`'s `tests/codata.rs`, the 34 corners of codata, the corners of `LOWER_CORNERS` and 25 of its own (`EVAL_CORNERS`: handlers, the world, the natives, what stops a run, what is shown); and on those 25 with one step, 300, as many as each takes and one fewer, the run stopped for want of steps at the same step; the macro expander calls it (*Macros*), and the derives written in Idyll are the next stage |
+| Macros | `Macros.idl` (and `Build.compileSource`, `Front.parsedLaid`, `Rename.renameSaying`) | done: the macro expander (`macros.rs`), calls, pattern macros, the tokens a call is given, its program checked, linked and run on `Machine.idl`, what it wrote laid out and put in place, rounds, budgets and every error in the compiler's words and places; what each of 48 builds expands to agrees with `idyllic::macros::expanded` (*Macros*), and packages that call macros are built and run; derives written in Idyll are next |
 | The driver: packages | `Paths.idl`, `TomlText.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 472 directories' manifests (the driver's tests' packages, 64 corners of the reader, 21 of them its mistakes told by line, manifests by other names, and the repository's), 15 cases of versions and requirements, 12 lockfiles, 473 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 262 builds' package graphs and features, words of every message included; 5 builds that reach a git dependency are `(unsupported ..)` |
 | The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 271 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 5 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`, and so does what 4 programs of codata do (`CODATA_RUNS`); `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
@@ -786,6 +787,69 @@ Not ported, as nothing here can see it: Rust's tables of which
 characters `{:?}` escapes are the ASCII ones and a short list of the
 rest; `marrayNew`'s limit on memory is a fixed count of elements.
 
+## Macros
+
+`Macros.idl` is the macro expander (`macros.rs`, docs/MACROS.md), ported
+whole: after layout and before parsing, a package's calls are found
+(`callsIn`, a declaration's place or an expression's), its pattern macros
+taken out (`takePatterns`, the `@cfg` refused on one), each call's tokens
+written as the Idyll that builds their `List TokenTree` (`reflect`, a
+laid-out block as `Laid`, each token with its place), and a program of the
+module's `use`s and `Std.Macro.expanding ..` checked against the
+package's dependencies, linked and run on `Machine.idl` with 200,000,000
+steps and the watch; what it answers is written out as text (`rendered`),
+a file of its own, lexed, laid out and put in the call's place, each token
+the macro passed through given back the place it came from. Calls that
+wait on a binding not yet defined go round again until nothing more is;
+`fresh` names are numbered on from call to call; expansions nest 64 deep;
+a package may make 1,000 calls and be given and write 200,000 tokens; every
+error, warning and help is said in the compiler's words, at the
+compiler's places (one address space, each file a byte after the last,
+the files macros wrote after the package's modules).
+
+A token here keeps what it says beside where it is (`MTok`), as the Rust
+lexer's does, since one a macro passed through says what it was made to
+say at the place it came from. IdyllBoot/'s parser reads text, not
+tokens, and its syntax has no places, so a module macros wrote into is
+parsed from a text of its own (`readable`): each token what it says, a
+space between two the compiler does not have touching, the laid-out ones
+of no width (`Front.parsedLaid`). Its fixities and its derives are read
+from that too; its parts, as the compiler's, from what was written.
+
+`boot_expands_macros_as_this_compiler_does` (`IdyllBoot expand`) holds it
+to `idyllic::macros::expanded` over a build of each package of the
+driver's tests' tree's `macros/` (`driver::expand_cases`): the files the
+macros wrote, where each starts and what it says; what the expansion said,
+with its labels and their places and its help; and each module's tokens,
+expanded, each where the compiler puts it. The packages are
+`tests/macros.rs`'s programs and corners of their own: a macro that runs
+out of steps, one that nests too deep, one that writes more than a
+package may, one that writes what is not Idyll, one that fails at a token
+or with none, one that is not a macro, one that is no package's, `same!` over strings, numbers, blocks and
+declarations, every literal, and pattern macros declared, called before
+they are, twice, wrongly and under `@cfg`. Eight of them are also built and
+run (`cut`, `runcase`).
+
+What differs, and why:
+
+- The watch decides as the compiler's does (every 65536 steps, the
+  resident set of `/proc/self/statm`, stopped at 2048 MiB more than at the
+  start, in the same words), but of IdyllBoot/'s own process, which takes
+  more memory a step than Rust's: a run that takes too much is stopped
+  at another step. No case is held to it.
+- Of a macro's program that does not check, the compiler says
+  `name! could not be run: ` and its checker's message; IdyllBoot/'s
+  checker counts errors and keeps no words, so the test compares that
+  diagnostic up to `could not be run`. Whether the macro's name was not
+  in scope, which sets a call aside, is read from the renamer's first
+  error, which it now keeps (`Rename.renameSaying`, `name not in scope: x`).
+- Letters, digits and white space are Unicode's in Rust (`is_alphabetic`
+  and the like); here ASCII's, Latin's, Greek's, Cyrillic's, CJK's and
+  Hangul's, which is every name a test writes.
+- `IDYLL_MACRO_CALLS` and `IDYLL_MACRO_TOKENS` are not read (boot/ reads
+  no environment).
+- A derive written in Idyll (`derive.rs`) is still beyond it.
+
 ## Cut
 
 `IdyllBoot lower` lowers that program to Cut and writes its text as
@@ -1031,8 +1095,8 @@ program together.
   beside what `idyll` makes, never over it.
 
 What is left out, as `(unsupported ..)`: a git dependency (as before); a
-macro or a derive written in Idyll, which run Idyll while a package is
-compiled (`macros.rs`, `derive.rs`); `@export`, what C may call; a
+derive written in Idyll, which runs Idyll while a package is compiled
+(`derive.rs`; a macro is expanded, *Macros*); `@export`, what C may call; a
 package called `Std` (the repository's own, built as the root). And the
 incremental cache (a package is compiled afresh every build), the Cut
 cache, `update`, a build to be debugged, `--target`, a workspace's

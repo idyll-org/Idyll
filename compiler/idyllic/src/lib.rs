@@ -12,7 +12,8 @@
 
 mod derive;
 pub mod editing;
-mod macros;
+#[doc(hidden)]
+pub mod macros;
 pub mod extract;
 pub mod inspect;
 pub mod literate;
