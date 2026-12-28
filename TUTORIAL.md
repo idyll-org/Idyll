@@ -1091,9 +1091,21 @@ linear or not:
   twice](#not-going-on-going-on-twice)): resuming it twice runs the rest
   of the computation twice, each time with the same value.
 
-One way round this is not refused yet: a function given a linear value but
-not all its arguments can still be called more than once, or be called again
-when an operation resumes twice (the README's [Known
+A function that holds what may be used only once is itself called only
+once. That is a lambda that uses an array from outside it, a function given
+an array and not yet all its arguments (`hold (new 2 0)`, with `hold m u =
+m`), and a clause's lambda that resumes a continuation resumed at most once.
+Its type shows as `Once (..)`, which no program writes. It may be called, or
+given to a parameter graded `[1]`, and nothing else: a `let` that names one
+may use the name once, and where a function that may be called again is
+wanted, it is refused. A definition's own parameters are its own, so `hold`
+itself is an ordinary function, and `hold m ()` an ordinary call. A
+function applied where it is written is called that once, so a handler that
+gives back a function of the state to come says so with the function's
+type, `((handle body () with ..) : s -> (a, s) ! e) first`, as Std's do.
+
+One way round this is not refused yet: a function given a linear value can
+be called again when an operation resumes twice (the README's [Known
 gaps](README.md#known-gaps)).
 
 A value of a linear type is copied out of only for its fields of linear

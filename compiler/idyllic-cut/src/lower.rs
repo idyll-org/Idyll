@@ -730,7 +730,7 @@ fn mentions(c: &Core, u: usize) -> bool {
     match c {
         Core::Opaque(v, _) => *v == u,
         Core::Pi { grade, in_type, dom, cod, .. } => [grade, in_type, dom, cod].iter().any(|c| mentions(c, u)),
-        Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) | Core::Runtime(_, b) => mentions(b, u),
+        Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) | Core::Once(b) | Core::Runtime(_, b) => mentions(b, u),
         Core::App(a, b)
         | Core::BoxTy(a, b)
         | Core::Let(_, a, b)
@@ -1803,6 +1803,7 @@ impl Lower<'_> {
             | Core::LitTy(_)
             | Core::Pi { .. }
             | Core::BoxTy(..)
+            | Core::Once(_)
             | Core::Comp(..)
             | Core::Row(..)
             | Core::GradeLit(_)
@@ -4442,7 +4443,7 @@ impl Lower<'_> {
     /// through the body ends in resuming.
     fn resuming(&mut self, env: &Env, ty: &Rc<Core>, body: &Rc<Core>) -> Rc<Core> {
         let mut ty = ty;
-        while let Core::Runtime(_, t) | Core::BoxTy(_, t) = &**ty {
+        while let Core::Runtime(_, t) | Core::BoxTy(_, t) | Core::Once(t) = &**ty {
             ty = t;
         }
         let Core::Pi { dom, .. } = &**ty else { return body.clone() };
@@ -4611,6 +4612,7 @@ fn c_exports(tc: &TypeCheckResult) -> Vec<(usize, String, Rep)> {
                     Core::Pi { cod, .. } => cod.clone(),
                     Core::Comp(t, _) => t.clone(),
                     Core::BoxTy(_, t) => t.clone(),
+                    Core::Once(t) => t.clone(),
                     _ => break,
                 };
             }
@@ -4994,6 +4996,7 @@ fn used(c: &Core, at: usize, depth: usize, erased: bool, uses: &mut Uses, opaque
             go(a, depth, true);
             go(b, depth, true);
         }
+        Core::Once(a) => go(a, depth, true),
         Core::Runtime(Note::Erased, a) => go(a, depth, true),
         Core::Runtime(note, a) => {
             if let Note::Binds { ty: Some(t), .. } | Note::Has(t) = note {

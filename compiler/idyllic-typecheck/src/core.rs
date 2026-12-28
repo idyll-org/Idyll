@@ -73,6 +73,8 @@ pub enum Core {
     App(Rc<Core>, Rc<Core>),
     /// The graded modality `a [r]`: grade, then type.
     BoxTy(Rc<Core>, Rc<Core>),
+    /// [`Value::Once`]: a function to be called at most once.
+    Once(Rc<Core>),
     /// Promotion `[e]`.
     BoxIntro(Rc<Core>),
     /// The eliminator behind `let [x] = e in ..`, which elaborates to
@@ -287,7 +289,7 @@ impl PartialEq for Core {
             | (GradeAdd(f, a), GradeAdd(g, b))
             | (GradeMul(f, a), GradeMul(g, b))
             | (GradeRange(f, a), GradeRange(g, b)) => f == g && a == b,
-            (BoxIntro(a), BoxIntro(b)) | (Unbox(a), Unbox(b)) => a == b,
+            (BoxIntro(a), BoxIntro(b)) | (Unbox(a), Unbox(b)) | (Once(a), Once(b)) => a == b,
             (Runtime(n, a), Runtime(m, b)) => n == m && a == b,
             (Comp(a, e), Comp(b, f)) => a == b && e == f,
             (Row(l, t), Row(l2, t2)) => l == l2 && t == t2,
@@ -524,6 +526,11 @@ impl fmt::Display for Core {
                     go(g, 0, f)?;
                     write!(f, "]")
                 }),
+                // (never written: shown as what calling it once is)
+                Core::Once(a) => paren(prec > 10, f, |f| {
+                    write!(f, "Once ")?;
+                    go(a, 11, f)
+                }),
                 Core::Unbox(e) => paren(prec > 10, f, |f| {
                     write!(f, "unbox ")?;
                     go(e, 11, f)
@@ -671,6 +678,18 @@ impl Core {
         found.get()
     }
 
+    /// Whether it shows a function to be called once (`Value::Once`).
+    pub fn mentions_once(self: &Rc<Core>) -> bool {
+        let found = std::cell::Cell::new(false);
+        self.transform(0, &|c, _| {
+            if matches!(**c, Core::Once(_)) {
+                found.set(true);
+            }
+            found.get().then(|| c.clone())
+        });
+        found.get()
+    }
+
     /// Each of a term's immediate subterms, in the order `transform` goes
     /// into them (the types its notes hold among them).
     pub fn each_child(&self, f: &mut dyn FnMut(&Rc<Core>)) {
@@ -678,7 +697,7 @@ impl Core {
             Core::Var(..) | Core::Opaque(..) | Core::Meta(_) => {}
             Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::GradeLit(_) | Core::Error => {}
             Core::Pi { grade, in_type, dom, cod, .. } => [grade, in_type, dom, cod].into_iter().for_each(f),
-            Core::Lam(_, a) | Core::BoxIntro(a) | Core::Unbox(a) | Core::Proj(a, ..) => f(a),
+            Core::Lam(_, a) | Core::BoxIntro(a) | Core::Unbox(a) | Core::Once(a) | Core::Proj(a, ..) => f(a),
             Core::Cocase(ms) => ms.iter().for_each(|m| f(&m.body)),
             Core::App(a, b)
             | Core::BoxTy(a, b)
@@ -742,6 +761,7 @@ impl Core {
             Core::App(a, b) => Rc::new(Core::App(go(a, depth), go(b, depth))),
             Core::BoxTy(a, b) => Rc::new(Core::BoxTy(go(a, depth), go(b, depth))),
             Core::BoxIntro(a) => Rc::new(Core::BoxIntro(go(a, depth))),
+            Core::Once(a) => Rc::new(Core::Once(go(a, depth))),
             Core::Unbox(a) => Rc::new(Core::Unbox(go(a, depth))),
             Core::Proj(a, d, n) => Rc::new(Core::Proj(go(a, depth), *d, n.clone())),
             Core::Cocase(ms) => {
@@ -830,6 +850,7 @@ impl Core {
             Core::App(a, b) => Rc::new(Core::App(go(a, depth), go(b, depth))),
             Core::BoxTy(a, b) => Rc::new(Core::BoxTy(go(a, depth), go(b, depth))),
             Core::BoxIntro(a) => Rc::new(Core::BoxIntro(go(a, depth))),
+            Core::Once(a) => Rc::new(Core::Once(go(a, depth))),
             Core::Unbox(a) => Rc::new(Core::Unbox(go(a, depth))),
             Core::Proj(a, d, n) => Rc::new(Core::Proj(go(a, depth), *d, n.clone())),
             Core::Cocase(ms) => {

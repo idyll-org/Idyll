@@ -3,6 +3,21 @@ source: tests/said/main.rs
 description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo test --release --test said"
 ---
 # Mismatch
+| use Std.Collections.Mut.Array (Array)
+| wrap : Array Int -> Maybe (() -> Array Int)
+| wrap m = Just (\(u : ()) -> m)
+
+Error: type mismatch
+   ,-[ Main.idl:3:10 ]
+   |
+ 3 | wrap m = Just (\(u : ()) -> m)
+   |          ^^^^^^^^^^|^^^^^^^^^^
+   |                    `------------ expected Maybe (() -> MArray Int), but this has type Maybe (Once ((u : ()) -> MArray Int))
+   |
+   | Help: Once (..) is a function that holds what may be used only once, so it may be called only once: it fits no type that would let it be called again
+---'
+
+# Mismatch
 | 1 + "one"
 
 Error: type mismatch

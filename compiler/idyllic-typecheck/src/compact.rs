@@ -119,7 +119,7 @@ impl Checker {
     fn uncompactable_in(&mut self, ty: &VTy, seen: &mut Vec<usize>) -> Option<&'static str> {
         let forced = self.force(ty.clone());
         match &*forced {
-            Value::Pi { .. } => Some("a function"),
+            Value::Pi { .. } | Value::Once(_) => Some("a function"),
             Value::BoxTy(_, inner) | Value::Comp(inner, _) => {
                 let inner = inner.clone();
                 self.uncompactable_in(&inner, seen)

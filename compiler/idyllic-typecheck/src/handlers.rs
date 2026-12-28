@@ -516,7 +516,12 @@ impl Checker {
             Some(ty) => ty,
             None => {
                 let m = self.fresh_meta(ctx, nid, "the type of this handle");
-                self.eval(&ctx.env, &m)
+                let m = self.eval(&ctx.env, &m);
+                // clauses that are functions of what is still to come, as
+                // `Std.State`'s are of the state, hold `k`: the handle is a
+                // function to be called once (`linear.rs`)
+                let threads = clauses.iter().any(|c| c.op.is_some() && matches!(c.body.kind, hir::TermKind::Lam(..)));
+                if threads { Rc::new(Value::Once(m)) } else { m }
             }
         };
         // what resuming does: to be worked out once the clauses are known
@@ -637,6 +642,12 @@ impl Checker {
             let in_type = super::value::Poly::constant(Grade::DEFAULT_IN_TYPE).into_value();
             let k_grade = self.written_grades(&inner_x, c.id, k, k_param.grade.as_ref(), &k_grade, &in_type);
             let inner_k = inner_x.bind(Some(k), &k.text, k_ty.clone()).graded(&k_grade);
+            // (resumed at most once, what holds it is called at most once)
+            if !op_info.many {
+                if let Some(u) = k.unique {
+                    self.one_shot.insert(u);
+                }
+            }
             let (c_body, mut usage) = self.check(&inner_k, &c.body, result.clone());
             let c_body = self.placed(inner_k.lvl, c.body.id, c_body, &result);
             // how often it resumes is how often it uses `k`, which is at

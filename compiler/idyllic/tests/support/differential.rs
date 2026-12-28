@@ -1432,6 +1432,8 @@ pub mod k {
             Core::Lam(x, b) => format!("(lam {} {})", quoted(x), core(b)),
             Core::App(f, a) => format!("(app {} {})", core(f), core(a)),
             Core::BoxTy(g, a) => format!("(boxty {} {})", core(g), core(a)),
+            // (never written, and IdyllBoot has none: the function it is)
+            Core::Once(a) => core(a),
             Core::BoxIntro(e) => format!("(box {})", core(e)),
             Core::Unbox(e) => format!("(unbox {})", core(e)),
             Core::Let(x, r, b) => format!("(let {} {} {})", quoted(x), core(r), core(b)),

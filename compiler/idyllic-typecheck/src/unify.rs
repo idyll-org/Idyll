@@ -64,6 +64,11 @@ impl Checker {
                 let (c1, c2) = (self.apply(c1, x.clone()), self.apply(c2, x));
                 grades && self.unify(l, t1.clone(), t2.clone()) && self.unify(l, d1.clone(), d2.clone()) && self.subtype(l + 1, c1, c2)
             }
+            // A function called at most once fits where one is wanted, and
+            // one that may be called any number of times fits there too;
+            // but one to be called once fits nowhere else (`linear.rs`).
+            (Value::Once(a), Value::Once(b)) => self.subtype(l, a.clone(), b.clone()),
+            (Value::Pi { .. }, Value::Once(b)) => self.subtype(l, actual.clone(), b.clone()),
             (Value::Comp(a, e1), Value::Comp(b, e2)) => {
                 let (a, b, e1, e2) = (a.clone(), b.clone(), e1.clone(), e2.clone());
                 self.subtype(l, a, b) && self.effects_fit(l, e1, e2)
@@ -210,6 +215,7 @@ impl Checker {
                 let rhs = self.apply(cod2, fresh());
                 self.unify(l + 1, lhs, rhs)
             }
+            (Value::Once(a), Value::Once(a2)) => self.unify(l, a.clone(), a2.clone()),
             (Value::BoxTy(g, a), Value::BoxTy(g2, a2)) => {
                 self.unify(l, g.clone(), g2.clone()) && self.unify(l, a.clone(), a2.clone())
             }
@@ -666,6 +672,7 @@ impl Checker {
                 self.detach_rows_in(binder, l, g.clone());
                 self.detach_rows_in(binder, l, a.clone());
             }
+            Value::Once(a) => self.detach_rows_in(binder, l, a.clone()),
             _ => {}
         }
     }
@@ -714,7 +721,7 @@ impl Checker {
         match &*v {
             Value::Type(n) => Some(n + 1),
             Value::LitTy(_) => Some(0),
-            Value::BoxTy(_, a) | Value::Comp(a, _) => self.sort_of(types, a.clone()),
+            Value::BoxTy(_, a) | Value::Comp(a, _) | Value::Once(a) => self.sort_of(types, a.clone()),
             Value::Pi { name, dom, cod, .. } => {
                 let d = self.sort_of(types, dom.clone());
                 let l = types.len();
@@ -828,6 +835,7 @@ impl Checker {
                 }
             }
             Value::BoxTy(g, a) => Core::BoxTy(self.rename(m, pren, g.clone())?, self.rename(m, pren, a.clone())?),
+            Value::Once(a) => Core::Once(self.rename(m, pren, a.clone())?),
             Value::Grade(p) => return self.poly_core(p, &mut |atom| self.rename(m, pren, atom.clone())),
             Value::Nat(n) => return self.nat_core(n, &mut |atom| self.rename(m, pren, atom.clone())),
             Value::GradeRange(lo, hi) => {

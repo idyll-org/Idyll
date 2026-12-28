@@ -555,6 +555,7 @@ impl Program<'_> {
             | Core::LitTy(_)
             | Core::Pi { .. }
             | Core::BoxTy(..)
+            | Core::Once(_)
             | Core::GradeLit(_)
             | Core::GradeAdd(..)
             | Core::GradeMul(..)
