@@ -5144,6 +5144,40 @@ Granule writes it; `a []` means `a [0..∞]`.
 : Type
 ```
 
+### A grade before the type, a box after it
+
+Brackets mean three things in Idyll, told apart by where they stand:
+
+| Written | Where | What it is |
+| --- | --- | --- |
+| `(x : [2] Int)` | before a binder's type | the binder's grade: how often the function uses `x` |
+| `Int [2]` | after a type | a box type: an `Int` its opener may use twice |
+| `[e]`, `[x]` | around an expression, a pattern | building a box, opening one |
+
+A binder can have both. `copy` below is shown as `(_ : [1] Int [2]) ->
+Int`: its parameter is a box of an `Int` good for two uses, and `copy` uses
+the box itself once, by opening it. The grade before the type counts uses of
+the binder; the one after counts uses of what is in the box:
+
+```idris
+> \(x : [1] Int [2]) -> x
+: (x : [1] Int [2]) -> Int [2]
+> \(x : [2] Int) -> [x]
+: (x : [2] Int) -> Int [2]
+```
+
+A box type comes after the type because it is part of the type, as `List`
+is, and can stand where there is no binder: in a result, or inside another
+type. It takes in the whole application before it: `Maybe Int []` is a box
+of a whole `Maybe Int`, and `Maybe (Int [])` a `Maybe` of a box.
+
+```idris
+> \(m : Maybe Int []) -> let [n] = m in (n, n)
+: (m : Maybe Int []) -> (Maybe Int, Maybe Int)
+> \(m : Maybe (Int [])) -> m
+: (m : Maybe (Int [])) -> Maybe (Int [])
+```
+
 Make a box with square brackets — *promotion*. The expected type says what
 grade it must provide:
 
@@ -5230,6 +5264,126 @@ Grades are part of a box's type, and there is no conversion between them:
 an `Int [1]` is not accepted where an `Int [0..1]` is wanted. Open the box
 and make a new one.
 
+### Why a value needs a box
+
+A grade on a binder describes that binder, and some values have none: a
+function's result, a constructor's field, a list's element. A field is
+linear, `[1]`, in every module, so that a pair or a `Maybe` can hold
+anything, a mutable array too, and what comes out of a value has its grade.
+So both halves of a linear pair are used once at most:
+
+```idris
+> \(p : [1] (Int, Int)) -> case p of (a, b) -> a + a + b
+Error: usage mismatch
+   │ ╰── a has grade 1, but is used 2 times
+```
+
+A box in the field carries its own grade out with it:
+
+```idris
+> \(p : [1] (Int [], Int)) -> case p of (box, b) -> let [a] = box in a + a + b
+: (p : [1] (Int [], Int)) -> Int
+```
+
+Where there *is* a binder, its grade is usually the simpler way to say the
+same thing. `withDefault` uses `d` on one of its two equations, so `d`'s
+grade is worked out as `0..1` (see [Worked-out grades](#worked-out-grades)),
+and a caller passes a plain value; `fromMaybe` asks for a box, and its
+callers write the brackets:
+
+```idris
+> data Maybe a = Nothing | Just a
+use Maybe.*
+
+Maybe : (a : Type) -> Type
+Maybe.Nothing : {a : Type} -> Maybe a
+Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a
+> withDefault : {a : Type} -> a -> Maybe a -> a
+withDefault d Nothing = d
+withDefault d (Just x) = x
+
+withDefault : {a : Type} -> (_ : [0..1] a) -> (_ : [1] Maybe a) -> a
+> fromMaybe : Int [0..1] -> Maybe Int -> Int
+fromMaybe [d] m = case m of
+  Nothing -> d
+  Just x -> x
+
+fromMaybe : (_ : [1] Int [0..1]) -> Maybe Int -> Int
+> (withDefault 0 Nothing, fromMaybe [0] Nothing)
+(0, 0) : (Int, Int)
+> fromMaybe 0 Nothing
+Error: type mismatch
+   │ ╰── expected Int [0..1], but this has type Int
+```
+
+Nothing is boxed for you, since `Int [0..1]` and `Int` are different types:
+the brackets at the call say that it hands over something to be used up to
+once, and let the checker charge what is in it.
+
+### Where a box can be opened
+
+A box pattern stands in a `let`, a lambda, or in place of a parameter of a
+definition of one equation of variables, as `fromMaybe [d] m` is. It may not
+stand among patterns being matched yet, so `fromMaybe` opens its box first
+and matches with `case`:
+
+```idris
+> data Maybe a = Nothing | Just a
+use Maybe.*
+
+Maybe : (a : Type) -> Type
+Maybe.Nothing : {a : Type} -> Maybe a
+Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a
+> pick : Int [0..1] -> Maybe Int -> Int
+pick [d] Nothing = d
+pick [d] (Just x) = x
+
+Error: this pattern is only allowed in a single equation of variables
+   │ ╰── annotations, grades and unboxing are not supported in a definition by matching yet
+Error: this pattern is only allowed in a single equation of variables
+Error: type mismatch
+pick : (_ : [0..1] Int [0..1]) -> (_ : [1] Maybe Int) -> Int
+```
+
+### Reading what is linear
+
+A read from a mutable array gives the array back beside what it read, in a
+pair. The pair holds a linear array, so it is linear itself, and what comes
+out of it would be used once. So the element comes boxed, `a []`, and may be
+used freely once it is opened. That is sound because the array was given it
+at `[]`: `write` takes `(x : [] a)`, and a box never lets anything be used
+more often than it was given.
+
+```idris
+> use Std.Collections.Mut.Array (MArray, new, write, freeze, readOr)
+> case readOr 0 (write (new 3 0) 1 7) 1 of (b, m) -> let [x] = b in (x + x, freeze m)
+(14, #[0; 7; 0]) : (Int, Array Int)
+```
+
+This is why `Std.Collections.Mut`'s reads answer `(a [], ..)`, and its
+vector's `get` answers `(Maybe a [], Vector a)`: a box of the whole `Maybe`.
+
+### Boxes and Linear Haskell
+
+Linear Haskell's arrow is linear or not, `a %1 -> b` or `a -> b`, and
+`Ur a` is a value that may be used freely even where it is met in linear
+code. `a []` is Idyll's `Ur a`: `[e]` builds one where Haskell writes `Ur e`,
+and `[x]` opens one where Haskell matches `Ur x`. Idyll's boxes take any
+grade, `Int [2]` or `Int [0..1]`, as Granule's do, and so do its binders.
+
+```idris
+> ur : {a : Type} -> (x : [] a) -> a []
+ur x = [x]
+
+ur : {a : Type} -> (x : a) -> a []
+> unur : {a : Type} -> a [] -> a
+unur [x] = x
+
+unur : {a : Type} -> (_ : [1] a []) -> a
+> unur (ur 5)
+5 : Int
+```
+
 ## Grade polymorphism
 
 Grades are ordinary terms, of type `Grade`: `2`, `0..1`, `∞`, and `+` and
@@ -5264,6 +5418,13 @@ copy : Int [2] -> Int
 Error: usage mismatch
    │ ╰── y has grade 1, but is used 2 times
 ```
+
+Read `app`'s type from the inside out. `a [r]` is a box good for `r` uses.
+`a [r] -> b`, in this linear module, is `(x : [1] a [r]) -> b`: a function
+handed such a box, which it uses once, by opening it. And `app` is handed
+one of those and a box to match. `app f [x] = f [x]` opens its box, so `x`
+has grade `r`, and builds a new one for `f`; building an `r` box out of `x`
+uses `x` `r` times (boxing multiplies), which is exactly what `x` has.
 
 Usage is counted symbolically. Calling `f` twice on `[x]` uses `x` `2 * r`
 times, and `r + r` is the same grade:
