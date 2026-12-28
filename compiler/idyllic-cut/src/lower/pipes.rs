@@ -98,9 +98,11 @@ pub(super) fn direct(tc: &mut TypeCheckResult, program: Rc<Core>, live: HashSet<
     if !pipes.lets_pipe(&program, base, n) && !tc.rec_defs.iter().any(|d| live.contains(&d.unique) && pipes.pipes(&d.core, d.lvl, top(d))) {
         return (program, live);
     }
-    let program = pipes.lets_rewritten(&program, base, n);
     let rec_defs: Vec<Option<Rc<Core>>> =
         tc.rec_defs.iter().map(|d| live.contains(&d.unique).then(|| pipes.rewrite(&d.core, d.lvl, top(d)))).collect();
+    // (after those: they are left rewritten, copies and all, and the program
+    // is not, so that lowered again its copies come after theirs, as here)
+    let program = pipes.lets_rewritten(&program, base, n);
     let (copies, mut local) = (pipes.copies.into_inner(), pipes.local.into_inner());
     for (d, core) in tc.rec_defs.iter_mut().zip(rec_defs) {
         if let Some(core) = core {
