@@ -73,14 +73,14 @@ jobs:
           retention-days: 1
 
   boot:
-    name: IdyllBoot (${{ matrix.part }} of 3)
+    name: IdyllBoot (${{ matrix.part }} of 4)
     needs: boot-build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
