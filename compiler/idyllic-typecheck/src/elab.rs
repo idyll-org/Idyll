@@ -1810,7 +1810,19 @@ impl Checker {
                         self.infer_spine = 0;
                         let Signature { value: vsig, bound, .. } = self.generalise(ctx, sig, sig_c, before);
                         self.own_parameters(ctx.lvl, &b.rhs);
+                        // a local function may hold what may be used once:
+                        // then it is one to be called once, as its uses show
+                        // (`linear.rs`, *Call-once functions*)
+                        let local_once = self.lets > 0
+                            && bound == 0
+                            && matches!(b.rhs.kind, TermKind::Lam(..))
+                            && matches!(&*self.force(vsig.clone()), Value::Pi { icit: Icit::Explicit, .. });
+                        let before_once = std::mem::take(&mut self.arg_once);
+                        self.once_ok = local_once;
                         let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone(), bound);
+                        self.once_ok = false;
+                        let holds = std::mem::replace(&mut self.arg_once, before_once);
+                        let vsig = if local_once && holds { Rc::new(Value::Once(vsig)) } else { vsig };
                         let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
                             if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
