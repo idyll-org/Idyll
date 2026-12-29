@@ -11,6 +11,10 @@
 -- first: where both may do something, `x` is bound first, `let x = x in f
 -- x`. Where either only makes a value (a variable, a function, a
 -- definition given values, fewer than it takes), it is `f x`.
+--
+-- That `let` puts a variable before those `f` binds, and a function defined
+-- in `f` finds what it is defined under by its level (`rdLvl`): so what is
+-- called there is a copy of it, defined under `x` too (`under`).
 
 use Core (Core, Note)
 use Core.Core (Var, Opaque, Pi, Lam, App, BoxTy, Let, Comp, Row)
@@ -18,6 +22,8 @@ use Core.Note (Erased, Binds)
 use Core as C
 use State (Checks, CtorInfo, RecDef)
 use Packages (Checked)
+use Typer (Typer, newTyper, declareCopy)
+use Value as V
 use Link (isPureValue, spineOf, nthL, prune)
 use OrdMap as M
 use OrdMap (Map)
@@ -25,15 +31,27 @@ use OrdMap (Map)
 -- What the rewriting needs to know of the program: the levels of the
 -- prelude's `|>` and `<|`, where it has them; where the top-level
 -- definitions start; how many parameters each top-level definition takes,
--- and each recursive one, by its unique; and the constructors.
+-- and each recursive one, by its unique; the local recursive definitions,
+-- by their uniques; the copies made, the last first, with what each is of
+-- and the level the variable more is at, and by those; the unique the next
+-- copy is given; and the constructors.
 record Pipes = {
   piForward : Maybe Int,
   piBackward : Maybe Int,
   piBase : Int,
   piLets : List Int,
-  piRecs : Map Int Int,
+  piRecs : Ref (Map Int Int),
+  piLocal : Ref (Map Int RecDef),
+  piCopies : Ref (List (Int, Int, Int)),
+  piCopied : Ref (Map String Int),
+  piNext : Ref Int,
   piCtors : Map Int CtorInfo
 }
+
+-- Where the uniques of the copies made here start: above any the program
+-- has, and below those of `Lower.copiesBase`.
+copiesFrom : Int
+copiesFrom = 140737488355328
 
 -- The program, pruned (`Link.prepared`), with every application of the
 -- prelude's `|>` or `<|` to all it takes made the application it is, and
@@ -52,15 +70,42 @@ direct ck program live =
       piBackward = backward,
       piBase = base,
       piLets = letParameters program ck.ckToplevel,
-      piRecs = recParameters ck.ckRecDefs M.empty,
+      piRecs = newRef (recParameters ck.ckRecDefs M.empty),
+      piLocal = newRef (localRecs ck.ckRecDefs M.empty),
+      piCopies = newRef Nil,
+      piCopied = newRef M.empty,
+      -- (a program lowered twice has the first time's)
+      piNext = newRef (nextUnique ck.ckRecDefs copiesFrom),
       piCtors = getRef ck.ckTc.ctors
     })
 
+-- The recursive definitions are rewritten first, and the program after
+-- them, so that lowered again its copies come after theirs, as here; then
+-- each copy is declared, and is a recursive definition after the rest.
 directWith : Checked -> Core -> Map Int Bool -> Pipes -> (Checked, Core, Map Int Bool) ! Checks
 directWith ck0 program0 live p =
-  let ck = { ck0 | ckRecDefs = recsRewritten p live ck0.ckRecDefs }
+  let recs = recsRewritten p live ck0.ckRecDefs
       program = letsRewritten p program0 p.piBase ck0.ckToplevel
+      copies = copiesDeclared p (newTyper ck0.ckTc ck0.ckCtx) (V.reverseL (getRef p.piCopies))
+      ck = { ck0 | ckRecDefs = V.appendL recs copies }
   in case prune ck program of (pruned, liveAgain) -> (ck, pruned, liveAgain)
+
+-- Each copy made, in order, declared as its definition's type with a
+-- variable more at its level.
+copiesDeclared : Pipes -> Typer -> List (Int, Int, Int) -> List RecDef ! Checks
+copiesDeclared p ty Nil = Nil
+copiesDeclared p ty ((cp, u, level) :: rest) =
+  case M.lookup cp (getRef p.piLocal) of
+    Just d ->
+      let _ = declareCopy ty u cp (d.rdLvl - 1) (\(l : Int) -> movedPast level l)
+      in d :: copiesDeclared p ty rest
+    Nothing -> copiesDeclared p ty rest
+
+-- Where the variable at `l` is, with one more at `level`.
+movedPast : Int -> Int -> Int
+movedPast level l
+  | l < level = l
+  | otherwise = l + 1
 
 isNothing : {a : Type} -> Maybe a -> Bool
 isNothing Nothing = True
@@ -83,6 +128,17 @@ recParameters : List RecDef -> Map Int Int -> Map Int Int
 recParameters Nil acc = acc
 recParameters (d :: rest) acc = recParameters rest (M.insert d.rdUnique (parameters d.rdCore) acc)
 
+localRecs : List RecDef -> Map Int RecDef -> Map Int RecDef
+localRecs Nil acc = acc
+localRecs (d :: rest) acc
+  | d.rdLocal = localRecs rest (M.insert d.rdUnique d acc)
+  | otherwise = localRecs rest acc
+
+-- The unique after every recursive definition's, and no less than `least`.
+nextUnique : List RecDef -> Int -> Int
+nextUnique Nil least = least
+nextUnique (d :: rest) least = nextUnique rest (max least (d.rdUnique + 1))
+
 -- How many lambdas `c` is, one inside the next, before anything else.
 parameters : Core -> Int
 parameters (Core.Runtime (Binds g t) inner) = parameters inner
@@ -94,7 +150,8 @@ parameters c = 0
 -- all.
 letsRewritten : Pipes -> Core -> Int -> List Int -> Core ! Checks
 letsRewritten p (Let x rhs body) depth (u :: us) =
-  Let x (rewrite p rhs depth depth) (letsRewritten p body (depth + 1) us)
+  let rhs2 = rewrite p rhs depth depth
+  in Let x rhs2 (letsRewritten p body (depth + 1) us)
 letsRewritten p c depth us = rewrite p c depth depth
 
 -- The live recursive definitions rewritten, each in its context: what it
@@ -103,12 +160,22 @@ recsRewritten : Pipes -> Map Int Bool -> List RecDef -> List RecDef ! Checks
 recsRewritten p live Nil = Nil
 recsRewritten p live (d :: rest)
   | M.member d.rdUnique live =
-    { d | rdCore = rewrite p d.rdCore d.rdLvl (min d.rdFrom d.rdLvl) } :: recsRewritten p live rest
+    let d2 = { d | rdCore = rewrite p d.rdCore d.rdLvl (top d) }
+    in d2 :: recsRewritten p live rest
   | otherwise = d :: recsRewritten p live rest
+
+-- Where the variables of the top-level definition `d` is, or is in, start.
+top : RecDef -> Int
+top d = min d.rdFrom d.rdLvl
 
 min : Int -> Int -> Int
 min a b
   | a < b = a
+  | otherwise = b
+
+max : Int -> Int -> Int
+max a b
+  | a > b = a
   | otherwise = b
 
 -- `c`, in a context `depth` long whose first `top` levels are the builtins,
@@ -158,7 +225,10 @@ made : Pipes -> Bool -> List Core -> Int -> Int -> Core ! Checks
 made p forward (e :: a :: b :: r :: first :: second :: rest) depth top
   | forward and (isPureValue p.piCtors first or onlyMakes p second depth top) =
     applied (App second first) rest
-  | forward = Let "x" first (applied (App (shifted second 1) (Var 0 "x")) (shiftedAll rest 1))
+  | forward =
+    let rest2 = undersAll p (shiftedAll rest 1) depth
+        call = App (under p (shifted second 1) depth) (Var 0 "x")
+    in Let "x" first (applied call rest2)
   | otherwise = applied (App first second) rest
 made p forward args depth top = Core.Error
 
@@ -179,7 +249,7 @@ onlyMakes p f depth top
           Nothing -> False)
 
 takes : Pipes -> Core -> Int -> Int -> Maybe Int ! Checks
-takes p (Opaque u x) depth top = M.lookup u p.piRecs
+takes p (Opaque u x) depth top = M.lookup u (getRef p.piRecs)
 takes p head depth top =
   case topLevel head depth top of
     Just at -> nthL p.piLets (at - p.piBase)
@@ -196,14 +266,85 @@ lengthL (x :: rest) = 1 + lengthL rest
 -- `c`, made where `by` binders fewer are, put under them (`Lower.shifted`,
 -- which this cannot use, since `Lower` uses this).
 shifted : Core -> Int -> Core ! Checks
-shifted c by =
+shifted c by = shiftedUnder c by 0
+
+-- The same, of what is under `own` binders of its own.
+shiftedUnder : Core -> Int -> Int -> Core ! Checks
+shiftedUnder c by own =
   C.transform (\(x : Core) (d : Int) ->
     (case x of
       Var i n
         | i >= d -> Just (Var (i + by) n)
         | otherwise -> Nothing
-      _ -> Nothing)) 0 c
+      _ -> Nothing)) own c
 
 shiftedAll : List Core -> Int -> List Core ! Checks
 shiftedAll Nil by = Nil
 shiftedAll (c :: rest) by = shifted c by :: shiftedAll rest by
+
+-- `c`, which there is a variable more before now, at `level`, with a copy
+-- of each recursive definition that is in it, defined after that: one is
+-- if there are more variables than `level` where it is defined.
+under : Pipes -> Core -> Int -> Core ! Checks
+under p c level =
+  C.transform (\(x : Core) (d : Int) ->
+    (case x of
+      Opaque u n
+        | within p u level -> Just (Opaque (copy p u level) n)
+        | otherwise -> Nothing
+      _ -> Nothing)) 0 c
+
+undersAll : Pipes -> List Core -> Int -> List Core ! Checks
+undersAll p Nil level = Nil
+undersAll p (c :: rest) level =
+  let c2 = under p c level
+  in c2 :: undersAll p rest level
+
+-- Whether `u` is a local recursive definition with more variables than
+-- `level` where it is defined.
+within : Pipes -> Int -> Int -> Bool ! Checks
+within p u level =
+  case M.lookup u (getRef p.piLocal) of
+    Just d -> d.rdLvl > level
+    Nothing -> False
+
+-- The copy of the recursive definition `u` that has a variable more before
+-- it, at `level`, its pipes made applications.
+copy : Pipes -> Int -> Int -> Int ! Checks
+copy p u level =
+  let k = showInt u ++ "," ++ showInt level
+  in case M.lookup k (getRef p.piCopied) of
+    Just cp -> cp
+    Nothing -> copyMade p u level k
+
+copyMade : Pipes -> Int -> Int -> String -> Int ! Checks
+copyMade p u level k =
+  let cp = getRef p.piNext
+      _ = setRef p.piNext (cp + 1)
+      -- (there before what is in it is looked at, as it may call itself)
+      _ = setRef p.piCopied (M.insert k cp (getRef p.piCopied))
+      _ = setRef p.piCopies ((cp, u, level) :: getRef p.piCopies)
+  in case M.lookup u (getRef p.piLocal) of
+    Just d ->
+      let _ =
+            (case M.lookup u (getRef p.piRecs) of
+              Just n -> setRef p.piRecs (M.insert cp n (getRef p.piRecs))
+              Nothing -> ())
+          own = d.rdLvl - level
+          core = under p (shiftedUnder (ownCore p u d) 1 own) level
+          ty = shiftedTy d.rdTy own
+          d2 = { d | rdUnique = cp, rdLvl = d.rdLvl + 1, rdCore = core, rdTy = ty }
+          _ = setRef p.piLocal (M.insert cp d2 (getRef p.piLocal))
+      in cp
+    Nothing -> cp
+
+-- What the definition `d`, of unique `u`, is, its pipes made applications
+-- (a copy's are already).
+ownCore : Pipes -> Int -> RecDef -> Core ! Checks
+ownCore p u d
+  | u < copiesFrom = rewrite p d.rdCore d.rdLvl (top d)
+  | otherwise = d.rdCore
+
+shiftedTy : Maybe Core -> Int -> Maybe Core ! Checks
+shiftedTy (Just t) own = Just (shiftedUnder t 1 own)
+shiftedTy Nothing own = Nothing
