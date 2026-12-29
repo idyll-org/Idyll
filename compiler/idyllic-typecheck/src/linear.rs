@@ -81,7 +81,7 @@ pub(super) struct Undecided {
 }
 
 /// `[0..1]`: at most once.
-fn at_most_once() -> Grade {
+pub(super) fn at_most_once() -> Grade {
     Grade::range(Grade::ZERO, Grade::ONE).expect("not empty")
 }
 

@@ -516,6 +516,32 @@ fn a_mutable_array_used_by_the_next_binding_is_used() {
     assert_eq!(value(&once), "#[1; 0]");
 }
 
+/// A mutable array bound by a pattern, as a field whose type is a type
+/// parameter (`Maybe a`, `(a, b)`, `Box a`), or a record's, is linear there
+/// too: used once, as a variable bound any other way is (TC2-01).
+#[test]
+fn a_mutable_array_bound_by_a_pattern_is_used_once() {
+    let m = "use Std.Collections.Mut.Array (MArray, new, write, read, freeze)\nuse Std.Thunk (Thunk, delay, force)\n\n\
+             data Box a = Box a\n\nuse Box.*\n\nrecord Held (a : Type) = { held : a, tag : Int }\n\n";
+    let twice = [
+        "go : () -> (Array Int, Array Int)\ngo u =\n  case Just (new 2 0) of\n    Just m -> (freeze (write m 0 1), freeze (write m 1 2))\n    Nothing -> (freeze (new 0 0), freeze (new 0 0))\n\ngo ()\n",
+        "dup : (MArray Int, Int) -> (Array Int, Array Int)\ndup (m, n) = (freeze (write m 0 1), freeze (write m 1 2))\n\ndup (new 2 0, 5)\n",
+        "go : () -> (Array Int, Array Int)\ngo u =\n  let b : Box (Thunk (MArray Int)) = Box (delay (\\v -> new 2 0))\n  in case b of Box t -> (freeze (write (force t) 0 1), freeze (write (force t) 1 2))\n\ngo ()\n",
+        "let (m, n) = (new 2 0, 5) in (freeze (write m 0 1), freeze (write m 1 2))\n",
+        "(\\(Box m) -> (freeze (write m 0 1), freeze (write m 1 2))) (Box (new 2 0))\n",
+        "case Held { held = new 2 0, tag = 1 } of\n  Held { held = m, tag = t } -> (freeze (write m 0 1), freeze (write m 1 2))\n",
+        "case read (new 2 21) 1 of\n  (b, m2) -> (freeze m2, freeze m2)\n",
+    ];
+    for body in twice {
+        let src = format!("{m}{body}");
+        assert!(rejected(&src).iter().any(|e| e == "a linear value used more than once"), "{src}\n{:?}", rejected(&src));
+    }
+    // each used once is as it was
+    assert_eq!(value(&format!("{m}case Just (new 2 0) of\n  Just m -> freeze (write m 0 1)\n  Nothing -> freeze (new 0 0)\n")), "#[1; 0]");
+    assert_eq!(value(&format!("{m}let (m, n) = (new 2 0, 5) in freeze (write m 0 n)\n")), "#[5; 0]");
+    assert_eq!(value(&format!("{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in (x + x, freeze m2)\n")), "(42, #[21; 21])");
+}
+
 #[test]
 fn a_mutable_array_is_written_in_place() {
     // a million writes to an array of a million: a write that copied the
