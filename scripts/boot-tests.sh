@@ -59,7 +59,12 @@ build() {
     sed -n 's/.*"name":"boot".*"executable":"\([^"]*\)".*/\1/p')
   [ -x "$tests" ] || { echo "boot-tests.sh: no test executable was built" >&2; exit 1; }
   cp "$tests" "$dir/tests"
-  "$root/target/debug/idyllic" "$root/IdyllBoot" -o "$dir/IdyllBoot"
+  # IdyllBoot/, as the tests build it (`boot()`): through the driver, with
+  # what it depends on (IdyllBoot/vendor/), into IdyllBoot/target/
+  cd "$root/compiler/idyllic"
+  env -u IDYLL_BOOT_BUILT -u IDYLL_BOOT_SKIP RUST_MIN_STACK=268435456 \
+    "$tests" --exact --ignored boot_is_built_as_the_driver_builds_it
+  cp "$root/IdyllBoot/target/IdyllBoot" "$dir/IdyllBoot"
 }
 
 part() {

@@ -5,9 +5,12 @@ language tooling (`syntax!`, `lang!`, `pass!`, `database!`, `lsp!`, ...),
 and the eight packages it depends on, copied in: each a package of its
 own, its git dependencies made path dependencies on the package beside it
 (Doodle's `Anstyle` is Bloom), so that what IdyllBoot is to be built with
-is in the repository and needs no network. No IdyllBoot module uses them
-yet: `IdyllBoot/Idyll.toml` names none of them, and `IdyllBoot/src/Scythe/`
-is still IdyllBoot's own copy of the few pieces of Scythe its lexer calls.
+is in the repository and needs no network. IdyllBoot depends on them:
+`IdyllBoot/Idyll.toml` names `Lingua` and `Scythe` as path dependencies,
+and IdyllBoot's lexer machine (`src/LexMachine.idl`, which
+`scripts/lexer.sh` writes with Scythe's generator from here) calls
+Scythe's runtime, `Scythe.Scan`. No IdyllBoot module calls a Lingua
+macro yet.
 
 Each is its repository's tree at the commit pinned below, as
 `scripts/vendor.sh` writes it, and nothing else is changed: `src/` and
@@ -40,6 +43,11 @@ asks of every `.idl` file here). Lingua builds and runs against these.
 
 How they are held:
 
+- `compiler/idyllic/tests/boot.rs` builds IdyllBoot as the driver does,
+  these with it, for every test there (and CI's `scripts/boot-tests.sh
+  build` the same way); its driver passes (`manifest`, `resolve`,
+  `workspace`) read IdyllBoot's manifest, and every one here, as they read
+  every package of the repository.
 - `compiler/idyllic/tests/boot.rs`'s
   `boot_builds_with_lingua_as_the_driver_does` builds a small program
   that uses `syntax!` (`compiler/idyllic/tests/lingua/TinySyntax/`) with
