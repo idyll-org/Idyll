@@ -1,5 +1,6 @@
 -- spec: §12.4.5 R-Force-Put R-Memo R-Force-Kept
 -- expect: value 21
+-- divergence: D-10.2 (IdyllBoot)
 -- (forcing the thunk costs about three million steps: worked out three
 -- times it would not finish within the reference interpreter's 5 000 000)
 use Std.Thunk (Thunk, delay, force)
