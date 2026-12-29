@@ -47,7 +47,9 @@ pub fn prove(earlier: &str, goal: &str, decls: &[Decl], opts: &Options, limit: u
     // the goal, as the checker reads it
     let source = format!("{earlier}__goal : {goal}\n__goal = _\n");
     let signature = earlier.len()..earlier.len() + "__goal : ".len() + goal.len();
-    let checked = pipeline::check(&source, &opts);
+    // (the declarations before it may have goals of their own, still to be
+    // filled, as a notebook's do: see `keeping_goals`)
+    let checked = idyllic_typecheck::keeping_goals(|| pipeline::check(&source, &opts));
     let wrong: Vec<_> = checked
         .diagnostics
         .iter()
@@ -110,7 +112,7 @@ fn verify(earlier: &str, goal: &str, candidates: &[String], opts: &Options) -> V
         source.push_str(&format!("__proof{i} : {goal}\n__proof{i} = {c}\n\n"));
         ranges.push(start..source.len());
     }
-    let checked = pipeline::check(&source, opts);
+    let checked = idyllic_typecheck::keeping_goals(|| pipeline::check(&source, opts));
     let errors: Vec<_> = checked.diagnostics.iter().filter(|d| d.is_error()).collect();
     // an error that says nowhere it is, or is in none of them (a parse
     // error, which leaves the rest unchecked), could be any of them's: each

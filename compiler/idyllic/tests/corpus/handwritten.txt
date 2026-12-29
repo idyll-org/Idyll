@@ -1107,13 +1107,13 @@ doubles u = assertEq (double 21) 42 "forty-two"
 
 double 4
 %%%
--- a named hole: a goal left for later, a warning with its type, and a program that never reaches it runs
+-- a named hole: a goal left for later, an error with its type and what is in scope, though the program never reaches it
 double : Int -> Int
 double n = ?twice
 
 1 + 2
 %%%
--- a goal reached stops the program, saying so on standard error, with exit status 1
+-- a goal in a branch is an error all the same: nothing is built with one (it stops the program where the REPL runs it)
 pick : (b : Bool) -> (x : Int) -> Int
 pick b x = if b then x else ?other
 

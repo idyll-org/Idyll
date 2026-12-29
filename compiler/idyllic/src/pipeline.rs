@@ -2407,7 +2407,8 @@ impl Session {
         package.version = Some(number.to_string());
         package.cfg = cfg;
         package.linear = self.kept.iter().any(|k| k.linear);
-        let output = self.deps(|deps| build(&package, deps, opts, false, stage));
+        // (a goal is kept, to be worked on: see [`typecheck::keeping_goals`])
+        let output = typecheck::keeping_goals(|| self.deps(|deps| build(&package, deps, opts, false, stage)));
         (output, source, start, name)
     }
 
@@ -2426,7 +2427,7 @@ impl Session {
         package.version = Some((self.kept.len() + 1).to_string());
         package.cfg = cfg;
         package.linear = self.kept.iter().any(|k| k.linear);
-        (self.deps(|deps| analyse_package(&package, deps, check)), start)
+        (typecheck::keeping_goals(|| self.deps(|deps| analyse_package(&package, deps, check))), start)
     }
 
     /// `f`, given every package an entry is compiled against, directly or
