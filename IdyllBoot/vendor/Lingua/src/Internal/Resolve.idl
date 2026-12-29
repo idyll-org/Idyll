@@ -1,0 +1,916 @@
+-- Lingua.Internal.Resolve: dependencies that are more than paths -- a git repository
+-- at a branch, a tag, a commit or a release -- chosen among releases by
+-- version, and recorded in a lock file so that every build after reuses
+-- exactly what was resolved.
+--
+-- The formats and the rules are those of Idyll's own driver (idyll-driver:
+-- lock.rs, git.rs, semver.rs, update.rs), so a lock file written by one reads
+-- in the other:
+--
+--   version = 1
+--
+--   [[package]]
+--   name = "json"
+--   source = "git+https://github.com/someone/idyll-json?version=1.2.0"
+--   version = "1.4.0"
+--   rev = "a1b2c3…"
+--   tree = "4842b3…"
+--
+-- `rev` is the commit and `tree` the hash of its source. A release is a tag
+-- that reads as a version, `v1.2.3` or `1.2.3`; a requirement `1.2.0` takes
+-- the newest release below the next breaking one (`<2.0.0`; below 1.0 the
+-- minor breaks: `0.3.1` is `<0.4.0`).
+--
+-- Fetching and checking out a repository runs git (`Std.Process.run`).
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Char as C
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Hash (hash)
+use Std.Tuple (fst, snd)
+use Std.Collections.List as L
+use Std.Process as P
+use Std.Path as Path
+
+-- --- versions ----------------------------------------------------------------
+
+-- A release: major, minor and patch, and a pre-release tail -- `rc1` of
+-- `1.0.0-rc1` -- or nothing.
+@pub
+@derive(Debug, PartialEq)
+data Version = Version Int Int Int String
+
+use Version.*
+
+-- `1.2.3`, `v1.2.3` or `1.2.3-rc1` as a version; nothing for anything else,
+-- which is how a tag that is not a release is passed over. Build metadata
+-- (`+deadbeef`) names the same release, and is dropped.
+@pub
+versionOf : String -> Maybe Version
+versionOf text =
+  let t0 = if S.startsWith "v" text then S.drop text 1 else text
+      t =
+        case S.split "+" t0 of
+          x :: _ -> x
+          Nil -> ""
+  in case S.indexOf "-" t of
+    Just i -> let p = S.drop t (i + 1) in versionParts (S.take t i) p (S.isEmpty p)
+    Nothing -> versionParts t "" False
+
+versionParts : String -> String -> Bool -> Maybe Version
+versionParts core pre bad =
+  let parts = V.fromList (S.split "." core)
+      preOk =
+        pre
+          |> S.chars
+          |> V.fromList
+          |> V.all (\(c : Char) -> C.isAlphaNum c or c == '.' or c == '-')
+  in if bad or V.len parts != 3 or not preOk
+    then Nothing
+    else case (number (V.getOr "" parts 0), number (V.getOr "" parts 1), number (V.getOr "" parts 2)) of
+      (Just a, Just b, Just c) -> Just (Version a b c pre)
+      _ -> Nothing
+
+number : String -> Maybe Int
+number p
+  | S.isEmpty p or not (V.all (\(c : Char) -> C.isDigit c) (V.fromList (S.chars p))) = Nothing
+  | S.byteLength p > 1 and S.startsWith "0" p = Nothing
+  | otherwise = S.toInt p
+
+@pub
+showVersion : Version -> String
+showVersion (Version a b c pre) = "${a}.${b}.${c}${if S.isEmpty pre then "" else "-${pre}"}"
+
+isPre : Version -> Bool
+isPre (Version _ _ _ pre) = not (S.isEmpty pre)
+
+numbers : Version -> (Int, Int, Int)
+numbers (Version a b c _) = (a, b, c)
+
+preOf : Version -> String
+preOf (Version _ _ _ pre) = pre
+
+-- The digit that breaks compatibility: the major, or the minor below 1.0.
+breaking : Version -> (Int, Int)
+breaking (Version a b _ _)
+  | a > 0 = (a, 0)
+  | otherwise = (0, b)
+
+-- -1, 0 or 1, as `a` is older than, the same as, or newer than `b`. A release
+-- is newer than the pre-releases leading to it.
+@pub
+compareVersions : Version -> Version -> Int
+compareVersions a b =
+  let byNumbers = cmpTriple (numbers a) (numbers b)
+  in if byNumbers != 0
+    then byNumbers
+    else case (isPre a, isPre b) of
+      (False, False) -> 0
+      (False, True) -> 1
+      (True, False) -> 0 - 1
+      (True, True) -> comparePre (preOf a) (preOf b)
+
+cmpInt : Int -> Int -> Int
+cmpInt x y
+  | x < y = 0 - 1
+  | x > y = 1
+  | otherwise = 0
+
+cmpTriple : (Int, Int, Int) -> (Int, Int, Int) -> Int
+cmpTriple (a, b, c) (x, y, z) =
+  let first = cmpInt a x
+  in if first != 0
+    then first
+    else let second = cmpInt b y in if second != 0 then second else cmpInt c z
+
+-- Pre-release tails, field by field: numbers as numbers, a number below a
+-- word, and fewer fields, all equal so far, first.
+comparePre : String -> String -> Int
+comparePre p q = preGo (V.fromList (S.split "." p)) (V.fromList (S.split "." q)) 0
+
+isNumeric : String -> Bool
+isNumeric s = not (S.isEmpty s) and V.all (\(c : Char) -> C.isDigit c) (V.fromList (S.chars s))
+
+@terminating
+preGo : Vector String -> Vector String -> Int -> Int
+preGo ps qs i =
+  case (V.get ps i, V.get qs i) of
+    (Nothing, Nothing) -> 0
+    (Nothing, Just _) -> 0 - 1
+    (Just _, Nothing) -> 1
+    (Just x, Just y) ->
+      let o =
+            case (isNumeric x, isNumeric y) of
+              (True, True) -> cmpInt (M.withDefault 0 (S.toInt x)) (M.withDefault 0 (S.toInt y))
+              (True, False) -> 0 - 1
+              (False, True) -> 1
+              (False, False)
+                | S.lessThan x y -> 0 - 1
+                | S.greaterThan x y -> 1
+                | otherwise -> 0
+      in if o != 0 then o else preGo ps qs (i + 1)
+
+-- What a dependency will take: a release, and anything after it that does
+-- not break it. `^1.2.0` is the same, spelled out.
+@pub
+@derive(Debug, PartialEq)
+data Req = Req Version
+
+use Req.*
+
+@pub
+reqOf : String -> Maybe Req
+reqOf text =
+  let t = S.trim text
+  in M.map (\(v : Version) -> Req v) (versionOf (if S.startsWith "^" t then S.drop t 1 else t))
+
+least : Req -> Version
+least (Req v) = v
+
+-- Whether `v` is this release or a later one that does not break it. Asking
+-- for a release is not asking for the pre-releases after it.
+@pub
+allows : Req -> Version -> Bool
+allows r v
+  | isPre v and not (isPre l) = False
+  | isPre v and numbers v != numbers l = False
+  | otherwise = compareVersions v l >= 0 and breaking v == breaking l
+  where
+    l = least r
+
+-- The newest of `vs` that `r` takes.
+@pub
+bestOf : Req -> Vector Version -> Maybe Version
+bestOf r vs =
+  V.foldl (\(acc : Maybe Version) (v : Version) ->
+    if not (allows r v)
+      then acc
+      else (case acc of
+        Just b -> if compareVersions v b > 0 then Just v else acc
+        Nothing -> Just v)) Nothing vs
+
+-- --- what a manifest asks for ------------------------------------------------
+
+-- A git reference: the remote's default branch, a branch, a tag, a commit,
+-- or a release that meets a requirement.
+@pub
+@derive(Debug, PartialEq)
+data GitRef = Default | Branch String | Tag String | Rev String | Release Req
+
+use GitRef.*
+
+-- A dependency: a directory beside the unit -- relative to it -- or a
+-- repository, by its name, its url and the reference it follows.
+@pub
+@derive(Debug, PartialEq)
+data Dep = Path String | Git String String GitRef
+
+-- How a reference reads in a lock entry: `branch=main`, `version=1.2.0`. A
+-- requirement is written as asked, not as the release it resolved to.
+@pub
+written : GitRef -> String
+written Default = ""
+written (Branch b) = "branch=${b}"
+written (Tag t) = "tag=${t}"
+written (Rev c) = "rev=${c}"
+written (Release q) = "version=${showVersion (least q)}"
+
+-- A dependency's source as the lock file writes it: `git+<url>?tag=v1`.
+@pub
+sourceOf : String -> GitRef -> String
+sourceOf url r = let w = written r in if S.isEmpty w then "git+${url}" else "git+${url}?${w}"
+
+-- --- the lock file -----------------------------------------------------------
+
+-- One dependency as it was resolved: its name, its source, the commit, the
+-- hash of the source tree at that commit, and the release it resolved to
+-- when it asked for a version -- or nothing.
+@pub
+@derive(Debug, PartialEq)
+data Locked = Locked String String String String String
+
+use Locked.*
+
+@pub
+lockedName : Locked -> String
+lockedName (Locked n _ _ _ _) = n
+
+@pub
+lockedSource : Locked -> String
+lockedSource (Locked _ s _ _ _) = s
+
+@pub
+lockedRev : Locked -> String
+lockedRev (Locked _ _ r _ _) = r
+
+@pub
+lockedVersion : Locked -> String
+lockedVersion (Locked _ _ _ _ v) = v
+
+unquoted : String -> String
+unquoted s =
+  let t = S.trim s
+      a = if S.startsWith "\"" t then S.drop t 1 else t
+  in if S.endsWith "\"" a then S.take a (S.byteLength a - 1) else a
+
+-- The entries of a lock file. One written by a later format is not read at
+-- all: guessing at it could pin the wrong commit, and resolving afresh is
+-- always safe.
+@pub
+lockOf : String -> Vector Locked
+lockOf text =
+  lockDone (V.foldl (\(acc : (Vector Locked, Maybe Locked, Bool)) (line : String) ->
+    lockStep acc (S.trim line)) (V.empty, Nothing, True) (V.fromList (S.lines text)))
+
+lockDone : (Vector Locked, Maybe Locked, Bool) -> Vector Locked
+lockDone (done, current, ok)
+  | ok = finished done current
+  | otherwise = V.empty
+
+lockStep : (Vector Locked, Maybe Locked, Bool) -> String -> (Vector Locked, Maybe Locked, Bool)
+lockStep (done, current, ok) line
+  | S.isEmpty line or S.startsWith "#" line = (done, current, ok)
+  | line == "[[package]]" = (finished done current, Just (Locked "" "" "" "" ""), ok)
+  | otherwise =
+    case S.indexOf "=" line of
+      Nothing -> (done, current, ok)
+      Just i ->
+        let key = S.trim (S.take line i)
+            value = unquoted (S.drop line (i + 1))
+        in case current of
+          Nothing -> if key == "version" then (done, current, value == "1") else (done, current, ok)
+          Just l -> (done, Just (withField key value l), ok)
+
+withField : String -> String -> Locked -> Locked
+withField key value (Locked n s r t v)
+  | key == "name" = Locked value s r t v
+  | key == "source" = Locked n value r t v
+  | key == "rev" = Locked n s value t v
+  | key == "tree" = Locked n s r value v
+  | key == "version" = Locked n s r t value
+  | otherwise = Locked n s r t v
+
+finished : Vector Locked -> Maybe Locked -> Vector Locked
+finished done (Just (Locked n s r t v))
+  | S.isEmpty n or S.isEmpty r = done
+  | otherwise = V.pushBack done (Locked n s r t v)
+finished done Nothing = done
+
+-- Whether `a` sorts before or with `b`: by name, then by source.
+sortsBefore : Locked -> Locked -> Bool
+sortsBefore a b
+  | lockedName a == lockedName b = S.lessOrEqual (lockedSource a) (lockedSource b)
+  | otherwise = S.lessThan (lockedName a) (lockedName b)
+
+-- A lock file's text: sorted by name and source, so two machines resolving
+-- one graph write the same file. `program` is who writes it, in the header.
+@pub
+lockText : String -> Vector Locked -> String
+lockText program entries =
+  let sorted = V.foldl (\(acc : Vector Locked) (e : Locked) -> insertSorted acc e) V.empty entries
+  in "# Written by ${program}. Commit this file: it is what makes a build on\n# another machine the build you tested. Change it with `${program} update`.\n\nversion = 1\n${S.concatAll (V.toList (V.map (\(e : Locked) -> entryText e) sorted))}"
+
+entryText : Locked -> String
+entryText (Locked n s r t v) =
+  "\n[[package]]\nname = \"${n}\"\nsource = \"${s}\"\n${if S.isEmpty v then "" else "version = \"${v}\"\n"}rev = \"${r}\"\n${if S.isEmpty t then "" else "tree = \"${t}\"\n"}"
+
+insertSorted : Vector Locked -> Locked -> Vector Locked
+insertSorted xs x =
+  let at = V.foldl (\(i : Int) (y : Locked) -> if sortsBefore y x then i + 1 else i) 0 xs
+  in V.append (V.pushBack (V.take xs at) x) (V.drop xs at)
+
+-- --- git addresses -----------------------------------------------------------
+
+-- Whether `url` is one a dependency may name: not an option to git, and not a
+-- `helper::address` transport, either of which would run a command.
+@pub
+safeUrl : String -> Result String ()
+safeUrl url
+  | S.isEmpty url = Err "a git dependency has an empty url"
+  | S.startsWith "-" url =
+    Err "the git url `${url}` begins with `-`, so git would read it as an option rather than a location; refusing it"
+  | helper = Err "the git url `${url}` uses a `::` transport, which can run a command; refusing it"
+  | V.any (\(s : String) -> S.startsWith s url) schemes = Ok ()
+  | S.startsWith "/" url or S.startsWith "./" url or S.startsWith "../" url or drive = Ok ()
+  | scp = Ok ()
+  | otherwise =
+    Err "`${url}` is not a git url this build understands: expected one beginning with https://, ssh://, git:// or file://, a `host:path` address, or a path to a repository"
+  where
+    schemes = V.fromList #["https://", "http://", "ssh://", "git://", "file://"]
+    helper =
+      case S.indexOf "::" url of
+        Just i ->
+          let scheme = S.take url i
+          in not (S.isEmpty scheme) and V.all (\(c : Char) ->
+            C.isAlphaNum c or c == '+' or c == '.' or c == '-') (V.fromList (S.chars scheme))
+        Nothing -> False
+    cs = V.fromList (S.chars url)
+    drive =
+      V.len cs >= 3 and C.isAlpha (V.getOr ' ' cs 0) and V.getOr ' ' cs 1 == ':' and (V.getOr ' ' cs 2 == '/' or V.getOr ' ' cs 2 == '\\')
+    scp =
+      case S.indexOf ":" url of
+        Just i -> i > 0 and not (S.contains "/" (S.take url i))
+        Nothing -> False
+
+-- Whether `s` is a full commit id.
+@pub
+isCommitId : String -> Bool
+isCommitId s =
+  (S.byteLength s == 40 or S.byteLength s == 64) and V.all (\(c : Char) ->
+    C.isHexDigit c) (V.fromList (S.chars s))
+
+-- A directory name for `url`: its last part, readable, and a hash of the
+-- whole, which keeps two repositories of one name apart. A trailing `/` or
+-- `.git` names the same repository.
+@pub
+slugOf : String -> String
+slugOf url =
+  let trimmed = trimEnd (trimEnd (trimEnd url "/") ".git") "/"
+      parts =
+        trimmed
+          |> S.split "/"
+          |> V.fromList
+          |> V.concatMap (\(p : String) -> V.fromList (S.split ":" p))
+          |> V.filter (\(p : String) -> not (S.isEmpty p))
+      name = V.getOr "repo" parts (V.len parts - 1)
+      safe =
+        name
+          |> S.chars
+          |> Std.Collections.List.map (\(c : Char) ->
+            if C.isAlphaNum c or c == '-' or c == '_' then c else '-')
+          |> S.fromChars
+      h = hash trimmed
+  in "${safe}-${if h < 0 then 0 - h else h}"
+
+trimEnd : String -> String -> String
+trimEnd s suffix
+  | S.endsWith suffix s = S.take s (S.byteLength s - S.byteLength suffix)
+  | otherwise = s
+
+-- --- git ---------------------------------------------------------------------
+
+okOf : {a : Type} -> Result String a -> Maybe a
+okOf (Ok x) = Just x
+okOf (Err _) = Nothing
+
+-- What git is asked to resolve a reference as.
+refspec : GitRef -> String
+refspec Default = "HEAD"
+refspec (Branch b) = "refs/heads/${b}"
+refspec (Tag t) = "refs/tags/${t}"
+refspec (Rev c) = c
+refspec (Release q) = "refs/tags/v${showVersion (least q)}"
+
+-- Git, run in `dir` (or here), its output or what it said went wrong. It
+-- never stops for a password, and is never told to use a transport that runs
+-- a command, whatever the user's configuration allows.
+git : Maybe String -> List String -> Result String String ! Process
+git dir args =
+  let base = "-c" :: "protocol.ext.allow=never" :: "-c" :: "core.longpaths=true" :: Nil
+      at =
+        case dir of
+          Just d -> "-C" :: d :: Nil
+          Nothing -> Nil
+  in case P.runCommand (P.withEnv "GIT_TERMINAL_PROMPT" "0" (P.withArgs (L.append base (L.append at args)) (P.command "git"))) of
+    Err why -> Err "`git` could not be run, and a git dependency needs it: ${why}"
+    Ok out ->
+      if out.status == 0
+        then Ok out.stdout
+        else Err (if S.isEmpty (S.trim (out.stderr))
+          then "git ${M.withDefault "" (L.head args)} failed"
+          else S.trim (out.stderr))
+
+-- Clone `url` into `db` the first time, and fetch into it after: every branch
+-- and tag, a moved tag brought over so it can be reported as moved.
+fetch : String -> String -> Result String () ! {Process, Fs}
+fetch db url =
+  case safeUrl url of
+    Err why -> Err why
+    Ok _ ->
+      if exists (Path.join db "HEAD")
+        then fetched (git (Just db) ("fetch" :: "--quiet" :: "--force" :: "--prune" :: "--" :: url :: "+refs/heads/*:refs/heads/*" :: "+refs/tags/*:refs/tags/*" :: Nil))
+        else (let u =
+                    case Path.parent db of
+                      Just p -> okOf (createDirAll p)
+                      Nothing -> Nothing
+                  w = removeDirAll db
+              in fetched (git Nothing ("clone" :: "--quiet" :: "--bare" :: "--" :: url :: db :: Nil)))
+
+fetched : Result String String -> Result String ()
+fetched (Ok _) = Ok ()
+fetched (Err why) = Err why
+
+-- The commit `what` names, in full: an annotated tag's commit, not the tag.
+revParse : String -> String -> Result String String ! Process
+revParse db what =
+  trimmedOut (git (Just db) ("rev-parse" :: "--verify" :: "--end-of-options" :: "${what}^{commit}" :: Nil))
+
+treeOf : String -> String -> Result String String ! Process
+treeOf db rev =
+  trimmedOut (git (Just db) ("rev-parse" :: "--verify" :: "--end-of-options" :: "${rev}^{tree}" :: Nil))
+
+trimmedOut : Result String String -> Result String String
+trimmedOut (Ok out) = Ok (S.trim out)
+trimmedOut (Err why) = Err why
+
+-- The source at `rev` put in `path`: written beside it and moved, so an
+-- interrupted run never leaves a half-written checkout a later build trusts.
+unpack : String -> String -> String -> Result String () ! {Process, Fs}
+unpack db rev path =
+  let parent = M.withDefault "." (Path.parent path)
+      u = createDirAll parent
+      staging = Path.join parent ".${rev}.part"
+      w = removeDirAll staging
+  in case git Nothing ("clone" :: "--quiet" :: "--local" :: "--no-checkout" :: db :: staging :: Nil) of
+    Err why -> Err why
+    Ok _ ->
+      case git (Just staging) ("checkout" :: "--quiet" :: "--detach" :: rev :: Nil) of
+        Err why -> Err why
+        Ok _ ->
+          case rename staging path of
+            Ok _ -> Ok ()
+            Err why ->
+              -- Another build may have unpacked the same commit first: its
+              -- contents are the same by construction.
+              if isDir path
+                then (let x = removeDirAll staging in Ok ())
+                else Err "could not put ${path} in place: ${why}"
+
+-- Every release the repository has: a tag that reads as a version, with the
+-- tag as it was written. Offline, what was fetched before is used.
+@pub
+releasesOf : String -> String -> Bool -> Result String (Vector (Version, String)) ! {Process, Fs}
+releasesOf cache url offline = releasesIn (dbOf cache url) url offline
+
+-- Where `url`'s clone and its checkouts are kept in `cache`. (Functions of
+-- their own: bound by a `let` in a function with effects, a name worked
+-- out of the url has the checker take minutes.)
+dbOf : String -> String -> String
+dbOf cache url = Path.joinAll (cache :: "db" :: slugOf url :: Nil)
+
+checkoutsOf : String -> String -> String
+checkoutsOf cache url = Path.joinAll (cache :: "checkouts" :: slugOf url :: Nil)
+
+releasesIn : String -> String -> Bool -> Result String (Vector (Version, String)) ! {Process, Fs}
+releasesIn db url offline =
+  let ready =
+        if offline
+          then (if exists (Path.join db "HEAD")
+            then Ok ()
+            else Err "cannot look for the releases of `${url}` while offline")
+          else fetch db url
+  in case ready of
+    Err why -> Err why
+    Ok _ ->
+      case git (Just db) ("tag" :: "--list" :: Nil) of
+        Err why -> Err why
+        Ok out -> Ok (out |> S.lines |> V.fromList |> V.concatMap releaseOf)
+
+releaseOf : String -> Vector (Version, String)
+releaseOf line =
+  let t = S.trim line
+  in if S.isEmpty t
+    then V.empty
+    else (case versionOf t of
+      Just v -> V.singleton (v, t)
+      Nothing -> V.empty)
+
+-- `url` at `ref` on disk: its directory, its commit and its tree. `pinned` is
+-- the commit a lock recorded; when it is already checked out nothing is
+-- fetched at all. A tag that now names another commit than the lock says is
+-- refused rather than followed.
+@pub
+ensure
+   : String
+  -> String
+  -> GitRef
+  -> String
+  -> Bool
+  -> Result String (String, String, String) ! {Process, Fs}
+ensure cache url ref pinned offline =
+  ensureIn (dbOf cache url) (checkoutsOf cache url) url ref pinned offline
+
+ensureIn
+   : String
+  -> String
+  -> String
+  -> GitRef
+  -> String
+  -> Bool
+  -> Result String (String, String, String) ! {Process, Fs}
+ensureIn db checkouts url ref pinned offline
+  | not (S.isEmpty pinned) and not (isCommitId pinned) =
+    Err "the lock file gives `${pinned}` as the commit of `${url}`, which is not a commit id; refusing it"
+  | not (S.isEmpty pinned) and isDir (Path.join checkouts pinned) =
+    Ok (Path.join checkouts pinned, pinned, pinned |> treeOf db |> okOf |> M.withDefault "")
+  | offline =
+    Err "`${url}${if S.isEmpty (written ref) then "" else " (${written ref})"}` is not in the cache, and this build is offline.\nRun it without `offline` once to fetch it."
+  | otherwise =
+    case fetch db url of
+      Err why -> Err why
+      Ok _ ->
+        case foundRev db url ref pinned of
+          Err why -> Err why
+          Ok rev ->
+            let path = Path.join checkouts rev
+                unpacked = if isDir path then Ok () else unpack db rev path
+            in case unpacked of
+              Err why -> Err why
+              Ok _ ->
+                case treeOf db rev of
+                  Ok tree -> Ok (path, rev, tree)
+                  Err why -> Err why
+
+-- The commit to check out: what `ref` names, or the pinned one -- unless a
+-- tag now names another.
+foundRev : String -> String -> GitRef -> String -> Result String String ! Process
+foundRev db url ref pinned
+  | S.isEmpty pinned =
+    case revParse db (refspec ref) of
+      Ok r -> Ok r
+      Err why ->
+        Err "`${url}` has no ${if S.isEmpty (written ref) then "default branch" else written ref}: ${why}"
+  | otherwise =
+    case revParse db pinned of
+      Err _ ->
+        Err "`${url}` has no commit ${pinned}, which the lock file says to use.\nThe history it was on may have been rewritten."
+      Ok r ->
+        case ref of
+          Tag t ->
+            (case revParse db t of
+              Ok now ->
+                if now != r
+                  then Err "`tag=${t}` of `${url}` now names commit ${S.take now 9}, but the lock file says ${S.take r 9}.\nA tag that moves is a different program under the same name. Update deliberately to take the new one."
+                  else Ok r
+              Err _ -> Ok r)
+          _ -> Ok r
+
+-- --- resolving a build's dependencies --------------------------------------------
+
+-- How a build resolves: where the cache is, the lock file's path, whether it
+-- may reach the network, whether a change to the lock is refused, whether this
+-- is an update and of which dependencies -- every one, when none are named --
+-- and what it has found: the lock's entries, the dependencies seen and where
+-- each is, and the release chosen for each repository and breaking digit.
+@pub
+data Resolver
+  = Resolver
+    String
+    String
+    Bool
+    Bool
+    Bool
+    (Vector String)
+    (Ref (Vector Locked))
+    (Vector Locked)
+    (Ref (Vector ((String, String), String)))
+    (Ref (Vector ((String, (Int, Int)), Version)))
+
+use Resolver.*
+
+-- A resolver for a build whose lock file is `lockPath`, read now.
+@pub
+resolver : String -> String -> Bool -> Bool -> Bool -> Vector String -> Resolver ! {Fs, Mut}
+resolver cache lockPath offline locked update only =
+  let had = lockPath |> readToString |> okOf |> M.withDefault "" |> lockOf
+  in Resolver
+    cache
+    lockPath
+    offline
+    locked
+    update
+    only
+    (newRef had)
+    had
+    (newRef V.empty)
+    (newRef V.empty)
+
+cacheOf : Resolver -> String
+cacheOf (Resolver c _ _ _ _ _ _ _ _ _) = c
+
+lockPathOf : Resolver -> String
+lockPathOf (Resolver _ p _ _ _ _ _ _ _ _) = p
+
+offlineOf : Resolver -> Bool
+offlineOf (Resolver _ _ o _ _ _ _ _ _ _) = o
+
+lockedOf : Resolver -> Bool
+lockedOf (Resolver _ _ _ l _ _ _ _ _ _) = l
+
+updatingOf : Resolver -> Bool
+updatingOf (Resolver _ _ _ _ u _ _ _ _ _) = u
+
+onlyOf : Resolver -> Vector String
+onlyOf (Resolver _ _ _ _ _ o _ _ _ _) = o
+
+entriesOf : Resolver -> Ref (Vector Locked)
+entriesOf (Resolver _ _ _ _ _ _ e _ _ _) = e
+
+beforeOf : Resolver -> Vector Locked
+beforeOf (Resolver _ _ _ _ _ _ _ b _ _) = b
+
+seenOf : Resolver -> Ref (Vector ((String, String), String))
+seenOf (Resolver _ _ _ _ _ _ _ _ s _) = s
+
+releasesHeld : Resolver -> Ref (Vector ((String, (Int, Int)), Version))
+releasesHeld (Resolver _ _ _ _ _ _ _ _ _ rs) = rs
+
+-- Where a build's shared cache is: `cache` with a leading `~` the home
+-- directory -- or, when the variable `env` is set, its value with the
+-- cache's last part, as `$IDYLL_HOME/git`.
+@pub
+cacheDir : String -> String -> String ! Process
+cacheDir cache env =
+  case (if S.isEmpty env then Nothing else getEnv env) of
+    Just h -> Path.join h (Path.fileName cache)
+    Nothing ->
+      if S.startsWith "~" cache
+        then (let home =
+                    case getEnv "USERPROFILE" of
+                      Just h -> h
+                      Nothing -> M.withDefault "." (getEnv "HOME")
+                  rest = S.drop cache 1
+              in Path.join home (S.drop rest (if S.startsWith "/" rest or S.startsWith "\\" rest
+                then 1
+                else 0)))
+        else cache
+
+-- The directories `deps` are, for a unit at `from`: a path as it is, beside
+-- the unit; a repository fetched -- or found in the cache -- and recorded.
+@pub
+dirsOf
+   : Resolver
+  -> String
+  -> Result String (Vector Dep)
+  -> Result String (Vector String) ! {Process, Fs, Mut}
+dirsOf r from (Err why) = Err why
+dirsOf r from (Ok ds) = dirsGo r from (V.toList ds) V.empty
+
+@terminating
+dirsGo
+   : Resolver
+  -> String
+  -> List Dep
+  -> Vector String
+  -> Result String (Vector String) ! {Process, Fs, Mut}
+dirsGo r from Nil dirs = Ok dirs
+dirsGo r from (d :: rest) dirs =
+  case resolve r from d of
+    Ok dir -> dirsGo r from rest (V.pushBack dirs dir)
+    Err why -> Err why
+
+-- The directory one dependency is.
+@pub
+resolve : Resolver -> String -> Dep -> Result String String ! {Process, Fs, Mut}
+resolve r from (Dep.Path p) = Ok (Path.normalize (Path.join from p))
+resolve r from (Dep.Git name url ref) =
+  let source = sourceOf url ref
+  in case r
+    |> seenOf
+    |> getRef
+    |> V.find (\(s : ((String, String), String)) -> fst s == (name, source)) of
+    Just s -> Ok (snd s)
+    Nothing ->
+      let refresh =
+            updatingOf r and (V.isEmpty (onlyOf r) or V.any (\(n : String) -> n == name) (onlyOf r))
+          had =
+            r
+              |> entriesOf
+              |> getRef
+              |> V.find (\(l : Locked) -> lockedName l == name and lockedSource l == source)
+          pinned = if refresh then Nothing else had
+      in if lockedOf r and M.isNothing pinned
+        then Err "`${name}` from ${described source} is not what the lock file pins, and the build is locked.\nUpdate deliberately to change the lock file."
+        else case chosenRef r name url ref pinned of
+          Err why -> Err why
+          Ok (actual, version) ->
+            case ensure (cacheOf r) url actual (M.withDefault "" (M.map lockedRev pinned)) (offlineOf r) of
+              Err why -> Err why
+              Ok (path, rev, tree) ->
+                let u = setRef (seenOf r) (V.pushBack (getRef (seenOf r)) ((name, source), path))
+                    w =
+                      setRef (entriesOf r) (V.pushBack (V.filter (\(l : Locked) ->
+                        not (lockedName l == name and lockedSource l == source)) (getRef (entriesOf r))) (Locked name source rev tree version))
+                in Ok path
+
+-- A release asked for: the one the lock recorded, or the newest that meets
+-- this and what the build decided before for the repository.
+chosenRef
+   : Resolver
+  -> String
+  -> String
+  -> GitRef
+  -> Maybe Locked
+  -> Result String (GitRef, String) ! {Process, Fs, Mut}
+chosenRef r name url (Release q) (Just l) =
+  case versionOf (lockedVersion l) of
+    Just v -> let u = held r url v in Ok (Tag (tagOf r url v), showVersion v)
+    Nothing -> releaseFor r name url q
+chosenRef r name url (Release q) Nothing = releaseFor r name url q
+chosenRef r name url other pinned = Ok (other, "")
+
+described : String -> String
+described source =
+  case S.indexOf "?" source of
+    Just i -> "${trimStart (S.take source i) "git+"} (${S.drop source (i + 1)})"
+    Nothing -> trimStart source "git+"
+
+trimStart : String -> String -> String
+trimStart s prefix
+  | S.startsWith prefix s = S.drop s (S.byteLength prefix)
+  | otherwise = s
+
+-- Record that `url`'s releases of `v`'s breaking digit resolve to `v`.
+held : Resolver -> String -> Version -> () ! Mut
+held r url v =
+  setRef (releasesHeld r) (V.pushBack (V.filter (\(x : ((String, (Int, Int)), Version)) ->
+    fst x != (url, breaking v)) (getRef (releasesHeld r))) ((url, breaking v), v))
+
+-- The release `q` resolves to: the one already decided for its repository
+-- and breaking digit if `q` takes it, and otherwise the newest that meets
+-- both -- what everything in the build that can share one copy does.
+releaseFor
+   : Resolver
+  -> String
+  -> String
+  -> Req
+  -> Result String (GitRef, String) ! {Process, Fs, Mut}
+releaseFor r name url q =
+  let group = (url, breaking (least q))
+      earlier =
+        M.map snd (V.find (\(x : ((String, (Int, Int)), Version)) ->
+          fst x == group) (getRef (releasesHeld r)))
+  in case earlier of
+    Just v ->
+      if allows q v
+        then Ok (Tag (tagOf r url v), showVersion v)
+        else newest r name url (stricter q (Req v))
+    Nothing -> newest r name url q
+
+stricter : Req -> Req -> Req
+stricter r s
+  | compareVersions (least s) (least r) > 0 = s
+  | otherwise = r
+
+newest : Resolver -> String -> String -> Req -> Result String (GitRef, String) ! {Process, Fs, Mut}
+newest r name url want =
+  case releasesOf (cacheOf r) url (offlineOf r) of
+    Err why -> Err why
+    Ok have ->
+      case bestOf want (V.map fst have) of
+        Just v ->
+          let u = held r url v
+          in Ok (Tag (M.withDefault "v${showVersion v}" (M.map snd (V.find (\(x
+             : (Version, String)) ->
+            fst x == v) have))), showVersion v)
+        Nothing ->
+          if V.isEmpty have
+            then Err "`${name}` at ${url} has no releases: nothing there is tagged `v1.2.3`.\nDepend on a branch instead, or tag a release."
+            else Err "no release of `${name}` at ${url} is ${showVersion (least want)}; it has ${S.join ", " (V.toList (V.map (\(x : (Version, String)) -> showVersion (fst x)) (V.take (newestFirst have) 5)))}"
+
+newestFirst : Vector (Version, String) -> Vector (Version, String)
+newestFirst have =
+  V.foldl (\(acc : Vector (Version, String)) (x : (Version, String)) ->
+    insertNewest acc x) V.empty have
+
+insertNewest : Vector (Version, String) -> (Version, String) -> Vector (Version, String)
+insertNewest xs x =
+  let at =
+        V.foldl (\(i : Int) (y : (Version, String)) ->
+          if compareVersions (fst y) (fst x) >= 0 then i + 1 else i) 0 xs
+  in V.append (V.pushBack (V.take xs at) x) (V.drop xs at)
+
+-- The tag a release was written as, as the repository spells it.
+tagOf : Resolver -> String -> Version -> String ! {Process, Fs}
+tagOf r url v =
+  case releasesOf (cacheOf r) url True of
+    Ok have ->
+      M.withDefault "v${showVersion v}" (M.map snd (V.find (\(x : (Version, String)) ->
+        fst x == v) have))
+    Err _ -> "v${showVersion v}"
+
+-- What the build resolved, written to the lock file -- what no dependency
+-- wants any more dropped -- and only when it would change. A locked build
+-- that would change it fails instead. `program` is named in the header.
+@pub
+settle : Resolver -> String -> Result String () ! {Fs, Mut}
+settle r program =
+  let seen = getRef (seenOf r)
+  in lockWritten r program (V.filter (\(l : Locked) ->
+    V.any (\(s : ((String, String), String)) ->
+      fst s == (lockedName l, lockedSource l)) seen) (getRef (entriesOf r)))
+
+-- The same for a build of some of what the lock file covers: what it did not
+-- reach may be what the rest depends on, so nothing is dropped.
+@pub
+settleSome : Resolver -> String -> Result String () ! {Fs, Mut}
+settleSome r program = lockWritten r program (getRef (entriesOf r))
+
+lockWritten : Resolver -> String -> Vector Locked -> Result String () ! Fs
+lockWritten r program kept
+  | text == before or (V.isEmpty kept and S.isEmpty before) = Ok ()
+  | lockedOf r =
+    Err "the lock file would change, and the build is locked.\nUpdate deliberately to change it."
+  | otherwise =
+    case writeString (lockPathOf r) text of
+      Ok _ -> Ok ()
+      Err why -> Err "could not write ${lockPathOf r}: ${why}"
+  where
+    text = lockText program kept
+    before = r |> lockPathOf |> readToString |> okOf |> M.withDefault ""
+
+-- What an update moved: each dependency whose commit is new or other than
+-- the lock had, its name, what it was -- a release, or a short commit -- and
+-- what it is now; by name.
+@pub
+movedBy : Resolver -> Vector (String, String, String) ! Mut
+movedBy r =
+  V.foldl (\(acc : Vector (String, String, String)) (m : (String, String, String)) ->
+    insertMoved acc m) V.empty (V.concatMap (\(now : Locked) ->
+    movedOne (beforeOf r) now) (getRef (entriesOf r)))
+
+movedOne : Vector Locked -> Locked -> Vector (String, String, String)
+movedOne before now =
+  case V.find (\(b : Locked) ->
+    lockedName b == lockedName now and lockedSource b == lockedSource now) before of
+    Just had ->
+      if lockedRev had == lockedRev now
+        then V.empty
+        else V.singleton (lockedName now, shown had, shown now)
+    Nothing -> V.singleton (lockedName now, "", shown now)
+
+shown : Locked -> String
+shown l
+  | S.isEmpty (lockedVersion l) = S.take (lockedRev l) 9
+  | otherwise = lockedVersion l
+
+insertMoved
+   : Vector (String, String, String)
+  -> (String, String, String)
+  -> Vector (String, String, String)
+insertMoved xs x =
+  let at =
+        V.foldl (\(i : Int) (y : (String, String, String)) ->
+          if S.lessOrEqual (fst3 y) (fst3 x) then i + 1 else i) 0 xs
+  in V.append (V.pushBack (V.take xs at) x) (V.drop xs at)
+
+fst3 : (String, String, String) -> String
+fst3 (a, _, _) = a
+
+-- The names of the dependencies the build reached, each once, in the order
+-- it reached them.
+@pub
+seenNames : Resolver -> Vector String ! Mut
+seenNames r =
+  V.foldl (\(acc : Vector String) (s : ((String, String), String)) ->
+    if V.any (\(n : String) -> n == fst (fst s)) acc
+      then acc
+      else V.pushBack acc (fst (fst s))) V.empty (getRef (seenOf r))
+
+-- Git, run in `dir`: for the tests, which make repositories on the spot.
+@pub
+gitIn : String -> List String -> Result String String ! Process
+gitIn dir args = git (Just dir) args

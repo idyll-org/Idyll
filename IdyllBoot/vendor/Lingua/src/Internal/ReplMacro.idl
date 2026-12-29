@@ -1,0 +1,356 @@
+-- `repl!`: a prompt, from what a Lingua compiler already has (`Lingua.Internal.Repl`).
+--
+--   repl! {
+--     pub Prompt "session" for Session
+--     | text = setSessionSource
+--     | eval = shownIn
+--     | commands = promptCommands
+--     | modes = promptModes
+--     | prompt = "> "
+--     | history = ".session_history"
+--   }
+--
+-- A prompt keeps its compiler's database -- `for Session` makes it with
+-- `newSession` -- and what is being typed is file 0 of it: each feature is a
+-- function of the database and that file, as a language server's are
+-- (`lsp!`), asked after `text` has set the file to what is typed:
+--
+--   text          db -> Int -> String -> ()        set the file's text
+--   eval          db -> Int -> String              what entering it prints
+--   tree          db -> Int -> Green k             its lossless tree: how it
+--                                                  is coloured as it is typed,
+--                                                  unless the database has a
+--                                                  server (below)
+--   errors        db -> Int -> Vector Int          where the parser's errors
+--                                                  are: an entry whose only
+--                                                  ones are at its end is not
+--                                                  finished
+--   completion    db -> Int -> Int -> Vector (String, String)     Tab
+--   declarations  db -> Int -> Vector (String, String, String)    Ctrl-F
+--   search        db -> Int -> String -> Vector Hit     Ctrl-F, answered by
+--                                                  the language
+--   panes         Vector (String, db -> Int -> String -> Int -> Opened e)
+--   indent        Green k -> String                what the line after an
+--                                                  unfinished entry opens with
+--   commands      Vector (String, String, String, db -> String -> Reply)
+--   modes         Vector (String, db -> String -> Maybe String)
+--   status        db -> Int -> String              shown above each line
+--   start         db -> String -> String           what beginning says
+--   answer        db -> Int -> Vector Spoken       in place of `eval`
+--   speak         db -> Int -> (Spoken -> ()) -> ()   in place of `eval`
+--   unknown       db -> String -> Reply            a `:` line that is no
+--                                                  command
+--   prompt, history, theme, own, remember, interrupt: text, in quotes.
+--
+-- Only `text` and one of `eval`, `answer` and `speak` are needed. What is
+-- written, for a prompt `Prompt` over a database `Session`: `runPrompt ()`,
+-- entries read and answered until there are no more; or, written `for
+-- Session mode`, `modePrompt db text`, a prompt a command enters. Every
+-- feature runs with what a prompt does and what asking a database needs,
+-- `PromptEffects` (`{Console, Terminal, Fs, Mut, Thread, Div}`); a prompt
+-- whose features need more says so after the database: `for Session ! { Exn
+-- E }`. A database with a language server whose tree it colours (`lsp!`,
+-- anywhere in the package) is coloured by the server's tokens.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Macro as MacroP
+use Std.Macro (Expand)
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf)
+use Lingua.Internal.Decl.Delim.*
+use Lingua.Internal.Emit (fromMacro, templates, failAtByte, Piece, cut, macroLoc)
+use Lingua.Internal.Emit.Piece.*
+use Lingua.Internal.LspMacro (serverOf)
+use Lingua.Internal.Pipe (Parser, parseTokens, ident, keyword, punct, stringLit, group, named, keep, skip, skipThen, alt, optional, some, pure, map, runUntil)
+
+-- A feature as it is read: its name and where, what it is and where, and
+-- whether that was written in quotes.
+data ReplFeature = ReplFeature (Pair String Loc) (Pair String Loc) Bool
+
+use ReplFeature.*
+
+featureName : ReplFeature -> String
+featureName (ReplFeature n _ _) = fst n
+
+featureAt : ReplFeature -> Loc
+featureAt (ReplFeature n _ _) = snd n
+
+featureValue : ReplFeature -> String
+featureValue (ReplFeature _ v _) = fst v
+
+featureQuoted : ReplFeature -> Bool
+featureQuoted (ReplFeature _ _ q) = q
+
+-- `| eval = shownIn` or `| prompt = "> "`.
+featureP : Parser ReplFeature
+featureP =
+  keep (alt (map (\(s : (String, Loc)) -> (s, True)) stringLit) (map (\(w : (String, Loc)) ->
+    (w, False)) named)) (skip (punct "=") (keep named (skip (punct "|") (pure featureOf))))
+
+featureOf : (n : [] (String, Loc)) -> ((String, Loc), Bool) -> ReplFeature
+featureOf n v = ReplFeature n (fst v) (snd v)
+
+-- `pub`, the prompt's name, the language's, the database's, whether it is a
+-- mode, what more its features need (the bytes of `{ … }` after a `!`), and
+-- the features.
+replCall : Parser (Bool, String, String, String, Bool, Maybe (Int, Int), Vector ReplFeature)
+replCall =
+  keep (some featureP) (keep (optional (skipThen (punct "!") (group Brace (runUntil (\(t
+     : TokenTree) ->
+    False))))) (keep (optional (keyword "mode")) (keep named (skip (keyword "for") (keep stringLit (keep ident (keep (optional (keyword "pub")) (pure callOf))))))))
+
+callOf
+   : (pub : [] Maybe Loc)
+  -> (name : [] (String, Loc))
+  -> (lang : [] (String, Loc))
+  -> (db : [] (String, Loc))
+  -> (mode : [] Maybe Loc)
+  -> (more : [] Maybe (Int, Int))
+  -> (fs : [] Vector ReplFeature)
+  -> (Bool, String, String, String, Bool, Maybe (Int, Int), Vector ReplFeature)
+callOf pub name lang db mode more fs =
+  (M.isJust pub, fst name, fst lang, fst db, M.isJust mode, more, fs)
+
+-- The features a prompt can be given.
+replFeatures : Vector String
+replFeatures =
+  V.fromList #[
+    "text",
+    "eval",
+    "answer",
+    "speak",
+    "tree",
+    "errors",
+    "completion",
+    "declarations",
+    "search",
+    "panes",
+    "indent",
+    "commands",
+    "unknown",
+    "modes",
+    "status",
+    "start",
+    "prompt",
+    "history",
+    "theme",
+    "own",
+    "remember",
+    "interrupt"
+  ]
+
+-- Those written in quotes.
+replWritten : Vector String
+replWritten = V.fromList #["prompt", "history", "theme", "own", "remember", "interrupt"]
+
+hasName : String -> Vector String -> Bool
+hasName x xs = V.any (\(y : String) -> y == x) xs
+
+-- The prompt's own commands that `own` names: the words of it.
+ownNamed : String -> Vector String
+ownNamed written =
+  written
+    |> S.split ","
+    |> V.fromList
+    |> V.concatMap (\(p : String) -> V.fromList (S.split " " p))
+    |> V.filter (\(w : String) -> not (S.isEmpty w))
+
+-- What is wrong with what a feature written in quotes says, if anything.
+writtenWrong : String -> String -> Maybe String
+writtenWrong feature value
+  | feature == "own" =
+    value
+      |> ownNamed
+      |> V.find (\(w : String) -> not (hasName w (V.fromList #["help", "quit", "theme"])))
+      |> M.map (\(w : String) ->
+        "the prompt has no command `:${w}` of its own: they are `:help`, `:quit` and `:theme`")
+  | feature == "remember" and not (hasName value (V.fromList #["entries", "lines"])) =
+    Just "`remember` is `\"entries\"`, or `\"lines\"` for commands too"
+  | feature == "interrupt" and not (hasName value (V.fromList #["drop", "quit"])) =
+    Just "`interrupt` is `\"drop\"`, what Ctrl-C does to the entry, or `\"quit\"`"
+  | otherwise = Nothing
+
+-- What is wrong with a prompt's features, and where, if anything: in the
+-- original's order and words.
+replProblems : Vector ReplFeature -> Maybe (Loc, String)
+replProblems fs =
+  let listed = replFeatures |> V.map (\(x : String) -> "`${x}`") |> V.toList |> S.join ", "
+  in case V.find (\(f : ReplFeature) -> not (hasName (featureName f) replFeatures)) fs of
+    Just f -> Just (featureAt f, "a prompt has no `${featureName f}`: it has ${listed}")
+    Nothing ->
+      case V.find (\(f : ReplFeature) ->
+        hasName (featureName f) replWritten != featureQuoted f) fs of
+        Just f ->
+          Just (featureAt f, if featureQuoted f
+            then "`${featureName f}` is a function's name, not text in quotes"
+            else "`${featureName f}` is text, in quotes")
+        Nothing ->
+          case V.find (\(f : ReplFeature) ->
+            M.isJust (writtenWrong (featureName f) (featureValue f))) fs of
+            Just f ->
+              Just (featureAt f, M.withDefault "" (writtenWrong (featureName f) (featureValue f)))
+            Nothing
+              | not (has fs "text") ->
+                Just (Lingua.Internal.Decl.Loc.Nowhere, "a prompt needs `text`: how what is typed is given to the compiler")
+              | not (has fs "eval" or has fs "answer" or has fs "speak") ->
+                Just (Lingua.Internal.Decl.Loc.Nowhere, "a prompt needs `eval`, what entering it prints -- or `answer`, the same a part at a time, to standard output and standard error, or `speak`, each part as it comes")
+              | V.len (V.filter (has fs) (V.fromList #["eval", "answer", "speak"])) > 1 ->
+                Just (Lingua.Internal.Decl.Loc.Nowhere, "a prompt has one of `eval`, `answer` and `speak`: they say the same")
+              | otherwise -> Nothing
+
+-- --- the macro ---------------------------------------------------------------
+
+-- `repl! { … }`: a prompt over a database, and what runs it.
+@pub
+repl : List MacroP.TokenTree -> List MacroP.TokenTree ! Expand
+repl call =
+  case parseTokens replCall (fromMacro call) of
+    Err (at, why) -> failAtByte at why
+    Ok (pub, name, lang, db, mode, more, fs) ->
+      case replProblems fs of
+        Just (Lingua.Internal.Decl.Loc.Nowhere, why) -> MacroP.fail why
+        Just (at, why) -> failAtByte (startOf at) why
+        Nothing ->
+          -- The database's language server, if one is declared: a prompt
+          -- colours what is typed as it colours a file.
+          let server =
+                case MacroP.lookupAs (serverOf db) of
+                  Ok s -> Just s
+                  Err _ -> Nothing
+          in templates (holesOf call more fs) (replCode (if pub
+            then "@pub\n"
+            else "") name lang db mode more server fs)
+
+-- --- writing -----------------------------------------------------------------
+
+-- Each function a feature names, as the caller wrote it and where (`$f_eval`
+-- for `eval`), and what more the features need (`more`).
+holesOf
+   : List MacroP.TokenTree
+  -> Maybe (Int, Int)
+  -> Vector ReplFeature
+  -> List (String, List MacroP.TokenTree)
+holesOf call more fs =
+  ("more", case more of
+    Just range -> MacroP.punct "," :: cut call range
+    Nothing -> Nil) :: V.toList (V.concatMap holeOf fs)
+
+holeOf : ReplFeature -> Vector (String, List MacroP.TokenTree)
+holeOf (ReplFeature n v quoted)
+  | quoted = V.empty
+  | otherwise =
+    V.singleton ("f_${fst n}", Std.Macro.TokenTree.Word (fst v) (macroLoc (snd v)) :: Nil)
+
+-- A string as Idyll writes it, in quotes.
+quoted : String -> String
+quoted s = "\"" ++ (s |> S.chars |> L.map escaped |> S.concatAll) ++ "\""
+
+escaped : Char -> String
+escaped c
+  | c == '"' = "\\\""
+  | c == '\\' = "\\\\"
+  | c == '$' = "\\$"
+  | otherwise = charString c
+
+-- What feature `k` was given, if it was.
+given : Vector ReplFeature -> String -> Maybe String
+given fs k = M.map featureValue (V.find (\(f : ReplFeature) -> featureName f == k) fs)
+
+has : Vector ReplFeature -> String -> Bool
+has fs k = M.isJust (given fs k)
+
+-- A feature's function, as the caller wrote it, given the database and what
+-- is typed.
+typed : String -> String
+typed k = "(Lingua.Internal.Repl.typedIn lingua_db $f_text $f_${k})"
+
+typedAt : String -> String
+typedAt k = "(Lingua.Internal.Repl.typedAt lingua_db $f_text $f_${k})"
+
+-- What starting says: a mode's, given its text; the prompt's own, given
+-- none.
+startedOf : Vector ReplFeature -> String -> String
+startedOf fs arg
+  | has fs "start" = "lingua_w = Lingua.Internal.Repl.started ($f_start lingua_db ${arg})"
+  | otherwise = "lingua_w = ()"
+
+flag : Bool -> String
+flag b
+  | b = "True"
+  | otherwise = "False"
+
+replCode
+   : String
+  -> String
+  -> String
+  -> String
+  -> Bool
+  -> Maybe (Int, Int)
+  -> Maybe String
+  -> Vector ReplFeature
+  -> List Piece
+replCode pub name lang db mode more server fs =
+  let paint =
+        case server of
+          Just s -> "(Just (Lingua.Internal.Repl.paintedIn lingua_db $f_text tokens${s}))"
+          Nothing -> "Nothing"
+      errors = if has fs "errors" then typed "errors" else "Lingua.Internal.Repl.noErrors"
+      indent = if has fs "indent" then "$f_indent" else "Lingua.Internal.Repl.noIndent"
+      completion =
+        if has fs "completion" then typedAt "completion" else "Lingua.Internal.Repl.noCompletions"
+      -- What the finder shows: what the language's `search` finds, or else
+      -- its declarations ranked by the letters of the query.
+      decls =
+        if has fs "search"
+          then typedAt "search"
+          else if has fs "declarations"
+            then "(Lingua.Internal.Repl.declaredIn lingua_db $f_text $f_declarations)"
+            else "Lingua.Internal.Repl.noneFound"
+      commands = if has fs "commands" then "$f_commands" else "Std.Collections.Vector.empty"
+      panes =
+        if has fs "panes"
+          then "(Lingua.Internal.Repl.panesIn lingua_db $f_text $f_panes)"
+          else "Std.Collections.Vector.empty"
+      modes =
+        if has fs "modes"
+          then "(Lingua.Internal.Repl.modesIn lingua_db $f_modes)"
+          else "Std.Collections.Vector.empty"
+      status =
+        if has fs "status"
+          then "(Lingua.Internal.Repl.statusIn lingua_db $f_status)"
+          else "Lingua.Internal.Repl.noStatus"
+      -- How the prompt goes about what is not an entry.
+      own =
+        "(Std.Collections.Vector.fromList #[${S.join ", " (V.toList (V.map quoted (M.withDefault (V.fromList #["help", "quit", "theme"]) (M.map ownNamed (given fs "own")))))}])"
+      unknown =
+        if has fs "unknown"
+          then "(Just (Lingua.Internal.Repl.unknownIn lingua_db $f_unknown))"
+          else "Nothing"
+      manner =
+        "(Lingua.Internal.Repl.manner ${own} ${unknown} ${flag (given fs "remember" == Just "lines")} ${flag (given fs "interrupt" == Just "quit")})"
+      -- What entering an entry answers, a part at a time.
+      eval =
+        if has fs "answer"
+          then typed "answer"
+          else if has fs "speak"
+            then "(Lingua.Internal.Repl.spokenIn lingua_db $f_text $f_speak)"
+            else "(Lingua.Internal.Repl.saying ${typed "eval"})"
+      prompt = quoted (M.withDefault "> " (given fs "prompt"))
+      editorOn =
+        if has fs "tree"
+          then "(Lingua.Internal.Repl.editorWith ${prompt} ${paint} ${typed "tree"} ${errors} display ${indent} ${completion} ${decls} (Lingua.Internal.Repl.commandNamesWith ${commands} ${own}) ${panes})"
+          else "(Lingua.Internal.Repl.editorWithout ${prompt} ${paint} ${decls} (Lingua.Internal.Repl.commandNamesWith ${commands} ${own}) ${panes})"
+      rest =
+        "${quoted (M.withDefault "" (given fs "theme"))} ${quoted (M.withDefault "" (given fs "history"))} ${eval} lingua_db ${commands} ${panes} ${modes} ${status} ${manner}"
+      dbTy = "Lingua.Internal.Query.Db ${db}Key ${db}Value"
+      effects = Text "${pub}effect ${name}Effects = {Console, Terminal, Fs, Mut, Thread, Div $more}"
+      body =
+        if mode
+          then Text "${pub}mode${name} : ${dbTy} -> String -> Maybe String ! ${name}Effects\nmode${name} lingua_db lingua_arg = let { ${startedOf fs "lingua_arg"} } in Lingua.Internal.Repl.runMode ${editorOn} ${rest}"
+          else Text "${pub}run${name} : () -> () ! ${name}Effects\nrun${name} lingua_u = let { lingua_db = new${db} (); ${startedOf fs "\"\""} } in Lingua.Internal.Repl.run ${editorOn} ${rest}"
+  in effects :: body :: Nil

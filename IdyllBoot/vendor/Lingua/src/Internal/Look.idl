@@ -1,0 +1,776 @@
+-- Lookahead: which way a parse goes, worked out while the grammar is read.
+--
+-- Everywhere a parser chooses -- an enum's alternatives, `( a | b )`, whether
+-- `x?` is there, whether `x*` goes round again -- the parser generator decides
+-- here, once, what tokens ahead send it each way, and writes that down as a
+-- tree of tests on the tokens: the first token, and -- only where the first
+-- cannot tell -- the second under it, and so on, `k` deep at most. The parser
+-- that runs is that tree and nothing else. It never tries a way and comes
+-- back: a choice is made by looking, and made once.
+--
+-- The first token is decided by what each way can begin with -- its FIRST
+-- set, and where it can be empty, what follows the rule it is in -- read off
+-- tables made once for the whole grammar. Most choices end there. Where two
+-- ways can begin with the same token, the grammar is walked as it would be
+-- read, past that token: a configuration is a way, what is left of it to
+-- read, and whose rule's end an empty remainder is; walking it to a token --
+-- through rules, optional parts, repetitions -- gives the tokens it can read
+-- next, and what is left after each. At the end of a rule the walk goes on at
+-- every place that rule is used, which is worked out once per rule and kept.
+-- Strong LL(k), that is -- what follows a rule is what follows it anywhere.
+--
+-- Whether `x*` goes round again, or `x?` is there, is decided as a parser
+-- that tries does it -- one more `x` if one is there to read -- but by looking:
+-- once the tokens ahead are a whole `x`, it goes on, whatever could come after
+-- instead. An alternative is not decided that way: tokens that could begin
+-- two of them are the grammar's to settle.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.Collections.HashMap as H
+use Std.Collections.HashMap (HashMap)
+use Std.String as S
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Num.Bits (bitAnd, bitOr, shl, popCount)
+use Std.Num.Int (max)
+use Lingua.Internal.Ungrammar (Rule, ruleText)
+use Std.State (State, get, put, runState)
+
+-- A way being walked: which one it is, what is left to read, and the rule the
+-- end of that is the end of.
+@pub
+data Config = Config Int (List Rule) String
+
+use Config.*
+
+-- (Written out rather than derived: a derived instance here cannot see
+-- `Rule`'s when the tests are built.)
+instance PartialEq Config where
+  (==) l r = configText l == configText r
+
+instance Debug Config where
+  debug c = configText c
+
+rulesText : List Rule -> String
+rulesText rs = "#[${S.join ", " (L.map (\(r : Rule) -> ruleText r) rs)}]"
+
+configText : Config -> String
+configText (Config a rs o) = "Config ${a} ${rulesText rs} ${o:?}"
+
+-- A token one of the ways reads next, and after it what is left of it.
+@pub
+data Item = Item Int String (List Rule) String
+
+use Item.*
+
+instance PartialEq Item where
+  (==) l r = itemText l == itemText r
+
+instance Debug Item where
+  debug i = itemText i
+
+itemText : Item -> String
+itemText (Item a t rs o) = "Item ${a} ${t:?} ${rulesText rs} ${o:?}"
+
+-- What decides a choice: a way, a test of the token `n` ahead -- every branch
+-- the tokens that go there -- or tokens that more than `k` tokens would be
+-- needed to decide, and the ways they could be.
+@pub
+@derive(Debug, PartialEq)
+data Tree
+  = Leaf Int
+  | Branch Int (Vector (Vector String, Tree))
+  | Clash (Vector String) (Vector Int)
+
+use Tree.*
+
+-- Sets of tokens are bits, one per token the grammar writes: taking two
+-- together is an `or` a word at a time.
+@pub
+record Tokens = { tNames : Vector String, tIndex : HashMap String Int, tWords : Int }
+
+-- The grammar as the walk reads it: each rule's body, each rule's uses, as
+-- what is left to read after each one and whose rule that is; what each rule
+-- can begin with and whether it can be empty; what can follow each; the rule
+-- a whole input is; and, as they are worked out, what can be read once each
+-- rule has ended.
+@pub
+record Grammar = {
+  gModels : HashMap String Rule,
+  gUses : HashMap String (Vector (String, List Rule)),
+  gToks : Tokens,
+  gFirsts : HashMap String (Vector Int, Bool),
+  gFollows : HashMap String (Vector Int),
+  gRoot : String
+}
+
+-- What deciding keeps as it goes: the ends of rules worked out so far, whether
+-- a walk had to stop short, the steps taken, the branches a choice may still
+-- be walked for, and what the code writer notes on the way (the choices it
+-- could not decide, and the pieces it shares). It is the effect `State Cells`,
+-- run by `looking`.
+@pub
+record Cells = {
+  cEnds : HashMap String (Vector Item),
+  cCut : Bool,
+  cSteps : Int,
+  cBudget : Int,
+  cProblems : Vector (Int, String),
+  cShared : Vector (String, String, String)
+}
+
+cellsEmpty : Cells
+cellsEmpty =
+  Cells {
+    cEnds = H.empty,
+    cCut = False,
+    cSteps = 0,
+    cBudget = budgetDefault,
+    cProblems = V.empty,
+    cShared = V.empty
+  }
+
+-- `body`, with cells of its own.
+@pub
+looking : {a : Type} -> (() -> a ! {State Cells | e}) -> a ! e
+looking body = fst (runState cellsEmpty body)
+
+cells : () -> Cells ! State Cells
+cells u = get {Cells} ()
+
+endsNow : () -> HashMap String (Vector Item) ! State Cells
+endsNow u = (cells ()).cEnds
+
+cutNow : () -> Bool ! State Cells
+cutNow u = (cells ()).cCut
+
+budgetNow : () -> Int ! State Cells
+budgetNow u = (cells ()).cBudget
+
+setEnds : HashMap String (Vector Item) -> () ! State Cells
+setEnds e =
+  let c = cells ()
+  in put (Cells {
+    cEnds = e,
+    cCut = c.cCut,
+    cSteps = c.cSteps,
+    cBudget = c.cBudget,
+    cProblems = c.cProblems,
+    cShared = c.cShared
+  })
+
+setCut : Bool -> () ! State Cells
+setCut b =
+  let c = cells ()
+  in put (Cells {
+    cEnds = c.cEnds,
+    cCut = b,
+    cSteps = c.cSteps,
+    cBudget = c.cBudget,
+    cProblems = c.cProblems,
+    cShared = c.cShared
+  })
+
+setSteps : Int -> () ! State Cells
+setSteps n =
+  let c = cells ()
+  in put (Cells {
+    cEnds = c.cEnds,
+    cCut = c.cCut,
+    cSteps = n,
+    cBudget = c.cBudget,
+    cProblems = c.cProblems,
+    cShared = c.cShared
+  })
+
+setBudget : Int -> () ! State Cells
+setBudget n =
+  let c = cells ()
+  in put (Cells {
+    cEnds = c.cEnds,
+    cCut = c.cCut,
+    cSteps = c.cSteps,
+    cBudget = n,
+    cProblems = c.cProblems,
+    cShared = c.cShared
+  })
+
+-- A choice that could not be decided, noted where it was written.
+@pub
+noteProblem : (Int, String) -> () ! State Cells
+noteProblem p =
+  let c = cells ()
+  in put (Cells {
+    cEnds = c.cEnds,
+    cCut = c.cCut,
+    cSteps = c.cSteps,
+    cBudget = c.cBudget,
+    cProblems = V.pushBack c.cProblems p,
+    cShared = c.cShared
+  })
+
+@pub
+problemsNoted : () -> Vector (Int, String) ! State Cells
+problemsNoted u = (cells ()).cProblems
+
+-- A piece the code writer shares: its key, name and definition.
+@pub
+noteShared : (String, String, String) -> () ! State Cells
+noteShared p =
+  let c = cells ()
+  in put (Cells {
+    cEnds = c.cEnds,
+    cCut = c.cCut,
+    cSteps = c.cSteps,
+    cBudget = c.cBudget,
+    cProblems = c.cProblems,
+    cShared = V.pushBack c.cShared p
+  })
+
+@pub
+sharedNoted : () -> Vector (String, String, String) ! State Cells
+sharedNoted u = (cells ()).cShared
+
+-- The end of the input, as a token.
+@pub
+endOfInput : String
+endOfInput = ""
+
+-- Where what a repetition or an option reads is whole: put after it in the
+-- way that reads it, as if a token, and never one the input has.
+@pub
+whole : Rule
+whole = Rule.Tok " whole" 0
+
+wholeMark : String
+wholeMark = " whole"
+
+-- The grammar of these rule bodies and uses, whose whole input is `root`.
+@pub
+grammar : Vector (String, Rule) -> Vector (String, Vector (String, List Rule)) -> String -> Grammar
+grammar models uses root =
+  let ms = H.fromVec models
+      us = H.fromVec uses
+      names = V.map (\(m : (String, Rule)) -> fst m) models
+      toks = tokensIn (V.map (\(m : (String, Rule)) -> snd m) models)
+      fs = firstsOf toks ms names
+  in Grammar {
+    gModels = ms,
+    gUses = us,
+    gToks = toks,
+    gFirsts = fs,
+    gFollows = followsOf toks us fs root names,
+    gRoot = root
+  }
+
+-- What `r` can begin with, by name, and whether it can be nothing.
+@pub
+firstPair : Grammar -> Rule -> (Vector String, Bool)
+firstPair g r = namedFirst g.gToks (firstOf g.gToks g.gFirsts r)
+
+namedFirst : Tokens -> (Vector Int, Bool) -> (Vector String, Bool)
+namedFirst toks (bits, empty) = (namesOf toks bits, empty)
+
+-- How many steps of the walk deciding has taken so far: what it has cost.
+@pub
+stepsTaken : Grammar -> Int ! State Cells
+stepsTaken g = (cells ()).cSteps
+
+-- --- FIRST and FOLLOW --------------------------------------------------------
+
+tokensIn : Vector Rule -> Tokens
+tokensIn bodies =
+  let names =
+        V.foldl (\(acc : Vector String) (r : Rule) ->
+          quotedIn r acc) (V.singleton endOfInput) bodies
+  in Tokens {
+    tNames = names,
+    tIndex = H.fromVec (V.map (\(i : Int) -> (V.getOr "" names i, i)) (V.range 0 (V.len names))),
+    tWords = V.len names / 64 + 1
+  }
+
+hasName : String -> Vector String -> Bool
+hasName t acc = V.any (\(x : String) -> x == t) acc
+
+@terminating
+quotedIn : Rule -> Vector String -> Vector String
+quotedIn (Rule.Tok t _) acc
+  | t == wholeMark or hasName t acc = acc
+  | otherwise = V.pushBack acc t
+quotedIn (Rule.Ref _ _) acc = acc
+quotedIn (Rule.Label _ _ x) acc = quotedIn x acc
+quotedIn (Rule.Opt x) acc = quotedIn x acc
+quotedIn (Rule.Rep x) acc = quotedIn x acc
+quotedIn (Rule.Alt xs) acc = V.foldl (\(a : Vector String) (x : Rule) -> quotedIn x a) acc xs
+quotedIn (Rule.Seq xs) acc = V.foldl (\(a : Vector String) (x : Rule) -> quotedIn x a) acc xs
+
+noBits : Tokens -> Vector Int
+noBits toks = V.replicate toks.tWords 0
+
+bitOf : Tokens -> String -> Vector Int
+bitOf toks t =
+  case H.lookup t toks.tIndex of
+    Just i -> V.set (noBits toks) (i / 64) (shl 1 (i % 64))
+    Nothing -> noBits toks
+
+bitsOf : Tokens -> Vector String -> Vector Int
+bitsOf toks ts =
+  V.foldl (\(acc : Vector Int) (t : String) -> orBits acc (bitOf toks t)) (noBits toks) ts
+
+orBits : Vector Int -> Vector Int -> Vector Int
+orBits a b = V.zipWith (\(x : Int) (y : Int) -> bitOr x y) a b
+
+meets : Vector Int -> Vector Int -> Bool
+meets a b = V.any (\(w : Int) -> w != 0) (V.zipWith (\(x : Int) (y : Int) -> bitAnd x y) a b)
+
+hasBit : Tokens -> Vector Int -> String -> Bool
+hasBit toks bits t =
+  case H.lookup t toks.tIndex of
+    Just i -> bitAnd (V.getOr 0 bits (i / 64)) (shl 1 (i % 64)) != 0
+    Nothing -> False
+
+countBits : Vector Int -> Int
+countBits bits = V.foldl (\(acc : Int) (w : Int) -> acc + popCount w) 0 bits
+
+-- The tokens `bits` has, in the order the grammar first wrote them.
+namesOf : Tokens -> Vector Int -> Vector String
+namesOf toks bits = V.filter (\(t : String) -> hasBit toks bits t) toks.tNames
+
+-- What `r` can begin with, and whether it can be nothing.
+@terminating
+firstOf : Tokens -> HashMap String (Vector Int, Bool) -> Rule -> (Vector Int, Bool)
+firstOf toks fs (Rule.Tok t _)
+  | t == wholeMark = (noBits toks, True)
+  | otherwise = (bitOf toks t, False)
+firstOf toks fs (Rule.Ref n _) = H.getOr (noBits toks, False) n fs
+firstOf toks fs (Rule.Label _ _ x) = firstOf toks fs x
+firstOf toks fs (Rule.Opt x) = (fst (firstOf toks fs x), True)
+firstOf toks fs (Rule.Rep x) = (fst (firstOf toks fs x), True)
+firstOf toks fs (Rule.Alt xs) =
+  V.foldl (\(acc : (Vector Int, Bool)) (x : Rule) ->
+    joinFirst acc (firstOf toks fs x)) (noBits toks, False) xs
+firstOf toks fs (Rule.Seq xs) = firstOfAll toks fs (V.toList xs)
+
+joinFirst : (Vector Int, Bool) -> (Vector Int, Bool) -> (Vector Int, Bool)
+joinFirst (a, ae) (b, be) = (orBits a b, ae or be)
+
+@terminating
+firstOfAll : Tokens -> HashMap String (Vector Int, Bool) -> List Rule -> (Vector Int, Bool)
+firstOfAll toks fs Nil = (noBits toks, True)
+firstOfAll toks fs (r :: rest) =
+  let f = firstOf toks fs r
+  in if snd f
+    then (let more = firstOfAll toks fs rest in (orBits (fst f) (fst more), snd more))
+    else f
+
+firstsOf : Tokens -> HashMap String Rule -> Vector String -> HashMap String (Vector Int, Bool)
+firstsOf toks ms names = settleFirsts toks ms names H.empty 0
+
+@terminating
+settleFirsts
+   : Tokens
+  -> HashMap String Rule
+  -> Vector String
+  -> HashMap String (Vector Int, Bool)
+  -> Int
+  -> HashMap String (Vector Int, Bool)
+settleFirsts toks ms names fs n =
+  let next =
+        V.foldl (\(acc : HashMap String (Vector Int, Bool)) (name : String) ->
+          H.insert name (firstOf toks fs (H.getOr (Rule.Seq V.empty) name ms)) acc) H.empty names
+  in if n > 200 or sizeOf next names == sizeOf fs names
+    then next
+    else settleFirsts toks ms names next (n + 1)
+
+-- How much the table says: grows until it is settled.
+sizeOf : HashMap String (Vector Int, Bool) -> Vector String -> Int
+sizeOf fs names =
+  V.foldl (\(acc : Int) (name : String) ->
+    case H.lookup name fs of
+      Just (ts, e) -> acc + countBits ts + (if e then 1 else 0)
+      Nothing -> acc) 0 names
+
+followsOf
+   : Tokens
+  -> HashMap String (Vector (String, List Rule))
+  -> HashMap String (Vector Int, Bool)
+  -> String
+  -> Vector String
+  -> HashMap String (Vector Int)
+followsOf toks us fs root names =
+  settleFollows toks us fs root names (H.singleton root (bitOf toks endOfInput)) 0
+
+@terminating
+settleFollows
+   : Tokens
+  -> HashMap String (Vector (String, List Rule))
+  -> HashMap String (Vector Int, Bool)
+  -> String
+  -> Vector String
+  -> HashMap String (Vector Int)
+  -> Int
+  -> HashMap String (Vector Int)
+settleFollows toks us fs root names fl n =
+  let eof = bitOf toks endOfInput
+      next =
+        V.foldl (\(acc : HashMap String (Vector Int)) (name : String) ->
+          H.insert name (followHere toks us fs root fl eof name) acc) H.empty names
+  in if n > 200 or followSize next names == followSize fl names
+    then next
+    else settleFollows toks us fs root names next (n + 1)
+
+followHere
+   : Tokens
+  -> HashMap String (Vector (String, List Rule))
+  -> HashMap String (Vector Int, Bool)
+  -> String
+  -> HashMap String (Vector Int)
+  -> Vector Int
+  -> String
+  -> Vector Int
+followHere toks us fs root fl eof name =
+  let uses = H.getOr V.empty name us
+  in if V.isEmpty uses
+    then eof
+    else V.foldl (\(ts : Vector Int) (u : (String, List Rule)) ->
+      useFollow toks fs fl ts u) (if name == root then eof else noBits toks) uses
+
+useFollow
+   : Tokens
+  -> HashMap String (Vector Int, Bool)
+  -> HashMap String (Vector Int)
+  -> Vector Int
+  -> (String, List Rule)
+  -> Vector Int
+useFollow toks fs fl ts (owner, rest) =
+  let f = firstOfAll toks fs rest
+  in orBits ts (if snd f then orBits (fst f) (H.getOr (noBits toks) owner fl) else fst f)
+
+followSize : HashMap String (Vector Int) -> Vector String -> Int
+followSize fl names =
+  V.foldl (\(acc : Int) (name : String) -> acc + countBits (H.getOr V.empty name fl)) 0 names
+
+-- What `c` can begin with, reading on past its rule's end.
+firstOfConfig : Grammar -> Config -> Vector Int
+firstOfConfig g (Config _ pending owner) =
+  let f = firstOfAll g.gToks g.gFirsts pending
+  in if snd f then orBits (fst f) (followOf g owner) else fst f
+
+followOf : Grammar -> String -> Vector Int
+followOf g owner = H.getOr (bitOf g.gToks endOfInput) owner g.gFollows
+
+-- --- the walk ----------------------------------------------------------------
+
+-- The tokens `c` can read next. A walk that goes on far without reading
+-- anything -- a rule that is its own first part -- is given up.
+closure : Grammar -> Config -> Vector Item ! State Cells
+closure g c = close g Nothing c V.empty 0
+
+-- The same, only as far as it can come to one of `want`.
+closureFor : Grammar -> Vector String -> Config -> Vector Item ! State Cells
+closureFor g want c = close g (Just (bitsOf g.gToks want)) c V.empty 0
+
+@terminating
+close : Grammar -> Maybe (Vector Int) -> Config -> Vector String -> Int -> Vector Item ! State Cells
+close g want (Config alt pending owner) seen depth =
+  let _ = setSteps ((cells ()).cSteps + 1)
+  in if depth > 256
+    then V.empty
+    else case pending of
+      Nil -> ended g want alt owner seen
+      r :: rest -> closeOn g want alt owner seen depth r rest
+
+@terminating
+closeOn
+   : Grammar
+  -> Maybe (Vector Int)
+  -> Int
+  -> String
+  -> Vector String
+  -> Int
+  -> Rule
+  -> List Rule
+  -> Vector Item ! State Cells
+closeOn g want alt owner seen depth r rest =
+  case r of
+    Rule.Tok t _ -> V.singleton (Item alt t rest owner)
+    Rule.Ref n _ ->
+      if couldBegin g want n
+        then close g want (Config alt (H.getOr (Rule.Seq V.empty) n g.gModels :: rest) owner) seen (depth + 1)
+        else V.empty
+    Rule.Seq xs -> close g want (Config alt (L.append (V.toList xs) rest) owner) seen (depth + 1)
+    Rule.Alt xs ->
+      V.concatMap (\(x : Rule) -> close g want (Config alt (x :: rest) owner) seen (depth + 1)) xs
+    Rule.Opt x ->
+      V.append (close g want (Config alt (x :: rest) owner) seen (depth + 1)) (close g want (Config alt rest owner) seen (depth + 1))
+    Rule.Rep x ->
+      V.append (close g want (Config alt (x :: Rule.Rep x :: rest) owner) seen (depth + 1)) (close g want (Config alt rest owner) seen (depth + 1))
+    Rule.Label _ _ x -> close g want (Config alt (x :: rest) owner) seen (depth + 1)
+
+-- Whether rule `n` could come to one of `want`: begin with one, or be empty.
+couldBegin : Grammar -> Maybe (Vector Int) -> String -> Bool
+couldBegin g Nothing n = True
+couldBegin g (Just ws) n =
+  case H.lookup n g.gFirsts of
+    Just (ts, empty) -> empty or meets ts ws
+    Nothing -> True
+
+-- What can be read once `owner` has ended: the end of the input, if it is the
+-- whole input or used nowhere; else what can be read after each use. Worked
+-- out once per rule -- but not kept where the walk had to stop short of a rule
+-- it was already ending, which is only part of the answer.
+@terminating
+ended : Grammar -> Maybe (Vector Int) -> Int -> String -> Vector String -> Vector Item ! State Cells
+ended g want alt owner seen
+  | owner == g.gRoot = V.singleton (Item alt endOfInput Nil owner)
+  | otherwise =
+    case H.lookup owner (endsNow ()) of
+      Just items -> V.map (\(i : Item) -> retag alt i) items
+      Nothing
+        | hasName owner seen -> let _ = setCut True in V.empty
+        | not (couldFollow g want owner) -> V.empty
+        | otherwise ->
+          let outer = cutNow ()
+              _ = setCut False
+              os = H.getOr V.empty owner g.gUses
+              items =
+                if V.isEmpty os
+                  then V.singleton (Item 0 endOfInput Nil owner)
+                  else distinctItems (V.concatMap (\(o : (String, List Rule)) ->
+                    close g Nothing (Config 0 (snd o) (fst o)) (V.pushBack seen owner) 0) os)
+              cutHere = cutNow ()
+              _ =
+                if not cutHere or V.isEmpty seen
+                  then setEnds (H.insert owner items (endsNow ()))
+                  else ()
+              _ = setCut (outer or cutHere)
+          in V.map (\(i : Item) -> retag alt i) items
+
+-- Whether what follows `owner` could be one of `want`.
+couldFollow : Grammar -> Maybe (Vector Int) -> String -> Bool
+couldFollow g Nothing owner = True
+couldFollow g (Just ws) owner = meets (followOf g owner) ws
+
+retag : Int -> Item -> Item
+retag alt (Item _ t r o) = Item alt t r o
+
+itemAlt : Item -> Int
+itemAlt (Item a _ _ _) = a
+
+itemTok : Item -> String
+itemTok (Item _ t _ _) = t
+
+itemNext : Item -> Config
+itemNext (Item a _ r o) = Config a r o
+
+configAlt : Config -> Int
+configAlt (Config a _ _) = a
+
+-- `xs` each once, in the order first met: kept in a set as well, keyed by
+-- how each is written, so that asking whether one was met costs a hash, not
+-- a look at every other.
+distinctItems : Vector Item -> Vector Item
+distinctItems xs =
+  fst (V.foldl (\(acc : (Vector Item, HashMap String ())) (x : Item) ->
+    metOnce acc x) (V.empty, H.empty) xs)
+
+distinctConfigs : Vector Config -> Vector Config
+distinctConfigs xs =
+  fst (V.foldl (\(acc : (Vector Config, HashMap String ())) (x : Config) ->
+    metOnce acc x) (V.empty, H.empty) xs)
+
+metOnce
+   : {a : Type}
+  -> {auto d : Debug a}
+  -> (Vector a, HashMap String ())
+  -> a
+  -> (Vector a, HashMap String ())
+metOnce (ys, met) x =
+  let key = debug x
+  in if H.member key met then (ys, met) else (V.pushBack ys x, H.insert key () met)
+
+distinctInts : Vector Int -> Vector Int
+distinctInts xs =
+  V.foldl (\(acc : Vector Int) (x : Int) ->
+    if V.elem x acc then acc else V.pushBack acc x) V.empty xs
+
+distinctNames : Vector String -> Vector String
+distinctNames xs =
+  V.foldl (\(acc : Vector String) (x : String) ->
+    if hasName x acc then acc else V.pushBack acc x) V.empty xs
+
+-- --- deciding ----------------------------------------------------------------
+
+-- The tree that tells `choices` apart, looking `k` tokens ahead at most: the
+-- first token by the tables, and the walk only where they say it has to be.
+--
+-- `greedy` is a repetition's or an option's choice, whose first way is to go
+-- on and whose other is to stop. It goes on as long as the tokens ahead are
+-- what going on reads. Where a choice is walked at all, it is walked for
+-- `budget` branches at most: a repetition goes on there, as one that tries
+-- would; two alternatives are said to clash.
+@pub
+decide : Grammar -> Vector Config -> Int -> Bool -> Tree ! State Cells
+decide g choices k greedy =
+  let _ = setBudget budgetDefault
+      sets = V.map (\(c : Config) -> (configAlt c, firstOfConfig g c)) choices
+      tokens =
+        namesOf g.gToks (V.foldl (\(acc : Vector Int) (s : (Int, Vector Int)) ->
+          orBits acc (snd s)) (noBits g.gToks) sets)
+      arms = V.map (\(t : String) -> decideArm g choices k greedy sets t) tokens
+  in Branch 0 (grouped arms)
+
+altsOf : Grammar -> Vector (Int, Vector Int) -> String -> Vector Int
+altsOf g sets t =
+  distinctInts (V.concatMap (\(s : (Int, Vector Int)) ->
+    if hasBit g.gToks (snd s) t then V.singleton (fst s) else V.empty) sets)
+
+pastToken : Grammar -> String -> Vector Config -> Vector Config ! State Cells
+pastToken g t cs =
+  cs
+    |> V.concatMap (\(c : Config) -> closureFor g (V.singleton t) c)
+    |> V.filter (\(i : Item) -> itemTok i == t)
+    |> V.map (\(i : Item) -> itemNext i)
+    |> distinctConfigs
+
+decideArm
+   : Grammar
+  -> Vector Config
+  -> Int
+  -> Bool
+  -> Vector (Int, Vector Int)
+  -> String
+  -> (String, Tree) ! State Cells
+decideArm g choices k greedy sets t
+  | V.len alts == 1 = (t, Leaf (V.getOr 0 alts 0))
+  | t == endOfInput or k <= 1 = (t, Clash (V.singleton t) alts)
+  | otherwise =
+    let zero = pastToken g t (V.filter (\(c : Config) -> configAlt c == 0) choices)
+    in if greedy and wholeIn g zero
+      then (t, Leaf 0)
+      else (t, step g greedy (distinctConfigs (V.append zero (pastToken g t (V.filter (\(c
+         : Config) ->
+        configAlt c != 0 and V.elem (configAlt c) alts) choices)))) 1 k (V.singleton t))
+  where
+    alts = altsOf g sets t
+
+-- How many branches a choice is walked for before it is left as it stands.
+budgetDefault : Int
+budgetDefault = 16
+
+-- Whether any of `cs` has read a whole `x`.
+wholeIn : Grammar -> Vector Config -> Bool ! State Cells
+wholeIn g cs =
+  V.any (\(i : Item) -> itemTok i == wholeMark) (V.concatMap (\(c : Config) ->
+    closureFor g (V.singleton wholeMark) c) cs)
+
+@terminating
+step : Grammar -> Bool -> Vector Config -> Int -> Int -> Vector String -> Tree ! State Cells
+step g greedy configs depth k prefix
+  | budgetNow () <= 0 = Clash prefix (distinctInts (V.map (\(c : Config) -> configAlt c) configs))
+  | greedy and wholeIn g first = Leaf 0
+  | otherwise =
+    let _ = setBudget (budgetNow () - 1)
+        firstItems = distinctItems (V.concatMap (\(c : Config) -> closure g c) first)
+        others =
+          if greedy
+            then distinctItems (V.concatMap (\(c : Config) ->
+              closureFor g (distinctNames (V.map (\(i : Item) -> itemTok i) firstItems)) c) rest)
+            else distinctItems (V.concatMap (\(c : Config) -> closure g c) rest)
+        reading = V.filter (\(i : Item) -> itemTok i != wholeMark) (V.append firstItems others)
+        arms =
+          V.map (\(t : String) ->
+            stepArm g greedy depth k prefix reading t) (distinctNames (V.map (\(i : Item) ->
+            itemTok i) reading))
+    in Branch depth (grouped arms)
+  where
+    first = V.filter (\(c : Config) -> configAlt c == 0) configs
+    rest = V.filter (\(c : Config) -> configAlt c != 0) configs
+
+@terminating
+stepArm
+   : Grammar
+  -> Bool
+  -> Int
+  -> Int
+  -> Vector String
+  -> Vector Item
+  -> String
+  -> (String, Tree) ! State Cells
+stepArm g greedy depth k prefix reading t
+  | V.len alts == 1 = (t, Leaf (V.getOr 0 alts 0))
+  | t == endOfInput or depth + 1 >= k = (t, Clash seen alts)
+  | otherwise =
+    (t, step g greedy (distinctConfigs (V.map (\(i : Item) -> itemNext i) here)) (depth + 1) k seen)
+  where
+    here = V.filter (\(i : Item) -> itemTok i == t) reading
+    alts = distinctInts (V.map (\(i : Item) -> itemAlt i) here)
+    seen = V.pushBack prefix t
+
+-- Tokens that lead to the same way tested together, in the order they were
+-- first met.
+grouped : Vector (String, Tree) -> Vector (Vector String, Tree)
+grouped arms =
+  V.foldl (\(acc : Vector (Vector String, Tree)) (arm : (String, Tree)) ->
+    groupArm acc arm) V.empty arms
+
+groupArm : Vector (Vector String, Tree) -> (String, Tree) -> Vector (Vector String, Tree)
+groupArm acc (t, Leaf a)
+  | V.any (\(g : (Vector String, Tree)) -> snd g == Leaf a) acc =
+    V.map (\(g : (Vector String, Tree)) ->
+      if snd g == Leaf a then (V.pushBack (fst g) t, snd g) else g) acc
+  | otherwise = V.pushBack acc (V.singleton t, Leaf a)
+groupArm acc (t, sub) = V.pushBack acc (V.singleton t, sub)
+
+-- The first place `t` cannot decide: the tokens, and the ways they fit.
+@pub
+@terminating
+clashIn : Tree -> Maybe (Vector String, Vector Int)
+clashIn (Leaf _) = Nothing
+clashIn (Clash ts alts) = Just (ts, alts)
+clashIn (Branch _ arms) =
+  V.foldl (\(acc : Maybe (Vector String, Vector Int)) (arm : (Vector String, Tree)) ->
+    case acc of
+      Just c -> Just c
+      Nothing -> clashIn (snd arm)) Nothing arms
+
+-- The tree as code answering the way it takes, `otherwise` where no branch
+-- fits: each test reads the token it looks at once. Where it could not
+-- decide, the first of the ways it could be. (Idyll code, over the parser
+-- state of `Lingua.Internal.Parser`, whose `nth` is `LinguaP.nth`.)
+@pub
+@terminating
+treeCode : (String -> String) -> Tree -> String -> String
+treeCode kindOf (Leaf a) otherwise = "${a}"
+treeCode kindOf (Clash _ alts) otherwise = "${V.getOr 0 alts 0}"
+treeCode kindOf (Branch d arms) otherwise =
+  let k = "lingua_k${d}"
+  in "(let ${k} = LinguaP.nth ${d} in "
+    ++ V.foldr (\(arm : (Vector String, Tree)) (acc : String) ->
+      "if ${S.join " or " (V.toList (V.map (\(tk : String) -> "${k} == ${kindOf tk}") (fst arm)))} then ${treeCode kindOf (snd arm) otherwise} else ${acc}") otherwise arms
+    ++ ")"
+
+-- How far the tree looks: 1 for a choice the next token makes.
+@pub
+@terminating
+depthOf : Tree -> Int
+depthOf (Leaf _) = 0
+depthOf (Clash ts _) = V.len ts
+depthOf (Branch _ arms) =
+  1 + V.foldl (\(acc : Int) (arm : (Vector String, Tree)) -> max acc (depthOf (snd arm))) 0 arms
+
+-- Tokens as a message says them.
+@pub
+spelled : Vector String -> String
+spelled ts =
+  ts
+    |> V.map (\(t : String) -> if t == endOfInput then "the end of the input" else "`${t}`")
+    |> V.toList
+    |> S.join " "
+
+-- `decide`, with cells of its own: a grammar's choices told apart on their own.
+@pub
+decided : Grammar -> Vector Config -> Int -> Bool -> Tree
+decided g choices k greedy = looking (\(u : ()) -> decide g choices k greedy)

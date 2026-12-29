@@ -1,0 +1,11 @@
+[package]
+name = "Lingua"
+version = "0.1.0"
+
+[dependencies]
+Scythe = { path = "../Scythe" }
+Nettle = { path = "../Nettle" }
+Pretty = { path = "../Pretty" }
+Fuzzy = { path = "../Fuzzy" }
+Doodle = { path = "../Doodle" }
+LineEditor = { path = "../LineEditor" }

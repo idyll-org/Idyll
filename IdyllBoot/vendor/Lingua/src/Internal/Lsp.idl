@@ -1,0 +1,1409 @@
+-- Lingua.Internal.Lsp: what a language server is made of -- positions as the
+-- protocol counts them, the documents open, the replies to each request, and
+-- what a tree says to an editor's colours, folds and selections.
+--
+-- The server's loop (`serve`, `serveOnThreads`, `told`) speaks through the
+-- effect `Wire`, which `overConsole` answers on standard input and output
+-- and `told` from a list of messages.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.HashMap as HashMap
+use Std.Collections.HashMap (HashMap)
+use Std.String as S
+use Std.Maybe as M
+use Std.Char as C
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Num.Int (max, min)
+use Std.Json as J
+use Std.Json (Json)
+use Lingua.Span (Span, spanStart, spanEnd)
+use Lingua.Span.Span.*
+use Lingua.Diagnostic (Diagnostic, Severity)
+use Lingua.Diagnostic.Diagnostic.*
+use Lingua.Internal.Green (Green)
+use Lingua.Internal.Red as R
+use Lingua.Internal.Red (Syntax)
+use Std.Thread as Thread
+
+-- What a request that is not answered is answered with instead: the codes
+-- the protocol gives for each reason.
+@pub
+requestFailed : Int
+requestFailed = 0 - 32803
+
+@pub
+invalidParams : Int
+invalidParams = 0 - 32602
+
+@pub
+methodNotFound : Int
+methodNotFound = 0 - 32601
+
+@pub
+invalidRequest : Int
+invalidRequest = 0 - 32600
+
+@pub
+serverNotInitialized : Int
+serverNotInitialized = 0 - 32002
+
+-- --- positions ---------------------------------------------------------------
+
+-- Where each line of `t` starts, in bytes.
+@pub
+lineStarts : String -> Vector Int
+lineStarts t =
+  V.foldl (\(acc : Vector Int) (i : Int) ->
+    if S.byteAt t i == Just 10
+      then V.pushBack acc (i + 1)
+      else acc) (V.singleton 0) (V.range 0 (S.byteLength t))
+
+lineOf : Vector Int -> Int -> Int
+lineOf starts offset =
+  V.foldl (\(acc : Int) (i : Int) ->
+    if V.getOr 0 starts i <= offset then i else acc) 0 (V.range 0 (V.len starts))
+
+-- How many UTF-16 code units `s` is: what the protocol counts a column in.
+units : String -> Int
+units s = foldl (\(n : Int) (c : Char) -> n + (if C.code c >= 65536 then 2 else 1)) 0 (S.chars s)
+
+clamp : String -> Int -> Int
+clamp t offset = t |> S.byteLength |> min offset |> max 0
+
+-- Byte `offset` of `t` as a line and a column.
+@pub
+position : String -> Vector Int -> Int -> (Int, Int)
+position t starts offset =
+  let o = clamp t offset
+      l = lineOf starts o
+  in (l, units (S.slice t (V.getOr 0 starts l) o))
+
+-- A line and a column of `t` as a byte offset.
+@pub
+offsetOf : String -> Vector Int -> Int -> Int -> Int
+offsetOf t starts line col =
+  let len = S.byteLength t
+      st = min len (V.getOr len starts line)
+      stop = V.getOr len starts (line + 1)
+      walked =
+        foldl (\(acc : (Int, Int)) (c : Char) ->
+          walkStep col acc c) (0, 0) (S.chars (S.slice t st stop))
+  in st + snd walked
+
+walkStep : Int -> (Int, Int) -> Char -> (Int, Int)
+walkStep col (u, b) c
+  | u >= col = (u, b)
+  | otherwise = (u + (if C.code c >= 65536 then 2 else 1), b + utf8Len (C.code c))
+
+utf8Len : Int -> Int
+utf8Len n
+  | n < 128 = 1
+  | n < 2048 = 2
+  | n < 65536 = 3
+  | otherwise = 4
+
+posJson : (Int, Int) -> Json
+posJson p = J.jObject (V.fromList #[("line", J.jInt (fst p)), ("character", J.jInt (snd p))])
+
+@pub
+rangeJson : String -> Vector Int -> Span -> Json
+rangeJson t starts (Span a b) =
+  J.jObject (V.fromList #[
+    ("start", posJson (position t starts a)),
+    ("end", posJson (position t starts b))
+  ])
+
+-- The byte a request's `position` is at.
+@pub
+offsetIn : String -> Json -> Int
+offsetIn t params =
+  let p = J.get "position" params
+  in offsetOf t (lineStarts t) (intAt "line" p) (intAt "character" p)
+
+intAt : String -> Maybe Json -> Int
+intAt k p = M.withDefault 0 (M.andThen J.asInt (M.andThen (J.get k) p))
+
+-- --- the documents open ------------------------------------------------------
+
+-- Each document's file, by its URI, and its URI, by its file; and the text of
+-- each that is open. A document closed keeps its number, for when it is
+-- opened again.
+@pub
+data Docs = Docs (HashMap String Int) (HashMap Int String) (HashMap Int String) Int
+
+use Docs.*
+
+@pub
+emptyDocs : Docs
+emptyDocs = Docs HashMap.empty HashMap.empty HashMap.empty 1
+
+@pub
+uriOf : Docs -> Int -> String
+uriOf (Docs _ u _ _) file = HashMap.getOr "" file u
+
+@pub
+textOf : Docs -> Int -> String
+textOf (Docs _ _ t _) file = HashMap.getOr "" file t
+
+-- The open document `uri` is.
+@pub
+fileOf : Docs -> String -> Maybe Int
+fileOf (Docs f _ t _) uri =
+  M.andThen (\(file : Int) ->
+    if HashMap.member file t then Just file else Nothing) (HashMap.lookup uri f)
+
+@pub
+openFiles : Docs -> Vector Int
+openFiles (Docs _ _ t _) = HashMap.keys t
+
+@pub
+isOpen : Docs -> Int -> Bool
+isOpen (Docs _ _ t _) file = HashMap.member file t
+
+-- `uri` closed: no longer looked at, nor answered about.
+@pub
+closing : Docs -> String -> Docs
+closing (Docs f u t next) uri =
+  case fileOf (Docs f u t next) uri of
+    Just file -> Docs f u (HashMap.delete file t) next
+    Nothing -> Docs f u t next
+
+-- `uri` holding `text`: its file, a new one the first time.
+@pub
+withText : Docs -> String -> String -> (Docs, Int)
+withText (Docs f u t next) uri text =
+  case HashMap.lookup uri f of
+    Just file -> (Docs f u (HashMap.insert file text t) next, file)
+    Nothing ->
+      (Docs (HashMap.insert uri next f) (HashMap.insert next uri u) (HashMap.insert next text t) (next + 1), next)
+
+-- The path of a `file:` uri, as the disk has it -- `file:///c%3A/a%20b` is
+-- `c:/a b` -- and any other uri as it is.
+@pub
+pathOf : String -> String
+pathOf uri
+  | not (S.startsWith "file://" uri) = uri
+  | otherwise =
+    let p = decoded (S.drop uri 7)
+        cs = V.fromList (S.chars p)
+    in if V.len cs >= 3 and V.getOr ' ' cs 0 == '/' and V.getOr ' ' cs 2 == ':'
+      then S.drop p 1
+      else p
+
+-- `%XX` escapes as the bytes they are, read as UTF-8.
+decoded : String -> String
+decoded s =
+  let cs = V.fromList (S.chars s) in S.fromChars (V.toList (decodeGo cs 0 V.empty V.empty))
+
+hexAt : Vector Char -> Int -> Maybe Int
+hexAt cs i = M.andThen (\(c : Char) -> C.hexDigitToInt c) (V.get cs i)
+
+@terminating
+decodeGo : Vector Char -> Int -> Vector Int -> Vector Char -> Vector Char
+decodeGo cs i bytes out
+  | i >= V.len cs = V.append out (utf8 bytes)
+  | otherwise =
+    case (V.get cs i, hexAt cs (i + 1), hexAt cs (i + 2)) of
+      (Just '%', Just a, Just b) -> decodeGo cs (i + 3) (V.pushBack bytes (a * 16 + b)) out
+      (Just c, _, _) -> decodeGo cs (i + 1) V.empty (V.pushBack (V.append out (utf8 bytes)) c)
+      _ -> out
+
+-- The characters of UTF-8 bytes; a byte that begins none is itself.
+utf8 : Vector Int -> Vector Char
+utf8 bytes = utf8Go bytes 0 V.empty
+
+@terminating
+utf8Go : Vector Int -> Int -> Vector Char -> Vector Char
+utf8Go bytes i out
+  | i >= V.len bytes = out
+  | otherwise =
+    let x = V.getOr 0 bytes i
+        b = \(j : Int) -> V.getOr 0 bytes j
+    in if x >= 240 and i + 3 < V.len bytes
+      then utf8Go bytes (i + 4) (V.pushBack out (C.fromCode ((x - 240) * 262144 + (b (i + 1) - 128) * 4096 + (b (i + 2) - 128) * 64 + (b (i + 3) - 128))))
+      else if x >= 224 and i + 2 < V.len bytes
+        then utf8Go bytes (i + 3) (V.pushBack out (C.fromCode ((x - 224) * 4096 + (b (i + 1) - 128) * 64 + (b (i + 2) - 128))))
+        else if x >= 192 and i + 1 < V.len bytes
+          then utf8Go bytes (i + 2) (V.pushBack out (C.fromCode ((x - 192) * 64 + (b (i + 1) - 128))))
+          else utf8Go bytes (i + 1) (V.pushBack out (C.fromCode x))
+
+-- --- diagnostics -------------------------------------------------------------
+
+-- A diagnostic as the protocol says one, from the server called `name`.
+@pub
+diagnosticJson : String -> String -> String -> Vector Int -> Diagnostic -> Json
+diagnosticJson name uri t starts (Diagnostic sev msg at labels notes) =
+  let said =
+        V.fromList #[
+          ("range", rangeJson t starts at),
+          ("severity", J.jInt (severityCode sev)),
+          ("source", J.jString name),
+          ("message", V.pushFront notes msg |> V.toList |> S.join "\n" |> J.jString)
+        ]
+  in if V.isEmpty labels
+    then J.jObject said
+    else J.jObject (V.pushBack said ("relatedInformation", J.jArray (V.map (\(l : (Span, String)) ->
+      relatedJson uri t starts l) labels)))
+
+relatedJson : String -> String -> Vector Int -> (Span, String) -> Json
+relatedJson uri t starts l =
+  J.jObject (V.fromList #[
+    ("location", J.jObject (V.fromList #[
+      ("uri", J.jString uri),
+      ("range", rangeJson t starts (fst l))
+    ])),
+    ("message", J.jString (snd l))
+  ])
+
+severityCode : Severity -> Int
+severityCode Severity.Error = 1
+severityCode Severity.Warning = 2
+severityCode Severity.Advice = 3
+
+-- --- answers -----------------------------------------------------------------
+
+@pub
+hoverReply : String -> Maybe (Span, String) -> Json
+hoverReply t Nothing = J.jNull ()
+hoverReply t (Just (m, what)) =
+  J.jObject (V.fromList #[
+    ("contents", J.jObject (V.fromList #[
+      ("kind", J.jString "markdown"),
+      ("value", J.jString what)
+    ])),
+    ("range", rangeJson t (lineStarts t) m)
+  ])
+
+-- The file set out: one edit putting `formatted` where the whole of `t` is,
+-- and none when they are the same.
+@pub
+formatReply : String -> String -> Json
+formatReply t formatted
+  | formatted == t = J.jArray V.empty
+  | otherwise =
+    V.fromList #[
+      ("range", rangeJson t (lineStarts t) (Span 0 (S.byteLength t))),
+      ("newText", J.jString formatted)
+    ]
+      |> J.jObject
+      |> V.singleton
+      |> J.jArray
+
+@pub
+locationJson : Docs -> (Int, Span) -> Json
+locationJson docs p =
+  let t = textOf docs (fst p)
+  in J.jObject (V.fromList #[
+    ("uri", p |> fst |> uriOf docs |> J.jString),
+    ("range", rangeJson t (lineStarts t) (snd p))
+  ])
+
+@pub
+locationsReply : Docs -> Vector (Int, Span) -> Json
+locationsReply docs ps = J.jArray (V.map (\(p : (Int, Span)) -> locationJson docs p) ps)
+
+-- The places in `file` among `ps`, for the editor to light up.
+@pub
+highlightsReply : String -> Int -> Vector (Int, Span) -> Json
+highlightsReply t file ps =
+  let starts = lineStarts t
+  in ps
+    |> V.filter (\(p : (Int, Span)) -> fst p == file)
+    |> V.map (\(p : (Int, Span)) -> J.jObject (V.singleton ("range", rangeJson t starts (snd p))))
+    |> J.jArray
+
+-- The name the editor is on, if it is one that can be renamed: one of `ps`.
+@pub
+prepareRenameReply : String -> Int -> Int -> Vector (Int, Span) -> Json
+prepareRenameReply t file offset ps =
+  case V.find (\(p : (Int, Span)) -> fst p == file and within offset (snd p)) ps of
+    Just p -> rangeJson t (lineStarts t) (snd p)
+    Nothing -> J.jNull ()
+
+within : Int -> Span -> Bool
+within o (Span a b) = a <= o and o <= b
+
+@pub
+newName : Json -> String
+newName params = params |> J.get "newName" |> M.andThen J.asString |> M.withDefault ""
+
+-- Every one of `ps` made `name`.
+@pub
+renameReply : Docs -> Vector (Int, Span) -> String -> Json
+renameReply docs ps name =
+  let files =
+        V.foldl (\(acc : Vector Int) (p : (Int, Span)) ->
+          if V.elem (fst p) acc then acc else V.pushBack acc (fst p)) V.empty ps
+  in J.jObject (V.singleton ("changes", J.jObject (V.map (\(f : Int) ->
+    fileChanges docs ps name f) files)))
+
+fileChanges : Docs -> Vector (Int, Span) -> String -> Int -> (String, Json)
+fileChanges docs ps name f =
+  let t = textOf docs f
+      starts = lineStarts t
+  in (uriOf docs f, J.jArray (V.map (\(p : (Int, Span)) ->
+    J.jObject (V.fromList #[
+      ("range", rangeJson t starts (snd p)),
+      ("newText", J.jString name)
+    ])) (V.filter (\(p : (Int, Span)) -> fst p == f) ps)))
+
+@pub
+completionReply : Vector (String, String) -> Json
+completionReply items =
+  J.jArray (V.map (\(i : (String, String)) ->
+    J.jObject (V.fromList #[("label", J.jString (fst i)), ("detail", J.jString (snd i))])) items)
+
+@pub
+symbolsReply : String -> Vector (String, String, Span) -> Json
+symbolsReply t xs =
+  let starts = lineStarts t
+  in J.jArray (V.map (\(x : (String, String, Span)) -> symbolJson t starts x) xs)
+
+symbolJson : String -> Vector Int -> (String, String, Span) -> Json
+symbolJson t starts (n, k, m) =
+  J.jObject (V.fromList #[
+    ("name", J.jString n),
+    ("kind", J.jInt (symbolKind k)),
+    ("range", rangeJson t starts m),
+    ("selectionRange", rangeJson t starts m)
+  ])
+
+symbolKind : String -> Int
+symbolKind k
+  | k == "function" = 12
+  | k == "variable" = 13
+  | k == "module" = 2
+  | k == "type" = 5
+  | k == "constant" = 14
+  | otherwise = 13
+
+-- --- read off the tree -------------------------------------------------------
+
+-- The classes a token may be, in the order the protocol indexes them: those
+-- of Idyll's own server, and `comment`, which a Lingua lexer keeps as a
+-- token.
+@pub
+tokenTypes : Vector String
+tokenTypes =
+  V.fromList #[
+    "keyword",
+    "type",
+    "enumMember",
+    "function",
+    "variable",
+    "number",
+    "string",
+    "operator",
+    "namespace",
+    "comment"
+  ]
+
+-- A class's place among them: -1 for a name that is none of them.
+@pub
+classOf : String -> Int
+classOf name =
+  V.foldl (\(at : Int) (i : Int) ->
+    if at < 0 and V.get tokenTypes i == Just name
+      then i
+      else at) (0 - 1) (V.range 0 (V.len tokenTypes))
+
+-- What token `t`, of a kind called `name`, is -- read off the name the
+-- grammar gave its kind, and the text: a word the grammar spells out is a
+-- keyword, anything else it spells out an operator. `Nothing` for what an
+-- editor does not colour.
+@pub
+tokenClass : String -> String -> Maybe Int
+tokenClass name t
+  | S.contains "Whitespace" name or S.contains "Error" name or S.trim t == "" = Nothing
+  | S.contains "Comment" name = Just (classOf "comment")
+  | S.contains "Ident" name or S.contains "Name" name = Just (classOf "variable")
+  | S.contains "String" name or S.contains "Str" name = Just (classOf "string")
+  | S.contains "Number" name or S.contains "Int" name or S.contains "Float" name or all (\(c
+     : Char) ->
+    C.isDigit c) cs =
+    Just (classOf "number")
+  | all (\(c : Char) -> C.isAlpha c or c == '_') cs = Just (classOf "keyword")
+  | otherwise = Just (classOf "operator")
+  where
+    cs = S.chars t
+
+-- Every token of `s`, where it is.
+@terminating
+allTokens : {k : Type} -> Syntax k -> Vector (Syntax k)
+allTokens s
+  | R.isTokenOf s = V.singleton s
+  | otherwise = V.concatMap (\(c : Syntax k) -> allTokens c) (R.children s)
+
+@terminating
+allNodes : {k : Type} -> Syntax k -> Vector (Syntax k)
+allNodes s
+  | R.isTokenOf s = V.empty
+  | otherwise = V.pushFront (V.concatMap (\(c : Syntax k) -> allNodes c) (R.children s)) s
+
+-- The tokens of a tree that are coloured, in order: the bytes each is from
+-- and to, and which of `tokenTypes` it is. What an editor is told, and what
+-- a prompt colours an entry with: one answer to what a token is, wherever it
+-- is shown.
+@pub
+classified : {k : Type} -> (k -> String) -> Green k -> Vector (Int, Int, Int)
+classified kindName g =
+  g |> R.root |> allTokens |> V.concatMap (\(tok : Syntax k) -> classOfToken kindName tok)
+
+classOfToken : {k : Type} -> (k -> String) -> Syntax k -> Vector (Int, Int, Int)
+classOfToken kindName tok =
+  case tokenClass (kindName (R.kindOf tok)) (R.text tok) of
+    Nothing -> V.empty
+    Just c -> V.singleton (fst (R.range tok), snd (R.range tok), c)
+
+-- Those tokens, each as what it resolved to where the compiler knows.
+@pub
+refined : Vector (Int, Int, Int) -> Vector (Int, String) -> Vector (Int, Int, Int)
+refined classes resolved =
+  let known =
+        V.foldl (\(m : HashMap Int Int) (r : (Int, String)) -> knownStep m r) HashMap.empty resolved
+  in V.map (\(x : (Int, Int, Int)) -> refinedOne known x) classes
+
+knownStep : HashMap Int Int -> (Int, String) -> HashMap Int Int
+knownStep m (at, name) = let c = classOf name in if c < 0 then m else HashMap.insert at c m
+
+refinedOne : HashMap Int Int -> (Int, Int, Int) -> (Int, Int, Int)
+refinedOne known (a, b, c) = (a, b, M.withDefault c (HashMap.lookup a known))
+
+-- Those tokens, as the protocol encodes them: each line by line, from where
+-- the last one was.
+@pub
+tokensReply : String -> Vector (Int, Int, Int) -> Json
+tokensReply t classes =
+  let starts = lineStarts t
+      pieces = V.concatMap (\(x : (Int, Int, Int)) -> segmentsOf t starts x) classes
+  in J.jObject (V.singleton ("data", J.jArray (V.map (\(n : Int) -> J.jInt n) (encode pieces))))
+
+segmentsOf : String -> Vector Int -> (Int, Int, Int) -> Vector ((Int, Int), Int, Int)
+segmentsOf t starts (a, b, c) =
+  V.map (\(seg : ((Int, Int), Int)) -> (fst seg, snd seg, c)) (lineSegments t starts a b)
+
+@pub
+encode : Vector ((Int, Int), Int, Int) -> Vector Int
+encode pieces =
+  encodedOut (V.foldl (\(acc : (Vector Int, Int, Int)) (p : ((Int, Int), Int, Int)) ->
+    encodeStep acc p) (V.empty, 0, 0) pieces)
+
+encodedOut : (Vector Int, Int, Int) -> Vector Int
+encodedOut (out, _, _) = out
+
+encodeStep : (Vector Int, Int, Int) -> ((Int, Int), Int, Int) -> (Vector Int, Int, Int)
+encodeStep (out, pl, pc) ((l, col), len, c) =
+  (V.append out (V.fromList #[l - pl, (if l == pl then col - pc else col), len, c, 0]), l, col)
+
+-- Bytes `a` to `b` of `t`, a piece per line: where each starts, and how
+-- long it is -- the protocol's tokens do not cross lines.
+lineSegments : String -> Vector Int -> Int -> Int -> Vector ((Int, Int), Int)
+lineSegments t starts a b =
+  let first = lineOf starts a
+      last = lineOf starts (max a (b - 1))
+  in V.concatMap (\(l : Int) -> lineSegment t starts a b l) (V.range first (last + 1))
+
+lineSegment : String -> Vector Int -> Int -> Int -> Int -> Vector ((Int, Int), Int)
+lineSegment t starts a b l =
+  let from = max a (V.getOr 0 starts l)
+      lineEnd = V.getOr (S.byteLength t) starts (l + 1)
+      to = min b lineEnd
+      piece = S.trimEnd (S.slice t from to)
+  in if S.isEmpty piece then V.empty else V.singleton (position t starts from, units piece)
+
+-- A fold for every node that takes more than one line.
+@pub
+foldingReply : {k : Type} -> String -> Green k -> Json
+foldingReply t g =
+  let starts = lineStarts t
+      spans = g |> R.root |> allNodes |> V.concatMap (\(n : Syntax k) -> foldOf starts (R.range n))
+      kept =
+        V.foldl (\(acc : Vector (Int, Int)) (s : (Int, Int)) ->
+          if V.any (\(k : (Int, Int)) -> fst k == fst s) acc
+            then acc
+            else V.pushBack acc s) V.empty spans
+  in J.jArray (V.map (\(s : (Int, Int)) ->
+    J.jObject (V.fromList #[("startLine", J.jInt (fst s)), ("endLine", J.jInt (snd s))])) kept)
+
+foldOf : Vector Int -> (Int, Int) -> Vector (Int, Int)
+foldOf starts (a, b) =
+  let l1 = lineOf starts a
+      l2 = lineOf starts (max a (b - 1))
+  in if l2 > l1 then V.singleton (l1, l2) else V.empty
+
+-- For each position asked about: the token there, and each node around it,
+-- innermost first -- what "expand selection" walks out through.
+@pub
+selectionReply : {k : Type} -> String -> Green k -> Json -> Json
+selectionReply t g params =
+  let starts = lineStarts t
+      positions = M.withDefault V.empty (M.andThen J.asArray (J.get "positions" params))
+  in J.jArray (V.map (\(p : Json) -> selectionAt t starts (R.root g) p) positions)
+
+selectionAt : {k : Type} -> String -> Vector Int -> Syntax k -> Json -> Json
+selectionAt t starts root p =
+  let at = offsetOf t starts (intAt "line" (Just p)) (intAt "character" (Just p))
+      chain =
+        case R.tokenAt at root of
+          Just tok -> V.pushFront (R.ancestors tok) tok
+          Nothing -> V.singleton root
+      ranges =
+        V.foldl (\(acc : Vector (Int, Int)) (s : Syntax k) ->
+          if V.any (\(r : (Int, Int)) -> r == R.range s) acc
+            then acc
+            else V.pushBack acc (R.range s)) V.empty chain
+  in V.foldr (\(r : (Int, Int)) (parent : Json) ->
+    J.jObject (V.append (V.singleton ("range", rangeJson t starts (Span (fst r) (snd r)))) (if J.isNull parent
+      then V.empty
+      else V.singleton ("parent", parent)))) (J.jNull ()) ranges
+
+-- --- what a language's own request is asked ---------------------------------
+
+-- A request, as a language's own answer to it is given it: its method, the
+-- file it is about -- `-1` for one about none that is open -- that file's
+-- text, the byte its `position` is at, its parameters as they came, and the
+-- documents open.
+@pub
+record Asked = {
+  aMethod : String,
+  aFile : Int,
+  aText : String,
+  aOffset : Int,
+  aParams : Json,
+  aDocs : Docs
+}
+
+@pub
+asked : Docs -> String -> Int -> String -> Int -> Json -> Asked
+asked docs method file text offset params =
+  Asked {
+    aMethod = method,
+    aFile = file,
+    aText = text,
+    aOffset = offset,
+    aParams = params,
+    aDocs = docs
+  }
+
+@pub
+askedMethod : Asked -> String
+askedMethod a = a.aMethod
+
+@pub
+askedFile : Asked -> Int
+askedFile a = a.aFile
+
+@pub
+askedText : Asked -> String
+askedText a = a.aText
+
+@pub
+askedOffset : Asked -> Int
+askedOffset a = a.aOffset
+
+@pub
+askedParams : Asked -> Json
+askedParams a = a.aParams
+
+@pub
+askedDocs : Asked -> Docs
+askedDocs a = a.aDocs
+
+-- Where `m` is in the file asked about, as the protocol says a range.
+@pub
+rangeIn : Asked -> Span -> Json
+rangeIn a m = rangeJson a.aText (lineStarts a.aText) m
+
+-- Byte `offset` of the file asked about, as the protocol says a position.
+@pub
+positionIn : Asked -> Int -> Json
+positionIn a offset = posJson (position a.aText (lineStarts a.aText) offset)
+
+-- A place in any open file, as the protocol says a location.
+@pub
+locationIn : Asked -> (Int, Span) -> Json
+locationIn a place = locationJson a.aDocs place
+
+-- The byte of the file asked about that a position among the parameters is
+-- at: `byteIn a ["range", "start"]`.
+@pub
+byteIn : Asked -> Vector String -> Int
+byteIn a path =
+  let p = J.path path a.aParams
+  in offsetOf a.aText (lineStarts a.aText) (intAt "line" p) (intAt "character" p)
+
+-- The methods a language answers itself.
+@pub
+methodsOf : {d r : Type} -> Vector (String, d -> Asked -> r ! e) -> Vector String
+methodsOf requests = V.map (\(r : (String, d -> Asked -> r ! e)) -> fst r) requests
+
+-- A language's own answer to `method`, if it has one.
+@pub
+answered : {d : Type} -> Vector (String, d -> Asked -> Json ! e) -> d -> Asked -> Maybe Json ! e
+answered requests db a =
+  case V.find (\(r : (String, d -> Asked -> Json ! e)) -> fst r == a.aMethod) requests of
+    Just r -> Just ((snd r) db a)
+    Nothing -> Nothing
+
+-- What a message with these parameters asks: of the open file its
+-- `textDocument` names, if it names one.
+askedOf : Docs -> String -> Json -> Asked
+askedOf docs method params =
+  let uri =
+        M.withDefault "" (M.andThen J.asString (J.path (V.fromList #[
+          "textDocument",
+          "uri"
+        ]) params))
+      file = M.withDefault (0 - 1) (fileOf docs uri)
+      t = textOf docs file
+  in asked docs method file t (offsetIn t params) params
+
+-- A request's answer: an error, if `refusal` is one, and otherwise what
+-- `answer` makes of it -- nothing, for a method nobody answers.
+@pub
+answerOr : Maybe (Int, String) -> (() -> Maybe Json ! e) -> Maybe (Result (Int, String) Json) ! e
+answerOr (Just r) answer = Just (Err r)
+answerOr Nothing answer = M.map (\(j : Json) -> Ok j) (answer ())
+
+-- What a language does when it hears a notification of its own: whether
+-- what is wrong may have changed.
+@pub
+heard : {d : Type} -> Vector (String, d -> Asked -> Bool ! e) -> d -> Asked -> Bool ! e
+heard notifications db a =
+  case V.find (\(n : (String, d -> Asked -> Bool ! e)) -> fst n == a.aMethod) notifications of
+    Just n -> (snd n) db a
+    Nothing -> False
+
+-- The methods Lingua answers of a server with these features.
+answeredBy : Vector String -> Vector String
+answeredBy features =
+  V.concat (V.fromList #[
+    whenHas features "tree" #[
+      "textDocument/semanticTokens/full",
+      "textDocument/foldingRange",
+      "textDocument/selectionRange"
+    ],
+    whenHas features "hover" #["textDocument/hover"],
+    whenHas features "definition" #["textDocument/definition"],
+    whenHas features "references" #[
+      "textDocument/references",
+      "textDocument/documentHighlight",
+      "textDocument/prepareRename",
+      "textDocument/rename"
+    ],
+    whenHas features "completion" #["textDocument/completion"],
+    whenHas features "symbols" #["textDocument/documentSymbol"],
+    whenHas features "format" #["textDocument/formatting"]
+  ])
+
+hasName : Vector String -> String -> Bool
+hasName xs m = V.any (\(x : String) -> x == m) xs
+
+whenHas : Vector String -> String -> List String -> Vector String
+whenHas features f methods
+  | hasName features f = V.fromList methods
+  | otherwise = V.empty
+
+whenFields : Vector String -> String -> Vector (String, Json) -> Vector (String, Json)
+whenFields features f fields
+  | hasName features f = fields
+  | otherwise = V.empty
+
+overSaid : Vector (String, Json) -> Vector (String, Json) -> Vector (String, Json)
+overSaid said fields =
+  V.filter (\(f : (String, Json)) ->
+    not (V.any (\(x : (String, Json)) -> fst x == fst f) said)) fields
+
+-- What the server can do that the features do not say: the methods of the
+-- protocol an editor has to be told of.
+owned : Vector String -> Vector (String, Json)
+owned own =
+  V.concat (V.fromList #[
+    if hasName own "textDocument/inlayHint"
+      then V.singleton ("inlayHintProvider", J.jBool True)
+      else V.empty,
+    if hasName own "textDocument/codeLens"
+      then V.singleton ("codeLensProvider", J.jObject (V.singleton ("resolveProvider", J.jBool (hasName own "codeLens/resolve"))))
+      else V.empty,
+    if hasName own "workspace/symbol"
+      then V.singleton ("workspaceSymbolProvider", J.jBool True)
+      else V.empty
+  ])
+
+-- What the server can do, from the features it was given, the methods the
+-- language answers itself, and what else it says: of two that say the same
+-- thing, the later.
+introduced : Vector String -> Vector String -> Vector (String, Json) -> Json
+introduced features own extra =
+  let said = V.append (owned own) extra
+      fields =
+        V.concat (V.fromList #[
+          V.singleton ("textDocumentSync", J.jObject (V.fromList #[
+            ("openClose", J.jBool True),
+            ("change", J.jInt 1)
+          ])),
+          whenFields features "tree" (V.fromList #[
+            ("semanticTokensProvider", J.jObject (V.fromList #[
+              ("legend", J.jObject (V.fromList #[
+                ("tokenTypes", J.jArray (V.map (\(s : String) -> J.jString s) tokenTypes)),
+                ("tokenModifiers", J.jArray V.empty)
+              ])),
+              ("full", J.jBool True)
+            ])),
+            ("foldingRangeProvider", J.jBool True),
+            ("selectionRangeProvider", J.jBool True)
+          ]),
+          whenFields features "hover" (V.singleton ("hoverProvider", J.jBool True)),
+          whenFields features "definition" (V.singleton ("definitionProvider", J.jBool True)),
+          whenFields features "references" (V.fromList #[
+            ("referencesProvider", J.jBool True),
+            ("documentHighlightProvider", J.jBool True),
+            ("renameProvider", J.jObject (V.singleton ("prepareProvider", J.jBool True)))
+          ]),
+          if hasName features "completion" or V.any (\(x : String) ->
+            x == "textDocument/completion") own
+            then V.singleton ("completionProvider", J.jObject (if V.any (\(x : String) ->
+              x == "completionItem/resolve") own
+              then V.singleton ("resolveProvider", J.jBool True)
+              else V.empty))
+            else V.empty,
+          whenFields features "symbols" (V.singleton ("documentSymbolProvider", J.jBool True)),
+          whenFields features "format" (V.singleton ("documentFormattingProvider", J.jBool True))
+        ])
+  in J.jObject (V.singleton ("capabilities", J.jObject (V.append (overSaid said fields) said)))
+
+-- --- messages ----------------------------------------------------------------
+
+-- How a server reads and writes messages: the next one, or `Nothing` when
+-- the editor has gone; and one written. (The original read standard input
+-- by `Content-Length`; Idyll's console cannot yet read a counted number of
+-- bytes, so the wire is an effect, which a test answers from a list.)
+@pub
+effect Wire where
+  receive : () -> Maybe Json
+  transmit : Json -> ()
+
+reply : Json -> Json -> () ! Wire
+reply id result =
+  transmit (J.jObject (V.fromList #[("jsonrpc", J.jString "2.0"), ("id", id), ("result", result)]))
+
+replyError : Json -> Int -> String -> () ! Wire
+replyError id code message =
+  transmit (J.jObject (V.fromList #[
+    ("jsonrpc", J.jString "2.0"),
+    ("id", id),
+    ("error", J.jObject (V.fromList #[("code", J.jInt code), ("message", J.jString message)]))
+  ]))
+
+notify : String -> Json -> () ! Wire
+notify method params =
+  transmit (J.jObject (V.fromList #[
+    ("jsonrpc", J.jString "2.0"),
+    ("method", J.jString method),
+    ("params", params)
+  ]))
+
+-- --- serving -----------------------------------------------------------------
+
+-- Where a server is: before the editor has said `initialized`, serving, or
+-- after `shutdown`.
+data Stage = Starting | Serving | Ending
+
+use Stage.*
+use Std.Collections.List (all, foldl)
+
+-- What a request is answered with when the server is in no state to answer
+-- it.
+unready : Stage -> String -> Maybe (Int, String)
+unready Starting method
+  | method == "initialize" = Nothing
+  | otherwise = Just (serverNotInitialized, "the server is not yet initialized")
+unready Serving method = Nothing
+unready Ending method = Just (invalidRequest, "the server is shutting down")
+
+begun : Stage -> Stage
+begun Starting = Serving
+begun s = s
+
+-- A language server, until the editor says `exit`: `opened` told of each
+-- file the editor opens -- its number and its uri, before its text -- and
+-- `setText` of every edit, `diagnose` asked what is wrong in each open file
+-- after it, and `answer` given every other request -- the documents, its
+-- method, the file it is about, the file's text, the byte it points at and
+-- its parameters -- answering `Nothing` for one nobody answers, and an error
+-- for one refused. `closed`, if there is one, is told of each file the
+-- editor closes, and the files still open are looked at again. `own` are the
+-- methods the language answers itself, which may be about no file, and
+-- `extra` what else it says the server can do; `hears` are the notifications
+-- the language hears, and `onHeard` what it does at one, saying whether what
+-- is wrong may have changed.
+@pub
+serve
+   : String
+  -> Vector String
+  -> Vector String
+  -> Vector String
+  -> Vector (String, Json)
+  -> (Int -> String -> () ! e)
+  -> Maybe (Int -> () ! e)
+  -> (Int -> String -> () ! e)
+  -> (Int -> Vector Diagnostic ! e)
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe (Result (Int, String) Json) ! e)
+  -> (Asked -> Bool ! e)
+  -> () ! {Wire | e}
+serve name features own hears extra opened closed setText diagnose answer onHeard =
+  looping name features own extra hears opened closed setText diagnose answer onHeard emptyDocs Starting
+
+@terminating
+looping
+   : String
+  -> Vector String
+  -> Vector String
+  -> Vector (String, Json)
+  -> Vector String
+  -> (Int -> String -> () ! e)
+  -> Maybe (Int -> () ! e)
+  -> (Int -> String -> () ! e)
+  -> (Int -> Vector Diagnostic ! e)
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe (Result (Int, String) Json) ! e)
+  -> (Asked -> Bool ! e)
+  -> Docs
+  -> Stage
+  -> () ! {Wire | e}
+looping name features own extra hears opened closed setText diagnose answer onHeard docs stage =
+  case receive () of
+    Nothing -> ()
+    Just msg ->
+      let method = msg |> J.get "method" |> M.andThen J.asString |> M.withDefault ""
+          id = J.get "id" msg
+          params = M.withDefault (J.jNull ()) (J.get "params" msg)
+          uri =
+            M.withDefault "" (M.andThen J.asString (J.path (V.fromList #[
+              "textDocument",
+              "uri"
+            ]) params))
+      in if method == "exit"
+        then ()
+        else if turnedAway stage method id
+          then looping name features own extra hears opened closed setText diagnose answer onHeard docs stage
+          else if method == "initialized"
+            then looping name features own extra hears opened closed setText diagnose answer onHeard docs (begun stage)
+            else if method == "initialize"
+              then (let _ = reply (M.withDefault (J.jNull ()) id) (introduced features own extra)
+                    in looping name features own extra hears opened closed setText diagnose answer onHeard docs stage)
+              else if method == "shutdown"
+                then (let _ = reply (M.withDefault (J.jNull ()) id) (J.jNull ())
+                      in looping name features own extra hears opened closed setText diagnose answer onHeard docs Ending)
+                else if method == "textDocument/didOpen" or method == "textDocument/didChange"
+                  then (let text =
+                              if method == "textDocument/didOpen"
+                                then M.andThen J.asString (J.path (V.fromList #[
+                                  "textDocument",
+                                  "text"
+                                ]) params)
+                                else lastChange params
+                        in case text of
+                          Nothing ->
+                            looping name features own extra hears opened closed setText diagnose answer onHeard docs stage
+                          Just t ->
+                            let opened2 = withText docs uri t
+                                d2 = fst opened2
+                                file = snd opened2
+                                _ = if method == "textDocument/didOpen" then opened file uri else ()
+                                _ = setText file t
+                                _ = publishAll name diagnose d2
+                            in looping name features own extra hears opened closed setText diagnose answer onHeard d2 stage)
+                  else if method == "textDocument/didClose"
+                    then (let _ = cleared uri
+                              d2 = closing docs uri
+                              _ =
+                                case (closed, fileOf docs uri) of
+                                  (Just close, Just file) ->
+                                    let _ = close file in publishAll name diagnose d2
+                                  _ -> ()
+                          in looping name features own extra hears opened closed setText diagnose answer onHeard d2 stage)
+                    else case id of
+                      Nothing ->
+                        let _ =
+                              if V.any (\(h : String) ->
+                                h == method) hears and onHeard (askedOf docs method params)
+                                then publishAll name diagnose docs
+                                else ()
+                        in looping name features own extra hears opened closed setText diagnose answer onHeard docs stage
+                      Just i ->
+                        let _ = answering features answer docs method i params
+                        in looping name features own extra hears opened closed setText diagnose answer onHeard docs stage
+
+-- Whether a request was turned away, as one the server is in no state to
+-- answer.
+turnedAway : Stage -> String -> Maybe Json -> Bool ! Wire
+turnedAway stage method id =
+  case (id, unready stage method) of
+    (Just i, Just (code, message)) -> let _ = replyError i code message in True
+    _ -> False
+
+-- A document closed: nothing is wrong in it any more, as far as the editor
+-- is told.
+cleared : String -> () ! Wire
+cleared uri =
+  notify "textDocument/publishDiagnostics" (J.jObject (V.fromList #[
+    ("uri", J.jString uri),
+    ("diagnostics", J.jArray V.empty)
+  ]))
+
+-- A request answered: as `answer` refuses it or answers it, of the file it
+-- is about; or, by nobody, said to be no method the server has -- unless it
+-- is one Lingua answers, about a file not open, which is answered nothing.
+answering
+   : Vector String
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe (Result (Int, String) Json) ! e)
+  -> Docs
+  -> String
+  -> Json
+  -> Json
+  -> () ! {Wire | e}
+answering features answer docs method i params =
+  let a = askedOf docs method params
+  in case answer docs method a.aFile a.aText a.aOffset params of
+    Just (Ok r) -> reply i r
+    Just (Err (code, message)) -> replyError i code message
+    Nothing ->
+      if a.aFile < 0 and V.any (\(m : String) -> m == method) (answeredBy features)
+        then reply i (J.jNull ())
+        else replyError i methodNotFound "unhandled request: ${method}"
+
+-- The whole text of the last change: the server asks for whole documents.
+lastChange : Json -> Maybe String
+lastChange params =
+  case M.andThen J.asArray (J.get "contentChanges" params) of
+    Just cs ->
+      M.andThen (\(c : Json) -> M.andThen J.asString (J.get "text" c)) (V.get cs (V.len cs - 1))
+    Nothing -> Nothing
+
+-- What is wrong in every open file: one edit can change what another says.
+publishAll : String -> (Int -> Vector Diagnostic ! e) -> Docs -> () ! {Wire | e}
+publishAll name diagnose docs =
+  published name docs (V.map (\(file : Int) -> (file, diagnose file)) (openFiles docs))
+
+-- The editor told what was `found` wrong, file by file: in each file still
+-- open.
+published : String -> Docs -> Vector (Int, Vector Diagnostic) -> () ! Wire
+published name docs found =
+  V.forEach (\(f : (Int, Vector Diagnostic)) -> publishOne name docs f) found
+
+publishOne : String -> Docs -> (Int, Vector Diagnostic) -> () ! Wire
+publishOne name docs (file, wrong)
+  | not (isOpen docs file) = ()
+  | otherwise =
+    let t = textOf docs file
+        starts = lineStarts t
+    in notify "textDocument/publishDiagnostics" (J.jObject (V.fromList #[
+      ("uri", J.jString (uriOf docs file)),
+      ("diagnostics", J.jArray (V.map (\(d : Diagnostic) ->
+        diagnosticJson name (uriOf docs file) t starts d) wrong))
+    ]))
+
+-- --- serving, on threads -----------------------------------------------------
+--
+-- One thread reads what the editor sends, so that nothing waits to be read;
+-- one looks for what is wrong after an edit; and this one, which keeps the
+-- documents and is the only one that writes, answers. A request is answered
+-- while a file is still being looked at. An edit that arrives then stops the
+-- looking first -- `interrupt`, wait for the thread, `allow` -- since an
+-- input is set between asks and not during one; what the thread had found is
+-- for a text that is no longer there, and is not sent.
+
+-- What reaches the thread that answers: a message; no more of them; or word
+-- that the thread started at an edit has looked at every open file.
+@pub
+data Arrived = Got Json | NoMore | Found Int
+
+-- What the answering thread is given, as `serve` is: and `diagnose` is run
+-- on a thread of its own, so it must answer and not raise; `interrupt` stops
+-- what that thread is working out and `allow` lets the database be asked
+-- again.
+@pub
+record Attend (e : Effect) = {
+  atName : String,
+  atFeatures : Vector String,
+  atOwn : Vector String,
+  atExtra : Vector (String, Json),
+  atHears : Vector String,
+  atHeard : Asked -> Bool ! e,
+  atOpened : Int -> String -> () ! e,
+  atClosed : Maybe (Int -> () ! e),
+  atSetText : Int -> String -> () ! e,
+  atDiagnose : Int -> Vector Diagnostic ! {Thread, Mut, Div},
+  atAnswer : Docs
+  -> String
+  -> Int
+  -> String
+  -> Int
+  -> Json
+  -> Maybe (Result (Int, String) Json) ! e,
+  atInterrupt : () -> () ! e,
+  atAllow : () -> () ! e,
+  atInbox : Channel Arrived
+}
+
+-- What the answering thread is given, from its parts in `serve`'s order.
+@pub
+attend
+   : String
+  -> Vector String
+  -> Vector String
+  -> Vector String
+  -> Vector (String, Json)
+  -> (Int -> String -> () ! e)
+  -> Maybe (Int -> () ! e)
+  -> (Int -> String -> () ! e)
+  -> (Int -> Vector Diagnostic ! {Thread, Mut, Div})
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe (Result (Int, String) Json) ! e)
+  -> (Asked -> Bool ! e)
+  -> (() -> () ! e)
+  -> (() -> () ! e)
+  -> Channel Arrived
+  -> Attend e
+attend name features own hears extra opened closed setText diagnose answer heard interrupt allow inbox =
+  Attend {
+    atName = name,
+    atFeatures = features,
+    atOwn = own,
+    atExtra = extra,
+    atHears = hears,
+    atHeard = heard,
+    atOpened = opened,
+    atClosed = closed,
+    atSetText = setText,
+    atDiagnose = diagnose,
+    atAnswer = answer,
+    atInterrupt = interrupt,
+    atAllow = allow,
+    atInbox = inbox
+  }
+
+-- A language server as `serve` is one, on threads: what the editor sends
+-- read by a thread of its own from standard input (`readMessage`), and what
+-- is said written with `Wire`'s `transmit`.
+@pub
+serveOnThreads
+   : String
+  -> Vector String
+  -> Vector String
+  -> Vector String
+  -> Vector (String, Json)
+  -> (Int -> String -> () ! e)
+  -> Maybe (Int -> () ! e)
+  -> (Int -> String -> () ! e)
+  -> (Int -> Vector Diagnostic ! {Thread, Mut, Div})
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe (Result (Int, String) Json) ! e)
+  -> (Asked -> Bool ! e)
+  -> (() -> () ! e)
+  -> (() -> () ! e)
+  -> () ! {Wire, Thread | e}
+serveOnThreads name features own hears extra opened closed setText diagnose answer heard interrupt allow =
+  let inbox = Thread.newChannel ()
+      reader = Thread.spawn (\(u : ()) -> reading inbox)
+  in attending (attend name features own hears extra opened closed setText diagnose answer heard interrupt allow inbox) emptyDocs Starting 0 Nothing
+
+-- The answering thread, given `at`, as a server that is already serving:
+-- what a test gives what has arrived.
+@pub
+attendServing : {e : Effect} -> Attend e -> () ! {Wire, Thread | e}
+attendServing at = attending at emptyDocs Serving 0 Nothing
+
+-- Each message, handed on as it is read. The thread gives way after each:
+-- one that went straight back to waiting on the editor would, on a runtime
+-- whose threads take turns, keep the thread it had just woken from running.
+@terminating
+reading : Channel Arrived -> () ! {Console, Stdin, Thread}
+reading inbox =
+  case readMessage () of
+    Nothing -> Thread.send inbox Arrived.NoMore
+    Just msg ->
+      let u = Thread.send inbox (Arrived.Got msg)
+          w = Thread.yieldNow ()
+      in -- Nothing is read after `exit`: a thread left waiting on the editor
+      -- would keep the server from ending.
+      if M.andThen J.asString (J.get "method" msg) == Just "exit" then () else reading inbox
+
+-- What the thread looking at the files found, published -- waiting for it,
+-- if it has not finished.
+finishing : String -> Docs -> Maybe (Task (Vector (Int, Vector Diagnostic))) -> () ! {Wire, Thread}
+finishing name docs working =
+  case working of
+    Nothing -> ()
+    Just task -> published name docs (Thread.await task)
+
+-- The thread looking at the files, stopped: nothing it found is wanted.
+stopping
+   : {e : Effect}
+  -> Attend e
+  -> Maybe (Task (Vector (Int, Vector Diagnostic)))
+  -> () ! {Thread | e}
+stopping at working =
+  case working of
+    Nothing -> ()
+    Just task ->
+      let a = at.atInterrupt ()
+          b = Thread.await task
+      in at.atAllow ()
+
+-- Every open file looked at as `diagnose` says, and word sent that edit
+-- `edit` has been.
+lookingAt
+   : (Int -> Vector Diagnostic ! {Thread, Mut, Div})
+  -> Vector Int
+  -> Channel Arrived
+  -> Int
+  -> Vector (Int, Vector Diagnostic) ! {Thread, Mut, Div}
+lookingAt diagnose files inbox edit =
+  let found = V.map (\(f : Int) -> (f, diagnose f)) files
+      w = Thread.send inbox (Arrived.Found edit)
+  in found
+
+-- Every open file looked at on a thread of its own, as edit `edit` left
+-- them.
+@terminating
+looked : {e : Effect} -> Attend e -> Docs -> Stage -> Int -> () ! {Wire, Thread | e}
+looked at docs stage edit =
+  let files = openFiles docs
+      diagnose = at.atDiagnose
+      inbox = at.atInbox
+      task = Thread.spawn (\(u : ()) -> lookingAt diagnose files inbox edit)
+  in attending at docs stage edit (Just task)
+
+-- `edit` counts the edits so far, and `working` is the thread looking at the
+-- files as the last of them left them, if it has not been heard from.
+@pub
+@terminating
+attending
+   : {e : Effect}
+  -> Attend e
+  -> Docs
+  -> Stage
+  -> Int
+  -> Maybe (Task (Vector (Int, Vector Diagnostic)))
+  -> () ! {Wire, Thread | e}
+attending at docs stage edit working =
+  case Thread.receive at.atInbox of
+    Arrived.NoMore -> finishing at.atName docs working
+    Arrived.Found seen ->
+      if seen != edit
+        then attending at docs stage edit working
+        else (let u = finishing at.atName docs working in attending at docs stage edit Nothing)
+    Arrived.Got msg ->
+      let method = msg |> J.get "method" |> M.andThen J.asString |> M.withDefault ""
+          id = J.get "id" msg
+          params = M.withDefault (J.jNull ()) (J.get "params" msg)
+          uri =
+            M.withDefault "" (M.andThen J.asString (J.path (V.fromList #[
+              "textDocument",
+              "uri"
+            ]) params))
+      in if method == "exit"
+        then ()
+        else if turnedAway stage method id
+          then attending at docs stage edit working
+          else if method == "initialized"
+            then attending at docs (begun stage) edit working
+            else if method == "initialize"
+              then (let u =
+                          reply (M.withDefault (J.jNull ()) id) (introduced at.atFeatures at.atOwn at.atExtra)
+                    in attending at docs stage edit working)
+              else if method == "shutdown"
+                then (let u = reply (M.withDefault (J.jNull ()) id) (J.jNull ())
+                      in attending at docs Ending edit working)
+                else if method == "textDocument/didOpen" or method == "textDocument/didChange"
+                  then (let text =
+                              if method == "textDocument/didOpen"
+                                then M.andThen J.asString (J.path (V.fromList #[
+                                  "textDocument",
+                                  "text"
+                                ]) params)
+                                else lastChange params
+                        in case text of
+                          Nothing -> attending at docs stage edit working
+                          Just t ->
+                            let s = stopping at working
+                                opened2 = withText docs uri t
+                                d2 = fst opened2
+                                file = snd opened2
+                                o =
+                                  if method == "textDocument/didOpen"
+                                    then at.atOpened file uri
+                                    else ()
+                                w = at.atSetText file t
+                            in looked at d2 stage (edit + 1))
+                  else if method == "textDocument/didClose"
+                    then (let u = cleared uri
+                              d2 = closing docs uri
+                          in case (at.atClosed, fileOf docs uri) of
+                            (Just close, Just file) ->
+                              let -- What the language forgets may change what is wrong
+                              -- in the rest, so the looking is stopped first.
+                              s = stopping at working
+                              w = close file
+                              in looked at d2 stage (edit + 1)
+                            _ -> attending at d2 stage edit working)
+                    else case id of
+                      Nothing ->
+                        if V.any (\(h : String) -> h == method) at.atHears
+                          then (let -- What the language does may set what the files are
+                                -- looked at for, so the looking is stopped first; and
+                                -- what it had not finished, it does again.
+                                s = stopping at working
+                                in if at.atHeard (askedOf docs method params) or M.isJust working
+                                  then looked at docs stage (edit + 1)
+                                  else attending at docs stage edit Nothing)
+                          else attending at docs stage edit working
+                      Just i ->
+                        let u = answering at.atFeatures at.atAnswer docs method i params
+                        in attending at docs stage edit working
+
+-- --- messages over standard input and output --------------------------------
+--
+-- The protocol's messages are a `Content-Length` header and that many bytes
+-- of body, with no line's end after it: the header is read a line at a time,
+-- and the body with `readExact`.
+
+@terminating
+contentLength : Int -> Maybe Int ! {Console, Stdin}
+contentLength n =
+  case readLine () of
+    Nothing -> Nothing
+    Just line
+      | S.trim line == "" -> if n > 0 then Just n else contentLength n
+      | S.startsWith "Content-Length:" line ->
+        contentLength (S.drop line 15 |> S.trim |> S.toInt |> M.withDefault 0)
+      | otherwise -> contentLength n
+
+-- The next message on standard input, or `Nothing` when the editor has gone.
+@pub
+readMessage : () -> Maybe Json ! {Console, Stdin}
+readMessage u =
+  case contentLength 0 of
+    Nothing -> Nothing
+    Just n ->
+      case readExact n of
+        Nothing -> Nothing
+        Just body ->
+          Just (case J.parse body of
+            Ok j -> j
+            Err _ -> J.jNull ())
+
+-- A message, written. A body ends with no line break, and standard output
+-- is written a line at a time, so the body would wait for whatever is written
+-- next -- the next message's header -- and an editor would have each answer
+-- only when the one after it came. Writing nothing to standard error sends
+-- what standard output holds first.
+@pub
+sendMessage : Json -> () ! Console
+sendMessage j =
+  let body = J.render j
+      u = putStr "Content-Length: ${showInt (S.byteLength body)}\r\n\r\n${body}"
+  in putErr ""
+
+-- `server` on standard input and output: each message it receives read, and
+-- each it transmits written.
+@pub
+overConsole : {a : Type} -> (() -> a ! {Wire | e}) -> a ! {Console, Stdin | e}
+overConsole server =
+  handle server () with
+    return x -> x
+    receive u k -> k (readMessage ())
+    transmit j k -> let w = sendMessage j in k ()
+
+-- What is said by a server on threads, which reads from standard input
+-- itself: only written.
+@pub
+writtenOut : {a : Type} -> (() -> a ! {Wire | e}) -> a ! {Console, Stdin | e}
+writtenOut server =
+  handle server () with
+    return x -> x
+    receive u k -> k Nothing
+    transmit j k -> let w = sendMessage j in k ()
+
+-- --- a server, without an editor ---------------------------------------------
+
+-- What `server` writes when it is sent `messages` and then no more: each of
+-- its replies and notifications, in order. For a test of a server. The
+-- server is begun as an editor begins one -- `initialize`, and then
+-- `initialized` -- with what `messages` leave out of that, and its answer to
+-- an `initialize` it was not sent is not among what it wrote.
+@pub
+told : Vector Json -> (() -> () ! {Wire | e}) -> Vector Json ! e
+told messages server =
+  let note =
+        J.jObject (V.fromList #[("jsonrpc", J.jString "2.0"), ("method", J.jString "initialized")])
+      begunWith =
+        if not (sends messages "initialize")
+          then V.append (V.fromList #[
+            request (0 - 1) "initialize" (J.jObject V.empty),
+            note
+          ]) messages
+          else if sends messages "initialized"
+            then messages
+            else V.concatMap (\(x : Json) ->
+              if methodOf x == Just "initialize"
+                then V.fromList #[x, note]
+                else V.singleton x) messages
+      theirs = sends messages "initialize"
+  in V.filter (\(j : Json) ->
+    theirs or not (J.get "id" j == Just (J.jInt (0 - 1)))) (toldAsSent begunWith server)
+
+sends : Vector Json -> String -> Bool
+sends messages m = V.any (\(x : Json) -> methodOf x == Just m) messages
+
+methodOf : Json -> Maybe String
+methodOf m = M.andThen J.asString (J.get "method" m)
+
+-- A request, as an editor sends one.
+@pub
+request : Int -> String -> Json -> Json
+request id method params =
+  J.jObject (V.fromList #[
+    ("jsonrpc", J.jString "2.0"),
+    ("id", J.jInt id),
+    ("method", J.jString method),
+    ("params", params)
+  ])
+
+-- What `server` writes when it is sent `messages`, exactly, and then no
+-- more.
+@pub
+toldAsSent : Vector Json -> (() -> () ! {Wire | e}) -> Vector Json ! e
+toldAsSent messages server = snd (fed server messages 0 V.empty)
+
+fed : (() -> () ! {Wire | e}) -> (Vector Json -> Int -> Vector Json -> ((), Vector Json) ! e) ! e
+fed body =
+  handle body () with
+    return x -> \(next : Vector Json) (i : Int) (out : Vector Json) -> (x, out)
+    receive u k ->
+      \(next : Vector Json) (i : Int) (out : Vector Json) -> k (V.get next i) next (i + 1) out
+    transmit j k ->
+      \(next : Vector Json) (i : Int) (out : Vector Json) -> k () next i (V.pushBack out j)
+
+-- --- what `lsp!` writes calls ----------------------------------------------
+
+-- Nothing done when a file is opened.
+@pub
+noOpened : Int -> String -> () ! e
+noOpened file uri = ()
+
+-- Nothing wrong in any file.
+@pub
+noDiagnostics : Int -> Vector Diagnostic ! e
+noDiagnostics file = V.empty
+
+-- No notification of the language's own heard.
+@pub
+hearsNothing : Asked -> Bool ! e
+hearsNothing a = False
+
+-- Whether `method` is one of `methods`.
+@pub
+isOneOf : String -> Vector String -> Bool
+isOneOf method methods = V.any (\(m : String) -> m == method) methods

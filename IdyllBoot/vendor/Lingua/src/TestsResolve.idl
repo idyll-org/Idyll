@@ -1,0 +1,290 @@
+-- The original's tests of `Lingua.Internal.Resolve`: those that need no git, and
+-- those that make repositories on the spot (git, and no network).
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.String as S
+use Lingua.Internal.Resolve (Version, Req, GitRef, Locked, Dep, versionOf, showVersion, compareVersions, reqOf, allows, bestOf, lockText, lockOf, sourceOf, safeUrl, slugOf, resolver, resolve, settle, movedBy, lockedVersion, gitIn)
+use Std.Path as Path
+use Std.Process as P
+use Lingua.Internal.Resolve.Version.*
+use Lingua.Internal.Resolve.Req.*
+use Lingua.Internal.Resolve.Locked.*
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+v : String -> Version
+v s = M.withDefault (Version 0 0 0 "bad") (versionOf s)
+
+@test
+aVersionIsReadWithOrWithoutItsV : () -> () ! Test
+aVersionIsReadWithOrWithoutItsV u =
+  assertEq
+    (V.map versionOf (vec #["1.2.3", "v1.2.3", "v1.2.3-rc1", "1.2.3+build7"]))
+    (vec #[
+      Just (Version 1 2 3 ""),
+      Just (Version 1 2 3 ""),
+      Just (Version 1 2 3 "rc1"),
+      Just (Version 1 2 3 "")
+    ])
+    "as Idyll's driver reads them"
+
+@test
+whatIsNotAReleaseIsNoVersion : () -> () ! Test
+whatIsNotAReleaseIsNoVersion u =
+  assertEq
+    (V.filter (\(t : String) -> M.isJust (versionOf t)) (vec #[
+      "",
+      "v",
+      "1",
+      "1.2",
+      "1.2.3.4",
+      "1.2.x",
+      "v01.2.3",
+      "1.2.-3",
+      "release-1",
+      "1.2.3-"
+    ]))
+    V.empty
+    "none of them"
+
+@test
+aReleaseOutranksItsPreReleases : () -> () ! Test
+aReleaseOutranksItsPreReleases u =
+  assertEq
+    (vec #[
+      compareVersions (v "1.0.0") (v "1.0.0-rc2"),
+      compareVersions (v "1.0.0-rc2") (v "1.0.0-rc1"),
+      compareVersions (v "1.0.0-rc.10") (v "1.0.0-rc.2"),
+      compareVersions (v "1.0.0-rc10") (v "1.0.0-rc2"),
+      compareVersions (v "1.0.0-1") (v "1.0.0-alpha"),
+      compareVersions (v "0.2.0") (v "0.1.9")
+    ])
+    (vec #[1, 1, 1, 0 - 1, 0 - 1, 1])
+    "semver's order"
+
+@test
+aRequirementTakesWhatDoesNotBreakIt : () -> () ! Test
+aRequirementTakesWhatDoesNotBreakIt u =
+  let q = M.withDefault (Req (v "9.9.9")) (reqOf "1.2.0")
+      z = M.withDefault (Req (v "9.9.9")) (reqOf "0.3.1")
+  in assertEq
+    (V.map (\(s : String) -> allows q (v s)) (vec #[
+      "1.2.0",
+      "1.9.3",
+      "1.1.9",
+      "2.0.0",
+      "1.3.0-rc1"
+    ]), V.map (\(s : String) -> allows z (v s)) (vec #[
+      "0.3.1",
+      "0.3.9",
+      "0.4.0",
+      "0.3.0"
+    ]), reqOf "^1.2.0" == reqOf "1.2.0")
+    (vec #[True, True, False, False, False], vec #[True, True, False, False], True)
+    "below the next breaking release, pre-releases only if asked for"
+
+@test
+theBestIsTheNewestThatFits : () -> () ! Test
+theBestIsTheNewestThatFits u =
+  let have = V.map v (vec #["0.9.0", "1.0.0", "1.4.2", "1.4.10", "2.0.0"])
+  in assertEq
+    (M.map showVersion (bestOf (Req (v "1.0.0")) have), M.map showVersion (bestOf (Req (v "3.0.0")) have))
+    (Just "1.4.10", Nothing)
+    "1.4.10, and nothing for 3"
+
+@test
+aLockIsWrittenAsIdyllsDriverWritesItAndReadBack : () -> () ! Test
+aLockIsWrittenAsIdyllsDriverWritesItAndReadBack u =
+  let entries =
+        vec #[
+          Locked "text" "git+https://e.com/text?tag=v1" "bbb" "t2" "",
+          Locked "json" "git+https://e.com/json?version=1.2.0" "aaa" "t1" "1.4.0"
+        ]
+      text = lockText "idyll" entries
+      _ =
+        assertEq
+          text
+          "# Written by idyll. Commit this file: it is what makes a build on\n# another machine the build you tested. Change it with `idyll update`.\n\nversion = 1\n\n[[package]]\nname = \"json\"\nsource = \"git+https://e.com/json?version=1.2.0\"\nversion = \"1.4.0\"\nrev = \"aaa\"\ntree = \"t1\"\n\n[[package]]\nname = \"text\"\nsource = \"git+https://e.com/text?tag=v1\"\nrev = \"bbb\"\ntree = \"t2\"\n"
+          "sorted by name, the version before the commit, as lock.rs renders it"
+      _ = assertEq (lockOf text) (V.reverse entries) "and read back"
+  in assertEq (lockOf "version = 99\n\n[[package]]\nname = \"json\"\nsource = \"s\"\nrev = \"r\"\n") V.empty "a lock from a later format is not guessed at"
+
+@test
+aSourceSaysWhichReferenceWasAskedFor : () -> () ! Test
+aSourceSaysWhichReferenceWasAskedFor u =
+  assertEq
+    (sourceOf "https://e.com/j" (GitRef.Tag "v1"), sourceOf "https://e.com/j" GitRef.Default, sourceOf "https://e.com/j" (GitRef.Release (Req (v "1.2.0"))))
+    ("git+https://e.com/j?tag=v1", "git+https://e.com/j", "git+https://e.com/j?version=1.2.0")
+    "as lock.rs writes them"
+
+isOk : Result String () -> Bool
+isOk (Ok _) = True
+isOk (Err _) = False
+
+@test
+aUrlThatWouldRunACommandIsRefused : () -> () ! Test
+aUrlThatWouldRunACommandIsRefused u =
+  assertEq
+    (V.map (\(x : String) -> isOk (safeUrl x)) (vec #[
+      "https://e.com/r",
+      "git@github.com:me/r.git",
+      "/srv/r",
+      "../r",
+      "C:\\r",
+      "-upload-pack=x",
+      "ext::sh -c x",
+      ""
+    ]))
+    (vec #[True, True, True, True, True, False, False, False])
+    "the ordinary transports and paths, and nothing that is an option or a helper"
+
+@test
+aSlugIsReadableAndOneRepositoryIsOneSlug : () -> () ! Test
+aSlugIsReadableAndOneRepositoryIsOneSlug u =
+  let a = slugOf "https://github.com/someone/idyll-json"
+  in assertEq
+    (S.startsWith "idyll-json-" a, a != slugOf "https://github.com/other/idyll-json", slugOf "https://github.com/someone/idyll-json.git" == a, slugOf "https://github.com/someone/idyll-json/" == a, S.startsWith "idyll-json-" (slugOf "git@github.com:someone/idyll-json.git"))
+    (True, True, True, True, True)
+    "named for the repository, apart from another of the same name, whatever the spelling"
+
+-- --- with git ------------------------------------------------------------------
+--
+-- Repositories made on the spot, so these need git and no network.
+
+okOf : {a : Type} -> Result String a -> Maybe a
+okOf (Ok x) = Just x
+okOf (Err _) = Nothing
+
+readOr : String -> String ! Fs
+readOr path = path |> readToString |> okOf |> M.withDefault ""
+
+-- A repository at `dir` with one file, tagged with each of `tags` in turn, a
+-- commit each: `v1.0.0` then `v1.2.0` and so on.
+repoWith : String -> List String -> () ! {Process, Fs}
+repoWith dir tags =
+  let w = removeDirAll dir
+      u = createDirAll dir
+      a = gitIn dir ("init" :: "--quiet" :: "-b" :: "main" :: Nil)
+  in committed dir tags
+
+@terminating
+committed : String -> List String -> () ! {Process, Fs}
+committed dir Nil = ()
+committed dir (t :: rest) = let q = repoWithMore dir t in committed dir rest
+
+repoWithMore : String -> String -> Result String String ! {Process, Fs}
+repoWithMore dir tag =
+  let x = writeString (Path.join dir "lib.txt") tag
+      y = gitIn dir ("add" :: "-A" :: Nil)
+      z =
+        gitIn dir ("-c" :: "user.email=t@t" :: "-c" :: "user.name=t" :: "commit" :: "--quiet" :: "-m" :: tag :: Nil)
+  in gitIn dir ("tag" :: tag :: Nil)
+
+absolute : String -> String ! Process
+absolute p =
+  case P.run "git" ("-C" :: p :: "rev-parse" :: "--show-toplevel" :: Nil) of
+    Ok out -> if out.status == 0 then S.trim out.stdout else p
+    Err _ -> p
+
+lockedTriple : Locked -> (String, String, String)
+lockedTriple (Locked n src _ _ ver) = (n, src, ver)
+
+@test
+aReleaseIsChosenFetchedAndLockedAndTheLockNeedsNoNetwork : () -> () ! {Test, Process, Fs, Mut}
+aReleaseIsChosenFetchedAndLockedAndTheLockNeedsNoNetwork u =
+  let base = "target/lingua-resolve-test"
+      r0 = removeDirAll base
+      repo = Path.join base "json"
+      made = repoWith repo ("v1.0.0" :: "v1.2.0" :: "v2.0.0" :: Nil)
+      url = absolute repo
+      cache = Path.join base "cache"
+      lock = Path.join base "test.lock"
+      dep = Dep.Git "json" url (GitRef.Release (Req (v "1.0.0")))
+      first = resolver cache lock False False False V.empty
+      dir = resolve first base dep
+      _ =
+        assertEq
+          (case dir of
+            Ok d -> Just (S.trim (readOr (Path.join d "lib.txt")))
+            Err _ -> Nothing)
+          (Just "v1.2.0")
+          "the newest release below 2.0, checked out"
+      s = settle first "test"
+      entries = lockOf (readOr lock)
+      _ =
+        assertEq
+          (V.map lockedTriple entries)
+          (vec #[("json", "git+${url}?version=1.0.0", "1.2.0")])
+          "locked: the requirement as asked, and the release it was"
+      -- The repository goes: a build with the lock, offline, still has it.
+      gone = removeDirAll repo
+      offline = resolver cache lock True False False V.empty
+      again = resolve offline base dep
+  in assertEq
+    (M.isJust (okOf again), okOf again == okOf dir)
+    (True, True)
+    "the same checkout, from the cache alone"
+
+isErrWith : String -> Result String String -> Bool
+isErrWith what (Err why) = S.contains what why
+isErrWith what (Ok _) = False
+
+@test
+aTagThatMovedIsRefusedAndALockedBuildChangesNothing : () -> () ! {Test, Process, Fs, Mut}
+aTagThatMovedIsRefusedAndALockedBuildChangesNothing u =
+  let base = "target/lingua-resolve-moved"
+      r0 = removeDirAll base
+      repo = Path.join base "text"
+      made = repoWith repo ("v1.0.0" :: Nil)
+      url = absolute repo
+      lock = Path.join base "test.lock"
+      dep = Dep.Git "text" url (GitRef.Tag "v1.0.0")
+      first = resolver (Path.join base "cache-a") lock False False False V.empty
+      d = resolve first base dep
+      s = settle first "test"
+      -- The tag is moved, as a force-push moves it, and another machine with an
+      -- empty cache builds from the lock.
+      x = writeString (Path.join repo "lib.txt") "different"
+      y = gitIn repo ("add" :: "-A" :: Nil)
+      z =
+        gitIn repo ("-c" :: "user.email=t@t" :: "-c" :: "user.name=t" :: "commit" :: "--quiet" :: "-m" :: "moved" :: Nil)
+      q = gitIn repo ("tag" :: "-f" :: "v1.0.0" :: Nil)
+      other = resolver (Path.join base "cache-b") lock False False False V.empty
+      moved = resolve other base dep
+      _ = assertEq (isErrWith "now names commit" moved) True "a moved tag is refused, not followed"
+      locked = resolver (Path.join base "cache-a") lock False True False V.empty
+      newDep = resolve locked base (Dep.Git "other" url GitRef.Default)
+  in assertEq (isErrWith "the build is locked" newDep) True "and a locked build refuses what the lock does not pin"
+
+@test
+anUpdateTakesTheNewestAndSaysWhatMoved : () -> () ! {Test, Process, Fs, Mut}
+anUpdateTakesTheNewestAndSaysWhatMoved u =
+  let base = "target/lingua-resolve-update"
+      r0 = removeDirAll base
+      repo = Path.join base "json"
+      made = repoWith repo ("v1.0.0" :: Nil)
+      url = absolute repo
+      cache = Path.join base "cache"
+      lock = Path.join base "test.lock"
+      dep = Dep.Git "json" url (GitRef.Release (Req (v "1.0.0")))
+      first = resolver cache lock False False False V.empty
+      d = resolve first base dep
+      s = settle first "test"
+      more = repoWithMore repo "v1.3.0"
+      -- A build keeps what the lock has; an update takes the newer release.
+      build = resolver cache lock False False False V.empty
+      kept = resolve build base dep
+      k = settle build "test"
+      keptVersion = lock |> readOr |> lockOf |> V.map lockedVersion
+      update = resolver cache lock False False True V.empty
+      w0 = resolve update base dep
+      moved = movedBy update
+      w = settle update "test"
+  in assertEq
+    (keptVersion, moved, lock |> readOr |> lockOf |> V.map lockedVersion)
+    (vec #["1.0.0"], vec #[("json", "1.0.0", "1.3.0")], vec #["1.3.0"])
+    "the lock kept by a build, moved by an update, and the move said"

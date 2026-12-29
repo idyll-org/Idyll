@@ -1,0 +1,392 @@
+-- The parser's runtime: what a generated parser reads tokens and says what it
+-- saw with.
+--
+-- After matklad's "Resilient LL Parsing Tutorial". A parser never builds a
+-- tree. It looks at the kinds of the tokens that are not trivia and emits a
+-- flat list of events -- a node opens, a token is taken, a node closes, and
+-- here is what was wrong -- which `Lingua.Internal.Build` turns into a green tree with
+-- every token of the file in it. Because a node is a placeholder until it is
+-- closed, what it is can be decided after it is read, and `openBefore` can
+-- wrap a node already closed in a new one: how `a + b` takes the `a` it has
+-- already read as its left side.
+--
+-- Wrapping moves nothing. The new node's `Open` goes at the end, and the one
+-- it wraps is told where it is -- its *forward parent*, as rust-analyzer's
+-- parser has it -- so that `openBefore` is a write, not a copy of every
+-- event before it; `events` lays each chain of them out in order when the
+-- parse is done.
+--
+-- `nth` burns fuel and progress refills it: a loop that stops moving is
+-- stopped, reported as an error in the tree, and ends at the end of the input
+-- rather than never. Progress is taking a token, or closing a node out to a
+-- depth not reached since the last one was taken.
+--
+-- Its state is the effect `State (Parser k)`: a parse is run by `parsing`,
+-- and is, from outside, a pure function of the tokens. What it says goes into
+-- tables (`Lingua.Internal.Buf`) -- a number, a kind and a number per event -- and
+-- comes out as tables too (`Events`), for `Lingua.Internal.Build` to read slot by slot.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.State (State)
+use Std.State as State
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+
+-- An event, one at a time: what a test compares a parse against. A parse
+-- itself keeps its events as `Events`.
+@pub
+@derive(Debug, PartialEq)
+data Event k = Open k | Close | Advance | Error String
+
+use Event.*
+
+-- Everything a parse said, in order, as tables: what each event is -- one of
+-- the numbers below -- the kind of each `Open`, and for each `Error` which of
+-- the messages it said; and the kind an absent slot reads as.
+@pub
+data Events k = Events k (Array Int) (Array k) (Array Int) (Array String)
+
+use Events.*
+
+opOpen : Int
+opOpen = 0
+
+opClose : Int
+opClose = 1
+
+opAdvance : Int
+opAdvance = 2
+
+opError : Int
+opError = 3
+
+ai : Array Int -> Int -> Int
+ai xs i = arrayGetOr 0 xs i
+
+-- How many events there are.
+@pub
+eventCount : {k : Type} -> Events k -> Int
+eventCount (Events _ ops _ _ _) = arrayLen ops
+
+-- Event `i`, as an `Event`.
+@pub
+eventAt : {k : Type} -> Events k -> Int -> Event k
+eventAt (Events d ops ks args msgs) i
+  | op == opOpen = Open (arrayGetOr d ks i)
+  | op == opClose = Close
+  | op == opAdvance = Advance
+  | otherwise = Error (arrayGetOr "" msgs (ai args i))
+  where
+    op = ai ops i
+
+-- Whether event `i` opens a node, closes one, takes a token or says what is
+-- wrong -- without making an `Event` to ask.
+@pub
+isOpenAt : {k : Type} -> Events k -> Int -> Bool
+isOpenAt (Events _ ops _ _ _) i = ai ops i == opOpen
+
+@pub
+isCloseAt : {k : Type} -> Events k -> Int -> Bool
+isCloseAt (Events _ ops _ _ _) i = ai ops i == opClose
+
+@pub
+isAdvanceAt : {k : Type} -> Events k -> Int -> Bool
+isAdvanceAt (Events _ ops _ _ _) i = ai ops i == opAdvance
+
+-- The kind an `Open` at `i` opens.
+@pub
+openKindAt : {k : Type} -> Events k -> Int -> k
+openKindAt (Events d _ ks _ _) i = arrayGetOr d ks i
+
+-- The message an `Error` at `i` says.
+@pub
+messageAt : {k : Type} -> Events k -> Int -> String
+messageAt (Events _ _ _ args msgs) i = arrayGetOr "" msgs (ai args i)
+
+-- Every event, in order.
+@pub
+eventList : {k : Type} -> Events k -> Vector (Event k)
+eventList es = V.map (\(i : Int) -> eventAt es i) (V.range 0 (eventCount es))
+
+-- The kinds of the tokens to read; where it is and its fuel; what it has said
+-- -- each event's number, its kind, its forward parent or message, and the
+-- messages; the kinds that stand for the end of the input and for a node of
+-- errors; how a kind is named in a message; and how many nodes are open, with
+-- the fewest there have been since the last token was taken.
+@pub
+record Parser k = {
+  pKinds : Array k,
+  pPos : Int,
+  pFuel : Int,
+  pOps : Buf Int,
+  pOpKinds : Buf k,
+  pArgs : Buf Int,
+  pMsgs : Buf String,
+  pEof : k,
+  pErr : k,
+  pName : k -> String,
+  pDepth : Int,
+  pFewest : Int
+}
+
+fuelMax : Int
+fuelMax = 256
+
+-- A parser over tokens of these kinds.
+@pub
+parser : {k : Type} -> Array k -> k -> k -> (k -> String) -> Parser k
+parser kinds eof errorKind name =
+  Parser {
+    pKinds = kinds,
+    pPos = 0,
+    pFuel = fuelMax,
+    pOps = B.bufferFor (3 * arrayLen kinds),
+    pOpKinds = B.bufferFor (3 * arrayLen kinds),
+    pArgs = B.bufferFor (3 * arrayLen kinds),
+    pMsgs = B.buffer,
+    pEof = eof,
+    pErr = errorKind,
+    pName = name,
+    pDepth = 0,
+    pFewest = 0
+  }
+
+-- Run `body`, a parse, from the parser `p`: what it gave, and everything it
+-- said.
+@pub
+parsing : {k a : Type} -> Parser k -> (() -> a ! {State (Parser k) | e}) -> (a, Events k) ! e
+parsing p body = finish (State.runState p body)
+
+finish : {k a : Type} -> (a, Parser k) -> (a, Events k)
+finish (x, p) = (x, events p)
+
+-- The parser's state, as the parse has left it.
+cur : {k : Type} -> () -> Parser k ! State (Parser k)
+cur u = State.get ()
+
+-- The kind `n` tokens ahead; past the end, the end-of-input kind.
+@pub
+nth : {k : Type} -> Int -> k ! State (Parser k)
+nth n =
+  let p = cur {k} ()
+      f = p.pFuel
+  in if f <= 0
+    then (if f == 0
+      then (let _ = State.put { p | pFuel = 0 - 1 }
+                _ = error {k} "the parser is stuck here"
+            in p.pEof)
+      else p.pEof)
+    else let _ = State.put { p | pFuel = f - 1 }
+             i = p.pPos + n
+         in arrayGetOr p.pEof p.pKinds i
+
+@pub
+at : {k : Type} -> {auto e : PartialEq k} -> k -> Bool ! State (Parser k)
+at want = nth {k} 0 == want
+
+@pub
+atAny : {k : Type} -> {auto e : PartialEq k} -> Vector k -> Bool ! State (Parser k)
+atAny ks = let here = nth {k} 0 in V.any (\(x : k) -> x == here) ks
+
+-- Whether every token has been read.
+@pub
+atEnd : {k : Type} -> () -> Bool ! State (Parser k)
+atEnd u = let p = cur {k} () in p.pPos >= arrayLen p.pKinds
+
+-- Open a node whose kind is not known yet; its mark.
+@pub
+open : {k : Type} -> () -> Int ! State (Parser k)
+open u =
+  let p = cur {k} ()
+      m = emit opOpen p.pErr 0
+      _ = deeper {k} 1
+  in m
+
+-- Close the node opened at `m`, as a `k`; its mark, for `openBefore`.
+@pub
+close : {k : Type} -> Int -> k -> Int ! State (Parser k)
+close m kd =
+  let p = cur {k} ()
+      _ = State.put { p | pOpKinds = B.put p.pOpKinds m kd }
+      _ = emit opClose p.pErr 0
+      _ = deeper {k} (0 - 1)
+  in m
+
+-- Open a node before the one closed at `m`, so that it holds it; the new
+-- node's mark. Its `Open` goes at the end, and `m`'s is pointed at it.
+@pub
+openBefore : {k : Type} -> Int -> Int ! State (Parser k)
+openBefore m =
+  let p = cur {k} ()
+      here = B.len p.pOps
+      _ =
+        if B.at 0 p.pOps m == opOpen
+          then State.put { p | pArgs = B.put p.pArgs m (here - m) }
+          else ()
+      n = emit opOpen p.pErr 0
+      _ = deeper {k} 1
+  in n
+
+-- Take the next token.
+@pub
+advance : {k : Type} -> () -> () ! State (Parser k)
+advance u =
+  let p0 = cur {k} ()
+      _ = emit opAdvance p0.pErr 0
+      p = cur {k} ()
+      _ = State.put { p | pPos = p.pPos + 1, pFewest = p.pDepth }
+  in refill {k} ()
+
+-- Take the next token if it is a `k`.
+@pub
+eat : {k : Type} -> {auto e : PartialEq k} -> k -> Bool ! State (Parser k)
+eat want
+  | at want = let _ = advance {k} () in True
+  | otherwise = False
+
+-- Take a `k`, or say one was expected and take nothing.
+@pub
+expect : {k : Type} -> {auto e : PartialEq k} -> k -> () ! State (Parser k)
+expect want
+  | eat want = ()
+  | otherwise = let p = cur {k} () in error {k} "expected ${p.pName want}"
+
+-- Say what is wrong here, taking nothing.
+@pub
+error : {k : Type} -> String -> () ! State (Parser k)
+error msg =
+  let p = cur {k} ()
+      i = B.len p.pMsgs
+      _ = State.put { p | pMsgs = B.push p.pMsgs msg }
+      _ = emit opError p.pErr i
+  in ()
+
+-- Take the next token into a node of errors, saying what is wrong with it.
+@pub
+advanceWithError : {k : Type} -> String -> () ! State (Parser k)
+advanceWithError msg =
+  let m = open {k} ()
+      _ = error {k} msg
+      _ = advance {k} ()
+      p = cur {k} ()
+      _ = close m p.pErr
+  in ()
+
+-- Everything it said, each node's `Open` in its place: a chain of forward
+-- parents opened where its first node was, the outermost first.
+@pub
+events : {k : Type} -> Parser k -> Events k
+events p =
+  let ops = B.freeze p.pOps
+      kinds = B.freeze p.pOpKinds
+      args = B.freeze p.pArgs
+      n = arrayLen ops
+      absorbed = mark ops args 0 n (V.toArray (V.replicate n False))
+      laid =
+        lay ops kinds args absorbed 0 0 n (V.toArray (V.replicate n 0)) (V.toArray (V.replicate n p.pErr)) (V.toArray (V.replicate n 0))
+  in layEvents p.pErr laid (B.freeze p.pMsgs)
+
+layEvents : {k : Type} -> k -> (Array Int, Array k, Array Int) -> Array String -> Events k
+layEvents d (os, ks, as) msgs = Events d os ks as msgs
+
+@terminating
+mark : Array Int -> Array Int -> Int -> Int -> Array Bool -> Array Bool
+mark ops args i n absorbed
+  | i >= n = absorbed
+  | otherwise =
+    let fp = if ai ops i == opOpen then ai args i else 0
+    in mark ops args (i + 1) n (if fp > 0 then arraySet absorbed (i + fp) True else absorbed)
+
+-- Event `i` on, written from slot `o` on: an `Open` some chain took in is
+-- written with that chain, and one that starts a chain writes all of it.
+@terminating
+lay
+   : {k : Type}
+  -> Array Int
+  -> Array k
+  -> Array Int
+  -> Array Bool
+  -> Int
+  -> Int
+  -> Int
+  -> Array Int
+  -> Array k
+  -> Array Int
+  -> (Array Int, Array k, Array Int)
+lay ops kinds args absorbed i o n outOps outKinds outArgs
+  | i >= n = (outOps, outKinds, outArgs)
+  | arrayGetOr False absorbed i = lay ops kinds args absorbed (i + 1) o n outOps outKinds outArgs
+  | otherwise =
+    let op = ai ops i
+    in if op == opOpen
+      then let len = chainLength args i 1
+               chained = layChain kinds args i (o + len - 1) outOps outKinds
+           in layNext ops kinds args absorbed (i + 1) (o + len) n chained outArgs
+      else lay ops kinds args absorbed (i + 1) (o + 1) n (arraySet outOps o op) outKinds (arraySet outArgs o (ai args i))
+
+@terminating
+layNext
+   : {k : Type}
+  -> Array Int
+  -> Array k
+  -> Array Int
+  -> Array Bool
+  -> Int
+  -> Int
+  -> Int
+  -> (Array Int, Array k)
+  -> Array Int
+  -> (Array Int, Array k, Array Int)
+layNext ops kinds args absorbed i o n (outOps, outKinds) outArgs =
+  lay ops kinds args absorbed i o n outOps outKinds outArgs
+
+-- How many `Open`s the chain of forward parents from `i` has.
+@terminating
+chainLength : Array Int -> Int -> Int -> Int
+chainLength args i len =
+  let fp = ai args i in if fp > 0 then chainLength args (i + fp) (len + 1) else len
+
+-- The chain from `i`, innermost at `o` and each wrapper before it: the
+-- outermost first, as they open.
+@terminating
+layChain
+   : {k : Type}
+  -> Array k
+  -> Array Int
+  -> Int
+  -> Int
+  -> Array Int
+  -> Array k
+  -> (Array Int, Array k)
+layChain kinds args i o outOps outKinds =
+  let ops2 = arraySet outOps o opOpen
+      ks2 =
+        case arrayIndex kinds i of
+          Just ok -> arraySet outKinds o (arrayAt kinds i ok)
+          Nothing -> outKinds
+      fp = ai args i
+  in if fp > 0 then layChain kinds args (i + fp) (o - 1) ops2 ks2 else (ops2, ks2)
+
+-- `by` more nodes open, or fewer; closing out past the fewest there have been
+-- since the last token is progress.
+deeper : {k : Type} -> Int -> () ! State (Parser k)
+deeper by =
+  let p = cur {k} ()
+      now = p.pDepth + by
+  in if now < p.pFewest
+    then (let _ = State.put { p | pDepth = now, pFewest = now } in refill {k} ())
+    else State.put { p | pDepth = now }
+
+-- Full fuel again -- unless the parser was already stopped.
+refill : {k : Type} -> () -> () ! State (Parser k)
+refill u = let p = cur {k} () in if p.pFuel >= 0 then State.put { p | pFuel = fuelMax } else ()
+
+-- One more event; its index.
+emit : {k : Type} -> Int -> k -> Int -> Int ! State (Parser k)
+emit op kd arg =
+  let p = cur {k} ()
+      i = B.len p.pOps
+      _ =
+        State.put { p | pOps = B.push p.pOps op, pOpKinds = B.push p.pOpKinds kd, pArgs = B.push p.pArgs arg }
+  in i

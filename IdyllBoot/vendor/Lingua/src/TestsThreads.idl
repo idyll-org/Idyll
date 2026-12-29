@@ -1,0 +1,246 @@
+-- The original's tests of `Lingua.Internal.Lsp`'s server on threads: the answering
+-- thread, given what has arrived for it already.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Json as J
+use Std.Json (Json)
+use Std.Thread as Thread
+use Std.Stm as Stm
+use Lingua.Span (Span)
+use Lingua.Span.Span.*
+use Lingua.Diagnostic (Diagnostic, Severity)
+use Lingua.Diagnostic.Diagnostic.*
+use Lingua.Internal.Lsp (Wire, Asked, Docs, Arrived, attend, attendServing, toldAsSent, request, noOpened)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+opening : String -> String -> Json
+opening uri text =
+  J.jObject (vec #[
+    ("jsonrpc", J.jString "2.0"),
+    ("method", J.jString "textDocument/didOpen"),
+    ("params", J.jObject (vec #[
+      ("textDocument", J.jObject (vec #[("uri", J.jString uri), ("text", J.jString text)]))
+    ]))
+  ])
+
+about : String -> Json
+about uri = J.jObject (vec #[("textDocument", J.jObject (vec #[("uri", J.jString uri)]))])
+
+notice : String -> Json -> Json
+notice method params =
+  J.jObject (vec #[("jsonrpc", J.jString "2.0"), ("method", J.jString method), ("params", params)])
+
+path : List String -> Json -> Maybe Json
+path ks j = J.path (V.fromList ks) j
+
+publishedOf : String -> Vector Json -> Vector Int
+publishedOf uri said =
+  V.concatMap (\(j : Json) ->
+    if path #["params", "uri"] j == Just (J.jString uri)
+      then V.singleton (V.len (M.withDefault V.empty (M.andThen J.asArray (path #[
+        "params",
+        "diagnostics"
+      ] j))))
+      else V.empty) said
+
+effect Here = {Thread, Mut, Div}
+
+-- A server on threads, serving, given what has arrived for it already, and
+-- told of each file closed with `closed`, if there is one: what it wrote. It
+-- hears `test/poke`, and does `poke` then, and answers `test/go` itself.
+attendedClosing
+   : Vector Arrived
+  -> (Int -> String -> () ! Here)
+  -> Maybe (Int -> () ! Here)
+  -> (Int -> Vector Diagnostic ! {Thread, Mut, Div})
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe Json ! Here)
+  -> (() -> () ! Here)
+  -> (() -> () ! Here)
+  -> (() -> Bool ! Here)
+  -> Vector Json ! Here
+attendedClosing arrived setText closed diagnose answer interrupt allow poke =
+  let inbox = Thread.newChannel ()
+      u = V.forEach (\(a : Arrived) -> Thread.send inbox a) arrived
+      at =
+        attend "test" (vec #["text"]) (vec #["test/go"]) (vec #[
+          "test/poke"
+        ]) V.empty noOpened closed setText diagnose (\(docs : Docs) (method : String) (file
+           : Int) (t : String) (offset : Int) (params : Json) ->
+          M.map (\(j : Json) -> Ok j) (answer docs method file t offset params)) (\(a : Asked) ->
+          poke ()) interrupt allow inbox
+  in toldAsSent V.empty (\(v : ()) -> attendServing at)
+
+attended
+   : Vector Arrived
+  -> (Int -> String -> () ! Here)
+  -> (Int -> Vector Diagnostic ! {Thread, Mut, Div})
+  -> (Docs -> String -> Int -> String -> Int -> Json -> Maybe Json ! Here)
+  -> (() -> () ! Here)
+  -> (() -> () ! Here)
+  -> (() -> Bool ! Here)
+  -> Vector Json ! Here
+attended arrived setText diagnose answer interrupt allow poke =
+  attendedClosing arrived setText Nothing diagnose answer interrupt allow poke
+
+nothingSet : Int -> String -> () ! Here
+nothingSet file t = ()
+
+nothing : () -> () ! Here
+nothing u = ()
+
+unpoked : () -> Bool ! Here
+unpoked u = False
+
+wrong : String -> Diagnostic
+wrong said = Diagnostic Severity.Error said (Span 0 1) V.empty V.empty
+
+@test
+aRequestIsAnsweredWhileAFileIsStillBeingLookedAt : () -> () ! {Test, Thread, Mut, Div}
+aRequestIsAnsweredWhileAFileIsStillBeingLookedAt u =
+  -- Looking at the file waits for the request to have been answered: a
+  -- server that did one thing at a time would never get to it.
+  let gate = Stm.newTVarIO False
+      said =
+        attended (vec #[
+          Arrived.Got (opening "file:///a" "let x = 1"),
+          Arrived.Got (request 1 "test/go" (about "file:///a")),
+          Arrived.NoMore
+        ])
+          nothingSet
+          (\(file : Int) ->
+            let { w = Stm.atomically (\(v : ()) -> Stm.check (Stm.readTVar gate)) } in V.empty)
+          (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params
+             : Json) ->
+            let { w = Stm.atomically (\(v : ()) -> Stm.writeTVar gate True) }
+            in Just (J.jString "gone"))
+          nothing nothing unpoked
+      a =
+        assertEq (M.andThen (J.get "result") (V.get said 0)) (Just (J.jString "gone")) "the answer, first"
+  in assertEq (M.andThen (J.get "method") (V.get said 1)) (Just (J.jString "textDocument/publishDiagnostics")) "and what is wrong in the file when that had been found"
+
+@test
+anEditStopsTheLookingBeforeItSetsTheText : () -> () ! {Test, Thread, Mut, Div}
+anEditStopsTheLookingBeforeItSetsTheText u =
+  -- Looking at the first text never ends by itself; the second edit
+  -- interrupts it, and only what is wrong in the second text is said.
+  let gate = Stm.newTVarIO False
+      held = Stm.newTVarIO ""
+      stops = Stm.newTVarIO 0
+      said =
+        attended (vec #[
+          Arrived.Got (opening "file:///a" "first"),
+          Arrived.Got (opening "file:///a" "second"),
+          Arrived.NoMore
+        ])
+          (\(file : Int) (t : String) -> Stm.atomically (\(v : ()) -> Stm.writeTVar held t))
+          (\(file : Int) ->
+            let { t = Stm.readTVarIO held }
+            in if t == "first"
+              then (let { w = Stm.atomically (\(v : ()) -> Stm.check (Stm.readTVar gate)) }
+                    in V.empty)
+              else V.singleton (wrong t))
+          (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params
+             : Json) ->
+            Nothing)
+          (\(v : ()) ->
+            Stm.atomically (\(w : ()) ->
+              let { x = Stm.writeTVar gate True } in Stm.modifyTVar stops (\(n : Int) -> n + 1)))
+          nothing unpoked
+      a = assertEq (V.len said) 1 "one thing said, not two"
+      b =
+        assertEq (M.andThen (J.get "message") (M.andThen (\(ds : Vector Json) ->
+          V.get ds 0) (M.andThen J.asArray (M.andThen (path #[
+          "params",
+          "diagnostics"
+        ]) (V.get said 0))))) (Just (J.jString "second")) "what is wrong in the text that is there"
+  in assertEq (Stm.readTVarIO stops) 1 "and the looking was stopped once, by the edit"
+
+@test
+whatWasFoundInAFileClosedSinceIsNotSaid : () -> () ! {Test, Thread, Mut, Div}
+whatWasFoundInAFileClosedSinceIsNotSaid u =
+  -- Looking at the file waits for the request, which comes after the file
+  -- is closed.
+  let gate = Stm.newTVarIO False
+      said =
+        attended (vec #[
+          Arrived.Got (opening "file:///a" "x"),
+          Arrived.Got (notice "textDocument/didClose" (about "file:///a")),
+          Arrived.Got (request 1 "test/go" (J.jObject V.empty)),
+          Arrived.NoMore
+        ])
+          nothingSet
+          (\(file : Int) ->
+            let { w = Stm.atomically (\(v : ()) -> Stm.check (Stm.readTVar gate)) }
+            in V.singleton (wrong "found"))
+          (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params
+             : Json) ->
+            let { w = Stm.atomically (\(v : ()) -> Stm.writeTVar gate True) } in Just (J.jNull ()))
+          nothing nothing unpoked
+  in assertEq (publishedOf "file:///a" said) (vec #[
+    0
+  ]) "only that nothing is wrong in it, when it closed"
+
+-- `file`, forgotten.
+forgetting : TVar (Vector Int) -> Int -> () ! Here
+forgetting kept file =
+  Stm.atomically (\(v : ()) ->
+    Stm.modifyTVar kept (\(k : Vector Int) -> V.filter (\(f : Int) -> f != file) k))
+
+@test
+aClosedFileTheLanguageForgetsHasTheRestLookedAtAgainOnAThread : () -> () ! {Test, Thread, Mut, Div}
+aClosedFileTheLanguageForgetsHasTheRestLookedAtAgainOnAThread u =
+  let kept = Stm.newTVarIO V.empty
+      said =
+        attendedClosing (vec #[
+          Arrived.Got (opening "file:///a" "x"),
+          Arrived.Got (opening "file:///b" "y"),
+          Arrived.Got (notice "textDocument/didClose" (about "file:///a")),
+          Arrived.NoMore
+        ])
+          (\(file : Int) (t : String) ->
+            Stm.atomically (\(v : ()) ->
+              Stm.modifyTVar kept (\(k : Vector Int) -> V.pushBack k file)))
+          (Just (forgetting kept))
+          (\(file : Int) -> V.map (\(f : Int) -> wrong "kept") (Stm.readTVarIO kept))
+          (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params
+             : Json) ->
+            Nothing)
+          nothing nothing unpoked
+      a = assertEq (V.last (publishedOf "file:///a" said)) (Just 0) "the closed file, cleared"
+  in assertEq (V.last (publishedOf "file:///b" said)) (Just 1) "and the other, looked at without it"
+
+@test
+aNotificationHeardStopsTheLookingAndLooksAgain : () -> () ! {Test, Thread, Mut, Div}
+aNotificationHeardStopsTheLookingAndLooksAgain u =
+  -- Looking never ends by itself until it has been stopped once; the
+  -- language hears the notification, changing nothing, and what it had not
+  -- finished is looked at again.
+  let gate = Stm.newTVarIO False
+      stops = Stm.newTVarIO 0
+      said =
+        attended (vec #[
+          Arrived.Got (opening "file:///a" "first"),
+          Arrived.Got (notice "test/poke" (J.jObject V.empty)),
+          Arrived.Got (notice "test/unheard" (J.jObject V.empty)),
+          Arrived.NoMore
+        ])
+          nothingSet
+          (\(file : Int) ->
+            if Stm.readTVarIO gate
+              then V.singleton (wrong "again")
+              else (let { w = Stm.atomically (\(v : ()) -> Stm.check (Stm.readTVar gate)) }
+                    in V.empty))
+          (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params
+             : Json) ->
+            Nothing)
+          (\(v : ()) ->
+            Stm.atomically (\(w : ()) ->
+              let { x = Stm.writeTVar gate True } in Stm.modifyTVar stops (\(n : Int) -> n + 1)))
+          nothing unpoked
+      a = assertEq (publishedOf "file:///a" said) (vec #[1]) "what was found the second time, once"
+  in assertEq (Stm.readTVarIO stops) 1 "and the looking was stopped once, when it was heard"

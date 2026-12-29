@@ -1,0 +1,36 @@
+-- Lingua.Span: where something in a program's text is.
+--
+-- Every node a macro's language holds knows where it came from, and says so
+-- as a `Span`: what a diagnostic points at, what an editor's server answers
+-- with, and what `here` is in a `pass!`'s case. Nothing has to carry one
+-- along: a pass keeps them by itself.
+
+-- The bytes of the source from the first up to, not including, the second.
+@pub
+data Span = Span Int Int
+
+use Span.*
+
+instance PartialEq Span where
+  (==) l r = spanStart l == spanStart r and spanEnd l == spanEnd r
+
+instance Debug Span where
+  debug s = showSpan s
+
+-- A span as text, as `Display` would write it.
+@pub
+showSpan : Span -> String
+showSpan (Span a b) = "Span ${a} ${b}"
+
+@pub
+spanStart : Span -> Int
+spanStart (Span a _) = a
+
+@pub
+spanEnd : Span -> Int
+spanEnd (Span _ b) = b
+
+-- Where what a program made up is: nowhere in particular.
+@pub
+nowhere : Span
+nowhere = Span 0 0

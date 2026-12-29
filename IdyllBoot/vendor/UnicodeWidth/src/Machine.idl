@@ -1,0 +1,394 @@
+-- The width of a string: the crate's `str_width` and `str_width_cjk`.
+--
+-- A string is not the sum of its characters' widths: an emoji sequence joined
+-- with ZWJ is one wide glyph, a variation selector changes the width of the
+-- character before it, a lam-alef pair is one ligature, and so on. So the
+-- string is read from the end with a little state -- what the characters after
+-- this one have started -- and each character adds a width, which may be
+-- negative, given that state.
+--
+-- This is a port of `width_in_str` and `width_in_str_cjk` in the crate's
+-- `src/tables.rs`, arm for arm and in the same order. The two differ in a few
+-- places, so they are one function here that takes `cjk`. The generator
+-- refuses to run on a crate whose state machine differs from the one ported;
+-- see `scripts/generate/src/main.rs`.
+--
+-- Idyll has no hex literals, so the numbers are decimal, with the crate's hex
+-- beside them where the bits matter.
+--
+-- Copyright 2012-2025 The Rust Project Developers, and the Idyll port's
+-- authors. Dual-licensed under Apache-2.0 or MIT: see COPYRIGHT.
+
+use Std.Num.Bits (bitAnd, bitOr, bitNot)
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use UnicodeWidth.Lookup.*
+
+-- --- the state ---------------------------------------------------------------------
+--
+-- The crate's `WidthInfo`: a 16-bit value, some of whose bits have meanings of
+-- their own.
+
+infoDefault : Int
+infoDefault = 0
+
+lineFeed : Int
+lineFeed = 1 -- 0x0001
+
+emojiModifier : Int
+emojiModifier = 2 -- 0x0002
+
+regionalIndicator : Int
+regionalIndicator = 3 -- 0x0003
+
+severalRegionalIndicator : Int
+severalRegionalIndicator = 4 -- 0x0004
+
+emojiPresentation : Int
+emojiPresentation = 5 -- 0x0005
+
+zwjEmojiPresentation : Int
+zwjEmojiPresentation = 4102 -- 0x1006
+
+vs16ZwjEmojiPresentation : Int
+vs16ZwjEmojiPresentation = 36870 -- 0x9006
+
+keycapZwjEmojiPresentation : Int
+keycapZwjEmojiPresentation = 4103 -- 0x1007
+
+vs16KeycapZwjEmojiPresentation : Int
+vs16KeycapZwjEmojiPresentation = 36871 -- 0x9007
+
+regionalIndicatorZwjPresentation : Int
+regionalIndicatorZwjPresentation = 9 -- 0x0009
+
+evenRegionalIndicatorZwjPresentation : Int
+evenRegionalIndicatorZwjPresentation = 10 -- 0x000A
+
+oddRegionalIndicatorZwjPresentation : Int
+oddRegionalIndicatorZwjPresentation = 11 -- 0x000B
+
+tagEnd : Int
+tagEnd = 16 -- 0x0010
+
+tagD1 : Int
+tagD1 = 17 -- 0x0011
+
+tagD2 : Int
+tagD2 = 18 -- 0x0012
+
+tagD3 : Int
+tagD3 = 19 -- 0x0013
+
+tagA1 : Int
+tagA1 = 25 -- 0x0019
+
+tagA2 : Int
+tagA2 = 26 -- 0x001A
+
+tagA3 : Int
+tagA3 = 27 -- 0x001B
+
+tagA4 : Int
+tagA4 = 28 -- 0x001C
+
+tagA5 : Int
+tagA5 = 29 -- 0x001D
+
+tagA6 : Int
+tagA6 = 30 -- 0x001E
+
+kiratRaiVowelSignE : Int
+kiratRaiVowelSignE = 32 -- 0x0020
+
+kiratRaiVowelSignAi : Int
+kiratRaiVowelSignAi = 33 -- 0x0021
+
+variationSelector123 : Int
+variationSelector123 = 512 -- 0x0200
+
+variationSelector15 : Int
+variationSelector15 = 16384 -- 0x4000
+
+variationSelector16 : Int
+variationSelector16 = 32768 -- 0x8000
+
+joiningGroupAlef : Int
+joiningGroupAlef = 12543 -- 0x30FF
+
+combiningLongSolidusOverlay : Int
+combiningLongSolidusOverlay = 15615 -- 0x3CFF
+
+solidusOverlayAlef : Int
+solidusOverlayAlef = 14591 -- 0x38FF
+
+zwjHebrewLetterLamed : Int
+zwjHebrewLetterLamed = 15360 -- 0x3C00
+
+zwjBugineseLetterYa : Int
+zwjBugineseLetterYa = 15361 -- 0x3C01
+
+bugineseVowelSignIZwjLetterYa : Int
+bugineseVowelSignIZwjLetterYa = 15362 -- 0x3C02
+
+tifinaghConsonant : Int
+tifinaghConsonant = 14339 -- 0x3803
+
+zwjTifinaghConsonant : Int
+zwjTifinaghConsonant = 15363 -- 0x3C03
+
+tifinaghJoinerConsonant : Int
+tifinaghJoinerConsonant = 15364 -- 0x3C04
+
+lisuToneLetterMyaNaJeu : Int
+lisuToneLetterMyaNaJeu = 15365 -- 0x3C05
+
+zwjOldTurkicLetterOrkhonI : Int
+zwjOldTurkicLetterOrkhonI = 15366 -- 0x3C06
+
+khmerCoengEligibleLetter : Int
+khmerCoengEligibleLetter = 15367 -- 0x3C07
+
+ligatureTransparentMask : Int
+ligatureTransparentMask = 8192 -- 0x2000
+
+has : Int -> Int -> Bool
+has info bits = bitAnd info bits == bits
+
+infoIsLigatureTransparent : Int -> Bool
+infoIsLigatureTransparent info = has info 2048 -- 0x0800
+
+setZwjBit : Int -> Int
+setZwjBit info = bitOr info 1024 -- 0x0400
+
+infoIsEmojiPresentation : Int -> Bool
+infoIsEmojiPresentation info = has info variationSelector16
+
+isZwjEmojiPresentation : Int -> Bool
+isZwjEmojiPresentation info = bitAnd info 45056 == 36864 -- 0xB000, 0x9000
+
+-- The crate writes `info | VS16 & !VS15 & !VS1_2_3`, in which `&` binds
+-- tighter: the other selectors' bits are not cleared, and neither are they here.
+setEmojiPresentation : Int -> Int
+setEmojiPresentation info -- 0x9000, 0x1000
+  | has info ligatureTransparentMask or bitAnd info 36864 == 4096 = bitOr info variationSelector16
+  | otherwise = variationSelector16
+
+unsetEmojiPresentation : Int -> Int
+unsetEmojiPresentation info
+  | has info ligatureTransparentMask = bitAnd info (bitNot variationSelector16)
+  | otherwise = infoDefault
+
+isTextPresentation : Int -> Bool
+isTextPresentation info = has info variationSelector15
+
+setTextPresentation : Int -> Int
+setTextPresentation info
+  | has info ligatureTransparentMask = bitOr info variationSelector15
+  | otherwise = variationSelector15
+
+unsetTextPresentation : Int -> Int
+unsetTextPresentation info = bitAnd info (bitNot variationSelector15)
+
+isVs123 : Int -> Bool
+isVs123 info = has info variationSelector123
+
+setVs123 : Int -> Int
+setVs123 info
+  | has info ligatureTransparentMask = bitOr info variationSelector123
+  | otherwise = variationSelector123
+
+unsetVs123 : Int -> Int
+unsetVs123 info = bitAnd info (bitNot variationSelector123)
+
+-- --- characters ---------------------------------------------------------------------
+
+between : Int -> Int -> Int -> Bool
+between lo hi cp = cp >= lo and cp <= hi
+
+-- U+1F1E6 to U+1F1FF.
+isRegionalIndicator : Int -> Bool
+isRegionalIndicator cp = between 127462 127487 cp
+
+-- U+E0061 to U+E007A.
+isTagLetter : Int -> Bool
+isTagLetter cp = between 917601 917626 cp
+
+-- U+E0030 to U+E0039.
+isTagDigit : Int -> Bool
+isTagDigit cp = between 917552 917561 cp
+
+-- U+2D31 to U+2D65, and U+2D6F.
+isTifinaghLetter : Int -> Bool
+isTifinaghLetter cp = between 11569 11621 cp or cp == 11631
+
+-- The letters that make a ligature with a preceding alef: lam and its variants
+-- (U+0644, U+06B5 to U+06B8, U+076A, U+08A6, U+08C7).
+isLam : Int -> Bool
+isLam cp = cp == 1604 or between 1717 1720 cp or cp == 1898 or cp == 2214 or cp == 2247
+
+-- The quotation marks a VS1, VS2 or VS3 selects a width for: U+2018, U+2019,
+-- U+201C and U+201D.
+isQuote : Int -> Bool
+isQuote cp = cp == 8216 or cp == 8217 or cp == 8220 or cp == 8221
+
+-- States in which a ZWJ continues an emoji sequence.
+joinsEmoji : Int -> Bool
+joinsEmoji info =
+  info == emojiPresentation
+    or info == severalRegionalIndicator
+    or info == evenRegionalIndicatorZwjPresentation
+    or info == oddRegionalIndicatorZwjPresentation
+    or info == emojiModifier
+
+-- States in which a regional indicator pairs with the one after it.
+pairsRegionalIndicator : Int -> Bool
+pairsRegionalIndicator info =
+  info == regionalIndicatorZwjPresentation or info == oddRegionalIndicatorZwjPresentation
+
+-- States in which a tag digit may come before the tag letters or digits seen.
+takesTagDigit : Int -> Bool
+takesTagDigit info =
+  info == tagEnd or info == tagA1 or info == tagA2 or info == tagA3 or info == tagA4
+
+-- States in which U+1F3F4 WAVING BLACK FLAG completes a tag sequence.
+endsTagSequence : Int -> Bool
+endsTagSequence info =
+  info == tagA3 or info == tagA4 or info == tagA5 or info == tagA6 or info == tagD3
+
+-- States in which U+0338 COMBINING LONG SOLIDUS OVERLAY is still acting: on
+-- `<`, `=` or `>` it makes a wide negated relation.
+overlaysSolidus : Int -> Bool
+overlaysSolidus info = info == combiningLongSolidusOverlay or info == solidusOverlayAlef
+
+-- What a keycap sequence may start with: `0` to `9`, `#` and `*`.
+isKeycapBase : Int -> Bool
+isKeycapBase cp = between 48 57 cp or cp == 35 or cp == 42
+
+lookup : Bool -> Int -> (Int, Int)
+lookup cjk cp
+  | cjk = lookupWidthCjk cp
+  | otherwise = lookupWidth cp
+
+-- --- the machine ----------------------------------------------------------------------
+
+-- The arms of the crate's `match (next_info, c)`, first match winning, and the
+-- plain lookup when none does. The characters, in order: U+0338, U+0338, lam,
+-- transparent, U+05D0, U+17D2, U+1A17, U+1A15, U+2D7F, Tifinagh, Tifinagh,
+-- U+A4F8 to U+A4FB, U+10C32, modifier base, regional indicator, U+200D,
+-- U+20E3, emoji presentation, keycap base, regional indicators, U+1F3FB to
+-- U+1F3FF, U+E007F, tags, U+1F3F4, emoji, U+16D63, U+16D67, U+16D68, U+16D69,
+-- U+16D63.
+arms : Bool -> Int -> Int -> (Int, Int)
+arms cjk cp info
+  | cjk and info == combiningLongSolidusOverlay and isSolidusTransparent cp =
+    (fst (lookupWidthCjk cp), combiningLongSolidusOverlay)
+  | cjk and info == joiningGroupAlef and cp == 824 = (0, solidusOverlayAlef)
+  | (info == joiningGroupAlef or (cjk and info == solidusOverlayAlef)) and isLam cp =
+    (0, infoDefault)
+  | info == joiningGroupAlef and isTransparentZeroWidth cp = (0, joiningGroupAlef)
+  | info == zwjHebrewLetterLamed and cp == 1488 = (0, infoDefault)
+  | info == khmerCoengEligibleLetter and cp == 6098 = (0 - 1, infoDefault)
+  | info == zwjBugineseLetterYa and cp == 6679 = (0, bugineseVowelSignIZwjLetterYa)
+  | info == bugineseVowelSignIZwjLetterYa and cp == 6677 = (0, infoDefault)
+  | (info == tifinaghConsonant or info == zwjTifinaghConsonant) and cp == 11647 =
+    (1, tifinaghJoinerConsonant)
+  | info == zwjTifinaghConsonant and isTifinaghLetter cp = (0, infoDefault)
+  | info == tifinaghJoinerConsonant and isTifinaghLetter cp = (0 - 1, infoDefault)
+  | info == lisuToneLetterMyaNaJeu and between 42232 42235 cp = (0, infoDefault)
+  | info == zwjOldTurkicLetterOrkhonI and cp == 68658 = (0, infoDefault)
+  | info == emojiModifier and isEmojiModifierBase cp = (0, emojiPresentation)
+  | (info == regionalIndicator or info == severalRegionalIndicator) and isRegionalIndicator cp =
+    (1, severalRegionalIndicator)
+  | cp == 8205 and joinsEmoji info = (0, zwjEmojiPresentation)
+  | info == zwjEmojiPresentation and cp == 8419 = (0, keycapZwjEmojiPresentation)
+  | info == vs16ZwjEmojiPresentation and startsEmojiPresentationSeq cp = (0, emojiPresentation)
+  | info == vs16KeycapZwjEmojiPresentation and isKeycapBase cp = (0, emojiPresentation)
+  | info == zwjEmojiPresentation and isRegionalIndicator cp = (1, regionalIndicatorZwjPresentation)
+  | pairsRegionalIndicator info and isRegionalIndicator cp =
+    (0 - 1, evenRegionalIndicatorZwjPresentation)
+  | info == evenRegionalIndicatorZwjPresentation and isRegionalIndicator cp =
+    (3, oddRegionalIndicatorZwjPresentation)
+  | info == zwjEmojiPresentation and between 127995 127999 cp = (0, emojiModifier)
+  | info == zwjEmojiPresentation and cp == 917631 = (0, tagEnd)
+  | info == tagEnd and isTagLetter cp = (0, tagA1)
+  | info == tagA1 and isTagLetter cp = (0, tagA2)
+  | info == tagA2 and isTagLetter cp = (0, tagA3)
+  | info == tagA3 and isTagLetter cp = (0, tagA4)
+  | info == tagA4 and isTagLetter cp = (0, tagA5)
+  | info == tagA5 and isTagLetter cp = (0, tagA6)
+  | isTagDigit cp and takesTagDigit info = (0, tagD1)
+  | info == tagD1 and isTagDigit cp = (0, tagD2)
+  | info == tagD2 and isTagDigit cp = (0, tagD3)
+  | cp == 127988 and endsTagSequence info = (0, emojiPresentation)
+  | info == zwjEmojiPresentation and snd (lookup cjk cp) == emojiPresentation =
+    (0, emojiPresentation)
+  | info == kiratRaiVowelSignE and cp == 93539 = (0, infoDefault)
+  | info == kiratRaiVowelSignE and cp == 93543 = (0, kiratRaiVowelSignAi)
+  | info == kiratRaiVowelSignE and cp == 93544 = (1, kiratRaiVowelSignE)
+  | info == kiratRaiVowelSignE and cp == 93545 = (0, infoDefault)
+  | info == kiratRaiVowelSignAi and cp == 93539 = (0, infoDefault)
+  | otherwise = lookup cjk cp
+
+-- Characters that do not interrupt a ligature pass the state through.
+ligature : Bool -> Int -> Int -> (Int, Int)
+ligature cjk cp info
+  | infoIsLigatureTransparent info and cp == 8205 = (0, setZwjBit info)
+  | infoIsLigatureTransparent info and isLigatureTransparent cp = (0, info)
+  | otherwise = arms cjk cp info
+
+-- A character that a variation selector follows. Text presentation (U+FE0E)
+-- exists only outside East Asian contexts, where no state ever carries it.
+selected : Bool -> Int -> Int -> (Int, Int)
+selected cjk cp info
+  | not cjk and isTextPresentation info =
+    if startsTextPresentationSeq cp
+      then (1, infoDefault)
+      else ligature cjk cp (unsetTextPresentation info)
+  | isVs123 info =
+    if isQuote cp then ((if cjk then 1 else 2), infoDefault) else ligature cjk cp (unsetVs123 info)
+  | otherwise = ligature cjk cp info
+
+-- A character above U+00A0, when something after it has left a state. The
+-- selectors: U+FE0F (VS16), U+FE00 and U+FE02 (VS1 and VS3, in CJK), U+FE01
+-- (VS2, elsewhere) and U+FE0E (VS15).
+inSequence : Bool -> Int -> Int -> (Int, Int)
+inSequence cjk cp info
+  | cp == 65039 = (0, setEmojiPresentation info)
+  | (if cjk then cp == 65024 or cp == 65026 else cp == 65025) = (0, setVs123 info)
+  | not cjk and cp == 65038 = (0, setTextPresentation info)
+  | otherwise = selected cjk cp info
+
+-- What `cp` adds to the width of a string, given `info`, what the characters
+-- after it left; and what it leaves for the character before it. (`<`, `=`,
+-- `>`; U+00A0; line feed; carriage return.)
+afterEmoji : Bool -> Int -> Int -> (Int, Int)
+afterEmoji cjk cp info
+  | cjk and overlaysSolidus info and (cp == 60 or cp == 61 or cp == 62) = (2, infoDefault)
+  | cp == 10 = (1, lineFeed)
+  | cp == 13 and info == lineFeed = (0, infoDefault)
+  | cp <= 160 = (1, infoDefault)
+  | info == infoDefault = lookup cjk cp
+  | otherwise = inSequence cjk cp info
+
+step : Bool -> Int -> Int -> (Int, Int)
+step cjk cp next
+  | infoIsEmojiPresentation next =
+    if startsEmojiPresentationSeq cp
+      then ((if isZwjEmojiPresentation next then 0 else 2), emojiPresentation)
+      else afterEmoji cjk cp (unsetEmojiPresentation next)
+  | otherwise = afterEmoji cjk cp next
+
+@terminating
+widthFrom : Bool -> Array Char -> Int -> Int -> Int -> Int
+widthFrom cjk chars i sum next
+  | i < 0 = sum
+  | otherwise =
+    case step cjk (charCode (arrayGetOr ' ' chars i)) next of
+      (add, info) -> widthFrom cjk chars (i - 1) (sum + add) info
+
+-- The width of `s`, in an East Asian context when `cjk`.
+@pub(pkg)
+strWidth : Bool -> String -> Int
+strWidth cjk s =
+  let chars = stringToChars s in widthFrom cjk chars (arrayLen chars - 1) 0 infoDefault

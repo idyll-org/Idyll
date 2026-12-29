@@ -73,8 +73,10 @@ fn cfg_key() -> &'static str {
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `IdyllBoot/`'s own sources; none if they
-/// are to be compared with nothing (`IDYLL_BOOT_SKIP`).
+/// Every program of the corpora, and `IdyllBoot/`'s own sources (not the
+/// packages of `IdyllBoot/vendor/`, which [`idl_files`] leaves out: Lingua is
+/// held by [`boot_builds_with_lingua_as_the_driver_does`]); none if they are
+/// to be compared with nothing (`IDYLL_BOOT_SKIP`).
 fn programs() -> Vec<(String, String)> {
     if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
         return Vec::new();
@@ -3020,6 +3022,37 @@ fn expand_case(text: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+/// A program that calls Lingua's `syntax!` (`tests/lingua/TinySyntax/`: a
+/// calculator's grammar, with a lexer Scythe wrote, and a `main` that draws
+/// the tree of a parse), built with Lingua and the packages it depends on
+/// from `IdyllBoot/vendor/` (IdyllBoot/vendor/README.md), path dependencies
+/// all: what its macros expand to, its Cut, and what it prints run on
+/// Glade, each held to the driver's. Lingua's runtime and all it depends
+/// on are compiled by each side, each time. (The program's modules are
+/// kept as text, as the corpus is: `idyll-driver/tests/tree.rs` holds every
+/// `.idl` file of the repository to be read with no error, and the parser
+/// alone cannot read a macro's call.)
+#[test]
+fn boot_builds_with_lingua_as_the_driver_does() {
+    let t = DriverTree::new("lingua");
+    let at = t.dir.join("lingua/TinySyntax");
+    let vendor = repo().join("IdyllBoot/vendor");
+    driver::write(
+        &at.join("Idyll.toml"),
+        &format!(
+            "[package]\nname = \"TinySyntax\"\nversion = \"0.1.0\"\n\n[dependencies]\nLingua = {{ path = \"{}\" }}\nScythe = {{ path = \"{}\" }}\n",
+            vendor.join("Lingua").display(),
+            vendor.join("Scythe").display()
+        ),
+    );
+    driver::write(&at.join("src/Main.idl"), include_str!("lingua/TinySyntax/Main.txt"));
+    driver::write(&at.join("src/Tokens.idl"), include_str!("lingua/TinySyntax/Tokens.txt"));
+    let cases = vec![("lingua-TinySyntax".to_string(), format!("entry {}\n", at.display()))];
+    agree_on(boot(), &["expand"], &[], &cases, expand_case, trimmed);
+    agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// What the derives written in Idyll of a build write and say, held to

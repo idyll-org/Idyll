@@ -1,0 +1,660 @@
+-- Lingua.Internal.Dap: a debugger, from a machine a language can step.
+--
+-- A debugger is two things: a machine that runs a program a little at a time
+-- and can say where it is and what it holds, which is the language's; and the
+-- Debug Adapter Protocol an editor speaks to it, which is the same for every
+-- language and is here. The machine is a value, `m`, and each feature a
+-- function of it:
+--
+--   launch        String -> Json -> Result String m
+--                 the program's path and the launch's arguments as they
+--                 came: a machine at its start, or why there is none
+--   resume        m -> Mode -> m           how it is to run until it next stops
+--   run           m -> Int -> (m, Maybe Stop)
+--                 run it so many steps at most: why it stopped, if it did
+--   breakpoints   m -> String -> Vector Int -> (m, Vector (Maybe Int))
+--                 a file's breakpoints, by line from 1: the line each landed
+--                 on, or none where there is nothing to stop at
+--   frames        m -> Vector Frame        where it is, innermost first
+--   scopes        m -> Int -> Vector Scope     a frame's scopes, by its place
+--   variables     m -> Int -> Vector Variable  what a scope or a value holds
+--   evaluate      m -> Int -> String -> Maybe Variable
+--                 an expression, in a frame: hover and the console
+--   output        m -> (m, String)         what the program wrote since
+--
+-- `dap!` (`Lingua.Internal.DapMacro`) writes the adapter for a language's machine.
+--
+-- **Running without blocking.** While the program runs the adapter still
+-- answers: a pause has to land, and an editor sets breakpoints and asks for
+-- threads when it likes. So one thread reads what the editor sends, and the
+-- program is run in slices of a few thousand steps with what has arrived
+-- looked at between them.
+--
+-- **Output.** The program's own output cannot go to standard output, which
+-- is the protocol. A machine keeps it, and `output` hands it over after each
+-- slice, sent as `output` events: the editor's debug console.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Json as J
+use Std.Json (Json)
+use Std.Thread as Thread
+use Std.Stm as Stm
+use Lingua.Internal.Lsp (Wire, transmit, readMessage, writtenOut, toldAsSent)
+
+-- --- what a machine says -------------------------------------------------------
+
+-- How a machine is to run until it next stops: until a breakpoint; to the
+-- next place anywhere; to the next in this function or the one it returns
+-- to; or to the next in the function it returns to.
+@pub
+@derive(Debug, PartialEq)
+data Mode = Continue | StepIn | StepOver | StepOut
+
+-- Why a machine stopped: it was asked to stop before it began; at a
+-- breakpoint; a step finished; it was paused; it failed, and can be looked
+-- at but not run on; it finished, with what it came to; or it failed and
+-- ended.
+@pub
+@derive(Debug, PartialEq)
+data Stop
+  = Entry
+  | Breakpoint
+  | Step
+  | Pause
+  | Exception String
+  | Exited String
+  | Failed String
+
+-- A frame of the program's stack: what it is part of, the file it is in --
+-- its path, or nothing -- and where, by line and column from 1.
+@pub
+@derive(Debug, PartialEq)
+data Frame = Frame String String Int Int
+
+-- A scope a frame offers: its name, the number its variables are asked for
+-- by, and whether to leave it closed until it is opened.
+@pub
+@derive(Debug, PartialEq)
+data Scope = Scope String Int Bool
+
+-- A row of what a scope holds: its name, its value as text, its type -- or
+-- nothing -- and, if it can be opened, the number what is in it is asked for
+-- by; 0 if it cannot.
+@pub
+@derive(Debug, PartialEq)
+data Variable = Variable String String String Int
+
+-- A machine, as the adapter is given it: the features above.
+@pub
+record Machine (m : Type) (e : Effect) = {
+  mLaunch : String -> Json -> Result String m ! e,
+  mResume : m -> Mode -> m ! e,
+  mRun : m -> Int -> (m, Maybe Stop) ! e,
+  mBreakpoints : m -> String -> Vector Int -> (m, Vector (Maybe Int)) ! e,
+  mFrames : m -> Vector Frame ! e,
+  mScopes : m -> Int -> Vector Scope ! e,
+  mVariables : m -> Int -> Vector Variable ! e,
+  mEvaluate : m -> Int -> String -> Maybe Variable ! e,
+  mOutput : m -> (m, String) ! e
+}
+
+-- A machine of its features, as `dap!` writes one.
+@pub
+machine
+   : {m : Type}
+  -> {e : Effect}
+  -> (String -> Json -> Result String m ! e)
+  -> (m -> Mode -> m ! e)
+  -> (m -> Int -> (m, Maybe Stop) ! e)
+  -> (m -> String -> Vector Int -> (m, Vector (Maybe Int)) ! e)
+  -> (m -> Vector Frame ! e)
+  -> (m -> Int -> Vector Scope ! e)
+  -> (m -> Int -> Vector Variable ! e)
+  -> (m -> Int -> String -> Maybe Variable ! e)
+  -> (m -> (m, String) ! e)
+  -> Machine m e
+machine launch resume run breakpoints frames scopes variables evaluate output =
+  Machine {
+    mLaunch = launch,
+    mResume = resume,
+    mRun = run,
+    mBreakpoints = breakpoints,
+    mFrames = frames,
+    mScopes = scopes,
+    mVariables = variables,
+    mEvaluate = evaluate,
+    mOutput = output
+  }
+
+-- What a machine with no `evaluate` shows: nothing.
+@pub
+noEvaluate : {m : Type} -> m -> Int -> String -> Maybe Variable ! e
+noEvaluate m frame expr = Nothing
+
+-- What a machine with no `output` wrote: nothing.
+@pub
+noOutput : {m : Type} -> m -> (m, String) ! e
+noOutput m = (m, "")
+
+-- --- the adapter's state -------------------------------------------------------
+
+-- The machine, once launched; whether it is running, and whether it can
+-- never run again; the number the next message is sent as; breakpoints set
+-- before there was a machine to set them on; whether to stop before the
+-- program begins; whether the editor counts lines and columns from 1; and
+-- whether it has disconnected.
+record Adapter (m : Type) = {
+  adMachine : Maybe m,
+  adRunning : Bool,
+  adFinished : Bool,
+  adSeq : Int,
+  adPending : Vector (String, Vector Int),
+  adEntry : Bool,
+  adLines : Bool,
+  adColumns : Bool,
+  adDone : Bool
+}
+
+fresh : {m : Type} -> () -> Adapter m
+fresh u =
+  Adapter {
+    adMachine = Nothing,
+    adRunning = False,
+    adFinished = False,
+    adSeq = 1,
+    adPending = V.empty,
+    adEntry = False,
+    adLines = True,
+    adColumns = True,
+    adDone = False
+  }
+
+-- What the thread that reads hands on: a message, or that there are no more.
+@pub
+data Arrived = Got Json | NoMore
+
+-- How many steps a slice is: small enough that a pause lands at once, large
+-- enough that looking between them costs nothing to speak of.
+slice : Int
+slice = 20000
+
+-- --- messages ------------------------------------------------------------------
+
+-- `msg`, sent as the next message.
+said : {m : Type} -> Adapter m -> Json -> Adapter m ! Wire
+said st msg =
+  let u =
+        transmit (J.jObject (V.pushBack (M.withDefault V.empty (J.asObject msg)) ("seq", J.jInt st.adSeq)))
+  in { st | adSeq = st.adSeq + 1 }
+
+event : {m : Type} -> Adapter m -> String -> Json -> Adapter m ! Wire
+event st name body =
+  said st (J.jObject (V.fromList #[
+    ("type", J.jString "event"),
+    ("event", J.jString name),
+    ("body", body)
+  ]))
+
+respond : {m : Type} -> Adapter m -> Json -> Json -> Adapter m ! Wire
+respond st req body =
+  said st (J.jObject (V.fromList #[
+    ("type", J.jString "response"),
+    ("request_seq", M.withDefault (J.jNull ()) (J.get "seq" req)),
+    ("command", M.withDefault (J.jNull ()) (J.get "command" req)),
+    ("success", J.jBool True),
+    ("body", body)
+  ]))
+
+refuse : {m : Type} -> Adapter m -> Json -> String -> Adapter m ! Wire
+refuse st req message =
+  let error =
+        J.jObject (V.fromList #[
+          ("id", J.jInt 1),
+          ("format", J.jString message),
+          ("showUser", J.jBool True)
+        ])
+  in said st (J.jObject (V.fromList #[
+    ("type", J.jString "response"),
+    ("request_seq", M.withDefault (J.jNull ()) (J.get "seq" req)),
+    ("command", M.withDefault (J.jNull ()) (J.get "command" req)),
+    ("success", J.jBool False),
+    ("message", J.jString message),
+    ("body", J.jObject (V.singleton ("error", error)))
+  ]))
+
+numberAt : Json -> List String -> Int -> Int
+numberAt args path otherwise =
+  M.withDefault otherwise (M.andThen J.asInt (J.path (V.fromList path) args))
+
+textAt : Json -> List String -> Maybe String
+textAt args path = M.andThen J.asString (J.path (V.fromList path) args)
+
+flagAt : Json -> List String -> Bool -> Bool
+flagAt args path otherwise =
+  M.withDefault otherwise (M.andThen J.asBool (J.path (V.fromList path) args))
+
+-- A line as the editor counts, and back.
+lineIn : {m : Type} -> Adapter m -> Int -> Int
+lineIn st l
+  | st.adLines = l
+  | otherwise = l + 1
+
+lineOut : {m : Type} -> Adapter m -> Int -> Int
+lineOut st l
+  | st.adLines = l
+  | otherwise = l - 1
+
+columnOut : {m : Type} -> Adapter m -> Int -> Int
+columnOut st c
+  | st.adColumns = c
+  | otherwise = c - 1
+
+-- --- answering -----------------------------------------------------------------
+
+-- What the machine wrote since it was last asked, sent to the console.
+flushed : {m : Type} -> {e : Effect} -> Machine m e -> Adapter m -> Adapter m ! {Wire | e}
+flushed mach st =
+  case st.adMachine of
+    Nothing -> st
+    Just m ->
+      case mach.mOutput m of
+        (m2, text) ->
+          let st2 = { st | adMachine = Just m2 }
+          in if S.isEmpty text
+            then st2
+            else event st2 "output" (J.jObject (V.fromList #[
+              ("category", J.jString "stdout"),
+              ("output", J.jString text)
+            ]))
+
+stopped : {m : Type} -> Adapter m -> String -> Vector (String, Json) -> Adapter m ! Wire
+stopped st reason extra =
+  event st "stopped" (J.jObject (V.append (V.fromList #[
+    ("reason", J.jString reason),
+    ("threadId", J.jInt 1),
+    ("allThreadsStopped", J.jBool True)
+  ]) extra))
+
+ended : {m : Type} -> Adapter m -> String -> Int -> Adapter m ! Wire
+ended st text code =
+  let a =
+        if S.isEmpty text
+          then st
+          else event st "output" (J.jObject (V.fromList #[
+            ("category", J.jString (if code == 0 then "console" else "stderr")),
+            ("output", J.jString "${text}\n")
+          ]))
+      b = event a "exited" (J.jObject (V.singleton ("exitCode", J.jInt code)))
+      c = event b "terminated" (J.jObject V.empty)
+  in { c | adFinished = True }
+
+-- Why it stopped, told: an end is the program's end; anything else a stop
+-- the editor shows, everything stopped with it.
+reported : {m : Type} -> Adapter m -> Stop -> Adapter m ! Wire
+reported st stop =
+  case stop of
+    Stop.Entry -> stopped st "entry" V.empty
+    Stop.Breakpoint -> stopped st "breakpoint" V.empty
+    Stop.Step -> stopped st "step" V.empty
+    Stop.Pause -> stopped st "pause" V.empty
+    Stop.Exception why ->
+      let s =
+            stopped st "exception" (V.fromList #[
+              ("description", J.jString "Runtime error"),
+              ("text", J.jString why)
+            ])
+      in { s | adFinished = True }
+    Stop.Exited value -> ended st (if S.isEmpty value or value == "()" then "" else "=> ${value}") 0
+    Stop.Failed why -> ended st why 1
+
+placedOn : {m : Type} -> {e : Effect} -> Machine m e -> m -> (String, Vector Int) -> m ! e
+placedOn mach m p = fst (mach.mBreakpoints m (fst p) (snd p))
+
+lineOf : Json -> Vector Int
+lineOf b =
+  case M.andThen J.asInt (J.get "line" b) of
+    Just l -> V.singleton l
+    Nothing -> V.empty
+
+landedJson : {m : Type} -> Adapter m -> Maybe Int -> Json
+landedJson st l =
+  case l of
+    Just line ->
+      J.jObject (V.fromList #[("verified", J.jBool True), ("line", J.jInt (lineOut st line))])
+    Nothing ->
+      J.jObject (V.fromList #[
+        ("verified", J.jBool False),
+        ("message", J.jString "nothing to stop at on or just after this line")
+      ])
+
+frameJson : {m : Type} -> Adapter m -> Int -> Frame -> Json
+frameJson st i (Frame name path line column) =
+  J.jObject (V.append (V.fromList #[
+    ("id", J.jInt i),
+    ("name", J.jString name),
+    ("line", J.jInt (if line > 0 then lineOut st line else 0)),
+    ("column", J.jInt (if column > 0 then columnOut st column else 0))
+  ]) (if S.isEmpty path
+    then V.empty
+    else V.singleton ("source", J.jObject (V.fromList #[
+      ("name", J.jString (baseName path)),
+      ("path", J.jString path)
+    ]))))
+
+scopeJson : Scope -> Json
+scopeJson (Scope name reference expensive) =
+  J.jObject (V.fromList #[
+    ("name", J.jString name),
+    ("variablesReference", J.jInt reference),
+    ("expensive", J.jBool expensive)
+  ])
+
+variableJson : Variable -> Json
+variableJson (Variable name value kind reference) =
+  J.jObject (V.append (V.fromList #[
+    ("name", J.jString name),
+    ("value", J.jString value),
+    ("variablesReference", J.jInt reference)
+  ]) (if S.isEmpty kind then V.empty else V.singleton ("type", J.jString kind)))
+
+evaluatedJson : Variable -> Json
+evaluatedJson (Variable name value kind reference) =
+  J.jObject (V.append (V.fromList #[
+    ("result", J.jString value),
+    ("variablesReference", J.jInt reference)
+  ]) (if S.isEmpty kind then V.empty else V.singleton ("type", J.jString kind)))
+
+modeOf : String -> Mode
+modeOf command
+  | command == "continue" = Mode.Continue
+  | command == "next" = Mode.StepOver
+  | command == "stepIn" = Mode.StepIn
+  | otherwise = Mode.StepOut
+
+-- A request answered, and the state after it.
+answered : {m : Type} -> {e : Effect} -> Machine m e -> Adapter m -> Json -> Adapter m ! {Wire | e}
+answered mach st req
+  | M.andThen J.asString (J.get "type" req) != Just "request" = st
+  | command == "initialize" =
+    respond { st | adLines = flagAt args #["linesStartAt1"] True, adColumns = flagAt args #[
+      "columnsStartAt1"
+    ] True } req (J.jObject (V.fromList #[
+      ("supportsConfigurationDoneRequest", J.jBool True),
+      ("supportsEvaluateForHovers", J.jBool True),
+      ("supportsTerminateRequest", J.jBool True)
+    ]))
+  | command == "launch" = launched mach st req args
+  | command == "setBreakpoints" = breakpointsSet mach st req args
+  | command == "setExceptionBreakpoints" = respond st req (J.jObject V.empty)
+  | command == "configurationDone" =
+    let st2 = respond st req (J.jObject V.empty)
+    in case st2.adMachine of
+      Nothing -> st2
+      Just m ->
+        if st2.adEntry
+          then reported st2 Stop.Entry
+          else { st2 | adMachine = Just (mach.mResume m Mode.Continue), adRunning = True }
+  | command == "threads" =
+    respond st req (J.jObject (V.singleton ("threads", J.jArray (V.singleton (J.jObject (V.fromList #[
+      ("id", J.jInt 1),
+      ("name", J.jString "main")
+    ]))))))
+  | command == "stackTrace" =
+    let start = numberAt args #["startFrame"] 0
+        levels = numberAt args #["levels"] 0
+        frames =
+          case st.adMachine of
+            Just m -> mach.mFrames m
+            Nothing -> V.empty
+        shown = V.take (V.drop frames start) (if levels <= 0 then V.len frames else levels)
+    in respond st req (J.jObject (V.fromList #[
+      ("stackFrames", J.jArray (V.map (\(i : Int) ->
+        frameJson st (start + i) (V.getOr (Frame "" "" 0 0) shown i)) (V.range 0 (V.len shown)))),
+      ("totalFrames", J.jInt (V.len frames))
+    ]))
+  | command == "scopes" =
+    let frame = numberAt args #["frameId"] 0
+        scopes =
+          case st.adMachine of
+            Just m -> mach.mScopes m frame
+            Nothing -> V.empty
+    in respond st req (J.jObject (V.singleton ("scopes", J.jArray (V.map scopeJson scopes))))
+  | command == "variables" =
+    let reference = numberAt args #["variablesReference"] 0
+        vars =
+          case st.adMachine of
+            Just m -> mach.mVariables m reference
+            Nothing -> V.empty
+    in respond st req (J.jObject (V.singleton ("variables", J.jArray (V.map variableJson vars))))
+  | command == "evaluate" =
+    let expr = M.withDefault "" (textAt args #["expression"])
+        found =
+          case st.adMachine of
+            Just m -> mach.mEvaluate m (numberAt args #["frameId"] 0) expr
+            Nothing -> Nothing
+    in case found of
+      Just v -> respond st req (evaluatedJson v)
+      Nothing -> refuse st req "`${expr}` is not something that can be shown here"
+  | command == "continue" or command == "next" or command == "stepIn" or command == "stepOut" =
+    case st.adMachine of
+      Nothing -> refuse st req "nothing is running"
+      Just m ->
+        if st.adFinished
+          then refuse st req "the program has stopped for good: it failed or finished"
+          else respond { st | adMachine = Just (mach.mResume m (modeOf command)), adRunning = True } req (if command == "continue"
+            then J.jObject (V.singleton ("allThreadsContinued", J.jBool True))
+            else J.jObject V.empty)
+  | command == "pause" =
+    let st2 = respond st req (J.jObject V.empty)
+    in if st2.adRunning then reported (flushed mach { st2 | adRunning = False }) Stop.Pause else st2
+  | command == "disconnect" or command == "terminate" =
+    let st2 = respond st req (J.jObject V.empty)
+        st3 = if command == "terminate" then event st2 "terminated" (J.jObject V.empty) else st2
+    in { st3 | adRunning = False, adDone = command == "disconnect" }
+  | otherwise = refuse st req "`${command}` is not something this debugger does"
+  where
+    args = M.withDefault (J.jObject V.empty) (J.get "arguments" req)
+    command = req |> J.get "command" |> M.andThen J.asString |> M.withDefault ""
+
+launched
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> Adapter m
+  -> Json
+  -> Json
+  -> Adapter m ! {Wire | e}
+launched mach st req args =
+  case textAt args #["program"] of
+    Nothing -> refuse st req "`program` is required: the program to debug"
+    Just program ->
+      case mach.mLaunch program args of
+        Err why ->
+          refuse (event st "output" (J.jObject (V.fromList #[
+            ("category", J.jString "stderr"),
+            ("output", J.jString "${why}\n")
+          ]))) req why
+        Ok begun ->
+          let placed =
+                V.foldl (\(acc : m) (p : (String, Vector Int)) ->
+                  placedOn mach acc p) begun st.adPending
+              st2 =
+                { st | adMachine = Just placed, adPending = V.empty, adEntry = flagAt args #[
+                  "stopOnEntry"
+                ] False }
+          in event (respond st2 req (J.jObject V.empty)) "initialized" (J.jObject V.empty)
+
+breakpointsSet
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> Adapter m
+  -> Json
+  -> Json
+  -> Adapter m ! {Wire | e}
+breakpointsSet mach st req args =
+  case textAt args #["source", "path"] of
+    Nothing -> respond st req (J.jObject (V.singleton ("breakpoints", J.jArray V.empty)))
+    Just path ->
+      let lines =
+            V.map (\(l : Int) ->
+              lineIn st l) (V.concatMap lineOf (M.withDefault V.empty (M.andThen J.asArray (J.get "breakpoints" args))))
+          after =
+            case st.adMachine of
+              Just m ->
+                (case mach.mBreakpoints m path lines of
+                  (m2, ls) -> ({ st | adMachine = Just m2 }, ls))
+              Nothing ->
+                ({ st | adPending = V.pushBack (V.filter (\(p : (String, Vector Int)) ->
+                  fst p != path) st.adPending) (path, lines) }, V.map (\(l : Int) -> Just l) lines)
+      in respond (fst after) req (J.jObject (V.singleton ("breakpoints", J.jArray (V.map (\(l
+         : Maybe Int) ->
+        landedJson st l) (snd after)))))
+
+baseName : String -> String
+baseName path =
+  let parts = path |> S.split "\\" |> S.join "/" |> S.split "/" |> V.fromList
+  in V.getOr path parts (V.len parts - 1)
+
+-- The machine run one slice: on, or stopped and said so.
+sliced : {m : Type} -> {e : Effect} -> Machine m e -> Adapter m -> Adapter m ! {Wire | e}
+sliced mach st =
+  case st.adMachine of
+    Nothing -> { st | adRunning = False }
+    Just m ->
+      case mach.mRun m slice of
+        (m2, stop) ->
+          let st2 = flushed mach { st | adMachine = Just m2 }
+          in case stop of
+            Nothing -> st2
+            Just s -> reported { st2 | adRunning = False } s
+
+-- --- serving -------------------------------------------------------------------
+
+-- What has arrived, all of it, now; and the same, waiting until something
+-- has. The thread that reads adds to one shared list.
+taken : TVar (Vector Arrived) -> Vector Arrived ! {Thread, Div}
+taken queue =
+  Stm.atomically (\(u : ()) ->
+    let { got = Stm.readTVar queue; w = Stm.writeTVar queue V.empty } in got)
+
+waited : TVar (Vector Arrived) -> Vector Arrived ! {Thread, Div}
+waited queue =
+  Stm.atomically (\(u : ()) ->
+    let { got = Stm.readTVar queue; c = got |> V.isEmpty |> not |> Stm.check; w =
+            Stm.writeTVar queue V.empty }
+    in got)
+
+-- What has arrived, answered in order: the state after, and whether the
+-- messages have ended.
+handled
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> Adapter m
+  -> Vector Arrived
+  -> (Adapter m, Bool) ! {Wire | e}
+handled mach st arrived =
+  V.foldl (\(acc : (Adapter m, Bool)) (a : Arrived) -> handledOne mach acc a) (st, False) arrived
+
+handledOne
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> (Adapter m, Bool)
+  -> Arrived
+  -> (Adapter m, Bool) ! {Wire | e}
+handledOne mach acc a =
+  case acc of
+    (s, True) -> (s, True)
+    (s, False) ->
+      case a of
+        Arrived.NoMore -> (s, True)
+        Arrived.Got msg -> (answered mach s msg, False)
+
+-- Until the editor disconnects or there are no more messages: while the
+-- program runs, what has arrived is answered between slices; while it does
+-- not, the adapter waits for something to arrive.
+@terminating
+attending
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> TVar (Vector Arrived)
+  -> Adapter m
+  -> () ! {Wire, Thread, Div | e}
+attending mach queue st
+  | st.adDone = ()
+  | otherwise =
+    case handled mach st (if st.adRunning then taken queue else waited queue) of
+      (_, True) -> ()
+      (st2, False) ->
+        if st2.adRunning and not st2.adDone
+          then attending mach queue (sliced mach st2)
+          else attending mach queue st2
+
+-- The thread that reads: each message onto the queue as it comes, and the
+-- thread given way after each, since on Glade a thread woken by another does
+-- not run until that one waits or gives way. Nothing is read after
+-- `disconnect`.
+@terminating
+reading : TVar (Vector Arrived) -> () ! {Console, Stdin, Thread, Div}
+reading queue =
+  case readMessage () of
+    Nothing ->
+      Stm.atomically (\(u : ()) ->
+        Stm.modifyTVar queue (\(q : Vector Arrived) -> V.pushBack q Arrived.NoMore))
+    Just msg ->
+      let u =
+            Stm.atomically (\(v : ()) ->
+              Stm.modifyTVar queue (\(q : Vector Arrived) -> V.pushBack q (Arrived.Got msg)))
+          w = Thread.yieldNow ()
+      in if M.andThen J.asString (J.get "command" msg) == Just "disconnect"
+        then ()
+        else reading queue
+
+-- A debug adapter for `mach`, on standard input and output, until the editor
+-- disconnects.
+@pub
+serve : {m : Type} -> {e : Effect} -> Machine m e -> () ! {Console, Stdin, Thread, Div | e}
+serve mach =
+  let queue = Stm.newTVarIO V.empty
+      reader = Thread.spawn (\(u : ()) -> reading queue)
+  in writtenOut (\(v : ()) -> attending mach queue (fresh ()))
+
+-- --- an adapter, without an editor -----------------------------------------------
+
+-- What an adapter for `mach` writes when it is sent `messages`, one at a time:
+-- after each, the program is run until it stops, or for `slices` slices if
+-- it does not. Each message it wrote, as JSON. For a test.
+@pub
+debugged : {m : Type} -> {e : Effect} -> Vector Json -> Int -> Machine m e -> Vector Json ! e
+debugged messages slices mach =
+  toldAsSent V.empty (\(u : ()) -> settling mach messages slices (fresh ()))
+
+@terminating
+settling
+   : {m : Type}
+  -> {e : Effect}
+  -> Machine m e
+  -> Vector Json
+  -> Int
+  -> Adapter m
+  -> () ! {Wire | e}
+settling mach messages slices st =
+  case V.get messages 0 of
+    Nothing -> ()
+    Just msg ->
+      let st2 = answered mach st msg
+      in if st2.adDone then () else settling mach (V.drop messages 1) slices (ran mach st2 slices)
+
+@terminating
+ran : {m : Type} -> {e : Effect} -> Machine m e -> Adapter m -> Int -> Adapter m ! {Wire | e}
+ran mach st left
+  | not st.adRunning or left <= 0 = st
+  | otherwise = ran mach (sliced mach st) (left - 1)
