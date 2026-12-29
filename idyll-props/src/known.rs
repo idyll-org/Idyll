@@ -15,7 +15,7 @@ const KNOWN: [Known; 5] = [
     ("known_bug_a_type_worked_out_is_the_type", mismatched),
     ("known_bug_effects_not_known_yet_are_not_many", resumed),
     ("known_bug_a_number_matched_is_of_the_type_its_row_says", taken_for_int),
-    ("known_bug_a_number_of_a_pair_is_kept_for_a_guard", lost),
+    ("known_bug_a_constructors_type_matches_on_a_later_type", moved_before),
 ];
 
 /// The test of the known bug that a failure says, if it says one.
@@ -45,9 +45,12 @@ fn resumed(why: &str) -> bool {
     each_error(why, |e| e.starts_with("these effects may be resumed more than once") && e.contains("stands for effects resumed at most once, and ?"))
 }
 
-/// That a number is lowered as nothing, and is compared all the same.
-fn lost(why: &str) -> bool {
-    why.starts_with("a well-typed program is not lowered") && why.contains("the argument 1 of `eq` is `unit`, and is given `i64`: this is the compiler's mistake")
+/// That a data type, moved, has a constructor in one of its own's types that
+/// is of a type declared after it.
+fn moved_before(why: &str) -> bool {
+    let changed = why.lines().any(|l| l.starts_with("it is changed to (") && l.contains("Moved"));
+    let first = why.split("Error: ").nth(1).unwrap_or("");
+    changed && first.starts_with("not in scope: ") && first.contains(" is declared, but after this needs it: a data type's own constructor")
 }
 
 /// That effects are of `Int` where the type says another number, and are the
@@ -119,10 +122,12 @@ mod tests {
     }
 
     #[test]
-    fn a_number_that_is_lost_is_known() {
-        let of = |is: &str, given: &str| format!("a well-typed program is not lowered\nin idyll:Main/f0.g0: the argument 1 of `eq` is `{is}`, and is given `{given}`: this is the compiler's mistake, and not the program's\n");
-        assert_eq!(bug(&of("unit", "i64")), Some("known_bug_a_number_of_a_pair_is_kept_for_a_guard"));
-        assert_eq!(bug(&of("i64", "unit")), None);
+    fn a_constructor_of_a_later_type_is_known_of_what_is_moved() {
+        let of = |edits: &str, help: &str| format!("a program that is accepted is refused\nit is changed to ([{edits}]):\ndata D = D\nError: not in scope: R\n   | Help: {help}\n---'\nError: unsolved metavariable\n");
+        let help = "R is declared, but after this needs it: a data type's own constructor in its fields is one";
+        assert_eq!(bug(&of("Moved, InCase", help)), Some("known_bug_a_constructors_type_matches_on_a_later_type"));
+        assert_eq!(bug(&of("InCase", help)), None);
+        assert_eq!(bug(&of("Moved", "did you mean S?")), None);
     }
 
     #[test]

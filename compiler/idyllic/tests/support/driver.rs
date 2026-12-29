@@ -815,10 +815,15 @@ pub fn derive_cases(dir: &Path) -> Vec<(String, String)> {
     for name in ["Derives", "Kit", "modules"].into_iter().chain(DERIVE_PROGRAMS.iter().map(|(name, ..)| *name)) {
         out.push((case_name("derive", dir, &at.join(name)), format!("entry {}\n", at.join(name).display())));
     }
+    out
+}
+
+/// A build whose derive never ends, and is stopped once it has taken all the
+/// steps one may ([`idyllic::derive::FUEL`]).
+pub fn derive_that_never_ends(dir: &Path) -> Vec<(String, String)> {
     let spin = dir.join("derives-spin");
     package(&spin, "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../derives/Derives\" }\n", "Main.idl", "use Derives (Spin)\n\n@derive(Spin)\ndata T = A\n\n1\n");
-    out.push((case_name("derive", dir, &spin), format!("entry {}\n", spin.display())));
-    out
+    vec![(case_name("derive", dir, &spin), format!("entry {}\n", spin.display()))]
 }
 
 /// The derives of `derives/Derives`: `tests/derives.rs`'s, and corners.
