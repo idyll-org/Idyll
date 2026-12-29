@@ -4,13 +4,15 @@
 //! is written the same way, over every program of the corpora and
 //! `IdyllBoot/`'s own sources.
 //!
-//! `IdyllBoot/` is built once a run, as native code, by this compiler
-//! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
-//! none, the tests say so and pass, except on CI (`CI` set), where they fail.
-//! `IDYLL_BOOT_SKIP` says not to try, and `IDYLL_BOOT_BUILT` names one built
-//! already: CI builds it in one job for the several that run these tests.
+//! `IdyllBoot/` is built once a run, as native code, as the driver builds a
+//! package (`idyll build --release`), with what it depends on (Lingua and
+//! the packages it depends on, `IdyllBoot/vendor/`); Silo builds it (see
+//! `idyllic::runtime`), and with no `silo` the tests say so and pass, except
+//! on CI (`CI` set), where they fail. `IDYLL_BOOT_SKIP` says not to try, and
+//! `IDYLL_BOOT_BUILT` names one built already: CI builds it in one job for
+//! the several that run these tests ([`boot_is_built_as_the_driver_builds_it`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -27,8 +29,8 @@ use harness::*;
 #[allow(dead_code)]
 mod driver;
 
-/// `IdyllBoot/`, built natively by this compiler, once: its executable, or why
-/// there is none.
+/// `IdyllBoot/`, built natively as the driver builds it ([`build_boot`]),
+/// once: its executable, or why there is none.
 fn boot() -> Result<PathBuf, String> {
     static BUILT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILT
@@ -44,26 +46,48 @@ fn boot() -> Result<PathBuf, String> {
                 .arg("--version")
                 .output()
                 .map_err(|e| format!("no runtime to build IdyllBoot/ with: no `silo` ({e})"))?;
-            let dir = repo().join("IdyllBoot");
-            let target = dir.join("target");
+            let target = repo().join("IdyllBoot/target");
             std::fs::create_dir_all(&target).map_err(|e| format!("no {} for IdyllBoot/ ({e})", target.display()))?;
             let exe = target.join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
-            let out = Command::new(env!("CARGO_BIN_EXE_idyllic"))
-                .arg(&dir)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .map_err(|e| format!("idyllic did not start ({e})"))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "IdyllBoot/ did not build:\n{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
+            build_boot(&exe)?;
             Ok(exe)
         })
         .clone()
+}
+
+/// Build `IdyllBoot/` into `exe` as `idyll build --release IdyllBoot` does:
+/// the package graph found from its manifest, so that its `[dependencies]`
+/// (path dependencies on `IdyllBoot/vendor/`) are compiled, their macros
+/// and derives run, before it; the program lowered to Cut unmarked; and
+/// that built by Silo (`idyll::native`, whose directory is `silo/` beside
+/// `exe`). What was compiled is kept in the driver's incremental cache, under
+/// `IdyllBoot/target/`, for the next build to read back.
+fn build_boot(exe: &Path) -> Result<(), String> {
+    let dir = repo().join("IdyllBoot");
+    let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+    let (entry, config) = driver::build_config(&format!("entry {}\nrelease\n", dir.display()));
+    let out = idyll::pipeline::build(&entry, config, &opts);
+    if let Some(d) = &out.problem {
+        return Err(format!("IdyllBoot/ did not build: {} ({})", d.msg, d.filename));
+    }
+    if out.reported.iter().any(|r| r.errors() > 0) {
+        let said: String = out.reported.iter().map(|r| idyllic_diagnostics::render_map(&r.diagnostics, &r.sources, opts.style)).collect();
+        return Err(format!("IdyllBoot/ did not build:\n{said}"));
+    }
+    let linked = idyllic::pipeline::lower_compiled(&out.packages(), &opts, false);
+    let cut = idyll::native::cut(&linked).map_err(|why| format!("IdyllBoot/ did not build: {why}"))?;
+    idyll::native::compile(cut, exe, None).map_err(|why| format!("IdyllBoot/ did not build: {why}"))
+}
+
+/// What `scripts/boot-tests.sh build` runs, for CI's jobs that run these
+/// tests to be given (`IDYLL_BOOT_BUILT`): `IdyllBoot/` built, as [`boot`]
+/// builds it, into `IdyllBoot/target/`.
+#[test]
+#[ignore = "builds IdyllBoot/ for scripts/boot-tests.sh"]
+fn boot_is_built_as_the_driver_builds_it() {
+    if let Err(why) = boot() {
+        panic!("{why}");
+    }
 }
 
 /// The harness's `@cfg` configuration (`harness_cfg`), as IdyllBoot/ is told
@@ -3189,3 +3213,4 @@ fn driver_cases_written() {
     }
     eprintln!("the tree is at {}", dir.display());
 }
+

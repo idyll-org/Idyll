@@ -12,7 +12,7 @@ come here (*front/'s features, to port*, below).
 
 | Pass | Module | Status |
 | --- | --- | --- |
-| Tokens | `Token.idl`, `Lex.idl`, `LexMachine.idl` (written by Scythe from `lex/Token.scythe`), `Scythe/Scan.idl` | done: agrees with `idyllic-lexer` on every program, by its tokens and their kinds, `codata` and `cocase` among them |
+| Tokens | `Token.idl`, `Lex.idl`, `LexMachine.idl` (written by Scythe from `lex/Token.scythe`; it calls the `Scythe` package, `vendor/Scythe`) | done: agrees with `idyllic-lexer` on every program, by its tokens and their kinds, `codata` and `cocase` among them |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl`, `Depth.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); on 34 corners of codata, `cocase` and copatterns (docs/CODATA-PORT.md); on 15 programs nested deeper than it takes, each refused; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners, and the 34 of codata; the 83 of `@cfg` under each configuration; 35 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
@@ -59,8 +59,10 @@ is shared*), each checked alone within a minute, and then compared.
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
 `== <file>`. `compiler/idyllic/tests/boot.rs`
-builds IdyllBoot/ with the Rust compiler, as native code on Silo (`idyllic boot
--o ..`, which needs `silo` on the `PATH`), runs it over every program,
+builds IdyllBoot/ with the Rust compiler as the driver builds a package
+(`idyll build --release`: what `Idyll.toml` depends on, `vendor/`'s
+packages, compiled first), as native code on Silo (which needs `silo` on
+the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
 written the same way, with the harness in `tests/support/differential.rs`.
 
@@ -137,19 +139,21 @@ logos, from the Rust lexer's own patterns:
   variant with several patterns is several here (`Lex.kindOf` maps them
   back).
 - `src/LexMachine.idl` is the machine, written by Scythe's generator and
-  checked in: `scripts/lexer.sh` writes it again, and `scripts/lexer.sh
-  --check` says whether it is what the declaration makes. They need
-  `idyll`, git and the network, which `cargo test` does not have, so the
-  tests do not run them. Scythe is pinned at
-  `175d53967d67ea020cf9efa570aaff4d6edad8a1`; move the pin in
-  `scripts/lexer.sh`, here and in `LexMachine.idl`'s header (which the
-  script writes) together. The script also writes, under the header, the
-  `@allow` of the lints whose style Scythe's output is not held to, so
-  that `idyll lint --deny warnings` (which CI runs over IdyllBoot) passes.
-- `src/Scythe/Scan.idl` is the few pieces of Scythe's runtime the machine
-  calls, copied, so that IdyllBoot needs nothing but Std. Scythe is MIT or
-  Apache-2.0, at your option, as logos is: its notice and both licences are
-  beside it (`src/Scythe/COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`).
+  checked in: `scripts/lexer.sh` writes it again, with the generator of
+  the vendored Scythe (`vendor/Scythe`), and `scripts/lexer.sh --check`
+  says whether it is what the declaration makes. They need `idyll`, which
+  `cargo test` does not run, so the tests do not run them. Scythe is
+  pinned at `175d53967d67ea020cf9efa570aaff4d6edad8a1` in
+  `scripts/vendor.sh` (see *Lingua, vendored*), and `LexMachine.idl`'s
+  header, which the script writes, names that pin: when it moves, run
+  both scripts. The script also writes, under the header, the `@allow` of
+  the lints whose style Scythe's output is not held to, so that `idyll
+  lint --deny warnings` (which CI runs over IdyllBoot) passes.
+- What the machine calls, and what `Lex.idl` reads of its tokens, is
+  Scythe's runtime, `Scythe.Scan`: IdyllBoot depends on the `Scythe`
+  package (`Idyll.toml`), `vendor/Scythe`. Scythe is MIT or Apache-2.0, at
+  your option, as logos is: its notice and both licences are there
+  (`vendor/Scythe/COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`).
 - `Lex.idl` runs the machine (`nextLexeme`) and does what it does not: an
   error where no pattern matches is as far as the machine read
   (`reachLexeme`), rounded up to a whole character, as logos makes it; and
@@ -1212,12 +1216,16 @@ repository has them at the commit `scripts/vendor.sh` pins
 make). `vendor/README.md` says, for each, where it is from, the commit,
 its licence and what was left out.
 
-They are there for IdyllBoot to be written with Lingua's macros, and
-nothing here uses them yet: `Idyll.toml` names none of them, `idyllic
-IdyllBoot` reads `src/` alone, and `src/Scythe/` stays IdyllBoot's own
-copy of the pieces of Scythe its lexer calls, until IdyllBoot depends on
-the vendored Scythe (whose `Scythe.Scan` a module `Scythe.Scan` of its
-own would hide). `tests/boot.rs`'s
+They are there for IdyllBoot to be written with Lingua's macros.
+IdyllBoot depends on `Lingua` and `Scythe` from here (path dependencies
+in `Idyll.toml`), and so on all nine: the lexer machine calls Scythe's
+runtime (`Scythe.Scan`), and no module calls a Lingua macro yet.
+`tests/boot.rs` builds IdyllBoot as the driver does (`idyll build
+--release`), its dependencies compiled first, and CI's
+`scripts/boot-tests.sh build` the same way, through the tests' own
+`boot_is_built_as_the_driver_builds_it`; with the Rust compiler alone
+(`idyllic IdyllBoot`, which reads `src/` and no `[dependencies]`) it no
+longer builds. `tests/boot.rs`'s
 `boot_builds_with_lingua_as_the_driver_does` builds a program that calls
 `syntax!` (`compiler/idyllic/tests/lingua/TinySyntax/`, kept as text)
 with them, by IdyllBoot's driver and by the Rust one, and holds what its
@@ -1394,7 +1402,7 @@ the language's roadmap. So far:
   one: two types read back with different names for one variable were two
   `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
   compares by address, names and all is the nearer.
-- All of IdyllBoot/ runs on Glade too, `idyllic boot -- cut case.txt`: checked,
+- All of IdyllBoot/ runs on Glade too, `idyll run -- cut case.txt`: checked,
   lowered and started in about a minute, where a native build takes ten
   or more. Std is compiled in IdyllBoot/ on Glade in about a minute and a half,
   so a few builds are tried so in minutes.

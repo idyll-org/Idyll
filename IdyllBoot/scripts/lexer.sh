@@ -1,22 +1,19 @@
 #!/bin/sh
 # Write IdyllBoot's lexer machine again: src/LexMachine.idl, from the token
-# declaration lex/Token.scythe, by Scythe's generator at the commit pinned
-# here (https://github.com/idyll-org/scythe).
+# declaration lex/Token.scythe, by the generator of the Scythe package
+# IdyllBoot depends on: vendor/Scythe, the commit scripts/vendor.sh pins of
+# https://github.com/idyll-org/scythe.
 #
 #   IdyllBoot/scripts/lexer.sh           write src/LexMachine.idl
 #   IdyllBoot/scripts/lexer.sh --check   write it aside, and fail if it is
 #                                        not what is checked in
 #
-# It needs `idyll` (or IDYLL naming one), git and the network, to fetch
-# Scythe; SCYTHE names a checkout of it to use instead, which is moved to
-# the pinned commit if it is not there. `cargo test` does not run this: the
-# tests cannot reach Scythe. Run it whenever the declaration changes, or
-# when the pin is moved (and update IdyllBoot/README.md's pin with it).
+# It needs `idyll` (or IDYLL naming one), which builds and runs a small
+# program over vendor/Scythe; not the network. `cargo test` does not run
+# this. Run it whenever the declaration changes, or when Scythe's pin is
+# moved (scripts/vendor.sh), which the header it writes names.
 
 set -eu
-
-SCYTHE_REPO=https://github.com/idyll-org/scythe
-SCYTHE_REV=175d53967d67ea020cf9efa570aaff4d6edad8a1
 
 check=no
 case "${1:-}" in
@@ -28,21 +25,49 @@ esac
 boot="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+idyll="${IDYLL:-idyll}"
 
-if [ -n "${SCYTHE:-}" ]; then
-    scythe="$SCYTHE"
-    if [ "$(git -C "$scythe" rev-parse HEAD)" != "$SCYTHE_REV" ]; then
-        git -C "$scythe" fetch --quiet origin
-        git -C "$scythe" checkout --quiet "$SCYTHE_REV"
-    fi
-else
-    scythe="$work/scythe"
-    git clone --quiet "$SCYTHE_REPO" "$scythe"
-    git -C "$scythe" checkout --quiet "$SCYTHE_REV"
-fi
+SCYTHE_REPO=https://github.com/idyll-org/scythe
+SCYTHE_REV=$(awk '$1 == "Scythe" { print $3 }' "$boot/scripts/vendor.sh")
+[ -n "$SCYTHE_REV" ] || { echo "$0: scripts/vendor.sh pins no Scythe" >&2; exit 1; }
+
+# The generator: the declaration in one file, the module of its lexer
+# written to another, by `Scythe.generate`, as Scythe's own
+# scripts/generate.sh runs it (and then sets it out with `idyll fmt`)
+mkdir -p "$work/Generate/src"
+{
+    echo '[package]'
+    echo 'name = "Generate"'
+    echo 'version = "0.1.0"'
+    echo
+    echo '[dependencies]'
+    echo "Scythe = { path = \"$boot/vendor/Scythe\" }"
+} >"$work/Generate/Idyll.toml"
+cat >"$work/Generate/src/Main.idl" <<'END'
+use Scythe (generate)
+
+main : () -> () ! Eff
+main u =
+  case args () of
+    from :: to :: Nil ->
+      case readToString from of
+        Err why -> stop (from ++ ": " ++ why)
+        Ok source ->
+          case generate source of
+            Err why -> stop (from ++ ": " ++ why)
+            Ok out ->
+              case writeString to out of
+                Err why -> stop (to ++ ": " ++ why)
+                Ok _ -> ()
+    _ -> stop "usage: Generate DECLARATION OUTPUT"
+
+stop : String -> () ! Eff
+stop msg = let _ = putErr (msg ++ "\n") in exit 1
+END
 
 out="$work/LexMachine.idl"
-sh "$scythe/scripts/generate.sh" "$boot/lex/Token.scythe" "$out.raw" >/dev/null
+(cd "$work/Generate" && "$idyll" run -- "$boot/lex/Token.scythe" "$out.raw")
+"$idyll" fmt "$out.raw" >/dev/null 2>&1 || true
 # the generator's first line, then where the file came from, and the lints
 # the module allows: what Scythe writes is not held to IdyllBoot's style
 # (`idyll lint --deny warnings` runs over IdyllBoot in CI)
@@ -50,8 +75,8 @@ sh "$scythe/scripts/generate.sh" "$boot/lex/Token.scythe" "$out.raw" >/dev/null
     head -n 1 "$out.raw"
     echo "--"
     echo "-- From IdyllBoot/lex/Token.scythe, by Scythe $SCYTHE_REV"
-    echo "-- ($SCYTHE_REPO), with IdyllBoot/scripts/lexer.sh. Scythe is MIT"
-    echo "-- or Apache-2.0: src/Scythe/COPYRIGHT."
+    echo "-- ($SCYTHE_REPO), vendor/Scythe, with IdyllBoot/scripts/lexer.sh."
+    echo "-- Scythe is MIT or Apache-2.0: vendor/Scythe/COPYRIGHT."
     echo
     echo '@allow("ctor-prefix", "guards", "let-chain", "repeated-path")'
     tail -n +2 "$out.raw"
