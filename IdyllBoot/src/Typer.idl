@@ -3434,7 +3434,8 @@ caseType ty s scrutinee (CaseAlt h n vs b :: rest) alike first =
           | otherwise ->
             case first of
               Just (t1, th) -> caseType ty s scrutinee rest (alike and same ty t1 t) first
-              Nothing -> caseType ty s scrutinee rest alike (Just (t, outsideThere ty s inner found)))
+              Nothing ->
+                caseType ty s scrutinee rest alike (Just (t, outsideThere ty s inner found)))
 
 -- What an alternative found to be `found`, in `inner`, is outside it, with
 -- what is matched there put in.

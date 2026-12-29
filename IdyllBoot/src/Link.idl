@@ -182,7 +182,8 @@ prune ck program =
           -- how many of them are top-level definitions: past those a local
           -- definition's are those of the one it is in, at levels that later
           -- definitions have too)
-          start = (base + n, base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
+          start =
+            (base + n, base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
           rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
           _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
       in (rebuilt lets (getRef liveLets) 0 body, getRef liveRecs)
@@ -267,8 +268,7 @@ recWork recs live (u :: rest) =
     Just d
       | M.member u (getRef live) -> recWork recs live rest
       | otherwise ->
-        let _ = setRef live (M.insert u True (getRef live))
-        in workOf d :: recWork recs live rest
+        let _ = setRef live (M.insert u True (getRef live)) in workOf d :: recWork recs live rest
     Nothing -> recWork recs live rest
 
 -- A recursive definition as `work` takes it: a local one's variables past

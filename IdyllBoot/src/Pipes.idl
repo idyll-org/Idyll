@@ -150,8 +150,7 @@ parameters c = 0
 -- all.
 letsRewritten : Pipes -> Core -> Int -> List Int -> Core ! Checks
 letsRewritten p (Let x rhs body) depth (u :: us) =
-  let rhs2 = rewrite p rhs depth depth
-  in Let x rhs2 (letsRewritten p body (depth + 1) us)
+  let rhs2 = rewrite p rhs depth depth in Let x rhs2 (letsRewritten p body (depth + 1) us)
 letsRewritten p c depth us = rewrite p c depth depth
 
 -- The live recursive definitions rewritten, each in its context: what it
@@ -160,8 +159,7 @@ recsRewritten : Pipes -> Map Int Bool -> List RecDef -> List RecDef ! Checks
 recsRewritten p live Nil = Nil
 recsRewritten p live (d :: rest)
   | M.member d.rdUnique live =
-    let d2 = { d | rdCore = rewrite p d.rdCore d.rdLvl (top d) }
-    in d2 :: recsRewritten p live rest
+    let d2 = { d | rdCore = rewrite p d.rdCore d.rdLvl (top d) } in d2 :: recsRewritten p live rest
   | otherwise = d :: recsRewritten p live rest
 
 -- Where the variables of the top-level definition `d` is, or is in, start.
@@ -296,9 +294,7 @@ under p c level =
 
 undersAll : Pipes -> List Core -> Int -> List Core ! Checks
 undersAll p Nil level = Nil
-undersAll p (c :: rest) level =
-  let c2 = under p c level
-  in c2 :: undersAll p rest level
+undersAll p (c :: rest) level = let c2 = under p c level in c2 :: undersAll p rest level
 
 -- Whether `u` is a local recursive definition with more variables than
 -- `level` where it is defined.
