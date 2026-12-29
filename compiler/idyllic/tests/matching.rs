@@ -957,3 +957,65 @@ fn a_let_is_what_it_is_bound_to_in_the_types_after_it() {
     let bad = "bad : Vec2 (S2 Z2) Int\nbad = let n = S2 (S2 Z2) in let v : Vec2 n Int = VCons 1 (VCons 2 VNil) in v\n\n";
     assert!(checked(format!("{nat}{bad}1\n")).iter().any(|d| d.starts_with("type mismatch")), "{:?}", checked(format!("{nat}{bad}1\n")));
 }
+
+/// Each diagnostic's severity, headline and first label.
+fn said(out: &pipeline::Output) -> Vec<String> {
+    out.diagnostics
+        .iter()
+        .map(|d| {
+            let label = d.labels.first().map_or(String::new(), |l| format!(": {}", l.message));
+            format!("{:?} {}{label}", d.severity, d.message)
+        })
+        .collect()
+}
+
+const HIDES: &str = "Warning `otherwise` here hides the prelude's: a guard `| otherwise` in its scope tests this one";
+
+/// What a program says, which is only `HIDES`, and the value it comes to.
+#[track_caller]
+fn hides_and_is(src: &str, value: &str) {
+    let out = run(src);
+    assert_eq!(said(&out), vec![HIDES.to_string()], "{src}");
+    assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v.to_string() == value), "{src}\n{:?}", out.evaluation);
+}
+
+#[test]
+fn a_parameter_called_otherwise_is_warned_of_where_it_is_bound() {
+    // what the Mira games met: a guard `| otherwise` after it tests it
+    hides_and_is("pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = 0\n  | otherwise = n\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n", "73");
+}
+
+#[test]
+#[ignore = "known bug: with a `where`, the parser takes a last guard `| otherwise` to hold by its name, so a parameter of that name that is false runs its body"]
+fn a_guard_on_a_parameter_called_otherwise_with_a_where_still_tests_it() {
+    // with a `where`, the last guard was once taken to hold by its name
+    // alone, so `pick False 3` was 3, not the next equation's 7
+    hides_and_is(
+        "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n",
+        "73",
+    );
+}
+
+#[test]
+#[ignore = "known bug: with a `where`, the parser takes a last guard `| otherwise` to hold by its name, though the `where` binds it"]
+fn a_where_that_binds_otherwise_is_what_its_guard_tests() {
+    hides_and_is("pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n", "79");
+}
+
+#[test]
+fn any_local_called_otherwise_is_warned_of() {
+    hides_and_is("(\\otherwise -> otherwise) True\n", "True");
+    hides_and_is("let otherwise = False in otherwise\n", "False");
+    hides_and_is("f : Bool\nf =\n  let otherwise = False\n      y = 1\n  in otherwise\n\nf\n", "False");
+    hides_and_is("case Just False of\n  Just otherwise -> otherwise\n  Nothing -> True\n", "False");
+}
+
+#[test]
+fn a_top_level_otherwise_is_warned_of_and_its_guards_test_it() {
+    hides_and_is("otherwise : Bool\notherwise = False\n\nf : Int -> Int\nf n\n  | n < 0 = 0\n  | otherwise = n\nf n = 7\n\nf 3\n", "7");
+}
+
+#[test]
+fn the_prelude_s_otherwise_is_not_warned_of() {
+    accepts("f : (n : [] Int) -> Int\nf n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\n\nf 3\n");
+}

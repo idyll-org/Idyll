@@ -2443,6 +2443,11 @@ fn check_module_as(
     } else {
         body
     };
+    // what the program exports to C: nothing, from `idyll test`'s, which is
+    // run as a program, not built as a library of what its packages export
+    // (a package of tests that depends on bindings, as a game's scripts on
+    // Mira's, would run none of them)
+    let exported = if m.testing && entry { Vec::new() } else { exports };
     tc.judge_declared(m.linear_body);
     let ran_main = m.body.is_none() && body.is_some();
     let program = body.as_ref().map(|(core, _)| Checker::wrap_lets(core.clone(), lets.clone()));
@@ -2581,6 +2586,7 @@ fn check_module_as(
     let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
+    compiled.testing = m.testing && entry;
     compiled.symbols = symbols
         .iter()
         .filter(|(u, _)| (m.uniques.0..m.uniques.1).contains(*u))
@@ -2634,8 +2640,8 @@ fn check_module_as(
         errors,
         symbols,
         toplevel,
-        roots: exports.iter().map(|(u, _, _)| *u).collect(),
-        exports,
+        roots: exported.iter().map(|(u, _, _)| *u).collect(),
+        exports: exported,
         extracts: m.extracts.clone(),
         pure,
         catalog,

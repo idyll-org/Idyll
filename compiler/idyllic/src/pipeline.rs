@@ -1036,6 +1036,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         renamed
             .errors
             .iter()
+            .chain(&renamed.warnings)
             .map(rename::RenameError::to_diagnostic),
     );
     let prepare = |module: &mut idyllic_hir::Module| {
@@ -1172,7 +1173,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
     let mut renamed = rename::rename_package(&package.name, &modules, &direct, first_unique, package.linear);
     renamed.module.version = package.version.clone();
-    diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
+    diagnostics.extend(renamed.errors.iter().chain(&renamed.warnings).map(rename::RenameError::to_diagnostic));
     let node_count = renamed.spans.len();
     let (module, checked) = match check {
         true => {
@@ -1442,7 +1443,7 @@ pub(crate) fn check_part(
     let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned, prelude };
     let mut renamed = rename::rename_part(&package.name, &modules, direct, first, package.linear, at);
     renamed.module.version = package.version.clone();
-    let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
+    let mut said: Vec<Diagnostic> = renamed.errors.iter().chain(&renamed.warnings).map(rename::RenameError::to_diagnostic).collect();
     let all: Vec<&CompiledPackage> = all.iter().copied().chain(imported.iter().copied()).collect();
     let node_count = renamed.spans.len();
     let placed = places(package, debug_info, sources, &renamed.spans);
