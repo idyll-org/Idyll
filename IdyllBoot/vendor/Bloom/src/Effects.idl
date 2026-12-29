@@ -1,0 +1,169 @@
+-- Text effects -- bold, italic, the underlines and the rest -- as a set: the
+-- crate's `src/effect.rs`.
+--
+-- Copyright the anstyle contributors, and the Idyll port's authors.
+-- Dual-licensed under Apache-2.0 or MIT: see COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Num.Bits (bitAnd, bitOr, bitNot, shl)
+use Std.String as S
+
+-- One effect.
+@pub
+data Effect
+  = Bold
+  | Dimmed
+  | Italic
+  | Underline
+  | DoubleUnderline
+  | CurlyUnderline
+  | DottedUnderline
+  | DashedUnderline
+  | Blink
+  | Invert
+  | Hidden
+  | Strikethrough
+
+-- A set of effects.
+@pub
+data Effects = Effects Int
+
+-- Every effect, in the order they are written out.
+@pub
+allEffects : Vector Effect
+allEffects =
+  V.fromList #[
+    Effect.Bold,
+    Effect.Dimmed,
+    Effect.Italic,
+    Effect.Underline,
+    Effect.DoubleUnderline,
+    Effect.CurlyUnderline,
+    Effect.DottedUnderline,
+    Effect.DashedUnderline,
+    Effect.Blink,
+    Effect.Invert,
+    Effect.Hidden,
+    Effect.Strikethrough
+  ]
+
+effectIndex : Effect -> Int
+effectIndex e =
+  case e of
+    Effect.Bold -> 0
+    Effect.Dimmed -> 1
+    Effect.Italic -> 2
+    Effect.Underline -> 3
+    Effect.DoubleUnderline -> 4
+    Effect.CurlyUnderline -> 5
+    Effect.DottedUnderline -> 6
+    Effect.DashedUnderline -> 7
+    Effect.Blink -> 8
+    Effect.Invert -> 9
+    Effect.Hidden -> 10
+    Effect.Strikethrough -> 11
+
+-- The effect's name, as the crate prints it.
+@pub
+effectName : Effect -> String
+effectName e =
+  case e of
+    Effect.Bold -> "BOLD"
+    Effect.Dimmed -> "DIMMED"
+    Effect.Italic -> "ITALIC"
+    Effect.Underline -> "UNDERLINE"
+    Effect.DoubleUnderline -> "DOUBLE_UNDERLINE"
+    Effect.CurlyUnderline -> "CURLY_UNDERLINE"
+    Effect.DottedUnderline -> "DOTTED_UNDERLINE"
+    Effect.DashedUnderline -> "DASHED_UNDERLINE"
+    Effect.Blink -> "BLINK"
+    Effect.Invert -> "INVERT"
+    Effect.Hidden -> "HIDDEN"
+    Effect.Strikethrough -> "STRIKETHROUGH"
+
+effectCode : Effect -> String
+effectCode e =
+  case e of
+    Effect.Bold -> "1"
+    Effect.Dimmed -> "2"
+    Effect.Italic -> "3"
+    Effect.Underline -> "4"
+    Effect.DoubleUnderline -> "21"
+    Effect.CurlyUnderline -> "4:3"
+    Effect.DottedUnderline -> "4:4"
+    Effect.DashedUnderline -> "4:5"
+    Effect.Blink -> "5"
+    Effect.Invert -> "7"
+    Effect.Hidden -> "8"
+    Effect.Strikethrough -> "9"
+
+-- The sequence that turns the effect on.
+@pub
+renderEffect : Effect -> String
+renderEffect e = "\U0000001B[${effectCode e}m"
+
+bits : Effects -> Int
+bits es = case es of { Effects b -> b }
+
+-- No effects.
+@pub
+plain : Effects
+plain = Effects 0
+
+-- The set holding just `e`.
+@pub
+effectSet : Effect -> Effects
+effectSet e = Effects (shl 1 (effectIndex e))
+
+-- `es` with the effects of `other` added.
+@pub
+insertEffects : Effects -> Effects -> Effects
+insertEffects es other = Effects (bitOr (bits es) (bits other))
+
+-- The set holding each of `es`.
+@pub
+effectsOf : Vector Effect -> Effects
+effectsOf es = V.foldl (\acc e -> insertEffects acc (effectSet e)) plain es
+
+-- Whether `es` is empty.
+@pub
+isPlainEffects : Effects -> Bool
+isPlainEffects es = bits es == 0
+
+-- Whether `es` holds every effect in `other`.
+@pub
+containsEffects : Effects -> Effects -> Bool
+containsEffects es other = bitAnd (bits es) (bits other) == bits other
+
+-- Whether `es` holds `e`.
+@pub
+hasEffect : Effects -> Effect -> Bool
+hasEffect es e = containsEffects es (effectSet e)
+
+-- `es` with the effects of `other` taken out.
+@pub
+removeEffects : Effects -> Effects -> Effects
+removeEffects es other = Effects (bitAnd (bits es) (bitNot (bits other)))
+
+-- `es` with the effects of `other` added if `enable`, taken out if not.
+@pub
+setEffects : Effects -> Effects -> Bool -> Effects
+setEffects es other enable
+  | enable = insertEffects es other
+  | otherwise = removeEffects es other
+
+-- The effects in `es`, in order.
+@pub
+effectsList : Effects -> Vector Effect
+effectsList es = V.filter (hasEffect es) allEffects
+
+-- The sequences that turn on every effect in `es`.
+@pub
+renderEffects : Effects -> String
+renderEffects es = es |> effectsList |> V.map renderEffect |> V.toList |> S.join ""
+
+-- `es` as the crate's `Debug` prints it: `Effects(BOLD | ITALIC)`.
+@pub
+effectsDebug : Effects -> String
+effectsDebug es = "Effects(${S.join " | " (V.toList (V.map effectName (effectsList es)))})"

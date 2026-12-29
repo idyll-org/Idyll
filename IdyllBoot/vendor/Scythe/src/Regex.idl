@@ -1,0 +1,391 @@
+-- Regular expressions, as much of them as a lexer needs.
+--
+-- A pattern is read into a tree here and turned into a machine elsewhere. What
+-- is supported is what a token looks like: bytes, classes, the three
+-- repetitions, alternation and grouping. There are no captures, no
+-- backreferences and no anchors -- a lexer matches from where it stands and
+-- takes the longest match, so there is nothing for those to mean.
+--
+-- Bytes, not characters: a pattern is matched against the input's bytes, and a
+-- class of ASCII ranges means what it says. `.` is any byte but a newline.
+-- `\x80` is a byte by its two hex digits, which is how a pattern names one a
+-- string cannot hold alone -- UTF-8's, above 127, to tell a character's
+-- leading byte from the ones that follow it.
+--
+-- Or characters, read by `parseUtf8` (a declaration's `@utf8`): logos's way
+-- with a `&str`. `.`, a negated class and `\D \W \S` are then any one
+-- character they do not leave out, written out as the UTF-8 byte sequences of
+-- those characters (at the bottom of this file), so the machine that runs is
+-- still one over bytes.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bytes (stringToBytes)
+use Std.Bool (not)
+use Std.Sort (sortOn)
+
+@pub
+@derive(PartialEq, Debug)
+data Re
+  -- One byte, exactly this one.
+  = Lit Int
+  -- One byte from these ranges, or -- negated -- from none of them.
+  | Class Bool (Vector (Int, Int))
+  | Cat (Vector Re)
+  | Alt (Vector Re)
+  | Star Re
+  -- The empty string, which is what a pattern with nothing in it matches.
+  | Empty
+
+use Re.*
+
+-- `pattern` as a tree, or what is wrong with it.
+@pub
+parse : String -> Result String Re
+parse pattern = parseIn False pattern
+
+-- `pattern` read as logos reads one by default, over characters rather than
+-- bytes: `.`, a negated class and `\D \W \S` match any one character but
+-- those they leave out -- the two, three or four bytes of a character above
+-- 127 included, and never half of one -- a class may name such characters,
+-- and `\xNN` is the character U+00NN. All of it is written out as the UTF-8
+-- byte sequences of those characters, so the machine is the same machine,
+-- over bytes. (`\d \w \s` stay ASCII, as they are in bytes.)
+@pub
+parseUtf8 : String -> Result String Re
+parseUtf8 pattern = parseIn True pattern
+
+-- `pattern` over characters (`u`) or bytes.
+parseIn : Bool -> String -> Result String Re
+parseIn u pattern =
+  let bytes = V.map toInt (V.fromArray (stringToBytes pattern))
+  in case alternation u bytes 0 of
+    Err e -> Err e
+    Ok (re, at) -> if at == V.len bytes then Ok re else Err "a `)` with no `(` before it"
+
+-- `a|b|c`
+@terminating
+alternation : Bool -> Vector Int -> Int -> Result String (Re, Int)
+alternation u bytes at =
+  case sequence u bytes at of
+    Err e -> Err e
+    Ok (first, next) -> alternationRest u bytes next (V.singleton first)
+
+@terminating
+alternationRest : Bool -> Vector Int -> Int -> Vector Re -> Result String (Re, Int)
+alternationRest u bytes at sofar
+  | byteAt bytes at == 124 =
+    case sequence u bytes (at + 1) of
+      Err e -> Err e
+      Ok (re, next) -> alternationRest u bytes next (V.pushBack sofar re)
+  | V.len sofar == 1 = Ok (V.getOr Empty sofar 0, at)
+  | otherwise = Ok (Alt sofar, at)
+
+-- A run of repeated atoms, which ends at `|`, `)` or the end of the pattern.
+@terminating
+sequence : Bool -> Vector Int -> Int -> Result String (Re, Int)
+sequence u bytes at = sequenceRest u bytes at V.empty
+
+@terminating
+sequenceRest : Bool -> Vector Int -> Int -> Vector Re -> Result String (Re, Int)
+sequenceRest u bytes at sofar =
+  let b = byteAt bytes at
+  in if b == 0 - 1 or b == 124 or b == 41
+    then if V.len sofar == 1
+      then Ok (V.getOr Empty sofar 0, at)
+      else if V.isEmpty sofar then Ok (Empty, at) else Ok (Cat sofar, at)
+    else case repeated u bytes at of
+      Err e -> Err e
+      Ok (re, next) -> sequenceRest u bytes next (V.pushBack sofar re)
+
+-- An atom and whatever `*`, `+` or `?` follows it.
+@terminating
+repeated : Bool -> Vector Int -> Int -> Result String (Re, Int)
+repeated u bytes at =
+  case atom u bytes at of
+    Err e -> Err e
+    Ok (re, next) -> Ok (suffixes bytes next re)
+
+@terminating
+suffixes : Vector Int -> Int -> Re -> (Re, Int)
+suffixes bytes at re
+  | b == 42 = suffixes bytes (at + 1) (Star re)
+  -- `r+` is `r r*` and `r?` is `r` or nothing: both are written out here, so
+  -- that what comes after has three shapes to think about rather than five.
+  | b == 43 = suffixes bytes (at + 1) (Cat (V.fromList #[re, Star re]))
+  | b == 63 = suffixes bytes (at + 1) (Alt (V.fromList #[re, Empty]))
+  | otherwise = (re, at)
+  where
+    b = byteAt bytes at
+
+@terminating
+atom : Bool -> Vector Int -> Int -> Result String (Re, Int)
+atom u bytes at
+  | b == 0 - 1 = Err "a pattern that stops in the middle"
+  | b == 40 = group u bytes (at + 1)
+  | b == 91 = charClass u bytes (at + 1)
+  | b == 46 = Ok (classOf u True (V.singleton (10, 10)), at + 1)
+  | b == 92 = escape u bytes (at + 1)
+  | b == 42 or b == 43 or b == 63 = Err "a repetition with nothing before it"
+  -- Over characters, a character of several bytes is one atom, so
+  -- that `é+` repeats all of it.
+  | u and b >= 192 = Ok (Cat (V.map Lit (V.slice bytes at (at + width b))), at + width b)
+  | otherwise = Ok (Lit b, at + 1)
+  where
+    b = byteAt bytes at
+
+@terminating
+group : Bool -> Vector Int -> Int -> Result String (Re, Int)
+group u bytes at =
+  case alternation u bytes at of
+    Err e -> Err e
+    Ok (re, next) ->
+      if byteAt bytes next == 41 then Ok (re, next + 1) else Err "a `(` with no `)` after it"
+
+-- `[abc]`, `[a-z0-9_]`, `[^ \t]`
+charClass : Bool -> Vector Int -> Int -> Result String (Re, Int)
+charClass u bytes at =
+  let negated = byteAt bytes at == 94
+      from = if negated then at + 1 else at
+  in case classItems u bytes from V.empty of
+    Err e -> Err e
+    Ok (ranges, next) ->
+      if V.isEmpty ranges
+        then Err "a class with nothing in it"
+        else Ok (classOf u negated ranges, next)
+
+@terminating
+classItems
+   : Bool
+  -> Vector Int
+  -> Int
+  -> Vector (Int, Int)
+  -> Result String (Vector (Int, Int), Int)
+classItems u bytes at sofar
+  | b == 0 - 1 = Err "a `[` with no `]` after it"
+  | b == 93 = Ok (sofar, at + 1)
+  | otherwise =
+    case classByte u bytes at of
+      Err e -> Err e
+      Ok (lo, next) ->
+        -- `a-z`, but a `-` before the `]` is just a hyphen.
+        if byteAt bytes next == 45 and byteAt bytes (next + 1) != 93 and byteAt bytes (next + 1) != 0 - 1
+          then case classByte u bytes (next + 1) of
+            Err e -> Err e
+            Ok (hi, after) ->
+              if hi < lo
+                then Err "a range that runs backwards"
+                else classItems u bytes after (V.pushBack sofar (lo, hi))
+          else classItems u bytes next (V.pushBack sofar (lo, lo))
+  where
+    b = byteAt bytes at
+
+-- One byte inside a class, which may be escaped -- or, over characters, one
+-- character, by its code point.
+classByte : Bool -> Vector Int -> Int -> Result String (Int, Int)
+classByte u bytes at
+  | u and b >= 192 = Ok (decoded bytes at, at + width b)
+  | b != 92 = Ok (b, at + 1)
+  | otherwise =
+    let e = byteAt bytes (at + 1)
+    in if e == 0 - 1
+      then Err "a `\\` at the end of a pattern"
+      else if e == 120 then hexByte bytes (at + 2) else Ok (unescape e, at + 2)
+  where
+    b = byteAt bytes at
+
+-- `\x41`: the byte of two hex digits, which is how a pattern names a byte a
+-- string cannot hold on its own -- one of UTF-8's, above 127.
+hexByte : Vector Int -> Int -> Result String (Int, Int)
+hexByte bytes at =
+  case (hexDigit (byteAt bytes at), hexDigit (byteAt bytes (at + 1))) of
+    (Just hi, Just lo) -> Ok (hi * 16 + lo, at + 2)
+    _ -> Err "`\\x` takes two hex digits, as `\\x80`"
+
+hexDigit : Int -> Maybe Int
+hexDigit b
+  | b >= 48 and b <= 57 = Just (b - 48)
+  | b >= 97 and b <= 102 = Just (b - 87)
+  | b >= 65 and b <= 70 = Just (b - 55)
+  | otherwise = Nothing
+
+escape : Bool -> Vector Int -> Int -> Result String (Re, Int)
+escape u bytes at
+  | b == 0 - 1 = Err "a `\\` at the end of a pattern"
+  -- The classes that have a letter of their own.
+  | b == 100 = Ok (Class False digits, at + 1)
+  | b == 68 = Ok (classOf u True digits, at + 1)
+  | b == 119 = Ok (Class False wordBytes, at + 1)
+  | b == 87 = Ok (classOf u True wordBytes, at + 1)
+  | b == 115 = Ok (Class False spaces, at + 1)
+  | b == 83 = Ok (classOf u True spaces, at + 1)
+  | b == 120 =
+    case hexByte bytes (at + 1) of
+      Ok (x, next) -> Ok (if u then classOf u False (V.singleton (x, x)) else Lit x, next)
+      Err e -> Err e
+  | otherwise = Ok (Lit (unescape b), at + 1)
+  where
+    b = byteAt bytes at
+
+unescape : Int -> Int
+unescape b
+  | b == 110 = 10
+  | b == 116 = 9
+  | b == 114 = 13
+  | b == 48 = 0
+  | otherwise = b
+
+-- How specific a pattern is, as logos measures it to choose between two that
+-- match the same text (its `Pattern::priority`): 2 for each character of
+-- text, 2 for a class, the sum along a sequence, the least of an alternation,
+-- and nothing for what may be left out -- `r*`, `r?` -- so `r+` counts as one
+-- `r`. A character is counted once, not per byte: a byte that only continues
+-- a character (`\x80` to `\xBF`), or a class of nothing else, counts 0.
+@pub
+@terminating
+priority : Re -> Int
+priority re =
+  case re of
+    Lit b -> if b >= 128 and b < 192 then 0 else 2
+    Class negated ranges -> if not negated and V.all (\r -> continues r) ranges then 0 else 2
+    Cat rs -> V.foldl (\acc r -> acc + priority r) 0 rs
+    Alt rs ->
+      V.foldl (\acc r -> let p = priority r in if acc < 0 or p < acc then p else acc) (0 - 1) rs
+    Star r -> 0
+    Empty -> 0
+
+continues : (Int, Int) -> Bool
+continues (lo, hi) = lo >= 128 and hi < 192
+
+@pub
+digits : Vector (Int, Int)
+digits = V.singleton (48, 57)
+
+@pub
+wordBytes : Vector (Int, Int)
+wordBytes = V.fromList #[(48, 57), (65, 90), (95, 95), (97, 122)]
+
+@pub
+spaces : Vector (Int, Int)
+spaces = V.fromList #[(9, 10), (13, 13), (32, 32)]
+
+-- --- characters, as UTF-8 ---------------------------------------------------------
+--
+-- Over characters a class is a set of code points, and the machine reads
+-- bytes, so the set is written out as the byte sequences that encode it: a
+-- handful of sequences of byte ranges, `[\xC2-\xDF][\x80-\xBF]` and the
+-- like, as regex-syntax's `Utf8Sequences` cuts them (and as logos's machine
+-- reads a `&str`). Surrogates, U+D800 to U+DFFF, are no characters, and never
+-- matched.
+
+-- A class: bytes as they are, or, over characters, code points as UTF-8. A
+-- class of ASCII alone is the same either way.
+classOf : Bool -> Bool -> Vector (Int, Int) -> Re
+classOf u negated ranges
+  | not u or (not negated and V.all (\r -> highOf r < 128) ranges) = Class negated ranges
+  | otherwise =
+    utf8Of (if negated
+      then codeGaps (sortOn lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
+      else ranges)
+
+-- Every character in `ranges` of code points, as a pattern over its bytes.
+@pub
+utf8Of : Vector (Int, Int) -> Re
+utf8Of ranges =
+  let seqs = V.concatMap (\r -> sequencesOf (lowOf r) (highOf r)) (V.concatMap noSurrogates ranges)
+      res = V.map sequenceRe seqs
+  in if V.len res == 1 then V.getOr Empty res 0 else Alt res
+
+sequenceRe : Vector (Int, Int) -> Re
+sequenceRe seq
+  | V.len seq == 1 = Class False seq
+  | otherwise = Cat (V.map (\r -> Class False (V.singleton r)) seq)
+
+-- The code points up to U+10FFFF that `sorted` leaves out.
+codeGaps : List (Int, Int) -> Int -> Vector (Int, Int) -> Vector (Int, Int)
+codeGaps Nil at sofar
+  | at <= 1114111 = V.pushBack sofar (at, 1114111)
+  | otherwise = sofar
+codeGaps ((lo, hi) :: rest) at sofar =
+  let kept = if at < lo then V.pushBack sofar (at, lo - 1) else sofar
+  in codeGaps rest (if hi + 1 > at then hi + 1 else at) kept
+
+-- A range of code points with the surrogates taken out.
+noSurrogates : (Int, Int) -> Vector (Int, Int)
+noSurrogates (lo, hi) =
+  V.filter
+    (\r -> lowOf r <= highOf r)
+    (if hi < 55296 or lo > 57343
+      then V.singleton (lo, hi)
+      else V.fromList #[(lo, 55295), (57344, hi)])
+
+-- The code points `lo` to `hi` as UTF-8: sequences of byte ranges, each
+-- sequence one length, where every byte of the range may follow every byte of
+-- the one before. A range is cut where the encoding's length changes, then
+-- where its continuation bytes would not run their full course.
+@terminating
+sequencesOf : Int -> Int -> Vector (Vector (Int, Int))
+sequencesOf lo hi
+  | lo > hi = V.empty
+  | lo <= 127 and hi > 127 = V.append (sequencesOf lo 127) (sequencesOf 128 hi)
+  | lo <= 2047 and hi > 2047 = V.append (sequencesOf lo 2047) (sequencesOf 2048 hi)
+  | lo <= 65535 and hi > 65535 = V.append (sequencesOf lo 65535) (sequencesOf 65536 hi)
+  | otherwise = cutAt lo hi 1
+
+-- With `i` continuation bytes' worth of low bits, `p`: where `lo` and `hi`
+-- differ above them, the low bits of `lo` must start at all zeros and those of
+-- `hi` end at all ones, or the range is cut there.
+@terminating
+cutAt : Int -> Int -> Int -> Vector (Vector (Int, Int))
+cutAt lo hi i
+  | i > 3 = V.singleton (V.zip (encoded lo) (encoded hi))
+  | lo / p != hi / p and lo % p != 0 =
+    V.append (sequencesOf lo (lo - lo % p + p - 1)) (sequencesOf (lo - lo % p + p) hi)
+  | lo / p != hi / p and hi % p != p - 1 =
+    V.append (sequencesOf lo (hi - hi % p - 1)) (sequencesOf (hi - hi % p) hi)
+  | otherwise = cutAt lo hi (i + 1)
+  where
+    p = pow64 i
+
+@terminating
+pow64 : Int -> Int
+pow64 i
+  | i <= 0 = 1
+  | otherwise = 64 * pow64 (i - 1)
+
+-- A code point's UTF-8 bytes.
+@pub
+encoded : Int -> Vector Int
+encoded c
+  | c < 128 = V.singleton c
+  | c < 2048 = V.fromList #[192 + c / 64, 128 + c % 64]
+  | c < 65536 = V.fromList #[224 + c / 4096, 128 + (c / 64) % 64, 128 + c % 64]
+  | otherwise =
+    V.fromList #[240 + c / 262144, 128 + (c / 4096) % 64, 128 + (c / 64) % 64, 128 + c % 64]
+
+-- The code point of the character whose first byte is at `at`.
+decoded : Vector Int -> Int -> Int
+decoded bytes at =
+  let b = byteAt bytes at
+      n = width b
+      lead = if n == 2 then b - 192 else if n == 3 then b - 224 else b - 240
+  in V.foldl (\acc k -> acc * 64 + (byteAt bytes (at + k) - 128)) lead (V.range 1 n)
+
+-- How many bytes a character takes, from its first.
+width : Int -> Int
+width b
+  | b < 128 = 1
+  | b < 224 = 2
+  | b < 240 = 3
+  | otherwise = 4
+
+lowOf : (Int, Int) -> Int
+lowOf (lo, _) = lo
+
+highOf : (Int, Int) -> Int
+highOf (_, hi) = hi
+
+-- The byte at `i`, or -1 where there is none: a pattern is read by looking at
+-- one byte at a time, and "there is no byte" is a case every look has.
+byteAt : Vector Int -> Int -> Int
+byteAt bytes i = V.getOr (0 - 1) bytes i

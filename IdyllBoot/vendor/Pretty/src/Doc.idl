@@ -1,0 +1,275 @@
+-- Documents and the functions that build them: the crate's `Doc` and the
+-- methods of its `DocAllocator` and `DocBuilder`.
+--
+-- Copyright Jonathan Sterling, Darin Morrison, Markus Westerlind and the
+-- pretty.rs contributors, and the Idyll port's authors. Licensed under MIT:
+-- see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Cmp (min)
+use UnicodeWidth (width)
+
+-- A document, annotated with values of type `a`.
+--
+-- `Text` is measured in bytes, as the crate measures its text variants when
+-- they are made by hand. `text` makes a `RenderLen` of text that is not all
+-- ASCII, measured in terminal columns. The crate calls `Empty` `Nil`, a name
+-- Idyll's lists already use.
+@pub
+data Doc a
+  = Empty
+  | Append (Doc a) (Doc a)
+  | Group (Doc a)
+  | FlatAlt (Doc a) (Doc a)
+  | Nest Int (Doc a)
+  | Hardline
+  | RenderLen Int String
+  | Text String
+  | Annotated a (Doc a)
+  | Union (Doc a) (Doc a)
+  | Column (Int -> Doc a)
+  | Nesting (Int -> Doc a)
+  | Fail
+
+-- The empty document.
+@pub
+nil : {a : Type} -> Doc a
+nil = Doc.Empty
+
+-- A document that cannot be laid out: rendering fails, unless a `union`
+-- has another choice.
+@pub
+fail : {a : Type} -> Doc a
+fail = Doc.Fail
+
+-- A line break, whether or not its group fits on one line.
+@pub
+hardline : {a : Type} -> Doc a
+hardline = Doc.Hardline
+
+@pub
+space : {a : Type} -> Doc a
+space = Doc.Text " "
+
+@terminating
+asciiFrom : String -> Int -> Int -> Bool
+asciiFrom s n i
+  | i >= n = True
+  | stringByteAt s i < 128 = asciiFrom s n (i + 1)
+  | otherwise = False
+
+isAscii : String -> Bool
+isAscii s = asciiFrom s (stringByteLength s) 0
+
+-- `s` as a document: empty text is `nil`, and text that is not all ASCII is
+-- measured in the columns it takes.
+@pub
+text : {a : Type} -> String -> Doc a
+text s
+  | S.isEmpty s = Doc.Empty
+  | isAscii s = Doc.Text s
+  | otherwise = Doc.RenderLen (width s) s
+
+-- A value as text: the crate's `as_string`.
+@pub
+asString : {a b : Type} -> Display b => b -> Doc a
+asString x = text "${x}"
+
+-- `a` followed by `b`. Appending `nil` leaves the other document as it is.
+@pub
+append : {x : Type} -> Doc x -> Doc x -> Doc x
+append a b =
+  case (a, b) of
+    (Doc.Empty, _) -> b
+    (_, Doc.Empty) -> a
+    _ -> Doc.Append a b
+
+-- `broken` where the enclosing group is broken across lines, and `flat` where
+-- it fits on one.
+@pub
+flatAlt : {a : Type} -> Doc a -> Doc a -> Doc a
+flatAlt broken flat = Doc.FlatAlt broken flat
+
+-- A line break, or a space where the group fits on one line.
+@pub
+line : {a : Type} -> Doc a
+line = flatAlt hardline space
+
+-- A line break, or nothing where the group fits on one line.
+@pub
+line_ : {a : Type} -> Doc a
+line_ = flatAlt hardline nil
+
+-- `d`, laid out on one line if it fits, and broken otherwise. Text, `nil`
+-- and groups are left as they are.
+@pub
+group : {x : Type} -> Doc x -> Doc x
+group d =
+  case d of
+    Doc.Group _ -> d
+    Doc.Text _ -> d
+    Doc.Empty -> d
+    _ -> Doc.Group d
+
+-- A space, or a line break where it does not fit.
+@pub
+softline : {a : Type} -> Doc a
+softline = group line
+
+-- Nothing, or a line break where it does not fit.
+@pub
+softline_ : {a : Type} -> Doc a
+softline_ = group line_
+
+-- `d`, with lines after its breaks indented `offset` further.
+@pub
+nest : {x : Type} -> Int -> Doc x -> Doc x
+nest offset d =
+  case d of
+    Doc.Empty -> d
+    _ -> if offset == 0 then d else Doc.Nest offset d
+
+@pub
+annotate : {a : Type} -> a -> Doc a -> Doc a
+annotate ann d = Doc.Annotated ann d
+
+-- `a` if it can be laid out, and `b` otherwise. Laying out `a` is tried
+-- first, to the end of the document.
+@pub
+union : {x : Type} -> Doc x -> Doc x -> Doc x
+union a b = Doc.Union a b
+
+-- The document `f` makes of the column it starts at.
+@pub
+column : {a : Type} -> (Int -> Doc a) -> Doc a
+column f = Doc.Column f
+
+-- The document `f` makes of the current indentation.
+@pub
+nesting : {a : Type} -> (Int -> Doc a) -> Doc a
+nesting f = Doc.Nesting f
+
+-- The documents, one after another.
+@pub
+concat : {a : Type} -> Vector (Doc a) -> Doc a
+concat docs = V.foldl append nil docs
+
+-- The documents, with `sep` between each two.
+@pub
+intersperse : {a : Type} -> Vector (Doc a) -> Doc a -> Doc a
+intersperse docs sep =
+  case V.get docs 0 of
+    Just first -> V.foldl (\acc d -> append (append acc sep) d) first (V.drop docs 1)
+    Nothing -> nil
+
+-- Unicode's `White_Space` property, as Rust's `char::is_whitespace` has it.
+isWhitespace : Char -> Bool
+isWhitespace c =
+  let n = charCode c
+  in (n >= 9 and n <= 13)
+    or n == 32
+    or n == 133
+    or n == 160
+    or n == 5760
+    or (n >= 8192 and n <= 8202)
+    or n == 8232
+    or n == 8233
+    or n == 8239
+    or n == 8287
+    or n == 12288
+
+@terminating
+splitFrom : Array Char -> Int -> Int -> Int -> Vector String -> Vector String
+splitFrom cs n i start acc
+  | i >= n = V.pushBack acc (charsToString (arraySlice cs start n))
+  | isWhitespace (arrayGetOr ' ' cs i) =
+    splitFrom cs n (i + 1) (i + 1) (V.pushBack acc (charsToString (arraySlice cs start i)))
+  | otherwise = splitFrom cs n (i + 1) start acc
+
+-- `s` split at each whitespace character, as Rust's
+-- `str::split(char::is_whitespace)`: runs of whitespace leave empty pieces.
+splitWhitespace : String -> Vector String
+splitWhitespace s = let cs = stringToChars s in splitFrom cs (arrayLen cs) 0 0 V.empty
+
+-- The words of `s`, with a `softline` between each two, so that they fill
+-- lines.
+@pub
+reflow : {a : Type} -> String -> Doc a
+reflow s = intersperse (V.map text (splitWhitespace s)) softline
+
+-- `d`, with its lines indented to the column it starts at.
+@pub
+align : {x : Type} -> Doc x -> Doc x
+align d = column (\col -> nesting (\current -> nest (col - current) d))
+
+-- `d`, with its lines after the first indented `adjust` past the column it
+-- starts at.
+@pub
+hang : {x : Type} -> Int -> Doc x -> Doc x
+hang adjust d = align (nest adjust d)
+
+@terminating
+spaceString : Int -> String -> String
+spaceString n acc
+  | n <= 0 = acc
+  | otherwise = spaceString (n - 1) (acc ++ " ")
+
+@terminating
+spacesFrom : {a : Type} -> Int -> Doc a -> Doc a
+spacesFrom remaining acc
+  | remaining <= 0 = acc
+  | otherwise =
+    let n = min 100 remaining in spacesFrom (remaining - n) (append acc (text (spaceString n "")))
+
+-- `adjust` spaces, as the crate writes them: text of at most 100 at a time.
+spaces : {a : Type} -> Int -> Doc a
+spaces adjust = spacesFrom adjust nil
+
+-- `d`, indented `adjust` spaces, the first line included.
+@pub
+indent : {x : Type} -> Int -> Doc x -> Doc x
+indent adjust d = hang adjust (append (spaces adjust) d)
+
+-- `d` followed by `f` of the columns `d` took.
+@pub
+widthOf : {x : Type} -> (Int -> Doc x) -> Doc x -> Doc x
+widthOf f d = column (\start -> append d (column (\stop -> f (stop - start))))
+
+-- `d` between `before` and `after`.
+@pub
+enclose : {x : Type} -> Doc x -> Doc x -> Doc x -> Doc x
+enclose before after d = append (append before d) after
+
+@pub
+singleQuotes : {a : Type} -> Doc a -> Doc a
+singleQuotes d = enclose (text "'") (text "'") d
+
+@pub
+doubleQuotes : {a : Type} -> Doc a -> Doc a
+doubleQuotes d = enclose (text "\"") (text "\"") d
+
+@pub
+parens : {a : Type} -> Doc a -> Doc a
+parens d = enclose (text "(") (text ")") d
+
+@pub
+angles : {a : Type} -> Doc a -> Doc a
+angles d = enclose (text "<") (text ">") d
+
+@pub
+braces : {a : Type} -> Doc a -> Doc a
+braces d = enclose (text "{") (text "}") d
+
+@pub
+brackets : {a : Type} -> Doc a -> Doc a
+brackets d = enclose (text "[") (text "]") d
+
+-- `Just` a document, or `nil`: the crate's `pretty` for `Option`.
+@pub
+optional : {a : Type} -> Maybe (Doc a) -> Doc a
+optional m =
+  case m of
+    Just d -> d
+    Nothing -> nil

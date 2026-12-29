@@ -1,0 +1,328 @@
+-- The editor driven by keys: what each does to the text and the cursor, how
+-- an entry is drawn, and whole entries read from events with no terminal.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Char as C
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Terminal as T
+use Std.Terminal (Key, Code, Event)
+use LineEditor (editor, withFinished, withIndent, withComplete, withBindings, start, press, drawn, textOf, cursorOf, State, Signal, Outcome, Bound, readEntry, readEntryFrom, escaped, unescaped)
+
+typedChar : Char -> Key
+typedChar c = T.key (Code.Character (C.toString c))
+
+typed : String -> Vector Key
+typed text = text |> S.chars |> V.fromList |> V.map typedChar
+
+keysOf : List (Vector Key) -> Vector Key
+keysOf parts = V.concat (V.fromList parts)
+
+-- The state after `keys`, and the last thing a key signalled.
+after
+   : {e : Effect}
+  -> LineEditor.Editor e
+  -> Vector String
+  -> Vector Key
+  -> (String, (Int, Signal)) ! e
+after ed history keys =
+  case V.foldl (\acc k -> press ed (fst acc) k) (start history, Signal.GoOn) keys of
+    (st, sig) -> (textOf st, (cursorOf st, sig))
+
+plainKeys : Vector Key -> (String, (Int, Signal))
+plainKeys keys = after editor V.empty keys
+
+pressedAll : {e : Effect} -> LineEditor.Editor e -> Vector Key -> State ! e
+pressedAll ed keys =
+  fst (V.foldl (\acc k -> press ed (fst acc) k) (start V.empty, Signal.GoOn) keys)
+
+-- `body` with what it writes kept, and no lines for it to read: what it
+-- gives, and the text it wrote (to standard error too, which the editor
+-- never writes to).
+withOutput : {a : Type} -> (() -> a ! {Console | e}) -> (a, String) ! e
+withOutput body = collected body ""
+
+collected
+   : {a : Type}
+  -> (() -> a ! {Console | e})
+  -> ((written : [1] String) -> (a, String) ! e) ! e
+collected body =
+  handle body () with
+    return x -> \(written : String) -> (x, written)
+    putStr s k -> \(written : String) -> k () (written ++ s)
+    putErr s k -> \(written : String) -> k () (written ++ s)
+    readLine u k -> \(written : String) -> k Nothing written
+
+pressedEvent : Key -> Event
+pressedEvent k = Event.Pressed k
+
+-- What reading an entry from these events comes to, its drawing aside.
+readFrom : Vector Event -> Outcome
+readFrom events = fst (withOutput (\u -> T.withEvents events (\v -> readEntry editor V.empty)))
+
+@test
+whatIsTypedGoesWhereTheCursorIs : () -> () ! Test
+whatIsTypedGoesWhereTheCursorIs u =
+  let a = assertEq (plainKeys (typed "abc")) ("abc", (3, Signal.GoOn)) "at the end"
+      b =
+        assertEq
+          (plainKeys (keysOf #[typed "ac", V.fromList #[T.key Code.Left], typed "b"]))
+          ("abc", (2, Signal.GoOn))
+          "and in the middle"
+  in assertEq
+       (plainKeys (keysOf #[typed "h\u00E9", V.fromList #[T.key Code.Backspace], typed "i"]))
+       ("hi", (2, Signal.GoOn))
+       "a character at a time, whatever its bytes"
+
+typedFoo : Vector Key -> Vector Key
+typedFoo ks = V.append (typed "foo bar_baz qux") ks
+
+@test
+theCursorMovesByCharactersWordsAndLines : () -> () ! Test
+theCursorMovesByCharactersWordsAndLines u =
+  let a =
+        assertEq (plainKeys (typedFoo (V.fromList #[
+          T.key Code.Home
+        ]))) ("foo bar_baz qux", (0, Signal.GoOn)) "to the start"
+      b =
+        assertEq
+          (plainKeys (typedFoo (V.fromList #[
+            T.alt (Code.Character "b"),
+            T.alt (Code.Character "b")
+          ])))
+          ("foo bar_baz qux", (4, Signal.GoOn))
+          "back two words: an underscore is in one"
+      c =
+        assertEq
+          (plainKeys (typedFoo (V.fromList #[T.ctrl "a", T.alt (Code.Character "f")])))
+          ("foo bar_baz qux", (3, Signal.GoOn))
+          "and forward one"
+  in assertEq
+       (plainKeys (typedFoo (V.fromList #[T.key Code.Left, T.key Code.Left, T.key Code.End])))
+       ("foo bar_baz qux", (15, Signal.GoOn))
+       "and to the end"
+
+@test
+wordsAndLinesAreCutAway : () -> () ! Test
+wordsAndLinesAreCutAway u =
+  let a =
+        assertEq (plainKeys (V.append (typed "foo bar") (V.fromList #[
+          T.ctrl "w"
+        ]))) ("foo ", (4, Signal.GoOn)) "the word before"
+      b =
+        assertEq
+          (plainKeys (V.append (typed "foo bar") (V.fromList #[T.ctrl "a", T.ctrl "k"])))
+          ("", (0, Signal.GoOn))
+          "the rest of the line"
+      c =
+        assertEq
+          (plainKeys (V.append (typed "foo bar") (V.fromList #[T.key Code.Left, T.ctrl "u"])))
+          ("r", (0, Signal.GoOn))
+          "its start"
+  in assertEq
+       (plainKeys (V.append (typed "ab") (V.fromList #[T.key Code.Home, T.key Code.Delete])))
+       ("b", (0, Signal.GoOn))
+       "and the character under the cursor"
+
+-- An entry is finished when its parentheses are closed; a new line opens
+-- two spaces in.
+closedParens : String -> Bool
+closedParens t = not (S.contains "(" t) or S.contains ")" t
+
+@test
+enterEntersWhatIsFinishedAndGoesOnWithWhatIsNot : () -> () ! Test
+enterEntersWhatIsFinishedAndGoesOnWithWhatIsNot u =
+  let e = withIndent (\t -> "  ") (withFinished closedParens editor)
+      a =
+        assertEq
+          (after e V.empty (V.append (typed "(a") (V.fromList #[T.key Code.Enter])))
+          ("(a\n  ", (5, Signal.GoOn))
+          "a new line, indented"
+      b =
+        assertEq
+          (after e V.empty (keysOf #[
+            typed "(a",
+            V.fromList #[T.key Code.Enter],
+            typed "b)",
+            V.fromList #[T.key Code.Enter]
+          ]))
+          ("(a\n  b)", (7, Signal.Submit))
+          "and entered when closed"
+      c =
+        assertEq
+          (after e V.empty (V.append (typed "x") (V.fromList #[T.alt Code.Enter])))
+          ("x\n  ", (4, Signal.GoOn))
+          "Alt-Enter goes on whatever it is"
+  in assertEq
+       (after e V.empty (V.append (typed "x") (V.fromList #[T.ctrl "j"])))
+       ("x\n  ", (4, Signal.GoOn))
+       "and so does Ctrl-J"
+
+@test
+upAndDownMoveInAnEntryAndThenThroughTheHistory : () -> () ! Test
+upAndDownMoveInAnEntryAndThenThroughTheHistory u =
+  let e = withFinished (\t -> False) editor
+      two = keysOf #[typed "abcd", V.fromList #[T.key Code.Enter], typed "ef"]
+      old = V.fromList #["old"]
+      a =
+        assertEq
+          (after e old (V.append two (V.fromList #[T.key Code.Up])))
+          ("abcd\nef", (2, Signal.GoOn))
+          "up a line, in the same column"
+      b =
+        assertEq
+          (after e old (V.append two (V.fromList #[T.key Code.Up, T.key Code.Up])))
+          ("old", (3, Signal.GoOn))
+          "and past the first, the entry before"
+      c =
+        assertEq
+          (after e old (V.append two (V.fromList #[T.key Code.Up, T.key Code.Up, T.key Code.Down])))
+          ("abcd\nef", (7, Signal.GoOn))
+          "and back to what was being typed"
+  in assertEq
+       (after e (V.fromList #["one", "two"]) (V.fromList #[
+         T.ctrl "p",
+         T.ctrl "p",
+         T.ctrl "p",
+         T.ctrl "n"
+       ]))
+       ("two", (3, Signal.GoOn))
+       "no further back than the first"
+
+-- The names that start with what is before the cursor.
+completeName : String -> Int -> (Int, Vector String)
+completeName t at =
+  (0, V.filter (\n -> S.startsWith (S.take t at) n) (V.fromList #["length", "lines", "last"]))
+
+@test
+tabCompletesAsFarAsEveryWayAgrees : () -> () ! Test
+tabCompletesAsFarAsEveryWayAgrees u =
+  let e = withComplete completeName editor
+      a =
+        assertEq
+          (after e V.empty (V.append (typed "le") (V.fromList #[T.key Code.Tab])))
+          ("length", (6, Signal.GoOn))
+          "one way: all of it"
+      b =
+        assertEq
+          (after e V.empty (V.append (typed "l") (V.fromList #[T.key Code.Tab])))
+          ("l", (1, Signal.GoOn))
+          "several, agreeing on no more"
+  in assertEq (after e V.empty (V.append (typed "li") (V.fromList #[
+    T.key Code.Tab
+  ]))) ("lines", (5, Signal.GoOn)) "and one again"
+
+@test
+anEntryIsGivenUpOrEnded : () -> () ! Test
+anEntryIsGivenUpOrEnded u =
+  let a =
+        assertEq (plainKeys (V.append (typed "ab") (V.fromList #[
+          T.ctrl "c"
+        ]))) ("ab", (2, Signal.GiveUp)) "Ctrl-C gives it up"
+      b =
+        assertEq (plainKeys (V.fromList #[
+          T.ctrl "d"
+        ])) ("", (0, Signal.NoMore)) "Ctrl-D on nothing ends"
+  in assertEq
+    (plainKeys (V.append (typed "ab") (V.fromList #[T.key Code.Home, T.ctrl "d"])))
+    ("b", (0, Signal.GoOn))
+    "and on something deletes"
+
+escapeChar : String
+escapeChar = C.toString (C.fromCode 27)
+
+@test
+theEntryIsDrawnFromItsFirstRowAndTheCursorPutBack : () -> () ! Test
+theEntryIsDrawnFromItsFirstRowAndTheCursorPutBack u =
+  let st =
+        pressedAll (withFinished (\t -> False) editor) (keysOf #[
+          typed "ab",
+          V.fromList #[T.key Code.Enter],
+          typed "cd",
+          V.fromList #[T.key Code.Left]
+        ])
+      x = escapeChar
+      a =
+        assertEq
+          (drawn editor st 80 0)
+          ("\r" ++ x ++ "[J> ab\n\r  cd\r" ++ x ++ "[3C", 1)
+          "both lines, the cursor a row down and three across"
+      b =
+        assertEq
+          (fst (drawn editor st 80 1))
+          (x ++ "[1A\r" ++ x ++ "[J> ab\n\r  cd\r" ++ x ++ "[3C")
+          "from a row below the first, up to it first"
+      -- Six columns: `> abcdefgh` is two rows and a cell, and the cursor is on the second.
+      long = pressedAll editor (typed "abcdefgh")
+  in assertEq (snd (drawn editor long 6 0)) 1 "a line past the edge is more rows"
+
+@test
+anEntryIsReadFromKeys : () -> () ! Test
+anEntryIsReadFromKeys u =
+  let keys =
+        V.map pressedEvent (keysOf #[
+          typed "1 + ",
+          V.fromList #[T.key Code.Backspace, T.key Code.Backspace],
+          typed "* 2",
+          V.fromList #[T.key Code.Enter]
+        ])
+      a = assertEq (readFrom keys) (Outcome.Entered "1 * 2") "what was typed, as edited"
+      b = assertEq (readFrom V.empty) Outcome.Ended "and no more keys is the end"
+  in assertEq (readFrom (V.fromList #[
+    Event.Pressed (T.ctrl "c")
+  ])) Outcome.Interrupted "Ctrl-C gives it up"
+
+@test
+anEntryMayBeginWithTextAlreadyTyped : () -> () ! Test
+anEntryMayBeginWithTextAlreadyTyped u =
+  let keys =
+        V.map pressedEvent (keysOf #[
+          V.fromList #[T.key Code.Backspace],
+          typed "3",
+          V.fromList #[T.key Code.Enter]
+        ])
+      a =
+        assertEq
+          (fst (withOutput (\v -> T.withEvents keys (\w -> readEntryFrom editor V.empty "1 + 2"))))
+          (Outcome.Entered "1 + 3")
+          "the text there to begin with, the cursor after it, edited"
+  in assertEq
+       (fst (withOutput (\v ->
+         T.withEvents (V.fromList #[Event.Pressed (T.key Code.Enter)]) (\w ->
+           readEntryFrom editor V.empty "ok"))))
+       (Outcome.Entered "ok")
+       "and entered as it is"
+
+-- Ctrl-F: an exclamation mark after the text.
+exclaimed : {e : Effect} -> String -> Int -> Bound ! e
+exclaimed t at = Bound.Edited (t ++ "!") (at + 1)
+
+ctrlF : {e : Effect} -> Vector (Key, String -> Int -> Bound ! e)
+ctrlF =
+  V.fromList #[
+    (T.ctrl "f", ((\t at -> Bound.Edited (t ++ "!") (at + 1)) : String -> Int -> Bound ! e))
+  ]
+
+@test
+aKeyOfTheProgramsOwnIsRunWithTheText : () -> () ! Test
+aKeyOfTheProgramsOwnIsRunWithTheText u =
+  let e = withBindings ctrlF editor
+      keys = V.map pressedEvent (V.append (typed "hi") (V.fromList #[T.ctrl "f", T.key Code.Enter]))
+  in assertEq
+    (fst (withOutput (\v -> T.withEvents keys (\w -> readEntry e V.empty))))
+    (Outcome.Entered "hi!")
+    "what it made of it"
+
+roundTrip : String -> String
+roundTrip s = unescaped (escaped s)
+
+@test
+historyEntriesKeepTheirLines : () -> () ! Test
+historyEntriesKeepTheirLines u =
+  assertEq
+    (V.map roundTrip (V.fromList #["one", "two\nlines", "a \\ and \\n"]))
+    (V.fromList #["one", "two\nlines", "a \\ and \\n"])
+    "through the file and back"

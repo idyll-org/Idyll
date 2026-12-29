@@ -1,0 +1,209 @@
+-- Lingua.Diagnostic: what a compiler says about a program, and where -- drawn
+-- by Nettle, the port of ariadne.
+--
+-- A `Diagnostic` is a value: how serious it is, what it says, the bytes of the
+-- source it is about -- a `Span`, what every node of a language carries -- and
+-- any further spans it points at, and notes. It says nothing about files or
+-- terminals until it is drawn:
+--
+--   renderAll "main.ml" text (V.fromList #[errorAt span "cannot unify Bool with Int"])
+--
+-- `renderAll` draws without colour, as a test or a log wants; `renderToOutput`
+-- in colour when the output is a terminal and `NO_COLOR` is not set.
+--
+-- A parse's errors become diagnostics with `parseErrors`, each at the token it
+-- was found at. A pass reports with `report`, the one operation of the
+-- `Report` effect, and whoever runs the pass gathers what it said with
+-- `collect`, which is what lets a query, which may perform no effect of its
+-- own, run a pass that reports.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Tuple (fst, snd)
+use Lingua.Span (Span, nowhere, showSpan)
+use Lingua.Span.Span.*
+use Lingua.Internal.Green (Green)
+use Lingua.Internal.Red as R
+use Lingua.Internal.Red (Syntax)
+use Nettle.Report as N
+use Nettle.Report (ReportKind, IndexType)
+use Nettle.Source as NS
+use Nettle.Write (render)
+
+-- How serious a diagnostic is.
+@pub
+@derive(Debug, PartialEq)
+data Severity = Error | Warning | Advice
+
+-- A severity's name, as `Display` would write it.
+@pub
+severityName : Severity -> String
+severityName Severity.Error = "Error"
+severityName Severity.Warning = "Warning"
+severityName Severity.Advice = "Advice"
+
+-- What it is, what it says, where, what else it points at, and notes.
+@pub
+data Diagnostic = Diagnostic Severity String Span (Vector (Span, String)) (Vector String)
+
+use Diagnostic.*
+
+-- Two diagnostics are the same when all they say is. (Written out rather
+-- than derived: a derived instance here cannot see `Span`'s when the tests
+-- are built.)
+instance PartialEq Diagnostic where
+  (==) l r = debugDiagnostic l == debugDiagnostic r
+
+instance Debug Diagnostic where
+  debug d = debugDiagnostic d
+
+whereText : Span -> String
+whereText m = showSpan m
+
+debugDiagnostic : Diagnostic -> String
+debugDiagnostic (Diagnostic s m w ls ns) =
+  "Diagnostic ${severityName s} ${m:?} (${whereText w}) ${V.showWith (\(l : (Span, String)) -> "(${whereText (fst l)}, ${snd l:?})") ls} ${ns:?}"
+
+-- --- making them -------------------------------------------------------------
+
+@pub
+errorAt : Span -> String -> Diagnostic
+errorAt at message = Diagnostic Severity.Error message at V.empty V.empty
+
+@pub
+warningAt : Span -> String -> Diagnostic
+warningAt at message = Diagnostic Severity.Warning message at V.empty V.empty
+
+@pub
+adviceAt : Span -> String -> Diagnostic
+adviceAt at message = Diagnostic Severity.Advice message at V.empty V.empty
+
+-- `d`, pointing at `at` as well, with `message` beside it.
+@pub
+withLabel : Span -> String -> Diagnostic -> Diagnostic
+withLabel at message (Diagnostic s m w ls ns) = Diagnostic s m w (V.pushBack ls (at, message)) ns
+
+-- `d`, with a note under it.
+@pub
+withNote : String -> Diagnostic -> Diagnostic
+withNote note (Diagnostic s m w ls ns) = Diagnostic s m w ls (V.pushBack ns note)
+
+@pub
+severity : Diagnostic -> Severity
+severity (Diagnostic s _ _ _ _) = s
+
+@pub
+message : Diagnostic -> String
+message (Diagnostic _ m _ _ _) = m
+
+@pub
+whereAt : Diagnostic -> Span
+whereAt (Diagnostic _ _ w _ _) = w
+
+@pub
+isError : Diagnostic -> Bool
+isError d = severity d == Severity.Error
+
+-- --- from a parse ------------------------------------------------------------
+
+-- A parse's errors, each at the token it was found at -- the one that was
+-- wrong, or that something was missing before -- or, at the end of the
+-- input, at the end.
+@pub
+parseErrors : {k : Type} -> Green k -> Vector (Int, String) -> Vector Diagnostic
+parseErrors g errs = V.map (\(e : (Int, String)) -> parseError g e) errs
+
+parseError : {k : Type} -> Green k -> (Int, String) -> Diagnostic
+parseError g (at, msg) =
+  let span =
+        case R.tokenAt at (R.root g) of
+          Just t -> R.range t
+          Nothing -> (at, at)
+  in errorAt (Span (fst span) (snd span)) msg
+
+-- --- from a pass -------------------------------------------------------------
+
+-- What a pass says as it goes. A handler decides what becomes of it; `collect`
+-- keeps it.
+@pub
+effect Report where
+  report : Diagnostic -> ()
+
+-- `report`, as a function, for code that reaches this module by a name.
+@pub
+say : Diagnostic -> () ! Report
+say d = report d
+
+-- Run `act`, keeping everything it reports, in order.
+@pub
+collect : {a : Type} -> (() -> a ! {Report | e}) -> (a, Vector Diagnostic) ! e
+collect act = collecting act V.empty
+
+collecting
+   : {a : Type}
+  -> (() -> a ! {Report | e})
+  -> (Vector Diagnostic -> (a, Vector Diagnostic) ! e) ! e
+collecting body =
+  handle body () with
+    return x -> \(acc : Vector Diagnostic) -> (x, acc)
+    report d k -> \(acc : Vector Diagnostic) -> k () (V.pushBack acc d)
+
+-- --- drawing -----------------------------------------------------------------
+
+-- Every diagnostic about `text`, the source called `path`, drawn one after
+-- another -- without colour, as a test or a log wants them.
+@pub
+renderAll : String -> String -> Vector Diagnostic -> String
+renderAll path text ds = drawn False path text ds
+
+-- The same, in colour, for a terminal.
+@pub
+renderColored : String -> String -> Vector Diagnostic -> String
+renderColored path text ds = drawn True path text ds
+
+-- The same, for standard output: in colour if it is a terminal and `NO_COLOR`
+-- (https://no-color.org) is not set, and plainly otherwise.
+@pub
+renderToOutput : String -> String -> Vector Diagnostic -> String ! Process
+renderToOutput path text ds = drawn (coloured ()) path text ds
+
+-- Whether what goes to standard output should be coloured.
+@pub
+coloured : () -> Bool ! Process
+coloured u =
+  isTerminal 1 and (case getEnv "NO_COLOR" of
+    Just v -> v == ""
+    Nothing -> True)
+
+drawn : Bool -> String -> String -> Vector Diagnostic -> String
+drawn color path text ds =
+  ds
+    |> V.map (\(d : Diagnostic) ->
+      render (nettle color path d) (NS.namedSource path (NS.source text)))
+    |> V.toList
+    |> S.concatAll
+
+spanOf : String -> Span -> NS.Span String
+spanOf path (Span a b) = NS.spanIn path a b
+
+-- The Nettle report for `d`: its message at the top, its span underlined --
+-- with the message beside it too when nothing else is labelled, since Nettle,
+-- as ariadne, draws no line under a span nobody says anything about -- its
+-- other labels with theirs, and its notes. Offsets are bytes, as a `Span`'s
+-- are.
+nettle : Bool -> String -> Diagnostic -> N.Report String
+nettle color path (Diagnostic s msg at labels notes) =
+  let primary =
+        if V.isEmpty labels
+          then at |> spanOf path |> N.label |> N.labelMessage msg
+          else N.label (spanOf path at)
+      others =
+        V.map (\(l : (Span, String)) ->
+          N.labelMessage (snd l) (l |> fst |> spanOf path |> N.label)) labels
+  in N.withNotes (V.toList notes) (N.withLabels (V.toList others) (N.withLabel primary (N.withMessage msg (N.withConfig (N.withIndexType IndexType.Byte (N.withColor color N.config)) (N.build (kindOf s) (spanOf path at))))))
+
+kindOf : Severity -> ReportKind
+kindOf Severity.Error = ReportKind.Error
+kindOf Severity.Warning = ReportKind.Warning
+kindOf Severity.Advice = ReportKind.Advice

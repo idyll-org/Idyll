@@ -1,0 +1,84 @@
+-- Blocks: a body with layers of prefixes and suffixes, laid out with as many
+-- layers as fit on the first line. The crate's `src/block.rs`.
+--
+-- Copyright Jonathan Sterling, Darin Morrison, Markus Westerlind and the
+-- pretty.rs contributors, and the Idyll port's authors. Licensed under MIT:
+-- see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bool (not)
+use Pretty.Doc.*
+use Pretty.Doc.Doc.*
+
+-- A prefix and a suffix around a block's body, and whether what they
+-- enclose is nested.
+@pub
+record Affixes a = { affixPrefix : Doc a, affixSuffix : Doc a, affixNest : Bool }
+
+@pub
+affixes : {a : Type} -> Doc a -> Doc a -> Affixes a
+affixes prefix suffix = Affixes { affixPrefix = prefix, affixSuffix = suffix, affixNest = False }
+
+-- The affixes, with what they enclose nested.
+@pub
+nested : {a : Type} -> Affixes a -> Affixes a
+nested x = { x | affixNest = True }
+
+-- A body and the affixes around it, outermost first.
+@pub
+record BlockDoc a = { blockAffixes : Vector (Affixes a), blockBody : Doc a }
+
+@pub
+block : {a : Type} -> Vector (Affixes a) -> Doc a -> BlockDoc a
+block affixes body = BlockDoc { blockAffixes = affixes, blockBody = body }
+
+prefixes : {a : Type} -> Vector (Affixes a) -> Doc a
+prefixes xs = concat (V.map (\x -> x.affixPrefix) xs)
+
+suffixes : {a : Type} -> Vector (Affixes a) -> Doc a
+suffixes xs = concat (V.map (\x -> x.affixSuffix) xs)
+
+isNil : {a : Type} -> Doc a -> Bool
+isNil d =
+  case d of
+    Empty -> True
+    _ -> False
+
+-- The layout with the first `split` affixes on the first line.
+layout : {a : Type} -> Int -> BlockDoc a -> Int -> Doc a
+layout indent b split =
+  let failOnMultiLine = flatAlt fail nil
+      before = V.take b.blockAffixes split
+      after = V.drop b.blockAffixes split
+      last = V.len before == 1
+      first = group (append (prefixes before) (if last then nil else failOnMultiLine))
+      bare = not last and V.all (\x -> isNil x.affixPrefix) before
+      body =
+        append
+          (nest indent (append b.blockBody (if bare then failOnMultiLine else nil)))
+          (suffixes after)
+      wrapped =
+        V.foldl
+          (\acc x ->
+            let d = append x.affixPrefix acc in group (if x.affixNest then nest indent d else d))
+          body
+          (V.reverse after)
+  in before |> suffixes |> append wrapped |> group |> append first
+
+-- One more layout to try, after those tried before it.
+orElse : {a : Type} -> Int -> BlockDoc a -> Maybe (Doc a) -> Int -> Maybe (Doc a)
+orElse indent b acc split =
+  case acc of
+    Just d -> Just (union d (layout indent b split))
+    Nothing -> Just (layout indent b split)
+
+-- The block, with nested parts indented `indent`: for each number of
+-- affixes that could share the first line, most first, a layout, each tried
+-- in turn.
+@pub
+format : {a : Type} -> Int -> BlockDoc a -> Doc a
+format indent b =
+  case V.foldl (orElse indent b) Nothing (V.reverse (V.range 1 (V.len b.blockAffixes + 1))) of
+    Just d -> d
+    Nothing -> b.blockBody

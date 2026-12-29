@@ -1,0 +1,295 @@
+-- Reports, labels and their configuration: the crate's `src/lib.rs`.
+--
+-- Copyright Joshua Barretto and the ariadne contributors, and the Idyll
+-- port's authors. Licensed under MIT: see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Nettle.Color (Color)
+use Nettle.Color.Color.*
+use Nettle.Source (Span)
+
+-- Where a label's arrow meets its span on the line: at its first character,
+-- its middle, or its last.
+@pub
+@derive(Debug, PartialEq)
+data LabelAttach = Start | Middle | End
+
+-- The characters reports are drawn with.
+@pub
+@derive(Debug, PartialEq)
+data CharSet = Unicode | Ascii
+
+-- What span offsets count: bytes of UTF-8, or characters.
+@pub
+@derive(Debug, PartialEq)
+data IndexType = Byte | Char
+
+-- How a report is drawn.
+@pub
+record Config = {
+  cfgCrossGap : Bool,
+  cfgLabelAttach : LabelAttach,
+  cfgCompact : Bool,
+  cfgUnderlines : Bool,
+  cfgMultilineArrows : Bool,
+  cfgColor : Bool,
+  cfgTabWidth : Int,
+  cfgCharSet : CharSet,
+  cfgIndexType : IndexType
+}
+
+-- The crate's default: gaps where arrows cross, arrows at the middle of their
+-- spans, not compact, underlined, arrows on multi-line spans, in colour, tabs
+-- of 4, Unicode characters, and character offsets.
+@pub
+config : Config
+config =
+  Config {
+    cfgCrossGap = True,
+    cfgLabelAttach = LabelAttach.Middle,
+    cfgCompact = False,
+    cfgUnderlines = True,
+    cfgMultilineArrows = True,
+    cfgColor = True,
+    cfgTabWidth = 4,
+    cfgCharSet = CharSet.Unicode,
+    cfgIndexType = IndexType.Char
+  }
+
+-- Whether a horizontal arrow that crosses a vertical one leaves a gap there,
+-- rather than a crossing.
+@pub
+withCrossGap : Bool -> Config -> Config
+withCrossGap b c = { c | cfgCrossGap = b }
+
+@pub
+withLabelAttach : LabelAttach -> Config -> Config
+withLabelAttach a c = { c | cfgLabelAttach = a }
+
+-- Whether to leave out the blank lines and spacing that make a report easier
+-- to read.
+@pub
+withCompact : Bool -> Config -> Config
+withCompact b c = { c | cfgCompact = b }
+
+-- Whether to underline labelled spans.
+@pub
+withUnderlines : Bool -> Config -> Config
+withUnderlines b c = { c | cfgUnderlines = b }
+
+-- Whether the arrows of multi-line spans start with an arrowhead.
+@pub
+withMultilineArrows : Bool -> Config -> Config
+withMultilineArrows b c = { c | cfgMultilineArrows = b }
+
+-- Whether to draw in colour. Without it, the colours of the report's labels
+-- added after this are dropped, and so are the report's own, except for a
+-- custom kind's.
+@pub
+withColor : Bool -> Config -> Config
+withColor b c = { c | cfgColor = b }
+
+-- The columns a tab stop is apart. The crate fails on 0; here it is taken
+-- as 1.
+@pub
+withTabWidth : Int -> Config -> Config
+withTabWidth n c = { c | cfgTabWidth = if n < 1 then 1 else n }
+
+@pub
+withCharSet : CharSet -> Config -> Config
+withCharSet s c = { c | cfgCharSet = s }
+
+@pub
+withIndexType : IndexType -> Config -> Config
+withIndexType t c = { c | cfgIndexType = t }
+
+ifColor : Config -> Color -> Maybe Color
+ifColor c color
+  | c.cfgColor = Just color
+  | otherwise = Nothing
+
+@pub(pkg)
+errorColor : Config -> Maybe Color
+errorColor c = ifColor c Red
+
+@pub(pkg)
+warningColor : Config -> Maybe Color
+warningColor c = ifColor c Yellow
+
+@pub(pkg)
+adviceColor : Config -> Maybe Color
+adviceColor c = ifColor c (Fixed 147)
+
+@pub(pkg)
+marginColor : Config -> Maybe Color
+marginColor c = ifColor c (Fixed 246)
+
+@pub(pkg)
+skippedMarginColor : Config -> Maybe Color
+skippedMarginColor c = ifColor c (Fixed 240)
+
+@pub(pkg)
+unimportantColor : Config -> Maybe Color
+unimportantColor c = ifColor c (Fixed 249)
+
+@pub(pkg)
+noteColor : Config -> Maybe Color
+noteColor c = ifColor c (Fixed 115)
+
+-- A labelled span of a report.
+@pub
+record Label id = {
+  lblSpan : Span id,
+  lblMsg : Maybe String,
+  lblColor : Maybe Color,
+  lblOrder : Int,
+  lblPriority : Int
+}
+
+-- A label on `sp`, with no message. The crate fails on a span that ends
+-- before it starts; here such a span ends where it starts.
+@pub
+label : {id : Type} -> Span id -> Label id
+label sp =
+  let fixed = if Span.spStop sp < Span.spStart sp then { sp | spStop = Span.spStart sp } else sp
+  in Label { lblSpan = fixed, lblMsg = Nothing, lblColor = Nothing, lblOrder = 0, lblPriority = 0 }
+
+-- The message shown at the end of the label's arrow. A label without one has
+-- no arrow.
+@pub
+labelMessage : {id : Type} -> String -> Label id -> Label id
+labelMessage m l = { l | lblMsg = Just m }
+
+-- The colour the label's span and arrow are drawn in.
+@pub
+labelColor : {id : Type} -> Color -> Label id -> Label id
+labelColor c l = { l | lblColor = Just c }
+
+-- Where the label comes among the others: labels are sorted by order, lowest
+-- first, and otherwise keep the order they were added in.
+@pub
+labelOrder : {id : Type} -> Int -> Label id -> Label id
+labelOrder n l = { l | lblOrder = n }
+
+-- Which label's colour wins where spans overlap: the highest priority, and
+-- then the shortest span.
+@pub
+labelPriority : {id : Type} -> Int -> Label id -> Label id
+labelPriority n l = { l | lblPriority = n }
+
+-- What a report is: its title and colour.
+@pub
+@derive(Debug, PartialEq)
+data ReportKind = Error | Warning | Advice | Custom String Color
+
+@pub
+kindName : ReportKind -> String
+kindName k =
+  case k of
+    ReportKind.Error -> "Error"
+    ReportKind.Warning -> "Warning"
+    ReportKind.Advice -> "Advice"
+    ReportKind.Custom name c -> name
+
+-- A diagnostic: a kind, a message, labelled spans in sources, and notes and
+-- help to follow them.
+@pub
+record Report id = {
+  repKind : ReportKind,
+  repCode : Maybe String,
+  repMsg : Maybe String,
+  repNotes : Vector String,
+  repHelp : Vector String,
+  repSpan : Span id,
+  repLabels : Vector (Label id),
+  repConfig : Config
+}
+
+-- A report of `kind`, located at `sp`. Build it up with the `with` functions
+-- below.
+@pub
+build : {id : Type} -> ReportKind -> Span id -> Report id
+build kind sp =
+  Report {
+    repKind = kind,
+    repCode = Nothing,
+    repMsg = Nothing,
+    repNotes = V.empty,
+    repHelp = V.empty,
+    repSpan = sp,
+    repLabels = V.empty,
+    repConfig = config
+  }
+
+-- The finished report. The builder is the report itself, so this changes
+-- nothing; it is kept for the crate's shape.
+@pub
+finish : {id : Type} -> Report id -> Report id
+finish r = r
+
+-- `s` padded with spaces to at least two characters, as the crate formats a
+-- code with `{:02}`.
+padCode : String -> String
+padCode s
+  | S.charLength s < 2 = S.concat s (S.repeat " " (2 - S.charLength s))
+  | otherwise = s
+
+-- The report's code, shown before its kind.
+@pub
+withCode : {id : Type} -> String -> Report id -> Report id
+withCode c r = { r | repCode = Just (padCode c) }
+
+-- A numeric code, zero-padded to two digits as the crate does.
+@pub
+withNumericCode : {id : Type} -> Int -> Report id -> Report id
+withNumericCode n r =
+  let text = if n >= 0 and n < 10 then "0${n}" else "${n}" in { r | repCode = Just text }
+
+@pub
+withMessage : {id : Type} -> String -> Report id -> Report id
+withMessage m r = { r | repMsg = Just m }
+
+-- The note, in place of any before it.
+@pub
+setNote : {id : Type} -> String -> Report id -> Report id
+setNote n r = { r | repNotes = V.singleton n }
+
+@pub
+withNote : {id : Type} -> String -> Report id -> Report id
+withNote n r = { r | repNotes = V.pushBack r.repNotes n }
+
+@pub
+withNotes : {id : Type} -> List String -> Report id -> Report id
+withNotes ns r = { r | repNotes = V.append r.repNotes (V.fromList ns) }
+
+-- The help, in place of any before it.
+@pub
+setHelp : {id : Type} -> String -> Report id -> Report id
+setHelp h r = { r | repHelp = V.singleton h }
+
+@pub
+withHelp : {id : Type} -> String -> Report id -> Report id
+withHelp h r = { r | repHelp = V.pushBack r.repHelp h }
+
+@pub
+withHelps : {id : Type} -> List String -> Report id -> Report id
+withHelps hs r = { r | repHelp = V.append r.repHelp (V.fromList hs) }
+
+-- A label, whose colour is dropped if the report's configuration so far is
+-- not in colour.
+@pub
+withLabel : {id : Type} -> Label id -> Report id -> Report id
+withLabel l r =
+  let kept = if Config.cfgColor r.repConfig then l else { l | lblColor = Nothing }
+  in { r | repLabels = V.pushBack r.repLabels kept }
+
+@pub
+withLabels : {id : Type} -> List (Label id) -> Report id -> Report id
+withLabels ls r = L.foldl (\acc l -> withLabel l acc) r ls
+
+@pub
+withConfig : {id : Type} -> Config -> Report id -> Report id
+withConfig c r = { r | repConfig = c }

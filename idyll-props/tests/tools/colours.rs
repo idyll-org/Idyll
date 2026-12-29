@@ -123,7 +123,11 @@ fn the_repl_has_the_same_keywords_as_an_editor() {
             bytes.filter(|(i, ty)| *ty != "a name" || text.as_bytes()[*i] != b'.').collect()
         };
         let (repl, editor) = (kinds(highlight::tokens(&session, &spelled, text)), kinds(coloured(text)));
-        match repl.iter().zip(&editor).find(|(a, b)| a != b) {
+        // (`{auto o}` is a pattern, or a function `auto` given `o`: that it
+        // is one is told by what it was resolved to, so only the REPL's)
+        let auto = |at: usize| (at.saturating_sub(3)..=at).any(|s| text.get(s..).is_some_and(|t| t.starts_with("auto")));
+        let differ = |a: &(usize, &str), b: &(usize, &str)| a != b && !(a.0 == b.0 && (a.1, b.1) == ("a name", "keyword") && auto(a.0));
+        match repl.iter().zip(&editor).find(|(a, b)| differ(a, b)) {
             Some((a, b)) => Err(format!("the REPL and the editor differ\nthe REPL has {:?} at {}, the editor {:?} at {}", a.1, a.0, b.1, b.0)),
             None if repl.len() != editor.len() => Err(format!("one colours more\nthe REPL {} bytes, the editor {}", repl.len(), editor.len())),
             None => Ok(()),

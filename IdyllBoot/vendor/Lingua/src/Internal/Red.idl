@@ -1,0 +1,179 @@
+-- The red view: a green node seen from where it is.
+--
+-- A `Syntax` is a tree and a slot in it. The tree's tables already say where
+-- each slot starts and which slot is its parent, so a `Syntax` is only that
+-- pair: made on demand, never stored, and never holding more than the one
+-- reference to the tree -- a cursor, not a copy. Positions, parents and "what
+-- is at this offset" live here.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Bool (not)
+use Lingua.Internal.Green (Green, kindAt, startAt, endAt, fromAt, toAt, isTokenAt, parentAt, childSlots, textAt, subtree, firstChild, nextSibling)
+
+@pub
+data Syntax k = Syntax (Green k) Int
+
+use Syntax.*
+
+instance PartialEq k => PartialEq (Syntax k) where
+  (==) l r = sameSyntax l r
+
+sameSyntax : {k : Type} -> {auto e : PartialEq k} -> Syntax k -> Syntax k -> Bool
+sameSyntax (Syntax g i) (Syntax h j) = i == j and g == h
+
+instance Debug k => Debug (Syntax k) where
+  debug s = debugSyntax s
+
+debugSyntax : {k : Type} -> {auto d : Debug k} -> Syntax k -> String
+debugSyntax (Syntax g i) = "Syntax (${g:?}) ${i}"
+
+-- The whole file, from its green root.
+@pub
+root : {k : Type} -> Green k -> Syntax k
+root g = Syntax g 0
+
+-- Its subtree, as a tree of its own.
+@pub
+green : {k : Type} -> Syntax k -> Green k
+green (Syntax g i) = subtree g i
+
+-- The tree it is in, and its slot there.
+@pub
+treeOf : {k : Type} -> Syntax k -> Green k
+treeOf (Syntax g _) = g
+
+@pub
+slotOf : {k : Type} -> Syntax k -> Int
+slotOf (Syntax _ i) = i
+
+@pub
+kindOf : {k : Type} -> Syntax k -> k
+kindOf (Syntax g i) = kindAt g i
+
+-- Where it starts, in bytes from the start of the file: where it stands, for
+-- a tree parsed from tokens (`Lingua.Internal.Green`).
+@pub
+offset : {k : Type} -> Syntax k -> Int
+offset (Syntax g i) = fromAt g i
+
+-- Where it ends: the byte after its last.
+@pub
+endOffset : {k : Type} -> Syntax k -> Int
+endOffset (Syntax g i) = toAt g i
+
+-- The bytes it covers: from its offset up to, not including, its end.
+@pub
+range : {k : Type} -> Syntax k -> (Int, Int)
+range (Syntax g i) = (fromAt g i, toAt g i)
+
+-- Where its text is in the tree's: its range, but for a tree parsed from
+-- tokens, whose tokens stand elsewhere.
+@pub
+textRange : {k : Type} -> Syntax k -> (Int, Int)
+textRange (Syntax g i) = (startAt g i, endAt g i)
+
+@pub
+text : {k : Type} -> Syntax k -> String
+text (Syntax g i) = textAt g i
+
+@pub
+parent : {k : Type} -> Syntax k -> Maybe (Syntax k)
+parent (Syntax g i) = let p = parentAt g i in if p < 0 then Nothing else Just (Syntax g p)
+
+-- Its parent, the parent's parent, and so on up to the root.
+@pub
+ancestors : {k : Type} -> Syntax k -> Vector (Syntax k)
+ancestors (Syntax g i) = upFrom g (parentAt g i) V.empty
+
+@terminating
+upFrom : {k : Type} -> Green k -> Int -> Vector (Syntax k) -> Vector (Syntax k)
+upFrom g p acc
+  | p < 0 = acc
+  | otherwise = upFrom g (parentAt g p) (V.pushBack acc (Syntax g p))
+
+@pub
+isTokenOf : {k : Type} -> Syntax k -> Bool
+isTokenOf (Syntax g i) = isTokenAt g i
+
+-- Its children -- nodes and tokens, trivia included -- each where it is.
+@pub
+children : {k : Type} -> Syntax k -> Vector (Syntax k)
+children (Syntax g i) = V.map (\(c : Int) -> Syntax g c) (childSlots g i)
+
+-- Its children that are nodes.
+@pub
+nodes : {k : Type} -> Syntax k -> Vector (Syntax k)
+nodes s = childrenWhere (\(g : Green k) (c : Int) -> not (isTokenAt g c)) s
+
+-- Its children that are tokens.
+@pub
+tokens : {k : Type} -> Syntax k -> Vector (Syntax k)
+tokens s = childrenWhere (\(g : Green k) (c : Int) -> isTokenAt g c) s
+
+-- Its first child of kind `k`, node or token.
+@pub
+childOfKind : {k : Type} -> {auto e : PartialEq k} -> k -> Syntax k -> Maybe (Syntax k)
+childOfKind want s = childWhere (\(g : Green k) (c : Int) -> kindAt g c == want) s
+
+-- Every child of kind `k`.
+@pub
+childrenOfKind : {k : Type} -> {auto e : PartialEq k} -> k -> Syntax k -> Vector (Syntax k)
+childrenOfKind want s = childrenWhere (\(g : Green k) (c : Int) -> kindAt g c == want) s
+
+-- Its first child whose slot `p` holds of, if one does -- found by stepping
+-- from slot to slot, making nothing for the children it passes.
+@pub
+childWhere : {k : Type} -> (Green k -> Int -> Bool) -> Syntax k -> Maybe (Syntax k)
+childWhere p (Syntax g i) = whereGo p g i (firstChild g i)
+
+@terminating
+whereGo : {k : Type} -> (Green k -> Int -> Bool) -> Green k -> Int -> Int -> Maybe (Syntax k)
+whereGo p g i c
+  | c < 0 = Nothing
+  | p g c = Just (Syntax g c)
+  | otherwise = whereGo p g i (nextSibling g i c)
+
+-- Every child whose slot `p` holds of, in order.
+@pub
+childrenWhere : {k : Type} -> (Green k -> Int -> Bool) -> Syntax k -> Vector (Syntax k)
+childrenWhere p (Syntax g i) = allGo p g i (firstChild g i) V.empty
+
+@terminating
+allGo
+   : {k : Type}
+  -> (Green k -> Int -> Bool)
+  -> Green k
+  -> Int
+  -> Int
+  -> Vector (Syntax k)
+  -> Vector (Syntax k)
+allGo p g i c acc
+  | c < 0 = acc
+  | otherwise = allGo p g i (nextSibling g i c) (if p g c then V.pushBack acc (Syntax g c) else acc)
+
+-- The token covering byte `at`, if any does.
+@pub
+@terminating
+tokenAt : {k : Type} -> Int -> Syntax k -> Maybe (Syntax k)
+tokenAt at (Syntax g i)
+  | isTokenAt g i = if inside g at i then Just (Syntax g i) else Nothing
+  | otherwise =
+    case childWhere (\(h : Green k) (c : Int) -> inside h at c) (Syntax g i) of
+      Just c -> tokenAt at c
+      Nothing -> Nothing
+
+-- The innermost node covering byte `at`.
+@pub
+@terminating
+nodeAt : {k : Type} -> Int -> Syntax k -> Maybe (Syntax k)
+nodeAt at (Syntax g i)
+  | isTokenAt g i or not (inside g at i) = Nothing
+  | otherwise =
+    case childWhere (\(h : Green k) (c : Int) ->
+      not (isTokenAt h c) and inside h at c) (Syntax g i) of
+      Just c -> nodeAt at c
+      Nothing -> Just (Syntax g i)
+
+inside : {k : Type} -> Green k -> Int -> Int -> Bool
+inside g at i = at >= fromAt g i and at < toAt g i

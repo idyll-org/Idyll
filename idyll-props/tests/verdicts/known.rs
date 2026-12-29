@@ -22,6 +22,10 @@ fn accepted(programs: &[&str]) {
 fn known_bug_a_constructors_type_matches_on_a_later_type() {
     let (n, d) = ("data N = Z | S N\n\nuse N.*\n\n", "data D : Type where\n  MkD : (n : N) -> (case n of { Z -> N; S m -> N }) -> D\n\n");
     accepted(&[&format!("{n}{d}1\n"), &format!("{d}{n}1\n")]);
+    // (and be of a type by one of its constructors)
+    let (of, some) = ("data Of : N -> Type where\n  At : Of N.Z\n\n", "data Some : Type where\n  Some : Of N.Z -> Some\n\n");
+    let n = "data N = Z | S N\n\n";
+    accepted(&[&format!("{of}{some}{n}1\n"), &format!("{some}{of}{n}1\n")]);
 }
 
 /// A constructor's type is what it is in any module: with a recursion in it,

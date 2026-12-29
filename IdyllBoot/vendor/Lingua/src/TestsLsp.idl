@@ -1,0 +1,87 @@
+-- The original's tests of `Lingua.Internal.Lsp` that need no server loop.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Json as J
+use Std.Json (Json)
+use Lingua.Span (Span)
+use Lingua.Span.Span.*
+use Lingua.Diagnostic (Diagnostic, Severity)
+use Lingua.Diagnostic.Diagnostic.*
+use Lingua.Internal.Lsp (lineStarts, position, offsetOf, tokenClass, encode, pathOf, diagnosticJson)
+use Std.Tuple (fst, snd)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+@test
+aColumnIsCountedInUtf16 : () -> () ! Test
+aColumnIsCountedInUtf16 u =
+  -- `é` is two bytes and one unit; `𝑥` four bytes and two units.
+  let t = "é = 1\n𝑥 + y"
+      starts = lineStarts t
+      _ =
+        assertEq (V.map (\(o : Int) -> position t starts o) (vec #[0, 2, 3, 7, 11, 12])) (vec #[
+          (0, 0),
+          (0, 1),
+          (0, 2),
+          (1, 0),
+          (1, 2),
+          (1, 3)
+        ]) "each byte's place"
+  in assertEq (V.map (\(p : (Int, Int)) -> offsetOf t starts (fst p) (snd p)) (vec #[
+    (0, 1),
+    (1, 2),
+    (1, 4)
+  ])) (vec #[2, 11, 13]) "and back"
+
+@test
+aTokenIsColouredByItsKindAndItsText : () -> () ! Test
+aTokenIsColouredByItsKindAndItsText u =
+  assertEq
+    (V.map (\(p : (String, String)) -> tokenClass (fst p) (snd p)) (vec #[
+      ("Let", "let"),
+      ("Ident", "x"),
+      ("Number", "12"),
+      ("Plus", "+"),
+      ("Comment", "-- hi"),
+      ("Whitespace", " ")
+    ]))
+    (vec #[Just 0, Just 4, Just 5, Just 7, Just 9, Nothing])
+    "keyword, name, number, operator, comment, nothing"
+
+@test
+tokensAreEncodedFromTheOneBefore : () -> () ! Test
+tokensAreEncodedFromTheOneBefore u =
+  assertEq
+    (encode (vec #[((0, 0), 3, 0), ((0, 4), 2, 1), ((1, 2), 1, 5)]))
+    (vec #[0, 0, 3, 0, 0, 0, 4, 2, 1, 0, 1, 2, 1, 5, 0])
+    "the same line from its column, the next from the start"
+
+@test
+aFileUriIsThePathOnTheDisk : () -> () ! Test
+aFileUriIsThePathOnTheDisk u =
+  assertEq
+    (V.map pathOf (vec #[
+      "file:///c%3A/Users/Chris%20M/a.idl",
+      "file:///home/x/caf%C3%A9.idl",
+      "file:///C:/x.idl",
+      "untitled:1"
+    ]))
+    (vec #["c:/Users/Chris M/a.idl", "/home/x/café.idl", "C:/x.idl", "untitled:1"])
+    "a drive's path without its `/`, escapes as what they are, and any other uri as it is"
+
+related : Vector (Span, String) -> Maybe Json
+related labels =
+  let t = "let x = 1"
+  in J.get "relatedInformation" (diagnosticJson "test" "file:///a" t (lineStarts t) (Diagnostic Severity.Error "no" (Span 4 5) labels V.empty))
+
+@test
+aDiagnosticSaysOtherPlacesOnlyIfItHasAny : () -> () ! Test
+aDiagnosticSaysOtherPlacesOnlyIfItHasAny u =
+  let _ = assertEq (related V.empty) Nothing "none, and nothing said"
+  in assertEq (M.map (\(j : Json) -> V.len (M.withDefault V.empty (J.asArray j))) (related (vec #[
+    (Span 8 9, "here")
+  ]))) (Just 1) "one, and it"

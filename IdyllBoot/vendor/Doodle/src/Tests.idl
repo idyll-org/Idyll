@@ -1,0 +1,144 @@
+-- The tests of the original, one for one.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Doodle.*
+use Doodle.Size.*
+use Anstyle (style, bold)
+
+@test
+textIsWrittenWhereItIsPutAndNoFurther : () -> () ! Test
+textIsWrittenWhereItIsPutAndNoFurther u =
+  let b = write (write (blank 6 2) 1 0 style "abc") 4 1 style "xyz"
+      _ = assertEq (plain b) (V.fromList #[" abc  ", "    xy"]) "the second cut at the edge"
+  in assertEq (plain (write (blank 3 1) 0 5 style "no")) (V.fromList #[
+    "   "
+  ]) "and a row that is not there is not written"
+
+@test
+aRectangleKeepsWhatIsDrawnInIt : () -> () ! Test
+aRectangleKeepsWhatIsDrawnInIt u =
+  let b = writeIn (blank 8 2) (rect 2 0 3 1) 0 0 style "abcdef"
+      _ = assertEq (plain b) (V.fromList #["  abc   ", "        "]) "three cells of it"
+  in assertEq (plain (writeIn (blank 4 1) (rect 2 0 9 1) 0 0 style "abcdef")) (V.fromList #[
+    "  ab"
+  ]) "and no more than the buffer has"
+
+@test
+aWideCharacterTakesTwoCellsOrNone : () -> () ! Test
+aWideCharacterTakesTwoCellsOrNone u =
+  let _ =
+        assertEq (plain (write (blank 5 1) 0 0 style "a\u4e2db")) (V.fromList #[
+          "a\u4e2db "
+        ]) "two cells, and what follows after them"
+      _ =
+        assertEq (plain (write (blank 2 1) 1 0 style "\u4e2d")) (V.fromList #[
+          "  "
+        ]) "not half of one"
+  in assertEq (plain (write (blank 3 1) 0 0 style "e\u0301x")) (V.fromList #[
+    "e\u0301x "
+  ]) "a mark goes on the letter before it"
+
+@test
+aBorderGoesRoundAndIsTitled : () -> () ! Test
+aBorderGoesRoundAndIsTitled u =
+  assertEq
+    (plain (border (blank 12 3) (rect 0 0 12 3) style "hi"))
+    (V.fromList #["╭─ hi ─────╮", "│          │", "╰──────────╯"])
+    "corners, edges, and the title in the top"
+
+@test
+aRectangleIsDividedAmongSizes : () -> () ! Test
+aRectangleIsDividedAmongSizes u =
+  let _ =
+        assertEq
+          (V.map (\(r : Rect) -> (Rect.x r, Rect.w r)) (columns (rect 0 0 20 1) (V.fromList #[
+            Cells 5,
+            Share,
+            Percent 25
+          ])))
+          (V.fromList #[(0, 5), (5, 10), (15, 5)])
+          "five, a quarter, and the rest"
+      _ =
+        assertEq
+          (V.map (\(r : Rect) -> (Rect.y r, Rect.h r)) (rows (rect 0 2 4 7) (V.fromList #[
+            Share,
+            Share
+          ])))
+          (V.fromList #[(2, 4), (6, 3)])
+          "shares, the first a row more"
+  in assertEq
+    (V.map (\(r : Rect) -> Rect.w r) (columns (rect 0 0 4 1) (V.fromList #[Cells 3, Cells 3])))
+    (V.fromList #[3, 1])
+    "and no more than there is"
+
+@test
+aParagraphBreaksBetweenWords : () -> () ! Test
+aParagraphBreaksBetweenWords u =
+  let _ =
+        assertEq (wrapped 10 "the quick brown fox") (V.fromList #[
+          "the quick",
+          "brown fox"
+        ]) "as many words as fit"
+      _ =
+        assertEq (wrapped 4 "abcdefghij k") (V.fromList #[
+          "abcd",
+          "efgh",
+          "ij k"
+        ]) "a word too long is cut"
+  in assertEq
+    (plain (paragraph (blank 6 2) (rect 0 0 6 2) style "one two three four"))
+    (V.fromList #["one   ", "two   "])
+    "and what does not fit is not drawn"
+
+@test
+aListShowsTheChosenItem : () -> () ! Test
+aListShowsTheChosenItem u =
+  let items = V.map (\(i : Int) -> ("item ${i}", style)) (V.range 0 10)
+      _ =
+        assertEq
+          (plain (list (blank 8 3) (rect 0 0 8 3) items 0 (bold style)))
+          (V.fromList #["item 0  ", "item 1  ", "item 2  "])
+          "from the top"
+      _ =
+        assertEq
+          (plain (list (blank 8 3) (rect 0 0 8 3) items 5 (bold style)))
+          (V.fromList #["item 4  ", "item 5  ", "item 6  "])
+          "the chosen one in the middle"
+  in assertEq
+    (plain (list (blank 8 3) (rect 0 0 8 3) items 9 (bold style)))
+    (V.fromList #["item 7  ", "item 8  ", "item 9  "])
+    "and the end in sight"
+
+@test
+aStyleIsTurnedOnForItsRunAndOffAfter : () -> () ! Test
+aStyleIsTurnedOnForItsRunAndOffAfter u =
+  let b = write (write (blank 5 1) 0 0 style "ab") 2 0 (bold style) "cd"
+  in assertEq (lines b) (V.fromList #["ab\x1b[1mcd\x1b[0m "]) "plain, bold, and plain again"
+
+@test
+onlyWhatChangedIsWrittenAgain : () -> () ! Test
+onlyWhatChangedIsWrittenAgain u =
+  let old = write (blank 6 2) 0 0 style "hello"
+      new = write (write (blank 6 2) 0 0 style "help") 0 1 style "x"
+      _ =
+        assertEq (changed 2 3 old new) "\x1b[4;6Hp \x1b[5;3Hx" "from the first cell that differs to the last, on each row"
+  in assertEq (changed 0 0 old old) "" "and nothing for nothing"
+
+@test
+aBufferIsShownBelowTheCursorsLine : () -> () ! Test
+aBufferIsShownBelowTheCursorsLine u =
+  assertEq
+    (below (write (blank 2 2) 0 0 style "ab"))
+    "\n\n\x1b[2A\r\n\r\x1b[Kab\n\r\x1b[K  \x1b[2A\r"
+    "room made, each row written, and back up"
+
+-- Not among the original's tests: a rectangle compares and shows as the
+-- original's derived instances did.
+@test
+aRectangleComparesAndShows : () -> () ! Test
+aRectangleComparesAndShows u =
+  let _ =
+        assertEq (rect 1 2 3 4 == rect 1 2 3 4, rect 1 2 3 4 == rect 1 2 3 5) (True, False) "equal and not"
+  in assertEq "${rect (0 - 1) 2 3 (0 - 4):?}" "Rect(-1, 2, 3, 0)" "as the fields are"

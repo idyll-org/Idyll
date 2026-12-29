@@ -1,0 +1,353 @@
+-- Lingua.Internal.Emit: what Lingua's macros read their calls with and write their
+-- answers as.
+--
+-- A macro is given the compiler's tokens (`Std.Macro`'s `TokenTree`, each
+-- with the bytes it was written at) and reads them with `Lingua.Internal.Pipe`'s
+-- parsers over `Lingua.Internal.Decl`'s tokens: `fromMacro` turns the one into the
+-- other, keeping every place. What a declaration passes through untouched --
+-- a type, a query's body, a field's code -- `Pipe.runUntil` answers as the
+-- bytes it covers, and `between` takes the tokens the caller wrote there, as
+-- they were written and where: an error in them is said where the caller
+-- wrote it, and nothing a macro passes through is ever printed and read back.
+--
+-- What a macro makes up it writes as text, `template`, read into tokens with
+-- holes for what it passes through: `$name` in the text is the tokens given
+-- for `name`. A line that starts at the left edge starts a declaration, as in
+-- a file; anything inside a declaration that a file would lay out by
+-- indentation is written with braces and `;` (`case x of { A -> 1; _ -> 2 }`),
+-- which means the same.
+
+use Std.Macro as M
+use Std.Macro (Expand)
+use Std.Collections.List as L
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Lingua.Internal.Decl as D
+use Lingua.Data as LD
+
+-- --- reading a call ----------------------------------------------------------
+
+-- The tokens of a call as `Lingua.Internal.Pipe` reads them, each where it was
+-- written. A laid-out block is its items with a `;` between; text the
+-- compiler hands over whole (a string with holes) is a word of that text.
+@pub
+fromMacro : List M.TokenTree -> Vector D.TokenTree
+fromMacro ts = V.fromList (fromTrees ts)
+
+@terminating
+fromTrees : List M.TokenTree -> List D.TokenTree
+fromTrees Nil = Nil
+fromTrees (t :: rest) = L.append (fromTree t) (fromTrees rest)
+
+@terminating
+fromTree : M.TokenTree -> List D.TokenTree
+fromTree (Std.Macro.TokenTree.Word w at) = Lingua.Internal.Decl.TokenTree.Word w (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Punct p at) =
+  Lingua.Internal.Decl.TokenTree.Punct p (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Str s at) =
+  Lingua.Internal.Decl.TokenTree.Str (unquoted (M.renderString s)) (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Chr c at) =
+  Lingua.Internal.Decl.TokenTree.Chr (unquoted (M.text (Std.Macro.TokenTree.Chr c at))) (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Num n at) = Lingua.Internal.Decl.TokenTree.Num n (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Real x at) =
+  Lingua.Internal.Decl.TokenTree.Real (display x) (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Group d inner at) =
+  Lingua.Internal.Decl.TokenTree.Group (declDelim d) (V.fromList (fromTrees inner)) (declLoc at) :: Nil
+fromTree (Std.Macro.TokenTree.Laid items at) =
+  case M.inside (Std.Macro.TokenTree.Laid items at) of
+    Just inner -> fromTrees inner
+    Nothing -> Nil
+fromTree (Std.Macro.TokenTree.Code s) =
+  Lingua.Internal.Decl.TokenTree.Word s Lingua.Internal.Decl.Loc.Nowhere :: Nil
+fromTree (Std.Macro.TokenTree.Fail why at) = Nil
+
+unquoted : String -> String
+unquoted s = S.slice s 1 (S.byteLength s - 1)
+
+declLoc : M.Loc -> D.Loc
+declLoc (Std.Macro.Loc.At a b) = Lingua.Internal.Decl.Loc.At a b
+declLoc Std.Macro.Loc.Nowhere = Lingua.Internal.Decl.Loc.Nowhere
+
+@pub
+macroLoc : D.Loc -> M.Loc
+macroLoc (Lingua.Internal.Decl.Loc.At a b) = Std.Macro.Loc.At a b
+macroLoc Lingua.Internal.Decl.Loc.Nowhere = Std.Macro.Loc.Nowhere
+
+declDelim : M.Delim -> D.Delim
+declDelim Std.Macro.Delim.Paren = Lingua.Internal.Decl.Delim.Paren
+declDelim Std.Macro.Delim.Bracket = Lingua.Internal.Decl.Delim.Bracket
+declDelim Std.Macro.Delim.Brace = Lingua.Internal.Decl.Delim.Brace
+
+macroDelim : D.Delim -> M.Delim
+macroDelim Lingua.Internal.Decl.Delim.Paren = Std.Macro.Delim.Paren
+macroDelim Lingua.Internal.Decl.Delim.Bracket = Std.Macro.Delim.Bracket
+macroDelim Lingua.Internal.Decl.Delim.Brace = Std.Macro.Delim.Brace
+
+-- The tokens of `ts` written from byte `a` up to byte `b`: what a run the
+-- parser passed over (`Pipe.runUntil`'s bytes) was, as the caller wrote it.
+@pub
+@terminating
+between : Int -> Int -> List M.TokenTree -> List M.TokenTree
+between a b Nil = Nil
+between a b (t :: rest) =
+  case M.spanOf t of
+    Std.Macro.Loc.At s e
+      | s >= a and e <= b -> t :: between a b rest
+      | e <= a or s >= b -> between a b rest
+      | otherwise -> L.append (between a b (innerOf t)) (between a b rest)
+    Std.Macro.Loc.Nowhere -> between a b rest
+
+innerOf : M.TokenTree -> List M.TokenTree
+innerOf t =
+  case M.inside t of
+    Just ts -> ts
+    Nothing -> Nil
+
+-- `between`, of a pair of bytes.
+@pub
+cut : List M.TokenTree -> (Int, Int) -> List M.TokenTree
+cut ts (a, b) = between a b ts
+
+-- Give up at the byte `at` of what was read, saying why: the error of a
+-- macro's reader, where the caller wrote the token.
+@pub
+failAtByte : {a : Type} -> Int -> String -> a ! Expand
+failAtByte at why = M.failAt (Std.Macro.Loc.At at (at + 1)) why
+
+-- --- writing an answer -------------------------------------------------------
+
+-- `text`, read into tokens: a line at the left edge starts a declaration,
+-- and `$name` is the tokens `holes` gives for `name`. Tokens made up here
+-- were written nowhere.
+@pub
+template : String -> List (String, List M.TokenTree) -> List M.TokenTree ! Expand
+template text holes =
+  case D.readTokens text of
+    Err (at, why) ->
+      M.fail ("Lingua wrote what it cannot read back (${why}) in: ${S.slice text (atLeast 0 (at - 40)) (at + 40)}")
+    Ok ts -> filled holes (declared text (dotted (V.toList ts)) True)
+
+-- A dotted name, `Std.Hash.Hash`, is one word, as Idyll reads it (the
+-- reader of declarations reads the dots as punctuation).
+@terminating
+dotted : List D.TokenTree -> List D.TokenTree
+dotted (Lingua.Internal.Decl.TokenTree.Word a (Lingua.Internal.Decl.Loc.At i j) :: Lingua.Internal.Decl.TokenTree.Punct "." (Lingua.Internal.Decl.Loc.At j2 k) :: Lingua.Internal.Decl.TokenTree.Word b (Lingua.Internal.Decl.Loc.At k2 l) :: rest)
+  | j == j2 and k == k2 =
+    dotted (Lingua.Internal.Decl.TokenTree.Word "${a}.${b}" (Lingua.Internal.Decl.Loc.At i l) :: rest)
+  | otherwise =
+    Lingua.Internal.Decl.TokenTree.Word a (Lingua.Internal.Decl.Loc.At i j) :: dotted (Lingua.Internal.Decl.TokenTree.Punct "." (Lingua.Internal.Decl.Loc.At j2 k) :: Lingua.Internal.Decl.TokenTree.Word b (Lingua.Internal.Decl.Loc.At k2 l) :: rest)
+dotted (Lingua.Internal.Decl.TokenTree.Group d inner at :: rest) =
+  Lingua.Internal.Decl.TokenTree.Group d (V.fromList (dotted (V.toList inner))) at :: dotted rest
+dotted (t :: rest) = t :: dotted rest
+dotted Nil = Nil
+
+atLeast : Int -> Int -> Int
+atLeast lo n
+  | n < lo = lo
+  | otherwise = n
+
+-- Each token at the top that starts a line, but the first, has a `;` before
+-- it: the end of the declaration before.
+@terminating
+declared : String -> List D.TokenTree -> Bool -> List D.TokenTree
+declared text Nil first = Nil
+declared text (t :: rest) first
+  | not first and (t |> D.spanOf |> D.startOf |> startsLine text) =
+    Lingua.Internal.Decl.TokenTree.Punct ";" Lingua.Internal.Decl.Loc.Nowhere :: t :: declared text rest False
+  | otherwise = t :: declared text rest False
+
+not : Bool -> Bool
+not b
+  | b = False
+  | otherwise = True
+
+startsLine : String -> Int -> Bool
+startsLine text i = i == 0 or S.byteAt text (i - 1) == Just 10
+
+@terminating
+filled : List (String, List M.TokenTree) -> List D.TokenTree -> List M.TokenTree ! Expand
+filled holes Nil = Nil
+filled holes (Lingua.Internal.Decl.TokenTree.Punct "$" p :: Lingua.Internal.Decl.TokenTree.Word w at :: rest) =
+  case holeOf w holes of
+    Just ts -> L.append ts (filled holes rest)
+    Nothing -> M.fail ("Lingua's template has a hole `$${w}` it was given nothing for")
+filled holes (t :: rest) = written holes t :: filled holes rest
+
+@terminating
+written : List (String, List M.TokenTree) -> D.TokenTree -> M.TokenTree ! Expand
+written holes (Lingua.Internal.Decl.TokenTree.Word w at) = M.name w
+written holes (Lingua.Internal.Decl.TokenTree.Punct p at) = M.punct p
+written holes (Lingua.Internal.Decl.TokenTree.Str s at) =
+  Std.Macro.TokenTree.Str (unescaped s) Std.Macro.Loc.Nowhere
+written holes (Lingua.Internal.Decl.TokenTree.Chr c at) =
+  Std.Macro.TokenTree.Chr (charOf (unescaped c)) Std.Macro.Loc.Nowhere
+written holes (Lingua.Internal.Decl.TokenTree.Num n at) =
+  Std.Macro.TokenTree.Num n Std.Macro.Loc.Nowhere
+written holes (Lingua.Internal.Decl.TokenTree.Real r at) = M.name r
+written holes (Lingua.Internal.Decl.TokenTree.Group d inner at) =
+  Std.Macro.TokenTree.Group (macroDelim d) (filled holes (V.toList inner)) Std.Macro.Loc.Nowhere
+
+charOf : String -> Char
+charOf s =
+  case S.chars s of
+    c :: _ -> c
+    Nil -> charFromCode 0
+
+holeOf : String -> List (String, List M.TokenTree) -> Maybe (List M.TokenTree)
+holeOf w Nil = Nothing
+holeOf w ((n, ts) :: rest)
+  | n == w = Just ts
+  | otherwise = holeOf w rest
+
+-- A string's text as written between its quotes, its escapes read.
+@pub
+unescaped : String -> String
+unescaped s = S.concatAll (unescapedFrom s 0 (S.byteLength s) 0 Nil)
+
+@terminating
+unescapedFrom : String -> Int -> Int -> Int -> List String -> List String
+unescapedFrom s i n from acc
+  | i >= n = L.reverse (S.slice s from n :: acc)
+  | S.byteAt s i == Just 92 =
+    let piece = S.slice s from i
+        next = S.slice s (i + 1) (i + 2)
+    in unescapedFrom s (i + 2) n (i + 2) (escapeOf next :: piece :: acc)
+  | otherwise = unescapedFrom s (i + 1) n from acc
+
+escapeOf : String -> String
+escapeOf c
+  | c == "n" = "\n"
+  | c == "t" = "\t"
+  | c == "r" = "\r"
+  | c == "0" = charString (charFromCode 0)
+  | otherwise = c
+
+-- A name as a token a macro makes up.
+@pub
+word : String -> List M.TokenTree
+word w = M.name w :: Nil
+
+-- What a macro writes: a template, or declarations of its own making with
+-- no holes, as source text laid out as in a file (what an `instance … where`
+-- needs: the compiler does not read its block written with braces).
+@pub
+data Piece = Text String | Raw String
+
+use Piece.*
+
+-- Each of `pieces`, a `;` between each two: a run of declarations.
+@pub
+@terminating
+templates : List (String, List M.TokenTree) -> List Piece -> List M.TokenTree ! Expand
+templates holes Nil = Nil
+templates holes (piece :: Nil) = pieceOf holes piece
+templates holes (piece :: rest) =
+  let first = pieceOf holes piece
+      more = templates holes rest
+  in L.append first (M.punct ";" :: more)
+
+pieceOf : List (String, List M.TokenTree) -> Piece -> List M.TokenTree ! Expand
+pieceOf holes (Text text) = template text holes
+pieceOf holes (Raw text) = M.code text :: Nil
+
+-- Declarations, a `;` between each two.
+@pub
+@terminating
+declarations : List (List M.TokenTree) -> List M.TokenTree
+declarations Nil = Nil
+declarations (d :: Nil) = d
+declarations (d :: rest) = L.append d (M.punct ";" :: declarations rest)
+
+-- --- running a macro outside the compiler ----------------------------------
+
+-- `Lingua.Internal.Decl`'s tokens as the compiler gives them to a macro, each where it
+-- was read: what a macro is tested on, and what `scripts/generate.sh` runs one
+-- on.
+@pub
+toMacro : Vector D.TokenTree -> List M.TokenTree
+toMacro ts = ts |> V.toList |> dotted |> L.map toTree
+
+@terminating
+toTree : D.TokenTree -> M.TokenTree
+toTree (Lingua.Internal.Decl.TokenTree.Word w at) = Std.Macro.TokenTree.Word w (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Punct p at) = Std.Macro.TokenTree.Punct p (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Str s at) =
+  Std.Macro.TokenTree.Str (unescaped s) (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Chr c at) =
+  Std.Macro.TokenTree.Chr (charOf (unescaped c)) (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Num n at) = Std.Macro.TokenTree.Num n (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Real r at) = Std.Macro.TokenTree.Word r (macroLoc at)
+toTree (Lingua.Internal.Decl.TokenTree.Group d inner at) =
+  Std.Macro.TokenTree.Group (macroDelim d) (L.map toTree (dotted (V.toList inner))) (macroLoc at)
+
+-- What `run` answers for `call`, written out as text -- each `;` at the top
+-- a new line, as the compiler writes it -- or the byte it gave up at and why.
+-- Run settled, with nothing defined: a `lookup` answers `Nothing`.
+@pub
+expandedText
+   : (List M.TokenTree -> List M.TokenTree ! Expand)
+  -> List M.TokenTree
+  -> Result (Int, String) String
+expandedText run call = expandedWith Nil run call
+
+-- `expandedText`, with `scope` defined.
+@pub
+expandedWith
+   : List (String, M.Datum)
+  -> (List M.TokenTree -> List M.TokenTree ! Expand)
+  -> List M.TokenTree
+  -> Result (Int, String) String
+expandedWith scope run call =
+  case M.ran True scope (\(u : ()) -> run call) 0 of
+    Std.Macro.Ran.Ran ts ds ws n -> Ok (rendered ts)
+    Std.Macro.Ran.Waiting x -> Err (0, "waits on ${x}")
+    Std.Macro.Ran.Failed at why -> Err (startOfLoc at, why)
+
+startOfLoc : M.Loc -> Int
+startOfLoc (Std.Macro.Loc.At a b) = a
+startOfLoc Std.Macro.Loc.Nowhere = 0
+
+-- Tokens written out, a declaration to a line.
+@pub
+rendered : List M.TokenTree -> String
+rendered ts = (ts |> M.splitOn ";" |> L.map M.spaced |> S.join "\n") ++ "\n"
+
+-- --- compile-time bindings ---------------------------------------------------
+
+-- What `Lingua.Data` writes a value as, as the macro layer keeps it: what
+-- `syntax!` and `lang!` leave a language as (`defineAs`), and what
+-- `format!` and `pass!` read back (`lookupAs`).
+@pub
+@terminating
+macroDatum : LD.Datum -> M.Datum
+macroDatum (Lingua.Data.Datum.Sym s) = Std.Macro.Datum.Sym s
+macroDatum (Lingua.Data.Datum.Str s) = Std.Macro.Datum.Str s
+macroDatum (Lingua.Data.Datum.Int n) = Std.Macro.Datum.Int n
+macroDatum (Lingua.Data.Datum.Float x) =
+  Std.Macro.Datum.Tag "Float" (Std.Macro.Datum.Str (display x) :: Nil)
+macroDatum (Lingua.Data.Datum.Bool b) = Std.Macro.Datum.Bool b
+macroDatum (Lingua.Data.Datum.List ds) = Std.Macro.Datum.List (L.map macroDatum (V.toList ds))
+macroDatum (Lingua.Data.Datum.Rec fs) = Std.Macro.Datum.Rec (L.map macroField (V.toList fs))
+macroDatum (Lingua.Data.Datum.Tag t ds) = Std.Macro.Datum.Tag t (L.map macroDatum (V.toList ds))
+
+@terminating
+macroField : (String, LD.Datum) -> (String, M.Datum)
+macroField (n, d) = (n, macroDatum d)
+
+-- The other way.
+@pub
+@terminating
+dataDatum : M.Datum -> LD.Datum
+dataDatum (Std.Macro.Datum.Sym s) = Lingua.Data.Datum.Sym s
+dataDatum (Std.Macro.Datum.Str s) = Lingua.Data.Datum.Str s
+dataDatum (Std.Macro.Datum.Int n) = Lingua.Data.Datum.Int n
+dataDatum (Std.Macro.Datum.Bool b) = Lingua.Data.Datum.Bool b
+dataDatum (Std.Macro.Datum.List ds) = Lingua.Data.Datum.List (V.fromList (L.map dataDatum ds))
+dataDatum (Std.Macro.Datum.Rec fs) = Lingua.Data.Datum.Rec (V.fromList (L.map dataField fs))
+dataDatum (Std.Macro.Datum.Tag t ds) = Lingua.Data.Datum.Tag t (V.fromList (L.map dataDatum ds))
+dataDatum (Std.Macro.Datum.Code ts) = Lingua.Data.Datum.Str (M.spaced ts)
+
+@terminating
+dataField : (String, M.Datum) -> (String, LD.Datum)
+dataField (n, d) = (n, dataDatum d)

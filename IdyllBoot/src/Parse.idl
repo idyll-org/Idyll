@@ -62,12 +62,19 @@ data Fixity = Fixity Assoc Int
 -- `within` is put before the place a name is made from (an instance's, a
 -- section's): nothing in a module's own text, and `T:0:` in what a derive
 -- wrote, the first of type `T`'s (`parse_derived`'s `WITHIN`).
+--
+-- `place` says where in the module's file a token starting at a byte of
+-- `src` is, as such a name says it (`in_file`): the byte itself; but in a
+-- module macros wrote into, which is read from a text of its own (the
+-- expander's `readable`), where the compiler has the token, after where
+-- the module's file starts, whether the file has it or a macro wrote it.
 record Env = {
   src : String,
   toks : Vector Tok,
   fixities : List (String, Fixity),
   cfg : Cfg,
-  within : String
+  within : String,
+  place : Int -> Int
 }
 
 -- A parse: nothing, or what it made, where it stopped, and how many errors
@@ -225,17 +232,18 @@ end : P ()
 end = \e i n -> if i >= V.len e.toks then Yes () i n else No
 
 -- Where the next token starts, as a name made from it says it
--- (`in_file`): after `within`.
+-- (`in_file`): after `within`, where `place` says it is.
 @pub
 hereNamed : P String
 hereNamed =
-  \e i n -> case here e i n of { Yes at j m -> Yes (e.within ++ showInt at) j m; No -> No }
+  \e i n ->
+    case here e i n of { Yes at j m -> Yes (e.within ++ showInt (e.place at)) j m; No -> No }
 
 -- Where the next token starts, and what is put before it in a name made
 -- from it (`within`).
 @pub
 hereWithin : P (String, Int)
-hereWithin = \e i n -> case here e i n of { Yes at j m -> Yes (e.within, at) j m; No -> No }
+hereWithin = \e i n -> case here e i n of { Yes at j m -> Yes (e.within, e.place at) j m; No -> No }
 
 -- `p`, and where what it read starts and ends in the source.
 @pub

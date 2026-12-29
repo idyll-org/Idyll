@@ -1,0 +1,76 @@
+-- Tests of the `database!` macro, run here on a declaration's text as the
+-- compiler would run it; `examples/Session` calls it, and builds and runs
+-- what it writes.
+
+use Std.Test (assertEq)
+use Std.String as S
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Std.Macro as M
+use Macro.Ran.*
+use Macro.Loc.*
+use Lingua.Internal.Database (generate, database)
+use Lingua.Internal.Decl (readTokens)
+use Lingua.Internal.Emit (toMacro)
+use Std.Macro as Macro
+
+sample : String
+sample =
+  "database {\n  pub Session\n  | input source (file : Int) : String\n  | query size (file : Int) : Int =\n      S.byteLength (querySource file)\n}\n"
+
+has : String -> Result (Int, String) String -> Bool
+has piece r =
+  case r of
+    Ok text -> S.contains piece text
+    Err _ -> False
+
+@test
+aDatabaseIsWrittenWithACasePerQuery : () -> () ! Test
+aDatabaseIsWrittenWithACasePerQuery u =
+  let out = generate sample
+      _ = assertEq (has "data SessionKey = Source (Int) | Size (Int)" out) True "the keys"
+      _ =
+        assertEq (has "data SessionValue = SourceValue (String) | SizeValue (Int)" out) True "the answers"
+  in assertEq (has "setSessionSource" out) True "a setter for the input"
+
+-- What the caller wrote reaches the answer as the tokens they wrote, each
+-- where it was written: an error in a body is said where it is.
+@test
+aBodyIsPassedThroughWhereItWasWritten : () -> () ! Test
+aBodyIsPassedThroughWhereItWasWritten u =
+  let at = Std.Maybe.withDefault 0 (S.indexOf "S.byteLength" sample)
+  in assertEq (placeIn sample "S.byteLength") (Just (At at (at + 12))) "the body's first word, where it was"
+
+placeIn : String -> String -> Maybe M.Loc
+placeIn text w =
+  case readTokens text of
+    Ok ts ->
+      (case V.toList ts of
+        _ :: Lingua.Internal.Decl.TokenTree.Group _ inner _ :: Nil ->
+          (case M.ran True Nil (\(u : ()) -> database (toMacro inner)) 0 of
+            Ran out _ _ _ -> placeOf w out
+            _ -> Nothing)
+        _ -> Nothing)
+    Err _ -> Nothing
+
+@terminating
+placeOf : String -> List M.TokenTree -> Maybe M.Loc
+placeOf w Nil = Nothing
+placeOf w (Std.Macro.TokenTree.Word x at :: rest)
+  | x == w = Just at
+  | otherwise = placeOf w rest
+placeOf w (Std.Macro.TokenTree.Group d inner at :: rest) =
+  case placeOf w inner of
+    Just l -> Just l
+    Nothing -> placeOf w rest
+placeOf w (t :: rest) = placeOf w rest
+
+@test
+aNameDeclaredTwiceIsSaidWhereItIs : () -> () ! Test
+aNameDeclaredTwiceIsSaidWhereItIs u =
+  assertEq (generate "database {\n  Db\n  | input a (k : Int) : Int\n  | input a (k : Int) : Int\n}\n") (Err (54, "`a` is declared twice")) "at the second"
+
+@test
+aKeptInputIsAMistake : () -> () ! Test
+aKeptInputIsAMistake u =
+  assertEq (generate "database {\n  Db\n  | persisted input a (k : Int) : Int\n}\n") (Err (36, "`a` is an input: it is set every run, so there is nothing of it to keep")) "an input is set every run"

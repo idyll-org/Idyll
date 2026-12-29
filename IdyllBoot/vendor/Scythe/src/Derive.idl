@@ -1,0 +1,137 @@
+-- The derive: `@derive(Lexer)` on a token type, run by the compiler while the
+-- program is compiled (Idyll's elaborator reflection, docs/ELAB.md in the
+-- Idyll repository).
+--
+--     use Scythe (Lexer)
+--
+--     @derive(Lexer, PartialEq, Debug)
+--     @skip("--[^\n]*")
+--     @pub data Token
+--       = @regex("[ \t\r\n]+") @skip Whitespace
+--       | @token("+") Plus
+--       | @regex("[0-9]+") Number String
+--
+-- writes beside `Token` what the generator writes into a module of its own:
+-- `lexToken`, `lexTokenAll`, `foldToken`, `nextToken`, `reachToken`,
+-- `nextTokenBefore` and `reachTokenBefore`, and the state functions behind
+-- them. It is the same code from the same automaton: the derive reads
+-- `@token`, `@regex` and `@skip` off the declaration the compiler gives it, as
+-- the generator reads them off the declaration's text, and hands them to the
+-- same `patterns` and `written`.
+--
+-- `@utf8` on the type reads its patterns over characters (`parseUtf8`). A
+-- pattern that is not one, or a variant with no pattern that is not marked
+-- `@virtual`, is reported at that variant. A `@virtual` variant is one the
+-- lexer never makes -- code beside it does -- so it takes any fields.
+-- `@strict` on the type checks the declaration against logos's rule for two
+-- patterns that match the same text (see `Gen.strictly`), with
+-- `@priority(n)` on a variant as logos's `priority = n`. `@entry("…")` and
+-- `@runtime("…")` on the type say what to write, as they do for the generator
+-- (`Gen.optionsOf`).
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Elab (Data, Decl, Elab, Ctor, Attr, Lit, Term, Visibility)
+use SE.Decl.*
+use SE.Attr.*
+use SE.Ctor.*
+use SE.Term.*
+use SE.Name.*
+use SE.Visibility.*
+use Std.Elab as E
+use Scythe.Decl (TokenTree)
+use Scythe.Decl.TokenTree.*
+use Scythe.Automaton (compile)
+use Scythe.Regex (Re)
+use Scythe.Gen (Options, patternsWith, patternOfWith, readerFor, virtualOf, strictly, optionsOf, writtenWith)
+use Std.Elab as SE
+
+@pub
+@derive_macro(Lexer)
+deriveLexer : Data -> List Decl ! Elab
+deriveLexer d =
+  let name = E.dataName d
+      reader = d |> E.dataAttrs |> E.hasAttr "utf8" |> readerFor
+      skips = d |> E.dataAttrs |> E.attrsNamed "skip" |> skipPatterns |> V.fromList
+      variants = d |> E.dataCtors |> variantsOf reader |> V.fromList
+  in if d |> E.dataParams |> L.isEmpty |> not
+    then E.failAt name "a token type takes no parameters"
+    else case (patternsWith reader variants skips, optionsOf (V.fromList (attrTrees (L.filter isOption (E.dataAttrs d))))) of
+      (Err why, _) -> E.fail why
+      (_, Err why) -> E.failAt name why
+      (Ok res, Ok options) ->
+        case (if E.hasAttr "strict" (E.dataAttrs d) then strictly variants skips res else Ok ()) of
+          Err why -> E.failAt name why
+          Ok _ ->
+            Source (visible (E.dataVisibility d) (writtenWith options name skips variants (compile res))) :: Nil
+
+-- The type's own `@skip("…")` patterns.
+skipPatterns : List (List Lit) -> List String ! Elab
+skipPatterns Nil = Nil
+skipPatterns ((E.Lit.Str s :: Nil) :: rest) = s :: skipPatterns rest
+skipPatterns (other :: rest) = E.fail "`@skip` on the type takes one string: a pattern to leave out"
+
+-- Each variant as the generator reads it: its attributes, its name and its
+-- fields, as the trees they are written as. Checked here, so that what is
+-- wrong is reported at the variant it is wrong in.
+variantsOf : (String -> Result String Re) -> List Ctor -> List (Vector TokenTree) ! Elab
+variantsOf reader Nil = Nil
+variantsOf reader (E.Ctor.Sig attrs name ty :: rest)
+  | E.hasAttr "virtual" attrs = virtualVariant reader attrs name rest
+  | otherwise = E.failAt name "a token is a variant given by its fields, `Number String`"
+variantsOf reader (Ctor attrs name fields :: rest)
+  | E.hasAttr "virtual" attrs = virtualVariant reader attrs name rest
+  | otherwise =
+    let v = V.fromList (L.append (attrTrees attrs) (Word name :: fieldTrees name fields))
+    in case patternOfWith reader v of
+      Err why -> E.failAt name why
+      Ok re -> v :: variantsOf reader rest
+
+-- A `@virtual` variant: the lexer never makes it, so it may have whatever
+-- fields it likes, and only its name is passed on, for its number.
+virtualVariant
+   : (String -> Result String Re)
+  -> List Attr
+  -> String
+  -> List Ctor
+  -> List (Vector TokenTree) ! Elab
+virtualVariant reader attrs name rest =
+  let v = V.fromList (L.append (attrTrees attrs) (Word name :: Nil))
+  in case virtualOf v of
+    Err why -> E.failAt name why
+    Ok _ -> v :: variantsOf reader rest
+
+-- The type's attributes that say what to write: `@entry("…")`, `@runtime("…")`.
+isOption : Attr -> Bool
+isOption a = E.attrName a == "entry" or E.attrName a == "runtime"
+
+attrTrees : List Attr -> List TokenTree ! Elab
+attrTrees Nil = Nil
+attrTrees (Attr a Nil :: rest) = Punct "@" :: Word a :: attrTrees rest
+attrTrees (Attr a (E.Lit.Str s :: Nil) :: rest) =
+  Punct "@" :: Word a :: Group (V.singleton (Str s)) :: attrTrees rest
+attrTrees (Attr "priority" (E.Lit.Int n :: Nil) :: rest) =
+  Punct "@" :: Word "priority" :: Group (V.singleton (Word (showInt n))) :: attrTrees rest
+attrTrees (Attr a other :: rest) =
+  E.fail (if a == "priority"
+    then "`@priority` takes one number, as `@priority(3)`"
+    else "`@" ++ a ++ "` takes one string")
+
+-- A variant has no fields, or one `String`: the text it matched.
+fieldTrees : String -> List Term -> List TokenTree ! Elab
+fieldTrees name Nil = Nil
+fieldTrees name (Var (Local "String") :: Nil) = Word "String" :: Nil
+fieldTrees name fields = E.failAt name "a token has no fields, or one `String`: the text it matched"
+
+-- The lexer's functions as visible as the type: `written` makes them `@pub`.
+visible : Visibility -> String -> String
+visible Public code = code
+visible Package code = S.join "@pub(pkg)\n" (S.split "@pub\n" code)
+visible Super code = S.join "@pub(super)\n" (S.split "@pub\n" code)
+visible Private code = S.join "" (S.split "@pub\n" code)
+
+not : Bool -> Bool
+not True = False
+not False = True

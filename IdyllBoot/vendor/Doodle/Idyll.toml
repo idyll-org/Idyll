@@ -1,0 +1,7 @@
+[package]
+name = "Doodle"
+version = "0.1.2"
+
+[dependencies]
+Anstyle = { path = "../Bloom" }
+UnicodeWidth = { path = "../UnicodeWidth" }

@@ -1,0 +1,428 @@
+-- The green tree: what a file says, every byte of it, and nothing about where
+-- the file is.
+--
+-- A tree is a text and a handful of tables, one slot per node or token, in
+-- the order they are met reading down and left to right: its kind, where it
+-- starts and ends in the text, how many slots its subtree takes -- 0 for a
+-- token -- and the slot of its parent. The first slot is the root, and a
+-- node's children follow it, each after the whole subtree of the one before.
+-- A token is a kind and a range of the text, so the tokens, in order, are the
+-- file: whitespace and comments included.
+--
+-- Positions are the tree's own: a tree starts at 0, whatever file it came
+-- from. `subtree` copies a node out as a tree of its own, with its text, so
+-- that the same declaration read from two versions of a file is the same
+-- value however far it moved. Where a node is in the file is the red view's
+-- business (`Lingua.Internal.Red`).
+--
+-- A tree parsed from tokens rather than text has a text all the same, its
+-- tokens' one after another, but a token's place in it is not where the token
+-- stands. So a slot may also have an **origin**, the bytes it stands for, kept
+-- in two more tables: -1, or no tables at all, for a slot that stands where it
+-- is. A node's origin runs from its first placed token's start to its last's
+-- end.
+--
+-- `k` is the language's kind type. A tree also keeps its root's kind on its
+-- own (the first field), which is what a read of a slot that is not there
+-- answers: an Idyll array read must say what it gives outside the array.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Tuple (fst, snd)
+
+@pub
+data Green k
+  = Green k String (Array k) (Array Int) (Array Int) (Array Int) (Array Int) (Array Int) (Array Int)
+
+use Green.*
+
+-- Two trees are equal when their tables are, slot for slot (the root's kind
+-- is the first slot's, so it is not compared on its own).
+instance PartialEq k => PartialEq (Green k) where
+  (==) l r = sameGreen l r
+
+-- A tree as its tables.
+instance Debug k => Debug (Green k) where
+  debug g = debugGreen g
+
+sameGreen : {k : Type} -> {auto e : PartialEq k} -> Green k -> Green k -> Bool
+sameGreen (Green _ t ks ss es zs ps os oe) (Green _ t2 ks2 ss2 es2 zs2 ps2 os2 oe2) =
+  t == t2 and V.fromArray ks == V.fromArray ks2 and V.fromArray ss == V.fromArray ss2
+    and V.fromArray es == V.fromArray es2 and V.fromArray zs == V.fromArray zs2
+    and V.fromArray ps == V.fromArray ps2 and V.fromArray os == V.fromArray os2
+    and V.fromArray oe == V.fromArray oe2
+
+debugGreen : {k : Type} -> {auto d : Debug k} -> Green k -> String
+debugGreen (Green _ t ks ss es zs ps os oe) =
+  "Green ${t:?} ${V.fromArray ks:?} ${V.fromArray ss:?} ${V.fromArray es:?} ${V.fromArray zs:?} ${V.fromArray ps:?} ${V.fromArray os:?} ${V.fromArray oe:?}"
+
+ai : Array Int -> Int -> Int
+ai xs i = arrayGetOr 0 xs i
+
+-- A tree from its tables, as `Lingua.Internal.Build` writes them: the root's kind, the
+-- text, and for each slot its kind, start, end, subtree size (0 for a token)
+-- and parent (-1 for the root).
+@pub
+fromTables
+   : {k : Type}
+  -> k
+  -> String
+  -> Array k
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Green k
+fromTables r text kinds starts ends sizes parents =
+  Green r text kinds starts ends sizes parents #[;] #[;]
+
+-- The same, with each slot's origin: where it stands, or -1 where it is. Each
+-- node's is worked out from its tokens'.
+@pub
+fromTablesAt
+   : {k : Type}
+  -> k
+  -> String
+  -> Array k
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Green k
+fromTablesAt r text kinds starts ends sizes parents froms tos =
+  settled (Green r text kinds starts ends sizes parents froms tos)
+
+-- A token of kind `k` whose text is `text`.
+@pub
+token : {k : Type} -> k -> String -> Green k
+token k text = Green k text #[k;] #[0;] #[S.byteLength text;] #[0;] #[0 - 1;] #[;] #[;]
+
+-- The same, standing for bytes `from` to `to` of somewhere else.
+@pub
+tokenFrom : {k : Type} -> k -> String -> Int -> Int -> Green k
+tokenFrom k text from to =
+  Green k text #[k;] #[0;] #[S.byteLength text;] #[0;] #[0 - 1;] #[from;] #[to;]
+
+-- A node of kind `k` over `children`, in order: a copy of each, one after the
+-- other. What a test writes a tree with, and a pass the nodes it builds; a
+-- parse builds the tables directly.
+@pub
+node : {k : Type} -> k -> Vector (Green k) -> Green k
+node k children =
+  let root = Green k "" #[k;] #[0;] #[0;] #[1;] #[0 - 1;] #[;] #[;]
+  in nodeOf (V.foldl graft root children)
+
+nodeOf : {k : Type} -> Green k -> Green k
+nodeOf (Green r t ks ss es zs ps os oe) =
+  let whole =
+        Green
+          r
+          t
+          ks
+          (arraySet ss 0 0)
+          (arraySet es 0 (S.byteLength t))
+          (arraySet zs 0 (arrayLen ks))
+          ps
+          os
+          oe
+  in if arrayLen os == 0 then whole else rootSettled whole
+
+-- `c`'s slots after `g`'s, `c`'s root a child of `g`'s.
+graft : {k : Type} -> Green k -> Green k -> Green k
+graft (Green r t ks ss es zs ps os oe) (Green cr ct cks css ces czs cps cos coe) =
+  let off = S.byteLength t
+      base = arrayLen ks
+      placed = arrayLen os > 0 or arrayLen cos > 0
+  in Green
+    r
+    (t ++ ct)
+    (arrayConcat ks cks)
+    (arrayConcat ss (shifted off css))
+    (arrayConcat es (shifted off ces))
+    (arrayConcat zs czs)
+    (arrayConcat ps (V.toArray (V.map (\(p : Int) ->
+      if p < 0 then 0 else p + base) (V.fromArray cps))))
+    (if placed then arrayConcat (origins os base) (origins cos (arrayLen cks)) else #[;])
+    (if placed then arrayConcat (origins oe base) (origins coe (arrayLen cks)) else #[;])
+
+shifted : Int -> Array Int -> Array Int
+shifted by xs = xs |> V.fromArray |> V.map (\(x : Int) -> x + by) |> V.toArray
+
+-- An origin table for `n` slots: `xs`, or one saying each is where it is.
+origins : Array Int -> Int -> Array Int
+origins xs n
+  | arrayLen xs == 0 = V.toArray (V.replicate n (0 - 1))
+  | otherwise = xs
+
+-- The same tree, each kind as `f` says: what a pass from one language's trees
+-- to another's makes of what it keeps.
+@pub
+mapKinds : {k j : Type} -> (k -> j) -> Green k -> Green j
+mapKinds f (Green r t ks ss es zs ps os oe) =
+  Green (f r) t (ks |> V.fromArray |> V.map f |> V.toArray) ss es zs ps os oe
+
+-- Every node's origin, from its tokens': its first placed token's start to
+-- its last's end, and what it had if it has none. One walk back along the
+-- slots says, for each, the first placed token at or after it; one forward,
+-- the last at or before it; and a node's are then two reads.
+settled : {k : Type} -> Green k -> Green k
+settled (Green r t ks ss es zs ps os oe) =
+  let n = arrayLen ks
+  in if arrayLen os == 0 or n == 0
+    then Green r t ks ss es zs ps os oe
+    else let first = backFill zs os (n - 1) n (arraySet (V.toArray (V.replicate (n + 1) n)) n n)
+             last = forthFill zs os 0 (0 - 1) n (V.toArray (V.replicate n (0 - 1)))
+             fs =
+               eachFrom zs os oe first last 0 n (V.toArray (V.replicate n (0 - 1))) (V.toArray (V.replicate n (0 - 1)))
+         in Green r t ks ss es zs ps (fst fs) (snd fs)
+
+isPlacedSlot : Array Int -> Array Int -> Int -> Bool
+isPlacedSlot zs os j = ai zs j == 0 and ai os j >= 0
+
+@terminating
+backFill : Array Int -> Array Int -> Int -> Int -> Array Int -> Array Int
+backFill zs os j next acc
+  | j < 0 = acc
+  | otherwise =
+    let here = if isPlacedSlot zs os j then j else next
+    in backFill zs os (j - 1) here (arraySet acc j here)
+
+@terminating
+forthFill : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
+forthFill zs os j before n acc
+  | j >= n = acc
+  | otherwise =
+    let here = if isPlacedSlot zs os j then j else before
+    in forthFill zs os (j + 1) here n (arraySet acc j here)
+
+@terminating
+eachFrom
+   : Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Array Int
+  -> Int
+  -> Int
+  -> Array Int
+  -> Array Int
+  -> (Array Int, Array Int)
+eachFrom zs os oe first last j n froms tos
+  | j >= n = (froms, tos)
+  | otherwise =
+    let z = ai zs j
+        stop = j + z
+        f = if z == 0 then n else ai first (j + 1)
+    in if z > 0 and f < stop
+      then eachFrom zs os oe first last (j + 1) n (arraySet froms j (ai os f)) (arraySet tos j (ai oe (ai last (stop - 1))))
+      else eachFrom zs os oe first last (j + 1) n (arraySet froms j (ai os j)) (arraySet tos j (ai oe j))
+
+-- The root's origin, from the tree's tokens': found by looking from each end
+-- for a placed token, with no list of them made.
+rootSettled : {k : Type} -> Green k -> Green k
+rootSettled (Green r t ks ss es zs ps os oe) =
+  let n = arrayLen ks
+      a = upPlaced zs os 1 n
+  in if a >= n
+    then Green r t ks ss es zs ps os oe
+    else Green
+      r
+      t
+      ks
+      ss
+      es
+      zs
+      ps
+      (arraySet os 0 (ai os a))
+      (arraySet oe 0 (ai oe (downPlaced zs os (n - 1))))
+
+@terminating
+upPlaced : Array Int -> Array Int -> Int -> Int -> Int
+upPlaced zs os j n
+  | j >= n = n
+  | isPlacedSlot zs os j = j
+  | otherwise = upPlaced zs os (j + 1) n
+
+@terminating
+downPlaced : Array Int -> Array Int -> Int -> Int
+downPlaced zs os j
+  | j < 1 = 0 - 1
+  | isPlacedSlot zs os j = j
+  | otherwise = downPlaced zs os (j - 1)
+
+-- --- a slot ------------------------------------------------------------------
+
+-- How many slots the tree has.
+@pub
+slots : {k : Type} -> Green k -> Int
+slots (Green _ _ ks _ _ _ _ _ _) = arrayLen ks
+
+@pub
+kindAt : {k : Type} -> Green k -> Int -> k
+kindAt (Green r _ ks _ _ _ _ _ _) i = arrayGetOr r ks i
+
+-- Where slot `i` is in the tree's text.
+@pub
+startAt : {k : Type} -> Green k -> Int -> Int
+startAt (Green _ _ _ ss _ _ _ _ _) i = ai ss i
+
+@pub
+endAt : {k : Type} -> Green k -> Int -> Int
+endAt (Green _ _ _ _ es _ _ _ _) i = ai es i
+
+-- Where slot `i` stands: its origin, or where it is.
+@pub
+fromAt : {k : Type} -> Green k -> Int -> Int
+fromAt (Green _ _ _ ss _ _ _ os _) i
+  | arrayLen os == 0 = ai ss i
+  | otherwise = let o = ai os i in if o < 0 then ai ss i else o
+
+@pub
+toAt : {k : Type} -> Green k -> Int -> Int
+toAt (Green _ _ _ _ es _ _ os oe) i
+  | arrayLen os == 0 = ai es i
+  | ai os i < 0 = ai es i
+  | otherwise = ai oe i
+
+-- Whether slot `i` stands somewhere other than where it is.
+@pub
+isPlacedAt : {k : Type} -> Green k -> Int -> Bool
+isPlacedAt (Green _ _ _ _ _ _ _ os _) i = arrayLen os > 0 and ai os i >= 0
+
+-- Whether the tree's slots have origins at all: it was parsed from tokens.
+@pub
+isPlaced : {k : Type} -> Green k -> Bool
+isPlaced (Green _ _ _ _ _ _ _ os _) = arrayLen os > 0
+
+@pub
+isTokenAt : {k : Type} -> Green k -> Int -> Bool
+isTokenAt (Green _ _ _ _ _ zs _ _ _) i = ai zs i == 0
+
+-- The slot of `i`'s parent; -1 for the root.
+@pub
+parentAt : {k : Type} -> Green k -> Int -> Int
+parentAt (Green _ _ _ _ _ _ ps _ _) i = arrayGetOr (0 - 1) ps i
+
+-- The slot after `i`'s subtree: its next sibling, if it has one.
+@pub
+after : {k : Type} -> Green k -> Int -> Int
+after (Green _ _ _ _ _ zs _ _ _) i = let z = ai zs i in if z == 0 then i + 1 else i + z
+
+-- The slot of `i`'s first child; -1 if it has none.
+@pub
+firstChild : {k : Type} -> Green k -> Int -> Int
+firstChild g i
+  | i + 1 < after g i = i + 1
+  | otherwise = 0 - 1
+
+-- The slot of the child of `p` after its child `c`; -1 if `c` is the last.
+@pub
+nextSibling : {k : Type} -> Green k -> Int -> Int -> Int
+nextSibling g p c = let n = after g c in if n < after g p then n else 0 - 1
+
+-- The slots of `i`'s children, in order.
+@pub
+childSlots : {k : Type} -> Green k -> Int -> Vector Int
+childSlots g i = childFrom g (after g i) (i + 1) V.empty
+
+@terminating
+childFrom : {k : Type} -> Green k -> Int -> Int -> Vector Int -> Vector Int
+childFrom g stop c acc
+  | c >= stop = acc
+  | otherwise = childFrom g stop (after g c) (V.pushBack acc c)
+
+-- The slots under `i` -- its children, theirs, and so on, not `i` itself --
+-- whose kind `p` holds of, in order.
+@pub
+slotsWhere : {k : Type} -> (k -> Bool) -> Green k -> Int -> Vector Int
+slotsWhere p g i = whereFrom p g (after g i) (i + 1) V.empty
+
+@terminating
+whereFrom : {k : Type} -> (k -> Bool) -> Green k -> Int -> Int -> Vector Int -> Vector Int
+whereFrom p g stop r acc
+  | r >= stop = acc
+  | otherwise = whereFrom p g stop (r + 1) (if p (kindAt g r) then V.pushBack acc r else acc)
+
+-- How many there are, with no list made of them.
+@pub
+countWhere : {k : Type} -> (k -> Bool) -> Green k -> Int -> Int
+countWhere p g i = countFrom p g (after g i) (i + 1) 0
+
+@terminating
+countFrom : {k : Type} -> (k -> Bool) -> Green k -> Int -> Int -> Int -> Int
+countFrom p g stop r n
+  | r >= stop = n
+  | otherwise = countFrom p g stop (r + 1) (if p (kindAt g r) then n + 1 else n)
+
+-- The text of slot `i`.
+@pub
+textAt : {k : Type} -> Green k -> Int -> String
+textAt (Green _ t _ ss es _ _ _ _) i = S.slice t (ai ss i) (ai es i)
+
+-- Slot `i`'s subtree as a tree of its own: its text, and its slots, starting
+-- from 0.
+@pub
+subtree : {k : Type} -> Green k -> Int -> Green k
+subtree g i = subtreeOf g i (after g i)
+
+subtreeOf : {k : Type} -> Green k -> Int -> Int -> Green k
+subtreeOf (Green r t ks ss es zs ps os oe) i stop =
+  let from = ai ss i
+  in Green
+    (arrayGetOr r ks i)
+    (S.slice t from (ai es i))
+    (arraySlice ks i stop)
+    (shifted (0 - from) (arraySlice ss i stop))
+    (shifted (0 - from) (arraySlice es i stop))
+    (arraySlice zs i stop)
+    (arraySet (shifted (0 - i) (arraySlice ps i stop)) 0 (0 - 1))
+    (if arrayLen os == 0 then #[;] else arraySlice os i stop)
+    (if arrayLen oe == 0 then #[;] else arraySlice oe i stop)
+
+-- --- the whole tree ----------------------------------------------------------
+
+@pub
+kind : {k : Type} -> Green k -> k
+kind g = kindAt g 0
+
+-- How many bytes of the file it covers.
+@pub
+width : {k : Type} -> Green k -> Int
+width (Green _ t _ _ _ _ _ _ _) = S.byteLength t
+
+-- Its children, each a tree of its own; a token has none.
+@pub
+children : {k : Type} -> Green k -> Vector (Green k)
+children g = V.map (subtree g) (childSlots g 0)
+
+@pub
+isToken : {k : Type} -> Green k -> Bool
+isToken g = isTokenAt g 0
+
+-- Every token under it, in order, each a tree of its own.
+@pub
+tokens : {k : Type} -> Green k -> Vector (Green k)
+tokens g = V.map (subtree g) (V.filter (isTokenAt g) (V.range 0 (slots g)))
+
+-- The text it covers. For the root, the file.
+@pub
+text : {k : Type} -> Green k -> String
+text (Green _ t _ _ _ _ _ _ _) = t
+
+-- The tree drawn one line per node or token, indented by depth: what a test
+-- compares a parse against.
+@pub
+dump : {k : Type} -> (k -> String) -> Green k -> String
+dump show g = S.join "\n" (V.toList (dumpLines show g 0 0))
+
+@terminating
+dumpLines : {k : Type} -> (k -> String) -> Green k -> Int -> Int -> Vector String
+dumpLines show g i depth =
+  let pad = S.repeat "  " depth
+  in if isTokenAt g i
+    then V.singleton (pad ++ show (kindAt g i) ++ " " ++ "${textAt g i:?}")
+    else V.pushFront (V.concatMap (\(c : Int) ->
+      dumpLines show g c (depth + 1)) (childSlots g i)) (pad ++ show (kindAt g i))

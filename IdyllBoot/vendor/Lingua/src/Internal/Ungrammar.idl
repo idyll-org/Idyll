@@ -1,0 +1,311 @@
+-- Ungrammar, read.
+--
+-- rust-analyzer's notation for the shape of a syntax tree
+-- (https://rust-analyzer.github.io/blog/2020/10/24/introducing-ungrammar.html):
+--
+--   Let  = 'let' name:Name '=' value:Expr ';'
+--   Expr = Literal | Bin
+--   Bin  = lhs:Expr op:('+' | '*') rhs:Expr
+--
+-- A rule is `UpperCamel = rule`; `'…'` is a token, `\'` and `\\` escaping in
+-- it; juxtaposition is a sequence, `|` alternation, `*` and `?` repetition,
+-- `( )` grouping, `label:` names what follows; `//` runs to the end of the
+-- line. A rule ends where the next `Name =` begins.
+--
+-- Every piece keeps the byte it was written at, so what is wrong with a
+-- grammar is said at the place it is wrong.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf, endOf, spanOf)
+use Lingua.Internal.Decl.TokenTree.*
+use Lingua.Internal.Decl.Delim.*
+
+-- A rule's body.
+@pub
+@derive(Debug, PartialEq)
+data Rule
+  = Tok String Int
+  | Ref String Int
+  | Seq (Vector Rule)
+  | Alt (Vector Rule)
+  | Opt Rule
+  | Rep Rule
+  | Label String Int Rule
+
+use Rule.*
+
+-- A rule: its name, the byte it was written at, and its body.
+@pub
+data Def = Def String Int Rule
+
+use Def.*
+
+@pub
+defName : Def -> String
+defName (Def n _ _) = n
+
+@pub
+defAt : Def -> Int
+defAt (Def _ at _) = at
+
+@pub
+defBody : Def -> Rule
+defBody (Def _ _ b) = b
+
+-- --- the lexer ---------------------------------------------------------------
+
+@pub
+data Piece = Name String Int | Tok String Int | Punct String Int
+
+lexAt : Piece -> Int
+lexAt (Piece.Name _ at) = at
+lexAt (Piece.Tok _ at) = at
+lexAt (Piece.Punct _ at) = at
+
+byteAt : String -> Int -> Int
+byteAt s i =
+  case S.byteAt s i of
+    Just b -> b
+    Nothing -> 0 - 1
+
+isNameByte : Int -> Bool
+isNameByte b = (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+
+isSpace : Int -> Bool
+isSpace b = b == 32 or b == 9 or b == 10 or b == 13
+
+isPunctByte : Int -> Bool
+isPunctByte b = b == 61 or b == 124 or b == 42 or b == 63 or b == 40 or b == 41 or b == 58
+
+-- The grammar's tokens, or the byte where one could not be read.
+@terminating
+lexAll : String -> Int -> Vector Piece -> Result (Int, String) (Vector Piece)
+lexAll s i acc
+  | b < 0 = Ok acc
+  | isSpace b = lexAll s (i + 1) acc
+  | b == 47 and byteAt s (i + 1) == 47 = lexAll s (lineEnd s i) acc
+  | isNameByte b = let j = nameEnd s i in lexAll s j (V.pushBack acc (Piece.Name (S.slice s i j) i))
+  | b == 39 =
+    case quotedEnd s (i + 1) "" of
+      Ok (text, j) -> lexAll s j (V.pushBack acc (Piece.Tok text i))
+      Err e -> Err e
+  | isPunctByte b = lexAll s (i + 1) (V.pushBack acc (Piece.Punct (S.slice s i (i + 1)) i))
+  | otherwise = Err (i, "`${S.slice s i (i + 1)}` is not ungrammar")
+  where
+    b = byteAt s i
+
+@terminating
+lineEnd : String -> Int -> Int
+lineEnd s i
+  | byteAt s i < 0 or byteAt s i == 10 = i
+  | otherwise = lineEnd s (i + 1)
+
+@terminating
+nameEnd : String -> Int -> Int
+nameEnd s i
+  | isNameByte (byteAt s i) = nameEnd s (i + 1)
+  | otherwise = i
+
+-- The text of a quoted token from just past its `'`, and the byte after it.
+@terminating
+quotedEnd : String -> Int -> String -> Result (Int, String) (String, Int)
+quotedEnd s i acc
+  | b < 0 = Err (i, "a token with no closing `'`")
+  | b == 39 = Ok (acc, i + 1)
+  | b == 92 = quotedEnd s (i + 2) (acc ++ S.slice s (i + 1) (i + 2))
+  | otherwise = quotedEnd s (i + 1) (acc ++ S.slice s i (i + 1))
+  where
+    b = byteAt s i
+
+-- --- tokens, in braces -------------------------------------------------------
+
+-- The grammar written as declaration tokens, as the lexer's pieces: a name, a
+-- string for a token, and the punctuation -- which reads as one when it runs
+-- together (`*?`), and which is taken apart again here. Where each was
+-- written, in the file.
+@pub
+@terminating
+piecesOf : Vector TokenTree -> Result (Int, String) (Vector Piece)
+piecesOf ts =
+  V.foldl (\(acc : Result (Int, String) (Vector Piece)) (t : TokenTree) ->
+    pieceStep acc t) (Ok V.empty) ts
+
+@terminating
+pieceStep : Result (Int, String) (Vector Piece) -> TokenTree -> Result (Int, String) (Vector Piece)
+pieceStep (Err e) t = Err e
+pieceStep (Ok done) (Word w at) = Ok (V.pushBack done (Piece.Name w (startOf at)))
+pieceStep (Ok done) (Str x at) = Ok (V.pushBack done (Piece.Tok (unescaped x) (startOf at)))
+pieceStep (Ok done) (Punct p at) =
+  V.foldl (\(r : Result (Int, String) (Vector Piece)) (i : Int) ->
+    punctPiece (startOf at) p r i) (Ok done) (V.range 0 (S.byteLength p))
+pieceStep (Ok done) (Group Paren inner at) =
+  case piecesOf inner of
+    Ok xs ->
+      Ok (V.append (V.pushBack done (Piece.Punct "(" (startOf at))) (V.pushBack xs (Piece.Punct ")" (endOf at - 1))))
+    Err e -> Err e
+pieceStep (Ok done) other =
+  Err (startOf (spanOf other), "not ungrammar: a rule, a string, `|`, `*`, `?`, `:` or `( )`")
+
+punctPiece
+   : Int
+  -> String
+  -> Result (Int, String) (Vector Piece)
+  -> Int
+  -> Result (Int, String) (Vector Piece)
+punctPiece a p (Err e) i = Err e
+punctPiece a p (Ok xs) i =
+  let c = S.slice p i (i + 1)
+  in if c == "=" or c == "|" or c == "*" or c == "?" or c == ":"
+    then Ok (V.pushBack xs (Piece.Punct c (a + i)))
+    else Err (a + i, "`${c}` is not ungrammar")
+
+-- A string's text as written, its escapes read: `\"`, `\\`, `\n`, `\t`.
+unescaped : String -> String
+unescaped x = unescapeFrom x 0 ""
+
+@terminating
+unescapeFrom : String -> Int -> String -> String
+unescapeFrom x i acc
+  | i >= S.byteLength x = acc
+  | S.slice x i (i + 1) == "\\" =
+    let c = S.slice x (i + 1) (i + 2)
+    in unescapeFrom x (i + 2) (acc ++ (if c == "n" then "\n" else if c == "t" then "\t" else c))
+  | otherwise = unescapeFrom x (i + 1) (acc ++ S.slice x i (i + 1))
+
+-- Every rule of a grammar written in braces, or the byte of the file where it
+-- went wrong and why; `stop` is where the braces close.
+@pub
+parseGrammarTrees : Vector TokenTree -> Int -> Result (Int, String) (Vector Def)
+parseGrammarTrees ts stop =
+  case piecesOf ts of
+    Err e -> Err e
+    Ok ls -> defs ls 0 V.empty stop
+
+-- --- the parser --------------------------------------------------------------
+
+-- Every rule of `text`, or the byte where it went wrong and why.
+@pub
+parseGrammar : String -> Result (Int, String) (Vector Def)
+parseGrammar text =
+  case lexAll text 0 V.empty of
+    Err e -> Err e
+    Ok ls -> defs ls 0 V.empty (S.byteLength text)
+
+-- Every rule of a grammar already read into pieces (a name, a quoted token
+-- and the punctuation, each with where it was written), or where it went
+-- wrong; `stop` is where the grammar ends.
+@pub
+parsePieces : Vector Piece -> Int -> Result (Int, String) (Vector Def)
+parsePieces ls stop = defs ls 0 V.empty stop
+
+isPunct : String -> Maybe Piece -> Bool
+isPunct p (Just (Piece.Punct q _)) = p == q
+isPunct _ _ = False
+
+isName : Maybe Piece -> Bool
+isName (Just (Piece.Name _ _)) = True
+isName _ = False
+
+@terminating
+defs : Vector Piece -> Int -> Vector Def -> Int -> Result (Int, String) (Vector Def)
+defs ls i acc stop =
+  case V.get ls i of
+    Nothing -> Ok acc
+    Just (Piece.Name n at) ->
+      if isPunct "=" (V.get ls (i + 1))
+        then (case alt ls (i + 2) stop of
+          Ok (body, j) -> defs ls j (V.pushBack acc (Def n at body)) stop
+          Err e -> Err e)
+        else Err (at, "a rule starts with `Name =`")
+    Just l -> Err (lexAt l, "a rule starts with `Name =`")
+
+-- Where a rule's body stops: the end, a `)`, or the next `Name =`.
+stops : Vector Piece -> Int -> Bool
+stops ls i =
+  case V.get ls i of
+    Nothing -> True
+    Just p -> isPunct ")" (Just p) or (isName (Just p) and isPunct "=" (V.get ls (i + 1)))
+
+@terminating
+alt : Vector Piece -> Int -> Int -> Result (Int, String) (Rule, Int)
+alt ls i stop = altLoop ls (if isPunct "|" (V.get ls i) then i + 1 else i) stop V.empty
+
+@terminating
+altLoop : Vector Piece -> Int -> Int -> Vector Rule -> Result (Int, String) (Rule, Int)
+altLoop ls i stop acc =
+  case seqLoop ls i stop V.empty of
+    Err e -> Err e
+    Ok (s, j) ->
+      let acc2 = V.pushBack acc s
+      in if isPunct "|" (V.get ls j)
+        then altLoop ls (j + 1) stop acc2
+        else Ok (if V.len acc2 == 1 then (V.getOr (Seq V.empty) acc2 0, j) else (Alt acc2, j))
+
+@terminating
+seqLoop : Vector Piece -> Int -> Int -> Vector Rule -> Result (Int, String) (Rule, Int)
+seqLoop ls i stop acc
+  | stops ls i or isPunct "|" (V.get ls i) =
+    Ok (if V.len acc == 1 then (V.getOr (Seq V.empty) acc 0, i) else (Seq acc, i))
+  | otherwise =
+    case atom ls i stop of
+      Err e -> Err e
+      Ok (a, j) -> seqLoop ls j stop (V.pushBack acc a)
+
+@terminating
+atom : Vector Piece -> Int -> Int -> Result (Int, String) (Rule, Int)
+atom ls i stop =
+  case V.get ls i of
+    Just (Piece.Name l at) ->
+      if isPunct ":" (V.get ls (i + 1))
+        then (case atom ls (i + 2) stop of
+          Ok (a, j) -> Ok (Label l at a, j)
+          Err e -> Err e)
+        else based ls i stop
+    _ -> based ls i stop
+
+@terminating
+based : Vector Piece -> Int -> Int -> Result (Int, String) (Rule, Int)
+based ls i stop =
+  case base ls i stop of
+    Err e -> Err e
+    Ok (b, j) -> Ok (postfix ls b j)
+
+@terminating
+base : Vector Piece -> Int -> Int -> Result (Int, String) (Rule, Int)
+base ls i stop =
+  case V.get ls i of
+    Just (Piece.Name n at) -> Ok (Ref n at, i + 1)
+    Just (Piece.Tok t at) -> Ok (Tok t at, i + 1)
+    Just (Piece.Punct p at) ->
+      if p == "("
+        then (case alt ls (i + 1) stop of
+          Err e -> Err e
+          Ok (inner, j) ->
+            case V.get ls j of
+              Just l ->
+                if isPunct ")" (Just l) then Ok (inner, j + 1) else Err (lexAt l, "expected `)`")
+              Nothing -> Err (stop, "expected `)`, not the end"))
+        else Err (at, "expected a rule, a `'token'` or `(`")
+    Nothing -> Err (stop, "expected a rule, not the end")
+
+@terminating
+postfix : Vector Piece -> Rule -> Int -> (Rule, Int)
+postfix ls b i
+  | isPunct "*" (V.get ls i) = postfix ls (Rep b) (i + 1)
+  | isPunct "?" (V.get ls i) = postfix ls (Opt b) (i + 1)
+  | otherwise = (b, i)
+
+-- A rule body written out as its constructors are, `Seq #[Tok "x" 0, ...]`:
+-- what tells two bodies apart where an instance cannot be reached.
+@pub
+@terminating
+ruleText : Rule -> String
+ruleText (Tok t at) = "Tok ${t:?} ${at}"
+ruleText (Ref n at) = "Ref ${n:?} ${at}"
+ruleText (Seq xs) = "Seq ${V.showWith (\(x : Rule) -> ruleText x) xs}"
+ruleText (Alt xs) = "Alt ${V.showWith (\(x : Rule) -> ruleText x) xs}"
+ruleText (Opt x) = "Opt (${ruleText x})"
+ruleText (Rep x) = "Rep (${ruleText x})"
+ruleText (Label l at x) = "Label ${l:?} ${at} (${ruleText x})"

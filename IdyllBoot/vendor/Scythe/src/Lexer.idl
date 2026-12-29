@@ -1,0 +1,333 @@
+-- A lexer from a token declaration written as ordinary Idyll data.
+--
+-- Idyll has no macros, so the declaration that used to sit on the token type
+-- as attributes is a list of rules beside it, in the same order and with the
+-- same meaning:
+--
+--   data Token = Whitespace | Plus | Number String
+--
+--   tokens : Vector (Rule Token)
+--   tokens = V.fromList #[
+--     skip (regex "[ \t\r\n]+" Whitespace),   -- @regex("[ \t\r\n]+") @skip Whitespace
+--     literal "+" Plus,                        -- @token("+") Plus
+--     regexText "[0-9]+" Number                -- @regex("[0-9]+") Number String
+--   ]
+--
+-- `lexer tokens` builds the machine -- parse, subset construction, pruning,
+-- merging, byte classes, all as the generator does -- and answers it, or what
+-- is wrong with a pattern. Bind it once and pass it down: a top-level
+-- definition is worked out again at each use. The lexing functions take it
+-- first and answer exactly what the generated `lex…`, `lex…All`, `fold…`,
+-- `next…`, `reach…`, `next…Before` and `reach…Before` answer; `Gen.idl`
+-- writes those out as code, from the same declaration, for a lexer that is
+-- fixed when its package is built.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Yield (Yield, yield)
+use Std.String as S
+use Std.Bool (not)
+use Scythe.Regex (Re, parse, parseUtf8)
+use Scythe.Automaton (Dfa, compile, matchFrom, matchFromBefore, matchId, matchEnd, reachFrom, reachFromBefore, bounded)
+use Scythe.Scan (Lexed, Error)
+use Scythe.Scan.Lexed.*
+use Scythe.Scan.Error.*
+
+-- What a variant is made of: the token with nothing to carry, or a function
+-- that is given the text that matched it -- a variant with a `String` field.
+@pub
+data Make t = Fixed t | Text (String -> t)
+
+use Make.*
+
+-- One line of the declaration.
+--
+-- A variant (`Variant`) is its pattern -- text to match exactly, for
+-- `literal`, or a pattern, for `regex` -- what it makes, and whether it is
+-- skipped. A type-level skip (`Skip`) is a pattern with no variant of its own.
+@pub
+data Rule t = Variant Bool String (Make t) Bool | Skip String
+
+use Rule.*
+
+-- `@token("…") Ctor`: text matched exactly.
+@pub
+literal : {t : Type} -> String -> t -> Rule t
+literal text x = Variant True text (Fixed x) False
+
+-- `@token("…") Ctor String`: the same, given its text.
+@pub
+literalText : {t : Type} -> String -> (String -> t) -> Rule t
+literalText text f = Variant True text (Text f) False
+
+-- `@regex("…") Ctor`: a pattern.
+@pub
+regex : {t : Type} -> String -> t -> Rule t
+regex pattern x = Variant False pattern (Fixed x) False
+
+-- `@regex("…") Ctor String`: a pattern, and the token given the text that
+-- matched it.
+@pub
+regexText : {t : Type} -> String -> (String -> t) -> Rule t
+regexText pattern f = Variant False pattern (Text f) False
+
+-- `@skip` on a variant: matched like any other -- so it competes for the
+-- longest match in the order it is declared -- and then left out of what is
+-- lexed. Without it, whitespace is a token too: what a lossless tree is built
+-- from.
+@pub
+skip : {t : Type} -> Rule t -> Rule t
+skip (Variant lit p m _) = Variant lit p m True
+skip (Skip p) = Skip p
+
+-- `@skip("…")` on the type: a pattern with no variant of its own, skipped.
+-- These are numbered after every variant, wherever they are written, so that
+-- a token always beats them when both could match.
+@pub
+skipping : {t : Type} -> String -> Rule t
+skipping pattern = Skip pattern
+
+-- A machine, what each of its variants makes, how many variants there are,
+-- and which of them are skipped.
+@pub
+data Lexer t = Lexer Dfa (Vector (Make t)) Int (Vector Bool)
+
+use Lexer.*
+
+-- The machine a lexer walks.
+@pub
+lexerDfa : {t : Type} -> Lexer t -> Dfa
+lexerDfa (Lexer d _ _ _) = d
+
+-- The machine for `rules`, or what is wrong with one of them.
+@pub
+lexer : {t : Type} -> Vector (Rule t) -> Result String (Lexer t)
+lexer rules = lexerWith parse rules
+
+-- The same, with the patterns read over characters rather than bytes
+-- (`parseUtf8`): the generator's `@utf8`, and logos's way with a `&str`.
+@pub
+lexerUtf8 : {t : Type} -> Vector (Rule t) -> Result String (Lexer t)
+lexerUtf8 rules = lexerWith parseUtf8 rules
+
+lexerWith : {t : Type} -> (String -> Result String Re) -> Vector (Rule t) -> Result String (Lexer t)
+lexerWith reader rules =
+  let variants = V.filter isVariant rules
+      skips = V.filter (\r -> not (isVariant r)) rules
+  in case patterns reader variants skips of
+    Err why -> Err why
+    Ok res ->
+      Ok (Lexer (compile res) (V.map makeOf variants) (V.len variants) (V.map skippedRule variants))
+
+isVariant : {t : Type} -> Rule t -> Bool
+isVariant (Variant _ _ _ _) = True
+isVariant (Skip _) = False
+
+skippedRule : {t : Type} -> Rule t -> Bool
+skippedRule (Variant _ _ _ s) = s
+skippedRule (Skip _) = True
+
+makeOf : {t : Type} -> Rule t -> Make t
+makeOf (Variant _ _ m _) = m
+makeOf (Skip _) = Text (\s -> makeNothing s)
+
+-- Never called: a type-level skip makes no token.
+@terminating
+makeNothing : {t : Type} -> String -> t
+makeNothing s = makeNothing s
+
+-- Every variant's pattern, then every type-level skip, numbered in that order.
+patterns
+   : {t : Type}
+  -> (String -> Result String Re)
+  -> Vector (Rule t)
+  -> Vector (Rule t)
+  -> Result String (Vector (Int, Re))
+patterns reader variants skips = V.foldl (collectRule reader) (Ok V.empty) (V.append variants skips)
+
+collectRule
+   : {t : Type}
+  -> (String -> Result String Re)
+  -> Result String (Vector (Int, Re))
+  -> Rule t
+  -> Result String (Vector (Int, Re))
+collectRule reader acc rule =
+  case acc of
+    Err why -> Err why
+    Ok res ->
+      case patternOfRule reader rule of
+        Err why -> Err why
+        Ok re -> Ok (V.pushBack res (V.len res, re))
+
+-- A rule's pattern: a literal is text to match exactly, a regex is a pattern.
+patternOfRule : {t : Type} -> (String -> Result String Re) -> Rule t -> Result String Re
+patternOfRule reader (Variant True text _ _) =
+  case reader (quoted text) of
+    Err why -> Err ("a `literal` that cannot be matched: " ++ why)
+    Ok re -> Ok re
+patternOfRule reader (Variant False pattern _ _) =
+  case reader pattern of
+    Err why -> Err ("a `regex` that is not a pattern: " ++ why)
+    Ok re -> Ok re
+patternOfRule reader (Skip pattern) =
+  case reader pattern of
+    Err why -> Err ("a `skipping` pattern that is not a pattern: " ++ why)
+    Ok re -> Ok re
+
+-- Text as a pattern that matches exactly it: a character at a time, since a
+-- byte of a character of several is no text of its own, and the pattern is
+-- text before it is bytes.
+@pub
+quoted : String -> String
+quoted s = s |> S.chars |> escapeAll |> S.concatAll
+
+escapeAll : List Char -> List String
+escapeAll Nil = Nil
+escapeAll (c :: rest) = escaped c :: escapeAll rest
+
+escaped : Char -> String
+escaped c
+  | V.elem (charCode c) metaBytes = "\\" ++ S.fromChars (c :: Nil)
+  | otherwise = S.fromChars (c :: Nil)
+
+metaBytes : Vector Int
+metaBytes = V.fromList #[40, 41, 91, 93, 123, 125, 46, 42, 43, 63, 124, 94, 36, 92, 45]
+
+-- --- lexing ----------------------------------------------------------------------
+
+-- Whether a match of this number is one to leave out.
+dropped : {t : Type} -> Lexer t -> Int -> Bool
+dropped (Lexer _ _ n skipped) id = id >= n or V.getOr False skipped id
+
+-- A token from its number and where it was. The text is cut only for a
+-- variant that takes it.
+made : {t : Type} -> Lexer t -> Int -> String -> Int -> Int -> t
+made (Lexer _ makes _ _) id input at upto =
+  case V.get makes id of
+    Just (Fixed x) -> x
+    Just (Text f) -> f (stringSlice input at upto)
+    Nothing -> makeNothing input
+
+-- The tokens of `input` as a stream (`Std.Stream`): each is yielded as it is
+-- read, as `Ok (Lexed token start stop)`, and where the input stops making
+-- sense, `Err` of where, and nothing after it. A consumer that stops asking
+-- stops the lexing: `Stream.take 3 (lex lx input)` reads three tokens.
+@pub
+lex : {t : Type} -> Lexer t -> String -> () -> () ! Yield (Result Error (Lexed t))
+lex lx input u = streamFrom lx input (stringByteLength input) 0
+
+@terminating
+streamFrom : {t : Type} -> Lexer t -> String -> Int -> Int -> () ! Yield (Result Error (Lexed t))
+streamFrom lx input n at
+  | at >= n = ()
+  | otherwise =
+    let r = matchFrom (lexerDfa lx) input at
+        id = matchId r
+        upto = matchEnd r
+    in if id < 0 or upto <= at
+      then yield (Err (Unexpected at))
+      else if dropped lx id
+        then streamFrom lx input n upto
+        else let _ = yield (Ok (Lexed (made lx id input at upto) at upto))
+             in streamFrom lx input n upto
+
+-- Every token in `input` at once, or where it stopped making sense.
+@pub
+lexAll : {t : Type} -> Lexer t -> String -> Result Error (Vector (Lexed t))
+lexAll lx input = goFrom lx input (stringByteLength input) 0 V.empty
+
+@terminating
+goFrom
+   : {t : Type}
+  -> Lexer t
+  -> String
+  -> Int
+  -> Int
+  -> Vector (Lexed t)
+  -> Result Error (Vector (Lexed t))
+goFrom lx input n at sofar
+  | at >= n = Ok sofar
+  | otherwise =
+    let r = matchFrom (lexerDfa lx) input at
+        id = matchId r
+        upto = matchEnd r
+    in if id < 0 or upto <= at
+      then Err (Unexpected at)
+      else if dropped lx id
+        then goFrom lx input n upto sofar
+        else goFrom lx input n upto (V.pushBack sofar (Lexed (made lx id input at upto) at upto))
+
+-- The tokens one at a time, into `f acc token start stop`, keeping none of
+-- them: logos's `Lexer`, which is an iterator rather than a list.
+@pub
+fold
+   : {t b : Type}
+  -> Lexer t
+  -> (b -> t -> Int -> Int -> b ! e)
+  -> b
+  -> String
+  -> Result Error b ! e
+fold lx f acc input = foldLexFrom lx f input (stringByteLength input) 0 acc
+
+@terminating
+foldLexFrom
+   : {t b : Type}
+  -> Lexer t
+  -> (b -> t -> Int -> Int -> b ! e)
+  -> String
+  -> Int
+  -> Int
+  -> b
+  -> Result Error b ! e
+foldLexFrom lx f input n at acc
+  | at >= n = Ok acc
+  | otherwise =
+    let r = matchFrom (lexerDfa lx) input at
+        id = matchId r
+        upto = matchEnd r
+    in if id < 0 or upto <= at
+      then Err (Unexpected at)
+      else if dropped lx id
+        then foldLexFrom lx f input n upto acc
+        else foldLexFrom lx f input n upto (f acc (made lx id input at upto) at upto)
+
+-- The token at byte `at` of `input`, past any skipped: logos's `Lexer::next`,
+-- from wherever the caller says. What a lexer reading one part of a text with
+-- these tokens and another part with other ones is made of -- logos's `bump`
+-- and `morph`. `Ok Nothing` at the end of the input.
+@pub
+nextAt : {t : Type} -> Lexer t -> String -> Int -> Result Error (Maybe (Lexed t))
+nextAt lx input at = nextFrom lx input (stringByteLength input) at
+
+-- The same, as if the input stopped at byte `end`: nothing at `end` or after
+-- it is read, so a part of a text -- a hole in a string literal, say -- is
+-- lexed where it is, without cutting it out. `Ok Nothing` at `end`.
+@pub
+nextBefore : {t : Type} -> Lexer t -> String -> Int -> Int -> Result Error (Maybe (Lexed t))
+nextBefore lx input at end = nextFrom lx input (bounded input end) at
+
+@terminating
+nextFrom : {t : Type} -> Lexer t -> String -> Int -> Int -> Result Error (Maybe (Lexed t))
+nextFrom lx input n at
+  | at >= n = Ok Nothing
+  | otherwise =
+    let r = matchFromBefore (lexerDfa lx) input at n
+        id = matchId r
+        upto = matchEnd r
+    in if id < 0 or upto <= at
+      then Err (Unexpected at)
+      else if dropped lx id
+        then nextFrom lx input n upto
+        else Ok (Just (Lexed (made lx id input at upto) at upto))
+
+-- How far the machine reads from byte `at`: to the end of the longest match,
+-- or, where nothing matches, to where it stopped -- the span logos gives the
+-- error it makes there. `at` itself when it reads nothing.
+@pub
+reach : {t : Type} -> Lexer t -> String -> Int -> Int
+reach lx input at = reachFrom (lexerDfa lx) input at
+
+-- The same, reading no byte at `end` or after it.
+@pub
+reachBefore : {t : Type} -> Lexer t -> String -> Int -> Int -> Int
+reachBefore lx input at end = reachFromBefore (lexerDfa lx) input at end

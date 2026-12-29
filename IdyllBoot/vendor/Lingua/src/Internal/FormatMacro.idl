@@ -1,0 +1,346 @@
+-- `format!`: a formatter, declared against a grammar's rules (`Lingua.Internal.Format`
+-- says what the rules mean).
+--
+--   format! {
+--     pub Style for Mini
+--     indent 2
+--     width 80
+--     | Let   = "let" name "=" group(indent(line value) line "in") newline body
+--     | Lam   = "fun" params "->" indent(line body)
+--     | Paren = "(" indent(cut expr) cut ")"
+--   }
+--
+-- A rule names a rule of the grammar and writes what a node of it holds:
+-- a token as it is written, in quotes, and a child by its field's name, with
+-- `indent(…)`, `indent 3(…)`, `group(…)`, `group 60(…)`, `align(…)`, `line`,
+-- `cut`, `newline` and `tight` around and between them; `nogroup` first makes
+-- the rule no group of its own. The grammar is read back from what `syntax!`
+-- left under its name, so a rule or a child the grammar does not have is an
+-- error where it is named.
+--
+-- What is written, for a formatter `Style` of a grammar `Mini`:
+-- `formatStyle : Green Mini -> String` (laid out within the width, or with a
+-- width of 0 every line set in and broken where it was);
+-- `formatStyleWithin : Int -> Green Mini -> String`, the same at a width
+-- given when it is called; and `indentStyle : Green Mini -> String`, what the
+-- line after an unfinished entry opens with.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Macro as MacroP
+use Std.Macro (Expand, Datum, lookupAs)
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf, isPunct)
+use Lingua.Internal.Emit (fromMacro, templates, failAtByte, Piece, cut, dataDatum, macroLoc)
+use Lingua.Internal.Emit.Piece.*
+use Lingua.Internal.Pipe (Parser, parseTokens, ident, keyword, punct, number, named, keep, skip, skipThen, optional, many, pure, map, runUntil)
+use Lingua.Data (fromDatum)
+use Lingua.Internal.Lang (Lang, Sort, Prod, Field, Ty, Keeping, TokenField)
+use Lingua.Internal.Lang.Lang.*
+use Lingua.Internal.Lang.Sort.*
+use Lingua.Internal.Lang.Prod.*
+use Lingua.Internal.Lang.Field.*
+use Lingua.Internal.Lang.Keeping.*
+use Lingua.Internal.Lang.TokenField.*
+
+-- An element as it was written: a token, a child's name and where it was
+-- written, what `indent(…)` and the rest enclose, or a parting.
+data Written
+  = Tok String
+  | Name String (MacroP.Loc)
+  | Indent (List Written)
+  | IndentBy Int (List Written)
+  | Group (List Written)
+  | GroupWithin Int (List Written)
+  | Align (List Written)
+  | Mark String
+
+-- `indent`, `group` and `align` before parentheses -- or `indent` and
+-- `group` before a number and parentheses -- are what they say; anywhere else
+-- they are a child's name. The partings are words of their own.
+isParting : String -> Bool
+isParting w = w == "tight" or w == "cut" or w == "line" or w == "newline"
+
+@terminating
+writtenOf : List MacroP.TokenTree -> List Written
+writtenOf (Std.Macro.TokenTree.Word "indent" a :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.Indent (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word "indent" a :: Std.Macro.TokenTree.Num n b :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.IndentBy n (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word "indent" a :: Std.Macro.TokenTree.Punct "-" m :: Std.Macro.TokenTree.Num n b :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.IndentBy (0 - n) (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word "group" a :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.Group (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word "group" a :: Std.Macro.TokenTree.Num n b :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.GroupWithin n (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word "align" a :: Std.Macro.TokenTree.Group Std.Macro.Delim.Paren inner g :: rest) =
+  Written.Align (writtenOf inner) :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Str s a :: rest) = Written.Tok s :: writtenOf rest
+writtenOf (Std.Macro.TokenTree.Word w a :: rest) =
+  (if isParting w then Written.Mark w else Written.Name w a) :: writtenOf rest
+writtenOf (t :: rest) = writtenOf rest
+writtenOf Nil = Nil
+
+-- A rule as it is read: its name and where, and the bytes of its body.
+formatRule : Parser ((String, Loc), (Int, Int))
+formatRule =
+  keep (runUntil (\(t : TokenTree) ->
+    isPunct "|" t)) (skip (punct "=") (keep named (skip (punct "|") (pure (\(r
+     : (String, Loc)) (body : (Int, Int)) ->
+    (r, body))))))
+
+numberOf : Parser Int
+numberOf = map (\(n : (Int, Loc)) -> fst n) number
+
+formatCall
+   : Parser (Bool, String, (String, Loc), Maybe Int, Maybe Int, Vector ((String, Loc), (Int, Int)))
+formatCall =
+  keep (many formatRule) (keep (optional (skipThen (keyword "width") numberOf)) (keep (optional (skipThen (keyword "indent") numberOf)) (keep named (skip (keyword "for") (keep named (keep (optional (keyword "pub")) (pure callOf)))))))
+
+callOf
+   : (pub : [] Maybe Loc)
+  -> (name : [] (String, Loc))
+  -> (grammar : [] (String, Loc))
+  -> (unit : [] Maybe Int)
+  -> (width : [] Maybe Int)
+  -> (rules : [] Vector ((String, Loc), (Int, Int)))
+  -> (Bool, String, (String, Loc), Maybe Int, Maybe Int, Vector ((String, Loc), (Int, Int)))
+callOf pub name grammar unit width rules = (M.isJust pub, fst name, grammar, unit, width, rules)
+
+-- --- the macro ---------------------------------------------------------------
+
+-- `format! { … }`: a formatter of a grammar `syntax!` declared.
+@pub
+format : List MacroP.TokenTree -> List MacroP.TokenTree ! Expand
+format call =
+  case parseTokens formatCall (fromMacro call) of
+    Err (at, why) -> failAtByte at why
+    Ok (pub, name, grammar, unit, width, rules) ->
+      case lookupAs {Datum} (fst grammar) of
+        Err _ ->
+          failAtByte (startOf (snd grammar)) "no grammar is called ${fst grammar}: `format!` is of a grammar `syntax!` declared"
+        Ok d ->
+          case fromDatum (dataDatum d) of
+            Err _ -> failAtByte (startOf (snd grammar)) "${fst grammar} is not a grammar's language"
+            Ok l -> formatted call pub name grammar unit width rules l
+
+formatted
+   : List MacroP.TokenTree
+  -> Bool
+  -> String
+  -> (String, Loc)
+  -> Maybe Int
+  -> Maybe Int
+  -> Vector ((String, Loc), (Int, Int))
+  -> Lang
+  -> List MacroP.TokenTree ! Expand
+formatted call pub name grammar unit width rules l =
+  case l of
+    Lang _ _ sorts _ _ AsTables _ ->
+      failAtByte (startOf (snd grammar)) "${fst grammar} is kept as tables: a formatter is of a tree"
+    Lang _ _ sorts _ _ (AsTrees _ trivia tokenFields) _ ->
+      case rulesCode sorts tokenFields (bodiesOf call rules) of
+        Err (at, why) -> MacroP.failAt at why
+        Ok codes ->
+          templates Nil (formatCode (if pub
+            then "@pub\n"
+            else "") name (fst grammar) (M.withDefault 2 unit) (M.withDefault 0 width) trivia codes)
+
+-- Each rule's name, and the tokens of its body as the caller wrote them.
+bodiesOf
+   : List MacroP.TokenTree
+  -> Vector ((String, Loc), (Int, Int))
+  -> List ((String, Loc), List MacroP.TokenTree)
+bodiesOf call rules =
+  V.toList (V.map (\(r : ((String, Loc), (Int, Int))) -> (fst r, cut call (snd r))) rules)
+
+@terminating
+rulesCode
+   : Vector Sort
+  -> Vector TokenField
+  -> List ((String, Loc), List MacroP.TokenTree)
+  -> Result (MacroP.Loc, String) (List String)
+rulesCode sorts tokenFields Nil = Ok Nil
+rulesCode sorts tokenFields (r :: rest) =
+  case ruleCode sorts tokenFields r of
+    Err e -> Err e
+    Ok c ->
+      case rulesCode sorts tokenFields rest of
+        Err e -> Err e
+        Ok cs -> Ok (c :: cs)
+
+prodsOf : Vector Sort -> Vector Prod
+prodsOf sorts = V.concatMap (\(s : Sort) -> case s of Sort _ ps -> ps) sorts
+
+-- An enum's production holds only the enum's sort, under its own name.
+isEnumProd : Vector Sort -> Prod -> Bool
+isEnumProd sorts (Prod n fs) =
+  V.any (\(s : Sort) -> case s of Sort m _ -> m == n) sorts and V.len fs == 1 and V.any (\(f
+     : Field) ->
+    case f of
+      Field _ (Ty.Sort m) _ _ -> m == n
+      _ -> False) fs
+
+-- A rule as the data `Style` holds: the node's kind, and its elements.
+ruleCode
+   : Vector Sort
+  -> Vector TokenField
+  -> ((String, Loc), List MacroP.TokenTree)
+  -> Result (MacroP.Loc, String) String
+ruleCode sorts tokenFields ((n, at), body) =
+  case V.find (\(p : Prod) ->
+    case p of Prod m fs -> m == n and not (isEnumProd sorts p)) (prodsOf sorts) of
+    Nothing ->
+      Err (macroLoc at, "no rule of the grammar is called ${n} -- or it is a choice of rules, and has no node of its own")
+    Just (Prod _ fs) ->
+      (let ungrouped =
+             (case body of
+               Std.Macro.TokenTree.Word "nogroup" _ :: _ ->
+                 not (V.any (\(f : Field) -> case f of Field m _ _ _ -> m == "nogroup") fs)
+               _ -> False)
+       in case elemsCode sorts tokenFields n fs (writtenOf (if ungrouped
+         then L.drop 1 body
+         else body)) of
+         Err e -> Err e
+         Ok code ->
+           Ok "(${quoted n}, ${if ungrouped then "Std.Collections.Vector.pushFront ${code} Lingua.Internal.Format.nogroup" else code})")
+
+@terminating
+elemsCode
+   : Vector Sort
+  -> Vector TokenField
+  -> String
+  -> Vector Field
+  -> List Written
+  -> Result (MacroP.Loc, String) String
+elemsCode sorts tokenFields rule fs ws =
+  case eachCode sorts tokenFields rule fs ws of
+    Err e -> Err e
+    Ok codes -> Ok "(Std.Collections.Vector.fromList #[${S.join ", " codes}])"
+
+@terminating
+eachCode
+   : Vector Sort
+  -> Vector TokenField
+  -> String
+  -> Vector Field
+  -> List Written
+  -> Result (MacroP.Loc, String) (List String)
+eachCode sorts tokenFields rule fs Nil = Ok Nil
+eachCode sorts tokenFields rule fs (w :: rest) =
+  case elemCode sorts tokenFields rule fs w of
+    Err e -> Err e
+    Ok c ->
+      case eachCode sorts tokenFields rule fs rest of
+        Err e -> Err e
+        Ok cs -> Ok (c :: cs)
+
+@terminating
+elemCode
+   : Vector Sort
+  -> Vector TokenField
+  -> String
+  -> Vector Field
+  -> Written
+  -> Result (MacroP.Loc, String) String
+elemCode sorts tokenFields rule fs w =
+  case w of
+    Written.Tok t -> Ok "Lingua.Internal.Format.tok ${quoted t}"
+    Written.Mark m -> Ok "Lingua.Internal.Format.${m}"
+    Written.Group inner ->
+      wrapped "Lingua.Internal.Format.grouped" (elemsCode sorts tokenFields rule fs inner)
+    Written.GroupWithin n inner ->
+      wrapped "Lingua.Internal.Format.groupedWithin ${intCode n}" (elemsCode sorts tokenFields rule fs inner)
+    Written.Align inner ->
+      wrapped "Lingua.Internal.Format.aligned" (elemsCode sorts tokenFields rule fs inner)
+    Written.Indent inner ->
+      wrapped "Lingua.Internal.Format.indented" (elemsCode sorts tokenFields rule fs inner)
+    Written.IndentBy n inner ->
+      wrapped "Lingua.Internal.Format.indentedBy ${intCode n}" (elemsCode sorts tokenFields rule fs inner)
+    Written.Name n at ->
+      case V.find (\(f : Field) -> fieldName f == n) fs of
+        Nothing ->
+          Err (at, "${rule} has no child called `${n}`: it has ${S.join ", " (V.toList (V.map (\(f : Field) -> "`${fieldName f}`") fs))} -- and its tokens, each written as it is, in quotes")
+        Just (Field _ ty _ token) ->
+          (let many =
+                 (case ty of
+                   Ty.Many _ -> True
+                   _ -> False)
+               kinds =
+                 if token
+                   then V.concatMap (\(tf : TokenField) ->
+                     case tf of
+                       TokenField r f ks ->
+                         if r == rule and f == n
+                           then V.map displayedKind ks
+                           else V.empty) tokenFields
+                   else kindsOf sorts (sortOf ty) V.empty
+           in Ok "Lingua.Internal.Format.child (Std.Collections.Vector.fromList #[${S.join ", " (V.toList (V.map quoted kinds))}]) ${if many then "True" else "False"}")
+
+wrapped : String -> Result (MacroP.Loc, String) String -> Result (MacroP.Loc, String) String
+wrapped f r =
+  case r of
+    Ok code -> Ok "(${f} ${code})"
+    Err e -> Err e
+
+intCode : Int -> String
+intCode n
+  | n < 0 = "(0 - ${showInt (0 - n)})"
+  | otherwise = showInt n
+
+fieldName : Field -> String
+fieldName (Field m _ _ _) = m
+
+@terminating
+sortOf : Ty -> String
+sortOf ty =
+  case ty of
+    Ty.Sort n -> n
+    Ty.Many t -> sortOf t
+    Ty.Opt t -> sortOf t
+    Ty.Prim _ -> ""
+
+-- The rules a child of sort `n` may be a node of: its productions, and those
+-- of each that is a choice of rules itself.
+@terminating
+kindsOf : Vector Sort -> String -> Vector String -> Vector String
+kindsOf sorts n seen
+  | V.any (\(m : String) -> m == n) seen = V.empty
+  | otherwise =
+    case V.find (\(s : Sort) -> case s of Sort m _ -> m == n) sorts of
+      Nothing -> V.singleton n
+      Just (Sort _ ps) ->
+        V.concatMap (\(p : Prod) ->
+          case p of
+            Prod m _ ->
+              if m != n and V.any (\(s : Sort) -> case s of Sort k _ -> k == m) sorts
+                then kindsOf sorts m (V.pushBack seen n)
+                else V.singleton m) ps
+
+quoted : String -> String
+quoted s = "\"${S.concatAll (L.map escapeByte (S.chars s))}\""
+
+escapeByte : Char -> String
+escapeByte c
+  | c == '"' = "\\\""
+  | c == '\\' = "\\\\"
+  | c == '$' = "\\$"
+  | otherwise = charString c
+
+-- A kind as its `Display` writes it: `syntax!` keeps a token's kind as its
+-- constructor (`TokenWhitespace`) and displays it by the token's name.
+displayedKind : String -> String
+displayedKind k
+  | S.startsWith "Token" k = S.drop k 5
+  | otherwise = k
+
+formatCode : String -> String -> String -> Int -> Int -> Vector String -> List String -> List Piece
+formatCode pub name grammar unit width trivia rules =
+  let vec = "Std.Collections.Vector"
+      triviaNames =
+        V.pushBack (V.map displayedKind trivia) "Unknown" |> V.map quoted |> V.toList |> S.join ", "
+  in Text "lingua${name}_style : Lingua.Internal.Format.Style ${grammar}\nlingua${name}_style = Lingua.Internal.Format.style ${showInt unit} ${showInt width} (\\(k : ${grammar}) -> display k) (\\(k : ${grammar}) -> ${vec}.any (\\(t : String) -> t == display k) (${vec}.fromList #[${triviaNames}])) (${vec}.fromList #[${S.join ", " rules}])\n${pub}format${name} : Lingua.Internal.Green.Green ${grammar} -> String\nformat${name} g = Lingua.Internal.Format.${if width > 0 then "layout" else "reindent"} lingua${name}_style g\n${pub}format${name}Within : Int -> Lingua.Internal.Green.Green ${grammar} -> String\nformat${name}Within width g = Lingua.Internal.Format.formatWithin lingua${name}_style width g\n${pub}indent${name} : Lingua.Internal.Green.Green ${grammar} -> String\nindent${name} g = Lingua.Internal.Format.continuation lingua${name}_style g" :: Nil

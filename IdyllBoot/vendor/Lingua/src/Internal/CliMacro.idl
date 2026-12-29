@@ -1,0 +1,564 @@
+-- `cli!`: a program's command line, declared -- what `Lingua.Internal.Cli` reads it
+-- over, and a type of its commands, written where the call is.
+--
+--   cli! {
+--     pub Tool "tool" "A compiler's command line"
+--     version "1.2.0"
+--     default repl unnamed
+--     options { offline : Flag "Never fetch a dependency" }
+--     options Build {
+--       release : Flag "Build with the release profile"
+--       optLevel : Option Int "How hard to optimise" short "O" value "LEVEL"
+--     }
+--     | build "Build a package" { path : Maybe String "the package" } with Build
+--     | repl "Read entries and evaluate them" {}
+--   }
+--
+-- What is written, for `Tool`: `cliSpecTool`, the `Spec`; a record per group
+-- of options several commands take (`ToolBuild`) and one of the options
+-- every command takes (`ToolOptions`); a record of what each command holds
+-- (`ToolBuildArgs`: its own fields, and one named for each group it takes,
+-- `build : ToolBuild`); `data Tool`, a case per command; `askTool args`,
+-- the command the arguments ask for (with the options every command takes,
+-- `(ToolOptions, Tool)`, when there are any) or the help, completions or
+-- mistake asked for instead; and `argsTool ()`, the same of the process's own
+-- arguments, which prints help and mistakes and ends.
+--
+-- A record's fields are read where the call is as `r.path`, or, where two
+-- records have a field of one name, `ToolBuildArgs.path r`.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Macro as MacroP
+use Std.Macro (Expand)
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf)
+use Lingua.Internal.Decl.Delim.*
+use Lingua.Internal.Emit (fromMacro, templates, failAtByte, Piece)
+use Lingua.Internal.Emit.Piece.*
+use Lingua.Internal.Pipe (Parser, parseTokens, ident, keyword, punct, stringLit, number, group, named, keep, skip, skipThen, alt, optional, many, some, pure, map, defer, choice)
+use Lingua.Internal.Cli (Kind, dashed)
+use Lingua.Internal.Database (upperFirst, lowerFirst)
+
+-- --- reading -----------------------------------------------------------------
+
+-- A field as written: its name and where, what it holds, what help says,
+-- and what is said of it (`short "O"`, `default "100"`, …).
+data Field = Field String Loc Kind String (Vector (String, String))
+
+use Field.*
+
+-- A command as written: its name and where, what help says, its fields, and
+-- the options it takes with others.
+data Declared = Declared String Loc String (Vector Field) (Vector (String, Loc))
+
+use Declared.*
+
+-- What is written before the commands: a version, the command run when none
+-- is given, the options every command takes, or some that several do.
+data Part
+  = Version String
+  | GivenNone String Loc Bool
+  | Everywhere (Vector Field)
+  | Shared String Loc (Vector Field)
+
+use Part.*
+
+@terminating
+kindP : () -> Parser Kind
+kindP u =
+  choice (map (\(k : Kind) -> Kind.Many k) (group Bracket (defer kindP)) :: map (\(names
+     : Vector String) ->
+    Kind.Choice names) (group Paren (keep (many (skipThen (punct "|") str)) (keep str (pure (\(first
+     : String) (more : Vector String) ->
+    V.pushFront more first))))) :: skipThen (keyword "Maybe") (map (\(k : Kind) ->
+    Kind.Maybe k) (defer kindP)) :: skipThen (keyword "Option") (map (\(k : Kind) ->
+    Kind.Option k) (defer kindP)) :: map (\(l : Loc) -> Kind.Flag) (keyword "Flag") :: map (\(l
+     : Loc) ->
+    Kind.Text) (keyword "String") :: map (\(l : Loc) -> Kind.Num) (keyword "Int") :: Nil)
+
+str : Parser String
+str = map (\(s : (String, Loc)) -> fst s) stringLit
+
+-- `short "O"`, and the others like it.
+saidP : Parser (String, String)
+saidP = choice (L.map saidOne ("short" :: "alias" :: "as" :: "value" :: "split" :: "after" :: Nil))
+
+saidOne : String -> Parser (String, String)
+saidOne w = map (\(v : String) -> (w, v)) (skipThen (keyword w) str)
+
+fieldP : Parser Field
+fieldP =
+  skip (optional (punct ",")) (keep (many saidP) (keep (optional str) (keep (optional (skipThen (punct "=") (alt str (map (\(n
+     : (Int, Loc)) ->
+    showInt (fst n)) number)))) (keep (kindP ()) (skip (punct ":") (keep named (pure fieldOf)))))))
+
+fieldOf
+   : (String, Loc)
+  -> Kind
+  -> (d : [] Maybe String)
+  -> (h : [] Maybe String)
+  -> Vector (String, String)
+  -> Field
+fieldOf n k d h said =
+  Field
+    (fst n)
+    (snd n)
+    (lastIfAfter k said)
+    (M.withDefault "" h)
+    (case d of
+      Just x -> V.pushBack said ("default", x)
+      Nothing -> said)
+
+-- The rest of the arguments, said to be what follows a `--`.
+lastIfAfter : Kind -> Vector (String, String) -> Kind
+lastIfAfter k said =
+  case k of
+    Kind.Many x ->
+      if V.any (\(s : (String, String)) -> fst s == "after") said then Kind.Last x else k
+    _ -> k
+
+commandP : Parser Declared
+commandP =
+  keep (optional (skipThen (keyword "with") (keep (many (skipThen (punct ",") named)) (keep named (pure (\(first
+     : (String, Loc)) (more : Vector (String, Loc)) ->
+    V.pushFront more first)))))) (keep (group Brace (many fieldP)) (keep str (keep named (skip (punct "|") (pure declaredOf)))))
+
+declaredOf
+   : (String, Loc)
+  -> (about : [] String)
+  -> (fs : [] Vector Field)
+  -> (sets : [] Maybe (Vector (String, Loc)))
+  -> Declared
+declaredOf n about fs sets = Declared (fst n) (snd n) about fs (M.withDefault V.empty sets)
+
+partP : Parser Part
+partP =
+  choice (map (\(v : String) ->
+    Version v) (skipThen (keyword "version") str) :: skipThen (keyword "default") (keep (optional (keyword "unnamed")) (keep named (pure (\(n
+     : (String, Loc)) (unnamed : Maybe Loc) ->
+    GivenNone
+      (fst n)
+      (snd n)
+      (M.isJust unnamed))))) :: skipThen (keyword "options") (keep (group Brace (many fieldP)) (keep (optional named) (pure optionsOf))) :: Nil)
+
+optionsOf : Maybe (String, Loc) -> (fs : [] Vector Field) -> Part
+optionsOf n fs =
+  case n of
+    Just at -> Shared (fst at) (snd at) fs
+    Nothing -> Everywhere fs
+
+cliCall : Parser (Bool, String, (String, String), Vector Part, Vector Declared)
+cliCall =
+  keep (some commandP) (keep (many partP) (keep str (keep str (keep named (keep (optional (keyword "pub")) (pure callOf))))))
+
+callOf
+   : (pub : [] Maybe Loc)
+  -> (name : [] (String, Loc))
+  -> (prog : [] String)
+  -> (about : [] String)
+  -> (parts : [] Vector Part)
+  -> (cs : [] Vector Declared)
+  -> (Bool, String, (String, String), Vector Part, Vector Declared)
+callOf pub name prog about parts cs = (M.isJust pub, fst name, (prog, about), parts, cs)
+
+-- --- the macro ---------------------------------------------------------------
+
+-- `cli! { … }`: the spec, the records and the type of a program's command
+-- line, and the functions that read it. The spec has no blocks of its own:
+-- a line after `with Build` is the next command, not a block of `with`'s.
+@pub
+cli : List MacroP.TokenTree -> List MacroP.TokenTree ! Expand
+cli call =
+  case call |> MacroP.unlaid |> fromMacro |> parseTokens cliCall of
+    Err (at, why) -> failAtByte at why
+    Ok (pub, name, (prog, about), parts, cs) ->
+      case cliProblems parts cs of
+        Just (at, why) -> failAtByte (startOf at) why
+        Nothing -> templates Nil (cliCode (if pub then "@pub\n" else "") name prog about parts cs)
+
+-- --- checks ------------------------------------------------------------------
+
+sharedOf : Vector Part -> Vector (String, Vector Field)
+sharedOf parts =
+  V.concatMap (\(p : Part) ->
+    case p of
+      Shared n _ fs -> V.singleton (n, fs)
+      _ -> V.empty) parts
+
+everywhereFields : Vector Part -> Vector Field
+everywhereFields parts =
+  V.concatMap (\(p : Part) ->
+    case p of
+      Everywhere fs -> fs
+      _ -> V.empty) parts
+
+fieldName : Field -> String
+fieldName (Field n _ _ _ _) = n
+
+fieldAt : Field -> Loc
+fieldAt (Field _ at _ _ _) = at
+
+fieldKind : Field -> Kind
+fieldKind (Field _ _ k _ _) = k
+
+fieldHelp : Field -> String
+fieldHelp (Field _ _ _ h _) = h
+
+saidOf : Field -> String -> Vector String
+saidOf (Field _ _ _ _ said) what =
+  V.map (\(s : (String, String)) -> snd s) (V.filter (\(s : (String, String)) ->
+    fst s == what) said)
+
+has : Field -> String -> Bool
+has f what = not (V.isEmpty (saidOf f what))
+
+declaredName : Declared -> String
+declaredName (Declared n _ _ _ _) = n
+
+groupFields : Vector Part -> String -> Vector Field
+groupFields parts g =
+  case V.find (\(s : (String, Vector Field)) -> fst s == g) (sharedOf parts) of
+    Just s -> snd s
+    Nothing -> V.empty
+
+-- Every field a command reads: its own, and those of the options it takes
+-- with others.
+fieldsOf : Vector Part -> Declared -> Vector Field
+fieldsOf parts (Declared _ _ _ fs sets) =
+  V.append fs (V.concatMap (\(s : (String, Loc)) -> groupFields parts (fst s)) sets)
+
+isFlag : Kind -> Bool
+isFlag k =
+  case k of
+    Kind.Flag -> True
+    Kind.Option x -> True
+    _ -> False
+
+isLast : Kind -> Bool
+isLast k =
+  case k of
+    Kind.Last x -> True
+    _ -> False
+
+isOptionOfMany : Kind -> Bool
+isOptionOfMany k =
+  case k of
+    Kind.Option (Kind.Many x) -> True
+    _ -> False
+
+isOptionOfOne : Kind -> Bool
+isOptionOfOne k =
+  case k of
+    Kind.Option (Kind.Many x) -> False
+    Kind.Option x -> True
+    _ -> False
+
+wrongAt : Loc -> String -> Vector (Loc, String)
+wrongAt at why = V.singleton (at, why)
+
+-- A command declared twice, or called what the program answers itself; a
+-- positional field that can never be reached, after the rest or after one
+-- that may be left out; options a command takes that nobody declared; a
+-- field of two names on one command line; a command to run given none that
+-- is no command; and something said of a field that is no flag.
+cliProblems : Vector Part -> Vector Declared -> Maybe (Loc, String)
+cliProblems parts cs =
+  let names = V.map declaredName cs
+      groups = V.map (\(g : (String, Vector Field)) -> fst g) (sharedOf parts)
+      wrong =
+        V.concatMap (\(i : Int) -> commandProblems parts names groups cs i) (V.range 0 (V.len cs))
+      none = V.concatMap (\(p : Part) -> partProblems names p) parts
+  in V.get (V.append none wrong) 0
+
+partProblems : Vector String -> Part -> Vector (Loc, String)
+partProblems names p =
+  case p of
+    GivenNone n at _ ->
+      if V.any (\(m : String) -> m == n) names
+        then V.empty
+        else wrongAt at "there is no command `${n}` to run"
+    Everywhere fs ->
+      V.concatMap (\(f : Field) ->
+        if isFlag (fieldKind f)
+          then misplaced f
+          else wrongAt (fieldAt f) "`${fieldName f}` is not a flag: what every command takes is a `Flag` or an `Option`") fs
+    _ -> V.empty
+
+commandProblems
+   : Vector Part
+  -> Vector String
+  -> Vector String
+  -> Vector Declared
+  -> Int
+  -> Vector (Loc, String)
+commandProblems parts names groups cs i =
+  case V.get cs i of
+    Just (Declared n at about fs sets)
+      | V.any (\(m : String) -> m == n) (V.take names i) -> wrongAt at "`${n}` is declared twice"
+      | n == "help" or n == "completions" ->
+        wrongAt at "`${n}` is a command every program has already"
+      | otherwise ->
+        V.take (V.concat (V.fromList #[
+          unreachable fs,
+          V.concatMap (\(s : (String, Loc)) -> unknownGroup groups s) sets,
+          twice (V.append (fieldsOf parts (Declared n at about fs sets)) (everywhereFields parts)),
+          V.concatMap misplaced (fieldsOf parts (Declared n at about fs sets))
+        ])) 1
+    Nothing -> V.empty
+
+unknownGroup : Vector String -> (String, Loc) -> Vector (Loc, String)
+unknownGroup groups s
+  | V.any (\(g : String) -> g == fst s) groups = V.empty
+  | otherwise =
+    wrongAt (snd s) "no options are called `${fst s}`: ${if V.isEmpty groups then "none are declared" else "there are ${S.join ", " (V.toList (V.map (\(g : String) -> "`${g}`") groups))}"}"
+
+-- A field with the name of one before it, or written as one before it is.
+twice : Vector Field -> Vector (Loc, String)
+twice fs = V.concatMap (\(i : Int) -> twiceAt fs i) (V.range 0 (V.len fs))
+
+twiceAt : Vector Field -> Int -> Vector (Loc, String)
+twiceAt fs i =
+  case V.get fs i of
+    Nothing -> V.empty
+    Just f ->
+      (let before = V.take fs i
+       in if V.any (\(g : Field) -> fieldName g == fieldName f) before
+         then wrongAt (fieldAt f) "`${fieldName f}` is a field of this command twice"
+         else if isFlag (fieldKind f) and V.any (\(g : Field) ->
+           isFlag (fieldKind g) and longName g == longName f) before
+           then wrongAt (fieldAt f) "`--${longName f}` is two flags of this command"
+           else V.empty)
+
+-- Something said of a field that it cannot be: how a flag is written, of an
+-- argument; what parts a value, of what holds one; a value it is otherwise,
+-- of what is no option.
+misplaced : Field -> Vector (Loc, String)
+misplaced f
+  | has f "after" and not (isLast k) =
+    wrongAt at "`${n}` cannot be what follows a `--`: only the rest of the arguments, a `[T]`, can"
+  | has f "after" and saidOf f "after" != V.singleton "--" =
+    wrongAt at "`${n}` is after `--`: there is nothing else for it to be after"
+  | not (isFlag k) and V.any (\(w : String) -> has f w) (V.fromList #[
+    "short",
+    "alias",
+    "as",
+    "value",
+    "split",
+    "default"
+  ]) =
+    wrongAt at "`${n}` is an argument, not a flag: it has no other name, and nothing it is otherwise"
+  | has f "split" and not (isOptionOfMany k) =
+    wrongAt at "`${n}` holds one value: only an `Option [T]` has pieces to part"
+  | has f "default" and not (isOptionOfOne k) =
+    wrongAt at "`${n}` cannot be something otherwise: only an `Option T` of one value can"
+  | has f "short" and V.any (\(s : String) -> S.byteLength s != 1) (saidOf f "short") =
+    wrongAt at "`${n}`'s `short` is one letter"
+  | otherwise = V.empty
+  where
+    k = fieldKind f
+    n = fieldName f
+    at = fieldAt f
+
+longName : Field -> String
+longName f = M.withDefault (dashed (fieldName f)) (V.get (saidOf f "as") 0)
+
+positional : Field -> Bool
+positional f = (f |> fieldKind |> isFlag |> not) and (f |> fieldKind |> isLast |> not)
+
+unreachable : Vector Field -> Vector (Loc, String)
+unreachable fs =
+  let pos = V.filter positional fs
+  in V.concatMap (\(i : Int) -> unreachableAt pos i) (V.range 0 (V.len pos))
+
+unreachableAt : Vector Field -> Int -> Vector (Loc, String)
+unreachableAt pos i =
+  case (V.get pos i, V.get pos (i + 1)) of
+    (Just f, Just g) ->
+      (case (fieldKind f, fieldKind g) of
+        (Kind.Many x, _) ->
+          wrongAt (fieldAt g) "`${fieldName g}` comes after the rest of the arguments, so nothing is left for it"
+        (Kind.Maybe x, Kind.Text) ->
+          wrongAt (fieldAt g) "`${fieldName g}` is needed, but comes after one that may be left out"
+        (Kind.Maybe x, Kind.Num) ->
+          wrongAt (fieldAt g) "`${fieldName g}` is needed, but comes after one that may be left out"
+        _ -> V.empty)
+    _ -> V.empty
+
+-- --- writing -----------------------------------------------------------------
+
+quoted : String -> String
+quoted s = "\"${s}\""
+
+vecOf : Vector String -> String
+vecOf xs = "(Std.Collections.Vector.fromList #[${S.join ", " (V.toList xs)}])"
+
+@terminating
+kindCode : Kind -> String
+kindCode k =
+  case k of
+    Kind.Text -> "(Lingua.Internal.Cli.kText ())"
+    Kind.Num -> "(Lingua.Internal.Cli.kNum ())"
+    Kind.Flag -> "(Lingua.Internal.Cli.kFlag ())"
+    Kind.Maybe x -> "(Lingua.Internal.Cli.kMaybe ${kindCode x})"
+    Kind.Many x -> "(Lingua.Internal.Cli.kMany ${kindCode x})"
+    Kind.Option x -> "(Lingua.Internal.Cli.kOption ${kindCode x})"
+    Kind.Choice names -> "(Lingua.Internal.Cli.kChoice ${vecOf (V.map quoted names)})"
+    Kind.Last x -> "(Lingua.Internal.Cli.kLast ${kindCode x})"
+
+@terminating
+kindType : Kind -> String
+kindType k =
+  case k of
+    Kind.Text -> "String"
+    Kind.Num -> "Int"
+    Kind.Flag -> "Bool"
+    Kind.Choice _ -> "String"
+    Kind.Maybe x -> "(Maybe ${kindType x})"
+    Kind.Option (Kind.Many x) -> "(Std.Collections.Vector.Vector ${kindType x})"
+    Kind.Option x -> "(Maybe ${kindType x})"
+    Kind.Many x -> "(Std.Collections.Vector.Vector ${kindType x})"
+    Kind.Last x -> "(Std.Collections.Vector.Vector ${kindType x})"
+
+-- `v`, a `Value`, as what a field of kind `k` holds.
+@terminating
+readBack : Kind -> String -> String
+readBack k v =
+  case k of
+    Kind.Text -> "Lingua.Internal.Cli.text (${v})"
+    Kind.Num -> "Lingua.Internal.Cli.num (${v})"
+    Kind.Flag -> "Lingua.Internal.Cli.flag (${v})"
+    Kind.Choice _ -> "Lingua.Internal.Cli.text (${v})"
+    Kind.Maybe x ->
+      "Lingua.Internal.Cli.maybe (\\(y : Lingua.Internal.Cli.Value) -> ${readBack x "y"}) (${v})"
+    Kind.Option (Kind.Many x) ->
+      "Lingua.Internal.Cli.many (\\(y : Lingua.Internal.Cli.Value) -> ${readBack x "y"}) (${v})"
+    Kind.Option x ->
+      "Lingua.Internal.Cli.maybe (\\(y : Lingua.Internal.Cli.Value) -> ${readBack x "y"}) (${v})"
+    Kind.Many x ->
+      "Lingua.Internal.Cli.many (\\(y : Lingua.Internal.Cli.Value) -> ${readBack x "y"}) (${v})"
+    Kind.Last x ->
+      "Lingua.Internal.Cli.many (\\(y : Lingua.Internal.Cli.Value) -> ${readBack x "y"}) (${v})"
+
+-- An option that is something where it is not given holds that, and no
+-- `Maybe`.
+certain : Field -> Maybe Kind
+certain f =
+  case fieldKind f of
+    Kind.Option x -> if has f "default" then Just x else Nothing
+    _ -> Nothing
+
+fieldType : Field -> String
+fieldType f =
+  case certain f of
+    Just x -> kindType x
+    Nothing -> kindType (fieldKind f)
+
+fieldRead : Field -> String
+fieldRead f =
+  let v = "Lingua.Internal.Cli.field ${quoted (fieldName f)} vals"
+  in case certain f of
+    Just x -> readBack x v
+    Nothing -> readBack (fieldKind f) v
+
+fieldSpec : Field -> String
+fieldSpec f =
+  let long = longName f
+  in "Lingua.Internal.Cli.argWritten ${quoted (fieldName f)} ${kindCode (fieldKind f)} ${quoted (fieldHelp f)} ${quoted long} ${quoted (M.withDefault "" (V.get (saidOf f "short") 0))} ${vecOf (V.map quoted (saidOf f "alias"))} ${quoted (M.withDefault long (V.get (saidOf f "value") 0))} ${quoted (M.withDefault "" (V.get (saidOf f "split") 0))} ${vecOf (V.map quoted (saidOf f "default"))}"
+
+recordType : String -> String -> Vector String -> String
+recordType pub name fields = "${pub}record ${name} = { ${S.join ", " (V.toList fields)} }"
+
+fieldsTyped : Vector Field -> Vector String
+fieldsTyped fs = V.map (\(f : Field) -> "${fieldName f} : ${fieldType f}") fs
+
+recordMade : String -> Vector Field -> String
+recordMade name fs =
+  "${name} { ${S.join ", " (V.toList (V.map (\(f : Field) -> "${fieldName f} = ${fieldRead f}") fs))} }"
+
+-- A command's own fields, and one for each of the options it takes with
+-- others, named for them and holding their record: each as its type and as
+-- what makes it.
+held : String -> Vector Part -> Declared -> Vector (String, String)
+held t parts (Declared _ _ _ fs sets) =
+  V.append (V.map (\(f : Field) ->
+    ("${fieldName f} : ${fieldType f}", "${fieldName f} = ${fieldRead f}")) fs) (V.map (\(s
+     : (String, Loc)) ->
+    ("${lowerFirst (fst s)} : ${t}${fst s}", "${lowerFirst (fst s)} = ${recordMade "${t}${fst s}" (groupFields parts (fst s))}")) sets)
+
+argsName : String -> Declared -> String
+argsName t c = "${t}${upperFirst (declaredName c)}Args"
+
+ctor : String -> Vector Part -> Declared -> String
+ctor t parts c
+  | V.isEmpty (held t parts c) = upperFirst (declaredName c)
+  | otherwise = "${upperFirst (declaredName c)} ${argsName t c}"
+
+made : String -> Vector Part -> Declared -> String
+made t parts c =
+  let h = held t parts c
+  in if V.isEmpty h
+    then "${t}.${upperFirst (declaredName c)}"
+    else "(${t}.${upperFirst (declaredName c)} (${argsName t c} { ${S.join ", " (V.toList (V.map (\(x : (String, String)) -> snd x) h))} }))"
+
+commandSpec : Vector Part -> Declared -> String
+commandSpec parts c =
+  "Lingua.Internal.Cli.command ${quoted (declaredName c)} ${quoted (aboutOf c)} ${vecOf (V.map fieldSpec (fieldsOf parts c))}"
+
+aboutOf : Declared -> String
+aboutOf (Declared _ _ a _ _) = a
+
+cliCode : String -> String -> String -> String -> Vector Part -> Vector Declared -> List Piece
+cliCode pub t prog about parts cs =
+  let spec = "cliSpec${t}"
+      groups = sharedOf parts
+      all = everywhereFields parts
+      version =
+        M.withDefault "" (V.get (V.concatMap (\(p : Part) ->
+          case p of
+            Version v -> V.singleton v
+            _ -> V.empty) parts) 0)
+      none =
+        M.withDefault "" (V.get (V.concatMap (\(p : Part) ->
+          case p of
+            GivenNone n _ _ -> V.singleton n
+            _ -> V.empty) parts) 0)
+      unnamed =
+        V.any (\(p : Part) ->
+          case p of
+            GivenNone _ _ u -> u
+            _ -> False) parts
+      groupTypes =
+        V.map (\(g : (String, Vector Field)) ->
+          Text (recordType pub "${t}${fst g}" (fieldsTyped (snd g)))) groups
+      allType =
+        if V.isEmpty all
+          then V.empty
+          else V.singleton (Text (recordType pub "${t}Options" (fieldsTyped all)))
+      argTypes =
+        V.concatMap (\(c : Declared) ->
+          (let h = held t parts c
+           in if V.isEmpty h
+             then V.empty
+             else V.singleton (Text (recordType pub (argsName t c) (V.map (\(x
+                : (String, String)) ->
+               fst x) h))))) cs
+      arms =
+        cs
+          |> V.map (\(c : Declared) ->
+            "if name == ${quoted (declaredName c)} then Just ${made t parts c} else ")
+          |> V.toList
+          |> S.concatAll
+      answerTy = if V.isEmpty all then t else "(${t}Options, ${t})"
+      answer = if V.isEmpty all then "Ok c" else "Ok (${recordMade "${t}Options" all}, c)"
+  in V.toList (V.concat (V.fromList #[
+    V.singleton (Text "${pub}${spec} : Lingua.Internal.Cli.Spec\n${spec} = Lingua.Internal.Cli.specWith ${quoted prog} ${quoted about} ${vecOf (V.map (\(c : Declared) -> commandSpec parts c) cs)} ${vecOf (V.map fieldSpec all)} ${quoted none} ${quoted version} ${if unnamed then "True" else "False"}"),
+    groupTypes,
+    allType,
+    argTypes,
+    V.singleton (Text "${pub}data ${t} = ${S.join " | " (V.toList (V.map (\(c : Declared) -> ctor t parts c) cs))}\nlingua_cliMake${t} : String -> Std.Collections.Vector.Vector (String, Lingua.Internal.Cli.Value) -> Maybe ${t}\nlingua_cliMake${t} name vals = ${arms}Nothing\n${pub}ask${t} : Std.Collections.Vector.Vector String -> Result Lingua.Internal.Cli.Asked ${answerTy}\nask${t} args = case Lingua.Internal.Cli.ranOf (Lingua.Internal.Cli.ask ${spec} args) of { Ok (name, vals) -> (case lingua_cliMake${t} name vals of { Just c -> ${answer}; Nothing -> Err (Lingua.Internal.Cli.helpOf ${spec}) }); Err other -> Err other }\n${pub}args${t} : () -> ${answerTy} ! {Process, Console, Abort}\nargs${t} u = Lingua.Internal.Cli.orExit (ask${t} (Lingua.Internal.Cli.arguments ()))")
+  ]))

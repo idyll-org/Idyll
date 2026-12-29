@@ -1,0 +1,6 @@
+[package]
+name = "Pretty"
+version = "0.2.2"
+
+[dependencies]
+UnicodeWidth = { path = "../UnicodeWidth" }

@@ -1,0 +1,412 @@
+-- A token declaration, read from its text: what the generator reads.
+--
+-- The declaration is written as the derive's was, attributes and all:
+--
+--     @derive(Lexer)
+--     @skip("--[^\n]*")
+--     data Token
+--       = @regex("[ \t\r\n]+") @skip Whitespace
+--       | @token("+") Plus
+--       | @regex("[0-9]+") Number String
+--       | @virtual Hole Int Int
+--
+-- Idyll has no attributes on variants and no macros to read them, so this
+-- text is the input of a generator step (`Gen.idl`, `scripts/generate.sh`)
+-- rather than source the compiler sees. It is read into token trees here --
+-- words, punctuation, string literals and parenthesised groups -- and the
+-- declaration is picked out of them as the derive picked it out of what the
+-- compiler gave it.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Bool (not)
+
+-- A piece of a declaration: a name, a mark, a string literal (its contents,
+-- unescaped), or what is inside a pair of parentheses.
+@pub
+@derive(PartialEq, Debug)
+data TokenTree = Word String | Punct String | Str String | Group (Vector TokenTree)
+
+use TokenTree.*
+use Std.Bytes (bytesToString, stringToBytes)
+
+-- --- looking at token trees ----------------------------------------------------
+
+@pub
+isPunct : String -> TokenTree -> Bool
+isPunct p (Punct q) = p == q
+isPunct p _ = False
+
+@pub
+isWord : String -> TokenTree -> Bool
+isWord w (Word v) = w == v
+isWord w _ = False
+
+-- What is inside a group.
+@pub
+inside : TokenTree -> Maybe (Vector TokenTree)
+inside (Group ts) = Just ts
+inside _ = Nothing
+
+-- A tree as the text it was written as, near enough to name it.
+@pub
+@terminating
+text : TokenTree -> String
+text (Word w) = w
+text (Punct p) = p
+text (Str s) = s
+text (Group ts) = "(" ++ (ts |> V.map text |> V.toList |> S.join " ") ++ ")"
+
+-- `ts` cut at every `sep` mark at the top level.
+@pub
+splitOn : String -> Vector TokenTree -> Vector (Vector TokenTree)
+splitOn sep ts =
+  case V.foldl (splitStep sep) (V.empty, V.empty) ts of (done, current) -> V.pushBack done current
+
+splitStep
+   : String
+  -> (Vector (Vector TokenTree), Vector TokenTree)
+  -> TokenTree
+  -> (Vector (Vector TokenTree), Vector TokenTree)
+splitStep sep (done, current) t
+  | isPunct sep t = (V.pushBack done current, V.empty)
+  | otherwise = (done, V.pushBack current t)
+
+-- --- reading the text ------------------------------------------------------------
+
+-- The token trees of `source`, or what could not be read. Spaces and `--`
+-- comments are passed over.
+@pub
+tokenize : String -> Result String (Vector TokenTree)
+tokenize source =
+  case trees source (stringByteLength source) 0 V.empty of
+    Err e -> Err e
+    Ok (ts, at) -> if at < stringByteLength source then Err "a `)` with no `(` before it" else Ok ts
+
+byteOf : String -> Int -> Int
+byteOf s i
+  | i >= 0 and i < stringByteLength s = stringByteAt s i
+  | otherwise = 0 - 1
+
+isWordStart : Int -> Bool
+isWordStart b = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+
+isDigit : Int -> Bool
+isDigit b = b >= 48 and b <= 57
+
+isWordByte : Int -> Bool
+isWordByte b = isWordStart b or (b >= 48 and b <= 57) or b == 39
+
+-- Trees up to a `)` or the end: answers them and where they stopped.
+@terminating
+trees : String -> Int -> Int -> Vector TokenTree -> Result String (Vector TokenTree, Int)
+trees s n at sofar
+  | at >= n or b == 41 = Ok (sofar, at)
+  | b == 32 or b == 9 or b == 10 or b == 13 = trees s n (at + 1) sofar
+  | b == 45 and byteOf s (at + 1) == 45 = trees s n (lineEnd s n at) sofar
+  | b == 40 =
+    case trees s n (at + 1) V.empty of
+      Err e -> Err e
+      Ok (inner, close) ->
+        if byteOf s close == 41
+          then trees s n (close + 1) (V.pushBack sofar (Group inner))
+          else Err "a `(` with no `)` after it"
+  | b == 34 =
+    case stringLit s n (at + 1) V.empty of
+      Err e -> Err e
+      Ok (bytes, after) -> trees s n after (V.pushBack sofar (Str (bytesText bytes)))
+  | isWordStart b or isDigit b =
+    let e = wordEnd s n at in trees s n e (V.pushBack sofar (Word (stringSlice s at e)))
+  | otherwise =
+    let e = at + charWidth b in trees s n e (V.pushBack sofar (Punct (stringSlice s at e)))
+  where
+    b = byteOf s at
+
+charWidth : Int -> Int
+charWidth b
+  | b < 128 = 1
+  | b < 224 = 2
+  | b < 240 = 3
+  | otherwise = 4
+
+@terminating
+lineEnd : String -> Int -> Int -> Int
+lineEnd s n at
+  | at >= n or byteOf s at == 10 = at
+  | otherwise = lineEnd s n (at + 1)
+
+@terminating
+wordEnd : String -> Int -> Int -> Int
+wordEnd s n at
+  | at < n and isWordByte (byteOf s at) = wordEnd s n (at + 1)
+  | otherwise = at
+
+bytesText : Vector Int -> String
+bytesText bytes = bytesToStringV (V.map toUInt8 bytes)
+
+bytesToStringV : Vector UInt8 -> String
+bytesToStringV v = bytesToString (V.toArray v)
+
+-- A string literal's bytes, after its opening quote: answers them, unescaped,
+-- and where the literal ended.
+@terminating
+stringLit : String -> Int -> Int -> Vector Int -> Result String (Vector Int, Int)
+stringLit s n at sofar
+  | at >= n = Err "a string with no `\"` at its end"
+  | b == 34 = Ok (sofar, at + 1)
+  | b != 92 = stringLit s n (at + 1) (V.pushBack sofar b)
+  | otherwise =
+    let e = byteOf s (at + 1)
+    in if e == 117 and byteOf s (at + 2) == 123
+      then case hexRun s (at + 3) 0 0 of
+        (code, close) ->
+          if byteOf s close == 125
+            then stringLit s n (close + 1) (V.append sofar (utf8 code))
+            else Err "`\\u{` with no `}` after it"
+      else if e == 120
+        then case hexRun2 s (at + 2) of
+          Just code -> stringLit s n (at + 4) (V.append sofar (utf8 code))
+          Nothing -> Err "`\\x` takes two hex digits"
+        else if e == 0 - 1
+          then Err "a `\\` at the end of a string"
+          else stringLit s n (at + 2) (V.pushBack sofar (simpleEscape e))
+  where
+    b = byteOf s at
+
+simpleEscape : Int -> Int
+simpleEscape e
+  | e == 110 = 10
+  | e == 116 = 9
+  | e == 114 = 13
+  | e == 48 = 0
+  | otherwise = e
+
+hexValue : Int -> Int
+hexValue b
+  | b >= 48 and b <= 57 = b - 48
+  | b >= 97 and b <= 102 = b - 87
+  | b >= 65 and b <= 70 = b - 55
+  | otherwise = 0 - 1
+
+@terminating
+hexRun : String -> Int -> Int -> Int -> (Int, Int)
+hexRun s at code count =
+  let v = hexValue (byteOf s at)
+  in if v < 0 or count >= 8 then (code, at) else hexRun s (at + 1) (code * 16 + v) (count + 1)
+
+hexRun2 : String -> Int -> Maybe Int
+hexRun2 s at =
+  let hi = hexValue (byteOf s at)
+      lo = hexValue (byteOf s (at + 1))
+  in if hi < 0 or lo < 0 then Nothing else Just (hi * 16 + lo)
+
+-- A code point's UTF-8 bytes.
+utf8 : Int -> Vector Int
+utf8 c
+  | c < 128 = V.singleton c
+  | c < 2048 = V.fromList #[192 + c / 64, 128 + c % 64]
+  | c < 65536 = V.fromList #[224 + c / 4096, 128 + (c / 64) % 64, 128 + c % 64]
+  | otherwise =
+    V.fromList #[240 + c / 262144, 128 + (c / 4096) % 64, 128 + (c / 64) % 64, 128 + c % 64]
+
+-- --- reading the declaration ---------------------------------------------------
+
+-- What the generator writes from: the type's name, whether it is `@pub`, the
+-- other traits it derives, the patterns to skip, and the variants as they
+-- were written.
+@pub
+data Declaration
+  = Declaration String Bool (Vector String) (Vector String) (Vector (Vector TokenTree))
+
+-- The type's name, the patterns to skip, and the variants as they were written.
+@pub
+declaration : Vector TokenTree -> Result String (String, Vector String, Vector (Vector TokenTree))
+declaration ts =
+  case V.toList (V.drop (dropUntilData ts) 1) of
+    Nil -> Err "there is no `data` here for a lexer to be made from"
+    (nameTok :: rest) ->
+      case word nameTok of
+        Nothing -> Err "a `data` declaration with no name"
+        Just name ->
+          let body = V.dropWhile (\t -> not (isPunct "=" t)) (V.fromList rest)
+          in if V.isEmpty body
+            then Err "a `data` declaration with no variants"
+            else Ok (name, skipsOf ts, splitOn "|" (V.drop body 1))
+
+-- The whole declaration, with what goes on the type it is written beside.
+@pub
+readDeclaration : String -> Result String Declaration
+readDeclaration source =
+  case tokenize source of
+    Err e -> Err e
+    Ok ts ->
+      case declaration ts of
+        Err e -> Err e
+        Ok (name, skips, variants) ->
+          let heading = V.takeWhile (\t -> not (isWord "data" t)) ts
+          in Ok (Declaration name (V.any (isWord "pub") heading) (derivedTraits heading) skips variants)
+
+-- The traits in `@derive(…)` other than `Lexer`.
+derivedTraits : Vector TokenTree -> Vector String
+derivedTraits heading =
+  V.foldl
+    (\acc i ->
+      if isWord "derive" (at heading i) and isPunct "@" (at heading (i - 1))
+        then case inside (at heading (i + 1)) of
+          Just inner -> inner |> V.filter isTraitName |> V.map text |> V.append acc
+          Nothing -> acc
+        else acc)
+    V.empty
+    (V.range 1 (V.len heading))
+
+isTraitName : TokenTree -> Bool
+isTraitName (Word w) = w != "Lexer"
+isTraitName _ = False
+
+-- Whether the type is marked `@name` above its `data`: `@utf8`, say.
+@pub
+typeMarked : Vector TokenTree -> String -> Bool
+typeMarked ts name =
+  let heading = V.takeWhile (\t -> not (isWord "data" t)) ts
+  in V.any (\i ->
+    isWord name (at heading i) and isPunct "@" (at heading (i - 1))) (V.range 1 (V.len heading))
+
+dropUntilData : Vector TokenTree -> Vector TokenTree
+dropUntilData ts = V.dropWhile (\t -> not (isWord "data" t)) ts
+
+@pub
+word : TokenTree -> Maybe String
+word (Word w) = Just w
+word _ = Nothing
+
+at : Vector TokenTree -> Int -> TokenTree
+at ts i = V.getOr (Punct "") ts i
+
+-- `@skip("…")` written above the declaration, in the order they appear.
+skipsOf : Vector TokenTree -> Vector String
+skipsOf ts = attributeArgs (V.takeWhile (\t -> not (isWord "data" t)) ts) "skip"
+
+-- The text inside every `@name("…")` in `ts`.
+@pub
+attributeArgs : Vector TokenTree -> String -> Vector String
+attributeArgs ts name =
+  V.foldl
+    (\acc i ->
+      if isWord name (at ts i) and isPunct "@" (at ts (i - 1))
+        then case literalIn (at ts (i + 1)) of
+          Just s -> V.pushBack acc s
+          Nothing -> acc
+        else acc)
+    V.empty
+    (V.range 1 (V.len ts))
+
+-- The number inside `@name(…)`, if `ts` has one: `@priority(3)`.
+@pub
+attributeInt : Vector TokenTree -> String -> Maybe Int
+attributeInt ts name =
+  V.foldl
+    (\acc i ->
+      if isWord name (at ts i) and isPunct "@" (at ts (i - 1))
+        then case inside (at ts (i + 1)) of
+          Just inner ->
+            case V.toList inner of
+              (Word w :: Nil) ->
+                if V.all isDigit (V.map toInt (V.fromArray (stringToBytes w)))
+                  then Just (digitsValue w)
+                  else acc
+              _ -> acc
+          Nothing -> acc
+        else acc)
+    Nothing
+    (V.range 1 (V.len ts))
+
+digitsValue : String -> Int
+digitsValue w = w |> stringToBytes |> V.fromArray |> V.foldl (\acc b -> acc * 10 + (toInt b - 48)) 0
+
+-- The string inside `( "…" )`.
+literalIn : TokenTree -> Maybe String
+literalIn t =
+  case inside t of
+    Nothing -> Nothing
+    Just ts ->
+      case V.toList ts of
+        (Str s :: Nil) -> Just s
+        _ -> Nothing
+
+-- The variants written `@skip`, by number: matched like any other -- so they
+-- compete for the longest match in the order they are declared -- and then
+-- left out of what is lexed. A variant without it is a token, whitespace
+-- included: what a lossless tree is built from.
+@pub
+skippedIds : Vector (Vector TokenTree) -> Vector Int
+skippedIds variants =
+  V.filter (\i -> bareSkip (V.getOr V.empty variants i)) (V.range 0 (V.len variants))
+
+-- Whether `v` says `@skip` with nothing after it -- the variant-level marker,
+-- not the type-level `@skip("…")`, which is a pattern of its own.
+bareSkip : Vector TokenTree -> Bool
+bareSkip v = marked v "skip"
+
+-- Whether the variant is `@virtual`: a variant of the type that the lexer
+-- never makes, with no pattern of its own -- one that code beside the lexer
+-- builds, an interpolated string's pieces, say, or a token a later pass
+-- inserts.
+@pub
+isVirtual : Vector TokenTree -> Bool
+isVirtual v = marked v "virtual"
+
+-- Whether `ts` says `@name` with nothing after it.
+@pub
+marked : Vector TokenTree -> String -> Bool
+marked ts name =
+  V.any
+    (\i -> isWord name (at ts i) and isPunct "@" (at ts (i - 1)) and not (isGroup (at ts (i + 1))))
+    (V.range 1 (V.len ts))
+
+isGroup : TokenTree -> Bool
+isGroup (Group _) = True
+isGroup _ = False
+
+-- The variant's name: the first word that is not an attribute's.
+@pub
+ctorOf : Vector TokenTree -> String
+ctorOf v =
+  let names = attributeNames v
+  in case V.find (isCtorStart names) v of
+    Just t -> text t
+    Nothing -> "?"
+
+isCtorStart : Vector String -> TokenTree -> Bool
+isCtorStart names (Word w) = isUpper w and not (V.any (\n -> n == w) names)
+isCtorStart names _ = False
+
+attributeNames : Vector TokenTree -> Vector String
+attributeNames v =
+  V.foldl
+    (\acc i ->
+      if isPunct "@" (at v i)
+        then case word (at v (i + 1)) of
+          Just w -> V.pushBack acc w
+          Nothing -> acc
+        else acc)
+    V.empty
+    (V.range 0 (V.len v))
+
+-- The variant's fields, as written after its name.
+@pub
+fieldsOf : Vector TokenTree -> Vector String
+fieldsOf v = let ctor = ctorOf v in V.map text (V.drop (V.dropWhile (\t -> text t != ctor) v) 1)
+
+-- Whether the variant takes the text that matched it: it does when it has a
+-- field, and `String` is the only field a lexer knows how to fill.
+@pub
+takesText : Vector TokenTree -> Bool
+takesText v =
+  let ctor = ctorOf v in V.any (\t -> isWord "String" t) (V.dropWhile (\t -> text t != ctor) v)
+
+isUpper : String -> Bool
+isUpper w =
+  case S.byteAt w 0 of
+    Just b -> b >= 65 and b <= 90
+    Nothing -> False

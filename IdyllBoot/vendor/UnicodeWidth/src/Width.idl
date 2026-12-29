@@ -1,0 +1,45 @@
+-- The package's surface, re-exported by `Lib.idl`. It lives here rather than in
+-- the root module so that `Tests.idl` can reach it.
+
+use UnicodeWidth.Tables as T
+use UnicodeWidth.Lookup (lookupWidth, lookupWidthCjk)
+use UnicodeWidth.Machine (strWidth)
+use Std.Tuple (fst)
+
+single : (Int -> (Int, Int)) -> Char -> Maybe Int
+single lookup c
+  | cp < 127 = if cp >= 32 then Just 1 else Nothing
+  | cp >= 160 = Just (fst (lookup cp))
+  | otherwise = Nothing
+  where
+    cp = charCode c
+
+-- The columns `c` takes on its own, or `Nothing` for a control character.
+-- Characters of ambiguous width are narrow.
+--
+-- A character's width in a string can differ -- a variation selector after it,
+-- say -- so for text, use `width`, not a sum of these.
+@pub
+charWidth : Char -> Maybe Int
+charWidth c = single lookupWidth c
+
+-- The same, in an East Asian context: characters of ambiguous width are wide.
+@pub
+charWidthCjk : Char -> Maybe Int
+charWidthCjk c = single lookupWidthCjk c
+
+-- The columns `s` takes. Control characters count as one column each, as the
+-- crate counts them; characters of ambiguous width are narrow.
+@pub
+width : String -> Int
+width s = strWidth False s
+
+-- The same, in an East Asian context: characters of ambiguous width are wide.
+@pub
+widthCjk : String -> Int
+widthCjk s = strWidth True s
+
+-- The version of Unicode the tables follow, as `(major, minor, update)`.
+@pub
+unicodeVersion : (Int, Int, Int)
+unicodeVersion = T.unicodeVersion

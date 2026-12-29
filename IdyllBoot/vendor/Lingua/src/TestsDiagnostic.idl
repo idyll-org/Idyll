@@ -1,0 +1,80 @@
+-- The original's tests of `Lingua.Diagnostic` and `Lingua.Internal.Lang`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Tuple (fst, snd)
+use Lingua.Internal.Lang (allOf)
+use Lingua.Span (Span, nowhere)
+use Lingua.Span.Span.*
+use Lingua.Diagnostic (Diagnostic, Report, errorAt, warningAt, withLabel, renderAll, renderColored, say, collect, message)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+@test
+aDiagnosticIsDrawnWhereItIs : () -> () ! Test
+aDiagnosticIsDrawnWhereItIs u =
+  assertEq
+    (renderAll "main.ml" "let x = 1 + true in x" (vec #[
+      withLabel (Span 8 9) "this is an `Int`" (errorAt (Span 12 16) "cannot unify Bool with Int")
+    ]))
+    "Error: cannot unify Bool with Int\n   ╭─[ main.ml:1:13 ]\n   │\n 1 │ let x = 1 + true in x\n   │         ┬   ────  \n   │         ╰───────── this is an `Int`\n───╯\n"
+    "the span, and the label beside it"
+
+saying : () -> Int ! Report
+saying u =
+  let _ = say (errorAt nowhere "one")
+      _ = say (warningAt nowhere "two")
+  in 3
+
+@test
+collectKeepsWhatWasReported : () -> () ! Test
+collectKeepsWhatWasReported u =
+  let got = collect saying
+  in assertEq (fst got, V.map message (snd got)) (3, vec #[
+    "one",
+    "two"
+  ]) "the answer, and both, in order"
+
+@test
+aTerminalGetsColour : () -> () ! Test
+aTerminalGetsColour u =
+  let d = vec #[errorAt (Span 12 16) "cannot unify Bool with Int"]
+  in assertEq (renderColored "main.ml" "let x = 1 + true in x" d == renderAll "main.ml" "let x = 1 + true in x" d) False "escapes, around the same drawing"
+
+@test
+allOfIsNoneIfAnyIs : () -> () ! Test
+allOfIsNoneIfAnyIs u =
+  let _ = assertEq (allOf (vec #[Just 1, Just 2])) (Just (vec #[1, 2])) "all there"
+  in assertEq (allOf (vec #[Just 1, Nothing])) Nothing "one missing"
+
+@test
+aLanguageSurvivesItsTripThroughADatum : () -> () ! Test
+aLanguageSurvivesItsTripThroughADatum u =
+  let l =
+        Lingua.Internal.Lang.Lang.Lang
+          "Core"
+          "File"
+          (vec #[
+            Lingua.Internal.Lang.Sort.Sort
+              "Expr"
+              (vec #[
+                Lingua.Internal.Lang.Prod.Prod
+                  "Lit"
+                  (vec #[
+                    Lingua.Internal.Lang.Field.Field
+                      "value"
+                      (Lingua.Internal.Lang.Ty.Prim "String")
+                      ""
+                      False
+                  ])
+              ])
+          ])
+          "Core"
+          (vec #["s"])
+          (Lingua.Internal.Lang.Keeping.AsTrees (vec #["TokenInt"]) (vec #["TokenSpace"]) (vec #[
+            Lingua.Internal.Lang.TokenField.TokenField "Lit" "value" (vec #["TokenInt"])
+          ]))
+          (vec #["In"])
+  in assertEq (Lingua.Data.fromDatum {Lingua.Internal.Lang.Lang} (Lingua.Data.toDatum l)) (Ok l) "the same language back"

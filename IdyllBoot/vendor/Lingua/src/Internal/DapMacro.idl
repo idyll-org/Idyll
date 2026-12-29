@@ -1,0 +1,132 @@
+-- `dap!`: a debugger, from a machine a language can step (`Lingua.Internal.Dap`).
+--
+--   dap! {
+--     pub Debugger "toy"
+--     | launch = launchToy
+--     | resume = resumeToy
+--     | run = runToy
+--     | breakpoints = breakpointsToy
+--     | frames = framesToy
+--     | scopes = scopesToy
+--     | variables = variablesToy
+--     | evaluate = evaluateToy
+--   }
+--
+-- Each feature is a function of the language's machine, as `Lingua.Internal.Dap`
+-- says; `evaluate` and `output` may be left out, the rest are needed. What
+-- is written is `debugDebugger ()`: the adapter, on standard input and
+-- output, until the editor disconnects, with what it runs with,
+-- `DebuggerRunning` (`{Console, Stdin, Thread, Div}`). Features that need more say
+-- so after the language: `pub Debugger "toy" ! { Fs }`.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Macro as MacroP
+use Std.Macro (Expand)
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf)
+use Lingua.Internal.Decl.Delim.*
+use Lingua.Internal.Emit (fromMacro, templates, failAtByte, Piece, cut, macroLoc)
+use Lingua.Internal.Emit.Piece.*
+use Lingua.Internal.Pipe (Parser, parseTokens, ident, keyword, punct, stringLit, group, named, keep, skip, skipThen, optional, some, pure, runUntil)
+
+-- A feature as it is read: its name and where, and the function and where.
+data DapFeature = DapFeature (Pair String Loc) (Pair String Loc)
+
+use DapFeature.*
+
+featureName : DapFeature -> String
+featureName (DapFeature n _) = fst n
+
+featureAt : DapFeature -> Loc
+featureAt (DapFeature n _) = snd n
+
+featureP : Parser DapFeature
+featureP = keep named (skip (punct "=") (keep named (skip (punct "|") (pure featureOf))))
+
+featureOf : (n : [] (String, Loc)) -> (f : [] (String, Loc)) -> DapFeature
+featureOf n f = DapFeature n f
+
+dapCall : Parser (Bool, String, String, Maybe (Int, Int), Vector DapFeature)
+dapCall =
+  keep (some featureP) (keep (optional (skipThen (punct "!") (group Brace (runUntil (\(t
+     : TokenTree) ->
+    False))))) (keep stringLit (keep ident (keep (optional (keyword "pub")) (pure callOf)))))
+
+callOf
+   : (pub : [] Maybe Loc)
+  -> (name : [] (String, Loc))
+  -> (lang : [] (String, Loc))
+  -> (more : [] Maybe (Int, Int))
+  -> (fs : [] Vector DapFeature)
+  -> (Bool, String, String, Maybe (Int, Int), Vector DapFeature)
+callOf pub name lang more fs = (M.isJust pub, fst name, fst lang, more, fs)
+
+dapFeatures : Vector String
+dapFeatures =
+  V.fromList #[
+    "launch",
+    "resume",
+    "run",
+    "breakpoints",
+    "frames",
+    "scopes",
+    "variables",
+    "evaluate",
+    "output"
+  ]
+
+dapNeeded : Vector String
+dapNeeded = V.fromList #["launch", "resume", "run", "breakpoints", "frames", "scopes", "variables"]
+
+hasName : String -> Vector String -> Bool
+hasName x xs = V.any (\(y : String) -> y == x) xs
+
+has : Vector DapFeature -> String -> Bool
+has fs k = V.any (\(f : DapFeature) -> featureName f == k) fs
+
+dapProblems : Vector DapFeature -> Maybe (Loc, String)
+dapProblems fs =
+  case V.find (\(f : DapFeature) -> not (hasName (featureName f) dapFeatures)) fs of
+    Just f ->
+      Just (featureAt f, "a debugger has no feature `${featureName f}`: the features are ${S.join ", " (V.toList (V.map (\(x : String) -> "`${x}`") dapFeatures))}")
+    Nothing ->
+      case V.find (\(k : String) -> not (has fs k)) dapNeeded of
+        Just k ->
+          Just (Lingua.Internal.Decl.Loc.Nowhere, "a debugger needs `${k}`: see `Lingua.Dap`")
+        Nothing -> Nothing
+
+-- `dap! { … }`: a debug adapter over a language's machine.
+@pub
+dap : List MacroP.TokenTree -> List MacroP.TokenTree ! Expand
+dap call =
+  case parseTokens dapCall (fromMacro call) of
+    Err (at, why) -> failAtByte at why
+    Ok (pub, name, lang, more, fs) ->
+      case dapProblems fs of
+        Just (Lingua.Internal.Decl.Loc.Nowhere, why) -> MacroP.fail why
+        Just (at, why) -> failAtByte (startOf at) why
+        Nothing ->
+          templates (holesOf call more fs) (dapCode (if pub then "@pub\n" else "") name lang fs)
+
+holesOf
+   : List MacroP.TokenTree
+  -> Maybe (Int, Int)
+  -> Vector DapFeature
+  -> List (String, List MacroP.TokenTree)
+holesOf call more fs =
+  ("more", case more of
+    Just range -> MacroP.punct "," :: cut call range
+    Nothing -> Nil) :: V.toList (V.map holeOf fs)
+
+holeOf : DapFeature -> (String, List MacroP.TokenTree)
+holeOf (DapFeature n f) = ("f_${fst n}", Std.Macro.TokenTree.Word (fst f) (macroLoc (snd f)) :: Nil)
+
+dapCode : String -> String -> String -> Vector DapFeature -> List Piece
+dapCode pub name lang fs =
+  let evaluate = if has fs "evaluate" then "$f_evaluate" else "Lingua.Internal.Dap.noEvaluate"
+      output = if has fs "output" then "$f_output" else "Lingua.Internal.Dap.noOutput"
+  in Text "${pub}effect ${name}Running = {Console, Stdin, Thread, Div $more}" :: Text "${pub}debug${name} : () -> () ! ${name}Running\ndebug${name} lingua_u = Lingua.Internal.Dap.serve (Lingua.Internal.Dap.machine $f_launch $f_resume $f_run $f_breakpoints $f_frames $f_scopes $f_variables ${evaluate} ${output})" :: Nil

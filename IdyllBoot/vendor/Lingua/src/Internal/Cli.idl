@@ -1,0 +1,871 @@
+-- Lingua.Internal.Cli: a program's command line, read over a `Spec`.
+--
+-- A spec is the program, what it is, its commands -- each its name, what
+-- help says of it, and its fields -- and what the program has beside them:
+-- the options every command takes, the command it runs given none, and its
+-- version. A field is a positional argument -- text, a number, one that may
+-- be left out, the rest of them -- or a flag: `--trace`, a `Bool`; an
+-- option, `--steps 10` or `--steps=10`, a `Maybe`. A field's name is its
+-- flag's, a capital in it a dash: `noPrune` is `--no-prune`.
+--
+--   spec "miniml" "MiniML, typed and run"
+--     (V.fromList #[
+--       command "check" "Type-check each file" (V.fromList #[arg "files" (kMany (kText ())) "the files"]),
+--       command "run" "Run a program" (V.fromList #[arg "file" (kText ()) "the program", arg "trace" (kFlag ()) "print each step"])
+--     ])
+--
+-- `ask spec args` answers what the arguments ask for: a command and what
+-- each of its fields was given, help, a completion script, or the mistake,
+-- drawn against the command line as any other diagnostic is
+-- (`Lingua.Diagnostic`). `orExit` prints help and mistakes and ends the
+-- process; `field`, `text`, `num`, `flag`, `maybe` and `many` read what a
+-- field was given. The `cli` declaration (see README.md) writes a spec, and
+-- a type of the commands, for a program.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Maybe as M
+use Std.Char as C
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Cmp (max)
+use Lingua.Internal.Lang (spanned)
+use Lingua.Span (Span)
+
+use Lingua.Diagnostic (Diagnostic, errorAt, withNote, renderToOutput)
+
+-- --- what a command line is made of ------------------------------------------
+
+-- What a field holds: text, a number, one that may be left out, the rest of
+-- the arguments, a flag that is there or not, a flag with a value -- of
+-- which `Kind.Option (Kind.Many k)` is one that may be given again and again -- one
+-- of a few texts, or what follows a `--`.
+@pub
+data Kind
+  = Text
+  | Num
+  | Maybe Kind
+  | Many Kind
+  | Flag
+  | Option Kind
+  | Choice (Vector String)
+  | Last Kind
+
+-- How a flag is written on the line: its name after `--`; its one letter
+-- after `-`, or none; the other names it answers to; what help calls what it
+-- takes; what parts its value into several, or nothing; and what it is where
+-- it is not given, if anything.
+@pub
+data Written = Written String String (Vector String) String String (Vector String)
+
+-- A field: its name, what it holds, what help says of it, and how it is
+-- written.
+@pub
+data Arg = Arg String Kind String Written
+
+-- A command: its name, what help says of it, and its fields.
+@pub
+data Command = Command String String (Vector Arg)
+
+-- What a program has beside its commands: the options every command takes,
+-- the command it runs when it is given none, and its version -- either of
+-- which may be nothing -- and whether that command is run only so, with no
+-- name to be written.
+@pub
+data Whole = Whole (Vector Arg) String String Bool
+
+-- A program's command line: the program, what it is, its commands, and the
+-- rest.
+@pub
+data Spec = Spec String String (Vector Command) Whole
+
+-- What a field was given.
+@pub
+@derive(Debug, PartialEq)
+data Value
+  = Text String
+  | Num Int
+  | None
+  | Some Value
+  | List (Vector Value)
+  | Bool Bool
+
+-- What a command line asked for: a command and its fields; help; a
+-- completion script; or nothing it could -- the mistake, and the command line
+-- it is drawn against.
+@pub
+data Asked
+  = Ran String (Vector (String, Value))
+  | Help String
+  | Complete String
+  | Wrong Diagnostic String
+
+joinV : String -> Vector String -> String
+joinV sep xs = S.join sep (V.toList xs)
+
+hasText : String -> Vector String -> Bool
+hasText x xs = V.any (\(y : String) -> y == x) xs
+
+dashedChar : Char -> String
+dashedChar c =
+  let n = C.code c
+  in if n >= 65 and n <= 90 then "-" ++ C.toString (C.fromCode (n + 32)) else C.toString c
+
+-- A field's name as a flag: a capital in it is a dash and the letter small.
+@pub
+dashed : String -> String
+dashed name = name |> S.chars |> V.fromList |> V.map dashedChar |> joinV ""
+
+-- What the `cli` declaration writes a command line out with: the
+-- constructors above, as functions.
+@pub
+kText : () -> Kind
+kText u = Kind.Text
+
+@pub
+kNum : () -> Kind
+kNum u = Kind.Num
+
+@pub
+kFlag : () -> Kind
+kFlag u = Kind.Flag
+
+@pub
+kMaybe : Kind -> Kind
+kMaybe k = Kind.Maybe k
+
+@pub
+kMany : Kind -> Kind
+kMany k = Kind.Many k
+
+@pub
+kOption : Kind -> Kind
+kOption k = Kind.Option k
+
+@pub
+kChoice : Vector String -> Kind
+kChoice names = Kind.Choice names
+
+@pub
+kLast : Kind -> Kind
+kLast k = Kind.Last k
+
+@pub
+arg : String -> Kind -> String -> Arg
+arg n k h = Arg.Arg n k h (Written.Written (dashed n) "" V.empty (dashed n) "" V.empty)
+
+-- A field, with how it is written said: its name on the line, its letter,
+-- its other names, what help calls its value, what parts its value, and
+-- what it is where it is not given -- nothing, or the one thing.
+@pub
+argWritten
+   : String
+  -> Kind
+  -> String
+  -> String
+  -> String
+  -> Vector String
+  -> String
+  -> String
+  -> Vector String
+  -> Arg
+argWritten n k h long short aliases value split otherwise =
+  Arg.Arg n k h (Written.Written long short aliases value split otherwise)
+
+@pub
+command : String -> String -> Vector Arg -> Command
+command n about fs = Command.Command n about fs
+
+@pub
+spec : String -> String -> Vector Command -> Spec
+spec p about cs = Spec.Spec p about cs (Whole.Whole V.empty "" "" False)
+
+-- A program's command line, with the options every command takes, the
+-- command it runs given none, and its version: either may be nothing. And
+-- whether that command has no name on the line.
+@pub
+specWith : String -> String -> Vector Command -> Vector Arg -> String -> String -> Bool -> Spec
+specWith p about cs everywhereArgs given version unnamed =
+  Spec.Spec p about cs (Whole.Whole everywhereArgs given version unnamed)
+
+argName : Arg -> String
+argName (Arg.Arg n k h w) = n
+
+argKind : Arg -> Kind
+argKind (Arg.Arg n k h w) = k
+
+argHelp : Arg -> String
+argHelp (Arg.Arg n k h w) = h
+
+writtenOf : Arg -> Written
+writtenOf (Arg.Arg n k h w) = w
+
+longOf : Arg -> String
+longOf a = case writtenOf a of Written.Written l s xs v sp d -> l
+
+shortOf : Arg -> String
+shortOf a = case writtenOf a of Written.Written l s xs v sp d -> s
+
+aliasesOf : Arg -> Vector String
+aliasesOf a = case writtenOf a of Written.Written l s xs v sp d -> xs
+
+valueNameOf : Arg -> String
+valueNameOf a = case writtenOf a of Written.Written l s xs v sp d -> v
+
+splitOf : Arg -> String
+splitOf a = case writtenOf a of Written.Written l s xs v sp d -> sp
+
+otherwiseOf : Arg -> Maybe String
+otherwiseOf a = case writtenOf a of Written.Written l s xs v sp d -> V.get d 0
+
+commandName : Command -> String
+commandName (Command.Command n about fs) = n
+
+commandArgs : Command -> Vector Arg
+commandArgs (Command.Command n about fs) = fs
+
+commandAbout : Command -> String
+commandAbout (Command.Command n about fs) = about
+
+isFlag : Kind -> Bool
+isFlag k =
+  case k of
+    Kind.Flag -> True
+    Kind.Option x -> True
+    _ -> False
+
+flagsOf : Command -> Vector Arg
+flagsOf c = V.filter (\(a : Arg) -> isFlag (argKind a)) (commandArgs c)
+
+isLast : Kind -> Bool
+isLast k =
+  case k of
+    Kind.Last x -> True
+    _ -> False
+
+-- The arguments read by where they are: not a flag, and not what follows a
+-- `--`.
+positionalsOf : Command -> Vector Arg
+positionalsOf c =
+  V.filter (\(a : Arg) -> not (isFlag (argKind a)) and not (isLast (argKind a))) (commandArgs c)
+
+-- The field that holds what follows a `--`, if the command has one.
+lastOf : Command -> Maybe Arg
+lastOf c = V.find (\(a : Arg) -> isLast (argKind a)) (commandArgs c)
+
+program : Spec -> String
+program (Spec.Spec p about cs w) = p
+
+commandsOf : Spec -> Vector Command
+commandsOf (Spec.Spec p about cs w) = cs
+
+wholeOf : Spec -> Whole
+wholeOf (Spec.Spec p about cs w) = w
+
+everywhereOf : Spec -> Vector Arg
+everywhereOf s = case wholeOf s of Whole.Whole fs d v u -> fs
+
+givenNoneOf : Spec -> String
+givenNoneOf s = case wholeOf s of Whole.Whole fs d v u -> d
+
+versionOf : Spec -> String
+versionOf s = case wholeOf s of Whole.Whole fs d v u -> v
+
+unnamedOf : Spec -> Bool
+unnamedOf s = case wholeOf s of Whole.Whole fs d v u -> u
+
+-- The commands that can be written: all of them, but one run only when
+-- none is.
+namedOf : Spec -> Vector Command
+namedOf s
+  | unnamedOf s = V.filter (\(c : Command) -> commandName c != givenNoneOf s) (commandsOf s)
+  | otherwise = commandsOf s
+
+@pub
+findCommand : Spec -> String -> Maybe Command
+findCommand s name = V.find (\(c : Command) -> commandName c == name) (namedOf s)
+
+-- A command, with the options every command takes among its own.
+everywhere : Spec -> Command -> Command
+everywhere s (Command.Command n about fs) = Command.Command n about (V.append fs (everywhereOf s))
+
+-- --- reading one -------------------------------------------------------------
+
+-- The command line as a line of text: the program, then its arguments.
+@pub
+commandLine : Spec -> Vector String -> String
+commandLine s args = joinV " " (V.pushFront args (program s))
+
+-- Where argument `i` is in `commandLine`.
+argAt : Spec -> Vector String -> Int -> Span
+argAt s args i =
+  let start =
+        V.foldl (\(acc : Int) (a : String) ->
+          acc + S.byteLength a + 1) (S.byteLength (program s) + 1) (V.take args i)
+  in spanned start (start + S.byteLength (M.withDefault "" (V.get args i)))
+
+-- What `args` ask of a program whose command line is `s`. The options every
+-- command takes may come before the command; and a program that runs a
+-- command when it is given none runs it too when what it is given is that
+-- command's flags.
+@pub
+ask : Spec -> Vector String -> Asked
+ask s args =
+  let line = commandLine s args
+  in case leading s args 0 (defaults (Command.Command "" "" (everywhereOf s))) of
+    Step.Bad d -> Asked.Wrong d line
+    Step.Next from before -> asking s args line from before
+
+runCommand : Spec -> Vector String -> String -> Vector (String, Value) -> Command -> Int -> Asked
+runCommand s args line before c i =
+  let whole = everywhere s c in fill s args whole line i 0 False (over (defaults whole) before)
+
+asking : Spec -> Vector String -> String -> Int -> Vector (String, Value) -> Asked
+asking s args line from before =
+  let none =
+        V.find (\(c : Command) ->
+          not (S.isEmpty (givenNoneOf s)) and commandName c == givenNoneOf s) (commandsOf s)
+  in case V.get args from of
+    Nothing ->
+      case none of
+        Just c -> runCommand s args line before c from
+        Nothing -> Asked.Help (usage s)
+    Just first
+      | hasText first (V.fromList #["help", "--help", "-h"]) ->
+        case V.get args (from + 1) of
+          Just name ->
+            case findCommand s name of
+              Just c -> Asked.Help (commandUsage s c)
+              Nothing -> Asked.Help (usage s)
+          Nothing -> Asked.Help (usage s)
+      | (s |> versionOf |> S.isEmpty |> not) and (first == "--version" or first == "-V") ->
+        Asked.Help (program s ++ " " ++ versionOf s ++ "\n")
+      | first == "completions" ->
+        case V.get args (from + 1) of
+          Just shell ->
+            if shell == "bash"
+              then Asked.Complete (bashCompletion s)
+              else Asked.Wrong
+                (withNote "`bash` is the shell there are completions for" (errorAt (argAt s args (from + 1)) ("there are no completions for `" ++ shell ++ "`")))
+                line
+          Nothing ->
+            Asked.Wrong
+              (withNote ("`" ++ program s ++ " completions bash`") (errorAt (argAt s args from) "`completions` needs a shell"))
+              line
+      | otherwise ->
+        case findCommand s first of
+          Just c ->
+            if V.any (\(a : String) -> a == "--help" or a == "-h") (V.drop args (from + 1))
+              then Asked.Help (commandUsage s c)
+              else runCommand s args line before c (from + 1)
+          Nothing ->
+            case none of
+              Just c ->
+                if S.startsWith "-" first
+                  then runCommand s args line before c from
+                  else noCommand s first (argAt s args from) line
+              Nothing -> noCommand s first (argAt s args from) line
+
+noCommand : Spec -> String -> Span -> String -> Asked
+noCommand s first place line =
+  Asked.Wrong
+    (withNote ("the commands are " ++ joinV ", " (V.map (\(c : Command) ->
+      "`" ++ commandName c ++ "`") (namedOf s))) (errorAt place ("there is no command `" ++ first ++ "`")))
+    line
+
+defaultOf : Arg -> (String, Value)
+defaultOf a =
+  ( argName a
+    , case argKind a of
+      Kind.Flag -> Value.Bool False
+      Kind.Many x -> Value.List V.empty
+      Kind.Last x -> Value.List V.empty
+      Kind.Option (Kind.Many x) -> Value.List V.empty
+      Kind.Option k ->
+        case otherwiseOf a of
+          Just d ->
+            case convert k d of
+              Ok x -> Value.Some x
+              Err why -> Value.None
+          Nothing -> Value.None
+      _ -> Value.None
+    )
+
+-- What each field holds when nothing is said of it; and, under no name,
+-- which options have been given, so that one given twice is seen to be.
+defaults : Command -> Vector (String, Value)
+defaults c = V.pushBack (V.map defaultOf (commandArgs c)) ("", Value.List V.empty)
+
+set : String -> Value -> Vector (String, Value) -> Vector (String, Value)
+set n v vals = V.map (\(p : (String, Value)) -> if fst p == n then (n, v) else p) vals
+
+valueOf : String -> Vector (String, Value) -> Value
+valueOf n vals =
+  case V.find (\(p : (String, Value)) -> fst p == n) vals of
+    Just p -> snd p
+    Nothing -> Value.None
+
+overOne : Vector (String, Value) -> (String, Value) -> (String, Value)
+overOne before p =
+  case V.find (\(b : (String, Value)) -> fst b == fst p) before of
+    Just b -> b
+    Nothing -> p
+
+-- `vals`, with what `before` holds of the same names in its place.
+over : Vector (String, Value) -> Vector (String, Value) -> Vector (String, Value)
+over vals before = V.map (\(p : (String, Value)) -> overOne before p) vals
+
+isGivenAs : String -> Value -> Bool
+isGivenAs n v =
+  case v of
+    Value.Text m -> m == n
+    _ -> False
+
+wasGiven : String -> Vector (String, Value) -> Bool
+wasGiven n vals = vals |> valueOf "" |> listOf |> V.any (\(v : Value) -> isGivenAs n v)
+
+nowGiven : String -> Vector (String, Value) -> Vector (String, Value)
+nowGiven n vals = set "" (Value.List (V.pushBack (listOf (valueOf "" vals)) (Value.Text n))) vals
+
+-- An argument that is a flag, as it was written: `--name` or `-n`, the field
+-- of `c` it names if it names one, and the value written on to it, if one
+-- was -- `--name=value`, `-nvalue`. Nothing, for an argument that is no flag:
+-- a `-` alone, or before a digit.
+flagIn : Command -> String -> Maybe (String, Maybe Arg, Maybe String)
+flagIn c a
+  | S.startsWith "--" a =
+    let body = S.drop a 2
+        cut = S.indexOf "=" body
+        name =
+          case cut of
+            Just k -> S.take body k
+            Nothing -> body
+    in Just ("--" ++ name, V.find (\(f : Arg) ->
+      longOf f == name or hasText name (aliasesOf f)) (flagsOf c), M.map (\(k : Int) ->
+      S.drop body (k + 1)) cut)
+  | S.byteLength a >= 2 and S.startsWith "-" a and isLetter (M.withDefault 0 (S.byteAt a 1)) =
+    let letter = S.slice a 1 2
+        more = S.drop a 2
+    in Just ("-" ++ letter, V.find (\(f : Arg) ->
+      shortOf f == letter) (flagsOf c), if S.isEmpty more
+      then Nothing
+      else Just (if S.startsWith "=" more then S.drop more 1 else more))
+  | otherwise = Nothing
+
+isLetter : Int -> Bool
+isLetter b = (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+
+-- What reading a flag came to: the argument to go on from and what the
+-- fields hold now, or what was wrong with it.
+data Step = Next Int (Vector (String, Value)) | Bad Diagnostic
+
+-- Flag `f`, written `shown` at argument `i`, with `inline` the value written
+-- on to it if one was: what it gives its field.
+given
+   : Spec
+  -> Vector String
+  -> Int
+  -> Vector (String, Value)
+  -> Arg
+  -> Maybe String
+  -> String
+  -> Step
+given s args i vals f inline shown =
+  case argKind f of
+    Kind.Option k ->
+      case inline of
+        Just v -> taken s args vals f k shown v i i (i + 1)
+        Nothing ->
+          case V.get args (i + 1) of
+            Just v -> taken s args vals f k shown v i (i + 1) (i + 2)
+            Nothing ->
+              Step.Bad (withNote ("`" ++ flagSignature f ++ "`") (errorAt (argAt s args i) ("`" ++ shown ++ "` needs a value")))
+    _ ->
+      case inline of
+        Just v ->
+          Step.Bad (withNote "it is there or it is not" (errorAt (argAt s args i) ("`" ++ shown ++ "` takes no value")))
+        Nothing -> Step.Next (i + 1) (set (argName f) (Value.Bool True) vals)
+
+readPiece : Kind -> Result String (Vector Value) -> String -> Result String (Vector Value)
+readPiece inner acc piece =
+  case acc of
+    Err why -> Err why
+    Ok xs ->
+      case convert inner piece of
+        Ok x -> Ok (V.pushBack xs x)
+        Err why -> Err why
+
+-- Option `f`, written at argument `i`, given `v`, which is argument `w`; `j`
+-- is where to go on from.
+taken
+   : Spec
+  -> Vector String
+  -> Vector (String, Value)
+  -> Arg
+  -> Kind
+  -> String
+  -> String
+  -> Int
+  -> Int
+  -> Int
+  -> Step
+taken s args vals f k shown v i w j =
+  let n = argName f
+  in case k of
+    Kind.Many inner ->
+      let pieces =
+            if S.isEmpty (splitOf f) then V.singleton v else V.fromList (S.split (splitOf f) v)
+      in case V.foldl (\(acc : Result String (Vector Value)) (piece : String) ->
+        readPiece inner acc piece) (Ok V.empty) pieces of
+        Ok xs -> Step.Next j (set n (Value.List (V.append (listOf (valueOf n vals)) xs)) vals)
+        Err why -> Step.Bad (errorAt (argAt s args w) why)
+    _ ->
+      if wasGiven n vals
+        then Step.Bad (withNote ("it takes one value: `" ++ flagSignature f ++ "`") (errorAt (argAt s args i) ("`" ++ shown ++ "` is given twice")))
+        else case convert k v of
+          Ok x -> Step.Next j (nowGiven n (set n (Value.Some x) vals))
+          Err why -> Step.Bad (errorAt (argAt s args w) why)
+
+-- The options every command takes that come before the command: where the
+-- command is, and what they hold.
+@terminating
+leading : Spec -> Vector String -> Int -> Vector (String, Value) -> Step
+leading s args i vals =
+  case V.get args i of
+    Nothing -> Step.Next i vals
+    Just a ->
+      case flagIn (Command.Command "" "" (everywhereOf s)) a of
+        Just (shown, Just f, inline) ->
+          case given s args i vals f inline shown of
+            Step.Next j now -> leading s args j now
+            Step.Bad d -> Step.Bad d
+        _ -> Step.Next i vals
+
+-- `x` added to what field `f` holds.
+added : Arg -> Value -> Vector (String, Value) -> Vector (String, Value)
+added f x vals =
+  set (argName f) (Value.List (V.pushBack (listOf (valueOf (argName f) vals)) x)) vals
+
+-- Read argument `i` on, the `p`th positional field the next one; after a
+-- `--`, everything is positional.
+@terminating
+fill
+   : Spec
+  -> Vector String
+  -> Command
+  -> String
+  -> Int
+  -> Int
+  -> Bool
+  -> Vector (String, Value)
+  -> Asked
+fill s args c line i p rest vals =
+  case V.get args i of
+    Nothing -> finish s args c line p vals
+    Just a ->
+      if not rest and a == "--"
+        then fill s args c line (i + 1) p True vals
+        else case (if rest then Nothing else flagIn c a) of
+          Just (shown, Nothing, inline) ->
+            Asked.Wrong
+              (withNote (flagsNote c) (errorAt (argAt s args i) ("`" ++ commandName c ++ "` has no flag `" ++ shown ++ "`")))
+              line
+          Just (shown, Just f, inline) ->
+            case given s args i vals f inline shown of
+              Step.Next j now -> fill s args c line j p rest now
+              Step.Bad d -> Asked.Wrong d line
+          Nothing ->
+            case (if rest then lastOf c else Nothing) of
+              Just f ->
+                case convert (argKind f) a of
+                  Ok x -> fill s args c line (i + 1) p rest (added f x vals)
+                  Err why -> Asked.Wrong (errorAt (argAt s args i) why) line
+              Nothing ->
+                case V.get (positionalsOf c) p of
+                  Nothing ->
+                    Asked.Wrong
+                      (withNote (usageLine s c) (errorAt (argAt s args i) ("`" ++ commandName c ++ "` takes nothing more")))
+                      line
+                  Just f ->
+                    case argKind f of
+                      Kind.Many k ->
+                        case convert k a of
+                          Ok x -> fill s args c line (i + 1) p rest (added f x vals)
+                          Err why -> Asked.Wrong (errorAt (argAt s args i) why) line
+                      Kind.Maybe k ->
+                        case convert k a of
+                          Ok x ->
+                            fill s args c line (i + 1) (p + 1) rest (set (argName f) (Value.Some x) vals)
+                          Err why -> Asked.Wrong (errorAt (argAt s args i) why) line
+                      k ->
+                        case convert k a of
+                          Ok x -> fill s args c line (i + 1) (p + 1) rest (set (argName f) x vals)
+                          Err why -> Asked.Wrong (errorAt (argAt s args i) why) line
+
+listOf : Value -> Vector Value
+listOf v =
+  case v of
+    Value.List xs -> xs
+    _ -> V.empty
+
+isNeeded : Arg -> Bool
+isNeeded f =
+  case argKind f of
+    Kind.Text -> True
+    Kind.Num -> True
+    Kind.Choice names -> True
+    _ -> False
+
+-- Every argument read: a positional field it needs and was not given is the
+-- one mistake left.
+finish : Spec -> Vector String -> Command -> String -> Int -> Vector (String, Value) -> Asked
+finish s args c line p vals =
+  case V.find isNeeded (V.drop (positionalsOf c) p) of
+    Just f ->
+      Asked.Wrong
+        (withNote (usageLine s c) (errorAt (argAt s args (V.len args - 1)) ("`" ++ commandName c ++ "` needs <" ++ argName f ++ ">")))
+        line
+    Nothing ->
+      Asked.Ran (commandName c) (V.filter (\(v : (String, Value)) -> not (S.isEmpty (fst v))) vals)
+
+@terminating
+convert : Kind -> String -> Result String Value
+convert k text =
+  case k of
+    Kind.Num ->
+      case S.toInt text of
+        Just n -> Ok (Value.Num n)
+        Nothing -> Err ("`" ++ text ++ "` is not a number")
+    Kind.Choice names ->
+      if hasText text names
+        then Ok (Value.Text text)
+        else Err ("`" ++ text ++ "` is not one of " ++ joinV ", " (V.map (\(n : String) ->
+          "`" ++ n ++ "`") names))
+    Kind.Maybe x -> convert x text
+    Kind.Many x -> convert x text
+    Kind.Last x -> convert x text
+    Kind.Option x -> convert x text
+    _ -> Ok (Value.Text text)
+
+-- --- what the program reads back ---------------------------------------------
+
+@pub
+field : String -> Vector (String, Value) -> Value
+field n vals = valueOf n vals
+
+@pub
+@terminating
+text : Value -> String
+text v =
+  case v of
+    Value.Text s -> s
+    Value.Some x -> text x
+    Value.Num n -> showInt n
+    _ -> ""
+
+@pub
+@terminating
+num : Value -> Int
+num v =
+  case v of
+    Value.Num n -> n
+    Value.Some x -> num x
+    _ -> 0
+
+@pub
+flag : Value -> Bool
+flag v =
+  case v of
+    Value.Bool b -> b
+    _ -> False
+
+@pub
+maybe : {a : Type} -> (Value -> a) -> Value -> Maybe a
+maybe f v =
+  case v of
+    Value.None -> Nothing
+    Value.Some x -> Just (f x)
+    x -> Just (f x)
+
+@pub
+many : {a : Type} -> (Value -> a) -> Value -> Vector a
+many f v = V.map f (listOf v)
+
+-- The command `asked`, or -- for help or completions, printed, and for a
+-- mistake, drawn -- the end of the process.
+@pub
+orExit : {a : Type} -> Result Asked a -> a ! {Process, Console, Abort | e}
+orExit asked =
+  case asked of
+    Ok x -> x
+    Err (Asked.Help h) ->
+      let u = putStr h
+          w = exit 0
+      in abort "the process has ended"
+    Err (Asked.Complete c) ->
+      let u = putStr c
+          w = exit 0
+      in abort "the process has ended"
+    Err (Asked.Wrong d line) ->
+      let u = d |> V.singleton |> renderToOutput "command line" line |> putStr
+          w = exit 2
+      in abort "the process has ended"
+    Err (Asked.Ran name vals) -> abort "the process has ended"
+
+-- A command and its fields, if that is what was asked for.
+@pub
+ranOf : Asked -> Result Asked (String, Vector (String, Value))
+ranOf a =
+  case a of
+    Asked.Ran name vals -> Ok (name, vals)
+    other -> Err other
+
+-- The program's help, as what was asked for.
+@pub
+helpOf : Spec -> Asked
+helpOf s = Asked.Help (usage s)
+
+@pub
+arguments : () -> Vector String ! {Process | e}
+arguments u = V.fromArray (argv ())
+
+-- --- help --------------------------------------------------------------------
+
+signature : Arg -> String
+signature a =
+  let n = argName a
+  in case argKind a of
+    Kind.Text -> "<" ++ n ++ ">"
+    Kind.Num -> "<" ++ n ++ ">"
+    Kind.Choice names -> "<" ++ n ++ ">"
+    Kind.Maybe x -> "[<" ++ n ++ ">]"
+    Kind.Many x -> "[<" ++ n ++ ">...]"
+    Kind.Last x -> "[-- <" ++ n ++ ">...]"
+    Kind.Flag -> "[--" ++ longOf a ++ "]"
+    Kind.Option (Kind.Many x) -> "[--" ++ longOf a ++ " <" ++ valueNameOf a ++ ">]..."
+    Kind.Option x -> "[--" ++ longOf a ++ " <" ++ valueNameOf a ++ ">]"
+
+usageLine : Spec -> Command -> String
+usageLine s c =
+  program s ++ " " ++ joinV " " (V.pushFront (V.map signature (commandArgs c)) (commandName c))
+
+tableRow : Int -> (String, String) -> String
+tableRow width (a, b) = "  " ++ a ++ S.repeat " " (width - S.byteLength a + 3) ++ b ++ "\n"
+
+-- Rows of two columns, the first padded to the widest.
+table : Vector (String, String) -> String
+table rows =
+  let width = V.foldl (\(w : Int) (r : (String, String)) -> max w (S.byteLength (fst r))) 0 rows
+  in joinV "" (V.map (\(r : (String, String)) -> tableRow width r) rows)
+
+-- What help says of a flag: what was said of it, and what its declaration
+-- says -- what it may be, what it is where it is not given, what else it is
+-- called.
+flagHelp : Arg -> String
+flagHelp a =
+  let choices =
+        case argKind a of
+          Kind.Option (Kind.Choice names) -> " [possible values: " ++ joinV ", " names ++ "]"
+          Kind.Option (Kind.Many (Kind.Choice names)) ->
+            " [possible values: " ++ joinV ", " names ++ "]"
+          _ -> ""
+      otherwise =
+        case otherwiseOf a of
+          Just d -> " [default: " ++ d ++ "]"
+          Nothing -> ""
+      aliases =
+        if V.isEmpty (aliasesOf a)
+          then ""
+          else " [alias: " ++ joinV ", " (V.map (\(n : String) -> "--" ++ n) (aliasesOf a)) ++ "]"
+  in argHelp a ++ choices ++ otherwise ++ aliases
+
+flagRows : Vector Arg -> Vector (String, String)
+flagRows fs = V.map (\(a : Arg) -> (flagSignature a, flagHelp a)) fs
+
+commandRow : Command -> (String, String)
+commandRow c =
+  (joinV " " (V.pushFront (V.map signature (positionalsOf c)) (commandName c)), commandAbout c)
+
+-- What the program does with no command, in its help.
+noneSaid : Spec -> String
+noneSaid s
+  | S.isEmpty (givenNoneOf s) = ""
+  | unnamedOf s =
+    case V.find (\(c : Command) -> commandName c == givenNoneOf s) (commandsOf s) of
+      Just c ->
+        "\nWith no command: " ++ commandAbout c ++ "\n" ++ (if V.isEmpty (flagsOf c)
+          then ""
+          else c |> flagsOf |> flagRows |> table)
+      Nothing -> ""
+  | otherwise = "\nWith no command, `" ++ p ++ "` is `" ++ p ++ " " ++ givenNoneOf s ++ "`.\n"
+  where
+    p = program s
+
+-- What the program takes.
+@pub
+usage : Spec -> String
+usage s =
+  let p = program s
+      about = case s of Spec.Spec q a cs w -> a
+      rows =
+        V.append (V.map commandRow (namedOf s)) (V.fromList #[
+          ("help [<command>]", "Say what the program or a command takes"),
+          ("completions bash", "Print a completion script for bash")
+        ])
+      options =
+        V.append (flagRows (everywhereOf s)) (if S.isEmpty (versionOf s)
+          then V.empty
+          else V.singleton ("-V, --version", "Say which version this is"))
+  in p ++ " -- " ++ about ++ "\n\nUsage: " ++ p ++ " <command> [arguments]\n\nCommands:\n" ++ table rows ++ (if V.isEmpty options
+    then ""
+    else "\nOptions:\n" ++ table options) ++ noneSaid s ++ "\n`" ++ p ++ " help <command>` says what a command takes.\n"
+
+section : String -> Vector (String, String) -> String
+section title rows
+  | V.isEmpty rows = ""
+  | otherwise = "\n" ++ title ++ ":\n" ++ table rows
+
+-- What a command takes.
+@pub
+commandUsage : Spec -> Command -> String
+commandUsage s c =
+  program s ++ " " ++ commandName c ++ " -- " ++ commandAbout c ++ "\n\nUsage: " ++ usageLine s c ++ "\n" ++ section "Arguments" (V.map (\(a
+     : Arg) ->
+    (signature a, argHelp a)) (positionalsOf c)) ++ section "Flags" (flagRows (flagsOf c)) ++ section "Flags every command takes" (flagRows (everywhereOf s))
+
+flagSignature : Arg -> String
+flagSignature a =
+  let short = if S.isEmpty (shortOf a) then "" else "-" ++ shortOf a ++ ", "
+  in case argKind a of
+    Kind.Option x -> short ++ "--" ++ longOf a ++ " <" ++ valueNameOf a ++ ">"
+    _ -> short ++ "--" ++ longOf a
+
+flagsNote : Command -> String
+flagsNote c =
+  let fs = flagsOf c
+  in if V.isEmpty fs
+    then "`" ++ commandName c ++ "` takes no flags"
+    else "`" ++ commandName c ++ "` takes " ++ joinV ", " (V.map (\(f : Arg) ->
+      "`--" ++ longOf f ++ "`") fs)
+
+-- --- completion --------------------------------------------------------------
+
+flagNames : Arg -> Vector String
+flagNames f = V.map (\(n : String) -> "--" ++ n) (V.pushFront (aliasesOf f) (longOf f))
+
+completionArm : Spec -> Command -> String
+completionArm s c =
+  "    " ++ commandName c ++ ") COMPREPLY=($(compgen -f -W \"" ++ joinV " " (V.pushBack (V.concatMap flagNames (flagsOf (everywhere s c))) "--help") ++ "\" -- \"$cur\")) ;;\n"
+
+-- A bash completion script: the commands after the program, and after a
+-- command its flags -- and files, for its arguments.
+@pub
+bashCompletion : Spec -> String
+bashCompletion s =
+  let p = program s
+      fn = "_" ++ S.join "_" (S.split "-" p)
+      words =
+        joinV " " (V.append (V.map commandName (namedOf s)) (V.fromList #["help", "completions"]))
+      arms = joinV "" (V.map (\(c : Command) -> completionArm s c) (namedOf s))
+  in fn ++ "() {\n  local cur=\"\${COMP_WORDS[COMP_CWORD]}\"\n  if [ \"$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=($(compgen -W \"" ++ words ++ "\" -- \"$cur\"))\n    return\n  fi\n  case \"\${COMP_WORDS[1]}\" in\n" ++ arms ++ "  esac\n}\ncomplete -o default -F " ++ fn ++ " " ++ p ++ "\n"

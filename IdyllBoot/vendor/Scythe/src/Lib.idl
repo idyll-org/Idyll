@@ -1,0 +1,24 @@
+-- Scythe: a lexer written for you, from the tokens you declare. A port of
+-- Rust's `logos` crate.
+--
+-- Three ways in, which lex identically (see the README):
+--
+--   * the derive, `use Scythe (Lexer)`: `@derive(Lexer)` on a `data` type
+--     with `@token` / `@regex` / `@skip` on its constructors writes the lexer
+--     beside it while the package is compiled;
+--   * the generator: the same declaration in a file, written out as an Idyll
+--     module by `scripts/generate.sh` (or `generate`): `lexToken`,
+--     `lexTokenAll`, `foldToken`, `nextToken`, `reachToken`,
+--     `nextTokenBefore`, `reachTokenBefore` for a type `Token`;
+--   * the run-time lexer: the same declaration as a vector of `Rule`s
+--     (`literal`, `regex`, `regexText`, `skip`, `skipping`), built by `lexer`
+--     and walked by `lex`, `lexAll`, `fold`, `nextAt`, `reach`, `nextBefore`,
+--     `reachBefore`.
+
+@pub use Scythe.Regex (Re, parse, parseUtf8, priority, digits, wordBytes, spaces)
+@pub use Scythe.Automaton (readInts, Dfa, compile, overlaps, longest, longestFrom, matchFrom, matchFromBefore, reachFrom, reachFromBefore, packMatch, matchId, matchEnd, next, bytesOf, packBytes, dfaClassOf, dfaTrans, dfaAccepts, dfaClasses, dfaStates)
+@pub use Scythe.Scan (Lexed, Error, scan, foldScan, token, start, stop, errorAt, noTokens, pushToken, scanned, stuckAt, found, ended, yieldFound, yieldStuck)
+@pub use Scythe.Lexer (Rule, Make, Lexer, lexer, lexerUtf8, lexerDfa, literal, literalText, regex, regexText, skip, skipping, quoted, lex, lexAll, fold, nextAt, nextBefore, reach, reachBefore)
+@pub use Scythe.Decl (TokenTree, Declaration, tokenize, readDeclaration, declaration)
+@pub use Scythe.Gen (generate, written)
+@pub use Scythe.Derive (Lexer)

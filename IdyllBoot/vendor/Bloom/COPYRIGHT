@@ -1,0 +1,8 @@
+Bloom (the Idyll package) is a port of the Rust crate anstyle
+(https://github.com/rust-cli/anstyle), version 1.0.14, by its contributors,
+to Idyll. Its test cases are generated from that crate, and its code is
+translated from the crate's source.
+
+The crate is dual-licensed under the Apache License, Version 2.0, and the MIT
+license, and so is this port, at your option: see LICENSE-APACHE and
+LICENSE-MIT.

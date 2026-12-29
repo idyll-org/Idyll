@@ -1,0 +1,72 @@
+-- The port against the crate: every case in `Cases.idl`, whose expected widths
+-- came from calling the crate itself, plus a few examples to read.
+
+use Std.Test (assertEq)
+use UnicodeWidth.Cases (strCases, charCases)
+use UnicodeWidth.Width (width, widthCjk, charWidth, charWidthCjk, unicodeVersion)
+
+digit : String -> Int -> Int
+digit s i = stringByteAt s i - 48
+
+@terminating
+field : String -> Int -> Int -> Int
+field s i n
+  | n <= 0 = 0
+  | otherwise = field s i (n - 1) * 64 + digit s (i + n - 1)
+
+-- The failures among the string cases from byte `at`, most recent first.
+@terminating
+checkStrings : Int -> List (String, (Int, Int), (Int, Int)) -> List (String, (Int, Int), (Int, Int))
+checkStrings at bad
+  | at >= stringByteLength strCases = bad
+  | otherwise =
+    let len = field strCases (at + 4) 3
+        s = stringSlice strCases (at + 7) (at + 7 + len)
+        expected = (field strCases at 2, field strCases (at + 2) 2)
+        actual = (width s, widthCjk s)
+        bad2 = if actual == expected then bad else (s, expected, actual) :: bad
+    in checkStrings (at + 7 + len) bad2
+
+decodeWidth : Int -> Maybe Int
+decodeWidth n
+  | n == 0 = Nothing
+  | otherwise = Just (n - 1)
+
+@terminating
+checkChars
+   : Int
+  -> List (Char, (Maybe Int, Maybe Int), (Maybe Int, Maybe Int))
+  -> List (Char, (Maybe Int, Maybe Int), (Maybe Int, Maybe Int))
+checkChars at bad
+  | at >= stringByteLength charCases = bad
+  | otherwise =
+    let c = charFromCode (field charCases at 4)
+        expected = (decodeWidth (digit charCases (at + 4)), decodeWidth (digit charCases (at + 5)))
+        actual = (charWidth c, charWidthCjk c)
+        bad2 = if actual == expected then bad else (c, expected, actual) :: bad
+    in checkChars (at + 6) bad2
+
+-- Failures are listed as (input, expected, actual), the widths as (narrow, CJK).
+@test
+stringsMatchTheCrate : () -> () ! Test
+stringsMatchTheCrate u =
+  assertEq (checkStrings 0 Nil) Nil "strings whose widths differ from the crate's"
+
+@test
+charactersMatchTheCrate : () -> () ! Test
+charactersMatchTheCrate u =
+  assertEq (checkChars 0 Nil) Nil "characters whose widths differ from the crate's"
+
+@test
+examples : () -> () ! Test
+examples u =
+  let a = assertEq (width "hello") 5 "ascii"
+      b = assertEq (width "日本語") 6 "wide"
+      family = "\U0001F468\u200D\U0001F469\u200D\U0001F467"
+      c = assertEq (width family) 2 "a ZWJ sequence is one emoji"
+      d = assertEq (charWidth (charFromCode 7)) Nothing "a control character"
+      e = assertEq (charWidth '○') (Just 1) "ambiguous is narrow"
+      f = assertEq (charWidthCjk '○') (Just 2) "ambiguous is wide in CJK"
+      g = assertEq (width "\U0001F1FA\U0001F1F8") 2 "a flag"
+      h = assertEq (width "\r\n") 1 "CR LF is one column"
+  in assertEq unicodeVersion (17, 0, 0) "unicode version"

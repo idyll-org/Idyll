@@ -33,7 +33,7 @@ use idyllic_typecheck::packages::CompiledPackage;
 /// The steps a derive may take before it is taken to have run away (it runs
 /// in every build and in the editor, as a macro does). Scythe's lexer
 /// derive, which builds a minimised automaton, takes about 3 · 10^8.
-const FUEL: u64 = 2_000_000_000;
+pub const FUEL: u64 = 2_000_000_000;
 
 /// What the derives of a package mean: `programs` are its modules, as
 /// parsed, all of them, since one may give on with `@pub use` what another

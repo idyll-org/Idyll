@@ -1,0 +1,6 @@
+-- Lingua.Query: what asking a `database!`'s queries can raise.
+--
+-- The database is the declaration's own (`SessionDb`, for `Session`), and so
+-- is everything that sets and asks it; this is the one type they share.
+
+@pub use Lingua.Internal.Query (QueryError)
