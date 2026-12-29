@@ -831,7 +831,8 @@ impl Builder<'_> {
             });
         }
 
-        check_directory_name(&canon, &name.to_string(), self.resolver)?;
+        let building = self.stack.first().map(|(p, _)| p.as_path());
+        check_directory_name(&canon, &name.to_string(), self.resolver, building)?;
 
         self.stack.push((canon.clone(), name.clone()));
 
@@ -2109,21 +2110,25 @@ fn package_name(root: &Path) -> String {
 /// the message suggests the package's own name, which is what the sweep of
 /// idyll-org named them.
 ///
-/// Three kinds of directory are not held to it, because nobody in the
+/// Four kinds of directory are not held to it, because nobody in the
 /// repository chose their names: the top of a checkout (git, or whoever ran
 /// `git clone`, named it), a directory outside any repository (a scratch
-/// directory, a home directory), and anything fetched as a git dependency
-/// (its revision is pinned, and an older one may predate this rule). A
-/// single-file package is named after its file, which `discover_modules_io`
-/// already lets be lower-case.
+/// directory, a home directory), anything fetched as a git dependency (its
+/// revision is pinned, and an older one may predate this rule), and a path
+/// dependency in another repository than the package `building`'s (its name
+/// was chosen there, where this build can't rename it, as a game's scripts
+/// depend on Mira's `bindings/idyll`). A single-file package is named after
+/// its file, which `discover_modules_io` already lets be lower-case.
 fn check_directory_name(
     canon: &Path,
     name: &str,
     resolver: &Resolver,
+    building: Option<&Path>,
 ) -> Result<(), Diagnostic> {
     let fetched = canon.starts_with(canonical(&resolver.cache))
         || resolver.origins.keys().any(|checkout| canon.starts_with(checkout));
-    if !canon.is_dir() || fetched {
+    let elsewhere = building.is_some_and(|root| repository_of(root) != repository_of(canon));
+    if !canon.is_dir() || fetched || elsewhere {
         return Ok(());
     }
     match misnamed_directory(canon, name) {
@@ -2134,6 +2139,12 @@ fn check_directory_name(
             label: "directory not PascalCase".to_string(),
         }),
     }
+}
+
+/// The repository `dir` is in: the nearest directory, `dir` or above it, with
+/// a `.git` in it (a directory, or a file in a worktree).
+fn repository_of(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|a| a.join(".git").exists())
 }
 
 /// What is wrong with `dir` as the directory of the package `name`, if
