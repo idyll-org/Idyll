@@ -196,6 +196,10 @@ pub struct RenameResult {
     pub module: hir::Module,
     pub spans: SpanTable,
     pub errors: Vec<RenameError>,
+    /// What is not wrong but is worth saying (each [`RenameError`] that
+    /// [`RenameError::to_diagnostic`] makes a warning): the program renamed
+    /// whatever these say.
+    pub warnings: Vec<RenameError>,
     /// Every name written that the renamer bound or resolved, where it is
     /// written: what an editor shows of a name's definition and uses, and
     /// renames (`idyll names`, `idyll rename`). The passes after this one
@@ -352,6 +356,7 @@ struct Renamer {
     next_unique: usize,
     spans: SpanTable,
     errors: Vec<RenameError>,
+    warnings: Vec<RenameError>,
     /// each data type's constructors, by the type's unique: they live under
     /// it, as `Nat.Z`, and are in scope bare only where a `use` puts them
     ctors: HashMap<usize, Vec<(String, usize)>>,
@@ -747,7 +752,7 @@ pub fn rename_part(
         version: None,
         linear_body: linear || modules.first().is_some_and(|m| m.program.linear),
     };
-    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences, derives: r.derives_used, embedded: r.embedded }
+    RenameResult { module, spans: r.spans, errors: r.errors, warnings: r.warnings, occurrences: r.occurrences, derives: r.derives_used, embedded: r.embedded }
 }
 
 /// What each `@derive(..)` in a package means (see [`RenameResult::derives`]):
@@ -846,6 +851,7 @@ impl Renamer {
             next_unique: FIRST_USER_UNIQUE,
             spans: SpanTable::default(),
             errors: Vec::new(),
+            warnings: Vec::new(),
             ctors: HashMap::new(),
             type_names: HashMap::new(),
             twins: HashMap::new(),
@@ -1347,8 +1353,8 @@ impl Renamer {
     /// around.
     fn shadows_otherwise(&mut self, span: Span) {
         let warning = RenameError::ShadowsOtherwise { span };
-        if !self.errors.contains(&warning) {
-            self.errors.push(warning);
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
         }
     }
 
