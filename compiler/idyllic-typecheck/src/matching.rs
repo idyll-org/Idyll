@@ -261,7 +261,10 @@ impl Checker {
         // split in place)
         let (s_c, s_ty, held) = match self.thunk_of(&s_ty) {
             Some(inner) => match self.forced(ctx, s_c.clone(), &inner) {
-                Some(forced) => (forced, inner, true),
+                Some(forced) => {
+                    self.thunked.insert(scrutinee.id, false);
+                    (forced, inner, true)
+                }
                 None => (s_c, s_ty, false),
             },
             None => (s_c, s_ty, false),
