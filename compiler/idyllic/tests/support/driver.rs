@@ -711,6 +711,14 @@ block ts = Laid ((Word "x" Nowhere :: Punct "=" Nowhere :: Num 1 Nowhere :: Nil)
 @pub
 again : List TokenTree -> List TokenTree ! Expand
 again ts = M.name "same" :: M.punct "!" :: Group M.Delim.Paren ts Nowhere :: Nil
+
+-- `wrote! {}`: declarations with names made up from where something is
+-- written in them (`_ = e`, a lambda's binder, a section, an instance
+-- with no name of its own, a derived one), each where the file it wrote
+-- puts it
+@pub
+wrote : List TokenTree -> List TokenTree ! Expand
+wrote ts = Code "-- written by wrote!\n\n@derive(PartialEq)\ndata P = Mk Int\n\ntrait Size (a : Type) where\n  size : a -> Int\n\ninstance Size P where\n  size p = let _ = p in (\\(a, b) -> a + b) (1, 2) + (+ 0) 1\n" :: Nil
 "#;
 
 /// The programs of `macros/`, each a package that depends on `Macros`.
@@ -762,6 +770,12 @@ const MACRO_PROGRAMS: &[(&str, &str)] = &[
     ("rules-written-wrong", "macro two\n\nx : Int\nx = 1\n\nx\n"),
     ("rules-twice", "macro two where\n  ($a:tt) => $a\n\nmacro two where\n  ($a:tt) => $a + $a\n\ntwo!(1)\n"),
     ("rules-waiting", "use Macros (doubler, recall, remember)\n\nv : Int\nv = recall!(z) + twice!(1)\n\ndoubler! {}\n\nremember! { z = 3 }\n\nv\n"),
+    // names made up from where something is written, in what a macro wrote
+    // and in what it passed through, each where the module's file has it
+    (
+        "places",
+        "use Macros (same, wrote)\n\nwrote! {}\n\ng : Int -> Int\ng x = same!(let _ = x in (\\(a, b) -> a + b) (x, 1) + (+ 1) x)\n\n(g 2 + size (P.Mk 3), P.Mk 1 == P.Mk 1)\n",
+    ),
 ];
 
 /// `derives/`: `Derives`, a package of derives written in Idyll
@@ -909,6 +923,14 @@ trait Size a where
 deriveSize : Data -> List Decl ! Elab
 deriveSize d = Source ("instance Derives.Size " ++ E.dataName d ++ " where\n  size x = " ++ showInt (len (E.dataCtors d))) :: Nil
 
+-- `placedT : Int -> Int`, with names made up from where something is
+-- written in it (`_ = e`, a lambda's binder, a section), each where the
+-- file the derive wrote puts it
+@pub
+@derive_macro(Placed)
+derivePlaced : Data -> List Decl ! Elab
+derivePlaced d = Source ("@pub\nplaced" ++ E.dataName d ++ " : Int -> Int\nplaced" ++ E.dataName d ++ " x = let _ = x in (\\(a, b) -> a + b) (x, 1) + (+ 1) x") :: Nil
+
 @pub
 trait Label a where
   labelled : a -> String
@@ -987,6 +1009,7 @@ const GIVEN_ON: &str = "@pub\nuse Derives (Names, Tag)\n@pub\nuse Kit.Inner (Bot
 /// The programs of `derives/`, each a package that depends on `Derives`
 /// (`d`), `Kit` (`k`) or neither: `tests/derives.rs`'s, and corners.
 const DERIVE_PROGRAMS: &[(&str, &str, &str)] = &[
+    ("placed", "d", "use Derives (Placed)\n\n@derive(Placed)\ndata T = A\n\nplacedT 2\n"),
     ("names", "d", "use Derives (Names)\n\n@derive(Names, PartialEq)\ndata Shape a = @label(\"dot\") Dot | Circle Int | Box a a\n\n(countShape, nameOfShape (Shape.Box 1 2), nameOfShape (Shape.Dot {Int}), Shape.Circle {Int} 1 == Shape.Circle 1)\n"),
     ("inner", "d", "module Inner where\n  use Derives as D\n  use D (Names)\n\n  @derive(Names)\n  @pub data Light = Red | Green\n\nInner.countLight\n"),
     ("fields", "d", "use Derives (Fields)\n\n@derive(Fields)\ndata Op = Op ((x : [1] Int) -> Int ! {Div}) (List (Maybe String))\n\nfieldsOp\n"),
@@ -1041,12 +1064,12 @@ const DERIVE_PROGRAMS: &[(&str, &str, &str)] = &[
 pub fn tree_run_cases(dir: &Path) -> Vec<(String, String)> {
     let mut out = vec![(case_name("run", dir, &dir.join("parted/App")), format!("entry {}\n", dir.join("parted/App").display()))];
     // and programs that call macros (docs/MACROS.md)
-    for name in ["vec", "consts", "recall", "getter", "rules-declare", "literals", "same-laid", "doubler"] {
+    for name in ["vec", "consts", "recall", "getter", "rules-declare", "literals", "same-laid", "doubler", "places"] {
         let at = dir.join("macros").join(name);
         out.push((case_name("run", dir, &at), format!("entry {}\n", at.display())));
     }
     // and programs that use derives written in Idyll (docs/ELAB.md)
-    for name in ["names", "inner", "fields", "twice", "use-alias", "tag", "through", "told", "cfg-sigs", "record", "size-label", "beside", "reflect", "modules"] {
+    for name in ["names", "inner", "fields", "twice", "use-alias", "tag", "through", "told", "cfg-sigs", "record", "size-label", "beside", "reflect", "modules", "placed"] {
         let at = dir.join("derives").join(name);
         out.push((case_name("run", dir, &at), format!("entry {}\n", at.display())));
     }

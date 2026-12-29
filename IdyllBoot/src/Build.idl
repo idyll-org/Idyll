@@ -239,12 +239,8 @@ record Module = {
 placedModule : Module -> Program -> Program ! Div
 placedModule m p
   | m.mMade =
-    let pairs = L.zip (V.toList m.mToks) (V.toList m.mPlaced)
-        real =
-          L.filter (\(tp : (Tok, MTok)) -> (case tp of { (t, mt) -> not (virtual t.kind) })) pairs
-        starts =
-          L.foldl (\(acc : Map Int Int) (tp : (Tok, MTok)) ->
-            (case tp of { (t, mt) -> M.insert t.start mt.mtStart acc })) M.empty real
+    let real = realPairs m
+        starts = madeStarts real
         stops =
           L.foldl (\(acc : Map Int Int) (tp : (Tok, MTok)) ->
             (case tp of { (t, mt) -> M.insert t.stop mt.mtEnd acc })) M.empty real
@@ -254,11 +250,37 @@ placedModule m p
 virtual : Kind -> Bool
 virtual k = k == VLBrace or k == VSemi or k == VRBrace
 
+-- A module macros wrote into: each token it is read as that is not laid
+-- out, with the token it is where the compiler has it.
+realPairs : Module -> List (Tok, MTok) ! Div
+realPairs m =
+  L.filter (\(tp : (Tok, MTok)) -> (case tp of { (t, mt) -> not (virtual t.kind) }))
+    (L.zip (V.toList m.mToks) (V.toList m.mPlaced))
+
+-- Where each of those tokens starts in the text it is read from, to where
+-- the compiler has it.
+madeStarts : List (Tok, MTok) -> Map Int Int ! Div
+madeStarts real =
+  L.foldl (\(acc : Map Int Int) (tp : (Tok, MTok)) ->
+    (case tp of { (t, mt) -> M.insert t.start mt.mtStart acc })) M.empty real
+
+-- Where a token starting at a byte of the text a module is read from is
+-- in its file, as a name made from where something is written says it
+-- (`Parse.Env`'s `place`, the parser's `in_file`): in a module macros
+-- wrote into, where the compiler has it, after where the file starts,
+-- whether the file has it or a macro wrote it.
+madePlace : Module -> (Int -> Int) ! Div
+madePlace m
+  | m.mMade =
+    let starts = madeStarts (realPairs m)
+    in \(at : Int) -> (case M.lookup at starts of { Just s -> s - m.mBase; Nothing -> at })
+  | otherwise = \(at : Int) -> at
+
 -- A module parsed with `table`.
 parsedModule : Cfg -> List (String, Fixity) -> Module -> Parsed ! Div
 parsedModule cfg table m
   | m.mBad = Refused
-  | m.mMade = parsedLaid cfg (Just table) m.mText m.mToks
+  | m.mMade = parsedLaid cfg (Just table) (madePlace m) m.mText m.mToks
   | otherwise = parsedWith cfg (Just table) m.mText
 
 -- A package's modules, read, compiled (`compileSource`).
