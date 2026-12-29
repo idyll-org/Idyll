@@ -575,6 +575,10 @@ through are reported where the caller wrote it.
 
 ### 13.5.1 Declaration
 
+**Note.** The editor's tree (`idyll tree`, which the language server reads)
+does not read a pattern macro or an item that starts with a call yet
+[D-13.22]; both compilers do.
+
 ```
 macroDecl ::= 'macro' LOWER_IDENT 'where' ⟨{⟩ rule (⟨;⟩ rule)* ⟨}⟩
 rule      ::= '(' pattern ')' '=>' transcriber

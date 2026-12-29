@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 101 divergences: 53 undecided design, 11 compiler bug, 11 runtime disagreement, 10 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 6 IdyllBoot gap, 1 decided (D-14.3); 86 need a decision.
+**Counts**: 102 divergences: 53 undecided design, 12 compiler bug, 11 runtime disagreement, 10 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 6 IdyllBoot gap, 1 decided (D-14.3); 86 need a decision.
 
 ## Soundness holes
 
@@ -181,6 +181,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-13.19](divergences/13.md#d-1319-a-local-module-can-capture-a-derives-global-path) | A local module can capture a derive's `Global` path | compiler bug | yes |
 | [D-13.20](divergences/13.md#d-1320-a-pattern-macro-declaration-needs-a-laid-out-block-which-only-code-can-write) | A pattern-macro declaration needs a laid-out block, which only `Code` can write | undecided design | yes |
 | [D-13.21](divergences/13.md#d-1321-layout-keywords-in-a-pattern-open-a-block) | Layout keywords in a pattern open a block | undecided design | yes |
+| [D-13.22](divergences/13.md#d-1322-the-editors-tree-does-not-read-pattern-macros-or-a-call-that-starts-an-item) | The editor's tree does not read pattern macros or a call that starts an item | compiler bug | no |
 
 ### §14 Cut ([divergences/14.md](divergences/14.md))
 
