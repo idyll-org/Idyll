@@ -2218,7 +2218,8 @@ fn boot_lowers_as_this_compiler_does() {
 /// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
 /// functions of a trait at a known instance, made the calls they make and
 /// not (`lower/wrappers.rs`). With them, [`CODATA_CORNERS`]: codata
-/// (docs/CODATA-PORT.md), which the corpus has none of yet.
+/// (docs/CODATA-PORT.md), which the corpus has none of yet; and
+/// [`RUN_CORNERS`], which are run on Glade too.
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -2248,13 +2249,17 @@ const LOWER_CORNERS: &[&str] = &[
     // twice, or never: a method that does something before it is given all
     // its arguments, an argument it drops
     "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
+    // a local function's own variables, at the levels of the top-level
+    // definitions after the one it is in, which are not used for them
+    // (`prune.rs`)
+    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",
 ];
 
 #[test]
 fn boot_lowers_the_corners_as_this_compiler_does() {
     let files = std_files();
     let mut programs: Vec<(String, String)> =
-        LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+        LOWER_CORNERS.iter().chain(RUN_CORNERS).enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
     programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -2276,12 +2281,12 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
 /// running out of steps is something a program can be seen to do, each
 /// step is counted as `idyll_eval` counts it. With the corpus, `idyll-eval`'s
 /// own programs of codata (`tests/codata.rs`), [`CODATA_CORNERS`],
-/// [`LOWER_CORNERS`] and [`EVAL_CORNERS`].
+/// [`LOWER_CORNERS`], [`RUN_CORNERS`] and [`EVAL_CORNERS`].
 #[test]
 fn boot_evaluates_as_idyll_eval() {
     let files = std_files();
     let mut programs = programs();
-    let corners = EVAL_CORNERS.iter().chain(IDYLL_EVAL_CODATA).chain(CODATA_CORNERS).chain(LOWER_CORNERS);
+    let corners = EVAL_CORNERS.iter().chain(IDYLL_EVAL_CODATA).chain(CODATA_CORNERS).chain(LOWER_CORNERS).chain(RUN_CORNERS);
     programs.extend(corners.enumerate().map(|(i, src)| (format!("eval-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -2395,7 +2400,7 @@ fn boot_holds_cut_as_this_compiler_does() {
     let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
-    programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
+    programs.extend(LOWER_CORNERS.iter().chain(RUN_CORNERS).enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
     programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -3151,18 +3156,21 @@ fn derive_case(text: &str) -> String {
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for
 /// every example of the repository and every benchmark but `bytes`, which
-/// runs for minutes on Glade; and [`CODATA_RUNS`], which none of them has.
+/// runs for minutes on Glade; and [`CODATA_RUNS`] and [`RUN_CORNERS`], which
+/// none of them has.
 #[test]
 fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
     let mut cases = driver::tree_run_cases(&t.dir);
     cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
-    let codata = t.dir.join("repo/codata");
-    std::fs::create_dir_all(&codata).unwrap();
-    for (i, src) in CODATA_RUNS.iter().enumerate() {
-        let file = codata.join(format!("Run{i:02}.idl"));
-        std::fs::write(&file, src).unwrap();
-        cases.push((format!("run-codata-{i:02}"), format!("entry {}\n", file.display())));
+    for (kind, runs) in [("codata", CODATA_RUNS), ("corner", RUN_CORNERS)] {
+        let dir = t.dir.join("repo").join(kind);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, src) in runs.iter().enumerate() {
+            let file = dir.join(format!("Run{i:02}.idl"));
+            std::fs::write(&file, src).unwrap();
+            cases.push((format!("run-{kind}-{i:02}"), format!("entry {}\n", file.display())));
+        }
     }
     // (what the harness reads of IdyllBoot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
@@ -3183,6 +3191,28 @@ const CODATA_RUNS: &[&str] = &[
         codata_stream!(),
         "codata Job where\n  Run : Job -> Int ! Div\n\napp : (a -> b) -> a -> b\napp f x = f x\n\n@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\nslow : Job\nslow = cocase\n  Run -> 3\n\nlocal : Int -> Int\nlocal k = s.Tail.Head + s.Head\n  where\n    s : Stream Int\n    s.Head = k\n    s.Tail = nats 10\n\nrun : () -> Int ! Div\nrun u = app Stream.Head (nats 4) + slow.Run + local 7\n\nrun ()\n"
     ),
+];
+
+/// What was lowered wrong once, and so answered wrong or stopped Glade:
+/// lowered, evaluated and held as Cut with [`LOWER_CORNERS`], and run on
+/// Glade. A function defined in what a value is piped to, `x |> (let { m =
+/// n; g .. = .. m .. } in g)`, which is called as a copy defined under the
+/// `let` the pipe is made (`lower/pipes.rs`'s `under`), in another such and
+/// with a type that names what it is defined under; and a case whose
+/// alternatives are of a type that only says what it is in each
+/// (`typer.rs`'s `ty` of a `Core::Case`), the alternative that is no function
+/// first and last, under a pair and a local definition.
+const RUN_CORNERS: &[&str] = &[
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n; g : Int -> Int -> Int; g x 7 = x; g x y = m } in g 0)\n\n(f 5, f 2)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { (p, q) = (0, n); g : Int -> Int; g _ | p == 8 = 9 | True = q } in \\_ -> g 0)\n\nf 2\n",
+    "f : Bool -> Int -> Int\nf b n = (if n == 5 then 3 else 1) |> (let { c = b; g : Int -> Int -> Int; g x 7 = x; g x y = if c then x else y } in g 0)\n\n(f True 5, f False 5)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n; g : Int -> Int -> Int; g a 0 = m; g a k = a * 10 + m } in (if m == 5 then 2 else 1) |> (let { q = m + 1; h : Int -> Int -> Int -> Int; h a 0 z = q + z; h a k z = q * 100 + g a z } in h 6))\n\n(f 5, f 1)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n * 100; g : Int -> Int -> Int; g a 0 = a; g a k = (if k > 2 then 1 else 0) |> (let { p = m + a; go : Int -> Int -> Int; go b 9 = b; go b j = b + p + m + j } in go k) } in g 7)\n\n(f 5, f 1)\n",
+    "f : Int -> String\nf n = (if n == 5 then 3 else 1) |> (let { m = n; h : {b : Type} -> b -> b -> Int -> b; h x z k = let { go : b -> Int -> b; go y 9 = y; go y j = if j == m then x else z } in go z k } in h \"a\" \"b\")\n\nf 1 ++ f 5\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T0 -> \\_ -> x; T1 -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T1 -> x; T0 -> \\_ -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let (a, _) = ((case t of { T0 -> (x, 1); T1 -> (x 0, 1) }) : (Int, Int)) in a\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
 ];
 
 /// The driver's cases and what the driver makes of each, written to
