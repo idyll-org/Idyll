@@ -1,0 +1,10 @@
+-- spec: §13.5.2
+-- expect: value 3 : Int
+-- divergence: D-13.8
+macro same where
+  ($x:expr) => $x
+
+n : Int
+n = same!(1 + 2)
+
+n

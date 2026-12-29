@@ -1,0 +1,15 @@
+-- spec: §11.8.5
+-- expect: value "int" : String
+-- divergence: D-11.2
+module Traits where
+  @pub
+  trait Describe (a : Type) where
+    describe : a -> String
+
+module Instances where
+  use Traits (Describe)
+
+  instance Describe Int where
+    describe n = "int"
+
+Traits.describe 3

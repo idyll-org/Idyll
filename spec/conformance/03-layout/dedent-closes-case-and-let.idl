@@ -1,0 +1,13 @@
+-- spec: §3.4 Lay-Close, Lay-Close-In
+-- expect: value 1 : Int
+-- One line further left closes every block it is left of: the `case`'s
+-- and the `let`'s, whose `in` it starts.
+x : Int
+x =
+  let y =
+        case Just 1 of
+          Just n -> n
+          Nothing -> 0
+  in y
+
+x

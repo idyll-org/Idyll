@@ -1,0 +1,5 @@
+-- spec: §9.13.2 E-Main
+-- expect: output
+-- | 42
+main : () -> () ! Eff
+main () = printInt 42

@@ -1,0 +1,4 @@
+-- spec: §2.8.3 L-Float
+-- expect: reject parse
+x : Float
+x = 1.

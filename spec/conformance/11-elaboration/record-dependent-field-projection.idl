@@ -1,0 +1,9 @@
+-- spec: §11.9.1 El-D-Record (dependent fields)
+-- expect: value Cons 1 (Cons 2 Nil) : Vec (S (S Z)) Int
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+use Std.Collections.Vec (Vec)
+
+record Sized = { size : Nat, items : Vec size Int }
+
+(Sized { size = S (S Z), items = #[1, 2] }).items

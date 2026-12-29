@@ -1,0 +1,10 @@
+-- spec: §7.4.3 T-Let-Eff, §7.12.2
+-- expect: reject effect
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+f : () -> Int ! Abort
+f u = 3
+
+let x = f () in (IRefl : IEq x x)

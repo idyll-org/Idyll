@@ -1,0 +1,6 @@
+-- spec: §11.19.1 El-Hole-Chk; §11.6.6
+-- expect: reject type
+n : Int
+n = _
+
+n

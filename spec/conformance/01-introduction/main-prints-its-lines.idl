@@ -1,0 +1,10 @@
+-- spec: §1.5
+-- expect: output
+-- | hello
+-- |
+-- | world
+main : () -> () ! Console
+main () =
+  let u = putStrLn "hello"
+      v = putStrLn ""
+  in putStrLn "world"

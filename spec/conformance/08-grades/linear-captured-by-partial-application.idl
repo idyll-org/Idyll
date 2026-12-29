@@ -1,0 +1,12 @@
+-- spec: §8.10.3 G-LinClosure
+-- expect: reject grade
+-- divergence: D-8.3
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+hold : (x : [1] MArray Int) -> () -> MArray Int
+hold x u = x
+
+dupe : () -> (Array Int, Array Int)
+dupe u = let g = hold (new 2 0) in (freeze (write (g ()) 0 1), freeze (write (g ()) 1 2))
+
+dupe ()

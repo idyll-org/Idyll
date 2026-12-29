@@ -1,0 +1,8 @@
+-- spec: §3.4 Lay-Open-Let, §3.7
+-- expect: reject layout
+-- A `let`'s block must open further right than the block around it.
+x : Int
+x =
+  let
+y = 1
+  in y

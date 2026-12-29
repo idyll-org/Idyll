@@ -1,0 +1,6 @@
+-- spec: §13.2.4
+-- expect: reject rename
+@cfg(any())
+use Std.Collections.List (reverse)
+
+reverse (1 :: Nil)

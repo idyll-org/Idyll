@@ -1,0 +1,7 @@
+-- spec: §14.12.2
+-- expect: exit 1
+-- | before
+use Std.Exn (abort)
+
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in abort "gave up"

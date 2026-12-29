@@ -1,0 +1,8 @@
+-- spec: §5.5.3 (twins)
+-- expect: value 3
+record Point = { x : Int, y : Int }
+
+origin : Point
+origin = Point 1 2
+
+origin.x + origin.y

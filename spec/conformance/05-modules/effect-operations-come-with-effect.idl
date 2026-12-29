@@ -1,0 +1,12 @@
+-- spec: §5.6.1, §5.5.2
+-- expect: value 7
+module Ef where
+  @pub
+  effect Ask where
+    ask : () -> Int
+
+use Ef (Ask)
+
+handle ask () with
+  return x -> x
+  ask _ k -> k 7

@@ -1,0 +1,13 @@
+-- spec: §13.2.3 M-Cfg-On
+-- expect: value 2 : Int
+@cfg(all())
+@cfg(any())
+n : Int
+n = 1
+
+@cfg(all())
+@cfg(not(any()))
+n : Int
+n = 2
+
+n

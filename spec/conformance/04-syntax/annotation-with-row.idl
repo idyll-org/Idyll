@@ -1,0 +1,7 @@
+-- spec: §4.5.2
+-- expect: reject parse
+-- divergence: D-4.5
+f : Int -> Int ! Div
+f x = x
+
+(f 2 : Int ! Div)

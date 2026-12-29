@@ -1,0 +1,13 @@
+-- spec: §10.1.1 (termination)
+-- expect: value 3
+use Std.Thunk (Thunk, delay, force)
+
+data Nats where
+  Next : Int -> Thunk Nats -> Nats
+
+use Nats.*
+
+nats : Int -> Nats
+nats n = Next n (delay (\u -> nats (n + 1)))
+
+case nats 3 of Next x rest -> x

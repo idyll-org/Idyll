@@ -1,0 +1,6 @@
+-- spec: §13.5.3 M-Match-Again
+-- expect: reject macro
+macro some where
+  ($($x:tt)+) => 1
+
+(some!() : Int)

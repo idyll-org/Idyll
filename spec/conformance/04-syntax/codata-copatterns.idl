@@ -1,0 +1,15 @@
+-- spec: §4.4.3, §4.4.5, §4.5.10
+-- expect: value (1, 2)
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+from : Int -> Stream Int
+(from n).Head = n
+(from n).Tail = from (n + 1)
+
+ones : Stream Int
+ones.Head = 1
+ones.Tail = ones
+
+(ones.Tail.Head, (from 1).Tail.Head)

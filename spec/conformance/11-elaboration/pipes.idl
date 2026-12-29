@@ -1,0 +1,5 @@
+-- spec: §11.3.4
+-- expect: value 20 : Int
+use Std.Collections.List (filter, map, sum)
+
+#[1, 2, 3, 4] |> filter (\n -> n % 2 == 0) |> map (\n -> n * n) |> sum

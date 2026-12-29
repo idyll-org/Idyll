@@ -1,0 +1,12 @@
+-- spec: §7.9.2
+-- expect: reject coverage
+data Nat = Z | S Nat
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+use Vec.*
+
+bad : {n : Nat} -> {a : Type} -> Vec n a -> a
+bad (Cons x xs) = x

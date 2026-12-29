@@ -1,0 +1,9 @@
+-- spec: §9.5 E-Lam; §9.6 E-SubRow
+-- expect: reject effect
+effect Ask where
+  ask : () -> Int
+
+f : () -> Int
+f u = ask ()
+
+0

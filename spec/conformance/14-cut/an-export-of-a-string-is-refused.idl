@@ -1,0 +1,5 @@
+-- spec: §14.15.2
+-- expect: reject
+@export
+size : String -> Int
+size s = stringByteLength s

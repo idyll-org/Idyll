@@ -1,0 +1,6 @@
+-- spec: §11.15.1 El-Seq-Through
+-- expect: value (1 :: 2 :: 3 :: Nil, 3) : (List Int, Int)
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+
+(V.toList (#[1, 2, 3] : Vector Int), V.len (V.append #[1] #[2, 3]))

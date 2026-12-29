@@ -1,0 +1,8 @@
+-- spec: §10.1
+-- expect: value 10
+use Std.Thunk (Thunk, delay, force)
+
+t : Thunk Int
+t = delay (\u -> 5)
+
+force t + force t

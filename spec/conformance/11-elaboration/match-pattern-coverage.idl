@@ -1,0 +1,16 @@
+-- spec: §11.14 El-MatchPattern; §11.12.7
+-- expect: reject coverage
+data Nat = Z | S Nat
+
+use Nat.*
+
+@match_pattern
+two : Nat
+two = S (S Z)
+
+name : Nat -> String
+name Z = "zero"
+name (S Z) = "one"
+name two = "two"
+
+name Z

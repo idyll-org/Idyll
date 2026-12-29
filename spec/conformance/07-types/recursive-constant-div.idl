@@ -1,0 +1,5 @@
+-- spec: §7.10.6
+-- expect: reject
+-- divergence: D-7.2
+x : Int ! Div
+x = x + 1

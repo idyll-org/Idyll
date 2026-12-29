@@ -1,0 +1,4 @@
+-- spec: §2.8.4 L-Neg
+-- expect: value 4 : Int
+-- `(- 1)` has a space: it is a section, not the number -1.
+(- 1) 5

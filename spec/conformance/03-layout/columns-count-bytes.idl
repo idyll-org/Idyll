@@ -1,0 +1,11 @@
+-- spec: §3.2.2 [D-3.2]
+-- expect: value 2 : Int
+-- divergence: D-3.2
+-- A column counts bytes: `é` is two, so the block of alternatives opens at
+-- byte column 25 (`True`), and the second alternative lines up with it in
+-- bytes, one character further right than it looks.
+g : String -> Int
+g s = case "é" == s of True -> 1
+                        _ -> 2
+
+g "x"

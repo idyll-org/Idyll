@@ -1,0 +1,20 @@
+-- spec: §10.3 El-ForceCase
+-- expect: value 8
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+
+use Stream.*
+
+tail : Stream a -> Stream a
+tail (Cons x t) = t
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+nth : Int -> Stream a -> a
+nth n (Cons x t)
+  | n < 1 = x
+  | otherwise = nth (n - 1) t
+
+case tail (nats 7) of Cons x t -> x

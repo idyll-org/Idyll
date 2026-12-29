@@ -1,0 +1,6 @@
+-- spec: §14.14.1 threadAwait, §14.11.2
+-- expect: stop
+use Std.Thread as Thread
+
+main : () -> () ! Eff
+main () = let t = Thread.spawn (\u -> 6 / (0 * 7)) in printInt (Thread.await t)

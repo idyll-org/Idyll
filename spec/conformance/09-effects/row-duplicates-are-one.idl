@@ -1,0 +1,6 @@
+-- spec: §9.3.3 Eq-Row
+-- expect: value 3
+f : () -> Int ! {Div, Div}
+f u = 3
+
+f ()

@@ -1,0 +1,6 @@
+-- spec: §2.8.1 L-Int [D-2.2]
+-- expect: reject type
+-- divergence: D-2.2
+-- `007` is three literals, `0 0 7`, and `0` is no function.
+x : Int
+x = 007

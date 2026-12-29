@@ -1,0 +1,6 @@
+-- spec: §9.8.2 H3
+-- expect: reject type
+effect Ask where
+  ask : () -> Int
+
+handle ask () with ask k -> k 1

@@ -1,0 +1,6 @@
+-- spec: §13.5.5
+-- expect: reject macro
+macro two where
+  ($a:tt $b:tt) => $a + $b
+
+two!(1)

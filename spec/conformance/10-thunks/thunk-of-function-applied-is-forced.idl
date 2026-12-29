@@ -1,0 +1,14 @@
+-- spec: §10.3 El-ForceApp; El-ForceCase
+-- expect: value 12
+use Std.Thunk (Thunk)
+
+twice : Thunk (Int -> Int) -> Int
+twice f = f (f 1)
+
+first : Thunk (List Int) -> Int
+first xs =
+  case xs of
+    y :: ys -> y
+    Nil -> 0
+
+twice (\x -> x + 3) + first (5 :: Nil)

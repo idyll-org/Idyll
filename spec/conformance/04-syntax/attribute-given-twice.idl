@@ -1,0 +1,8 @@
+-- spec: §4.3
+-- expect: reject parse
+@hint
+@hint
+x : Int
+x = 1
+
+x

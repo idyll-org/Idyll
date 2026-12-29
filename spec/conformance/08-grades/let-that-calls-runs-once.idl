@@ -1,0 +1,6 @@
+-- spec: §8.5.4 G-Let
+-- expect: value 5
+k : (x : [1] Int) -> Int
+k x = let y = x + 1 in 5
+
+k 1

@@ -1,0 +1,6 @@
+-- spec: §8.1.4 G-Fits
+-- expect: reject grade
+ignore : (x : [1..∞] Int) -> Int
+ignore x = 7
+
+ignore 3

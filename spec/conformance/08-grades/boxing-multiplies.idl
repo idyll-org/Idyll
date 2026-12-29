@@ -1,0 +1,6 @@
+-- spec: §8.6 G-Box; G-Unbox
+-- expect: value 39
+foo : Int [3] -> Int [6] -> Int [3]
+foo [x] [y] = [x + y + y]
+
+let [r] = foo [3] [5] in r + r + r

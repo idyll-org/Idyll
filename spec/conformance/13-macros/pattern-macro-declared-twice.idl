@@ -1,0 +1,9 @@
+-- spec: §13.5.1
+-- expect: reject macro
+macro m where
+  ($x:tt) => $x
+
+macro m where
+  ($x:tt) => $x + 1
+
+m!(1)

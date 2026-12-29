@@ -1,0 +1,15 @@
+-- spec: §13.2.3 M-Cfg-Flag M-Cfg-Pair
+-- expect: value "plain" : String
+@cfg(nobodySetThisFlag)
+mode : String
+mode = "fancy"
+
+@cfg(colour = "red")
+mode : String
+mode = "red"
+
+@cfg(all(not(nobodySetThisFlag), not(colour = "red")))
+mode : String
+mode = "plain"
+
+mode

@@ -1,0 +1,11 @@
+-- spec: §4.3
+-- expect: reject grade
+-- divergence: D-4.1
+f : Int -> Int
+f x = x + x
+
+@linear
+g : Int -> Int
+g y = y
+
+f 2

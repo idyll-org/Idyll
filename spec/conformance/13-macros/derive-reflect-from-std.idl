@@ -1,0 +1,8 @@
+-- spec: §13.8.2 §13.8.4 §13.6.3
+-- expect: value (Tag "Square" ((Int 2) :: (Int 3) :: Nil), True) : (Datum, Bool)
+use Std.Macro (Reflect, toDatum, fromDatum)
+
+@derive(Reflect, PartialEq, Debug)
+data Shape = Circle Int | Square Int Int
+
+(toDatum (Shape.Square 2 3), fromDatum (toDatum (Shape.Circle 4)) == Ok (Shape.Circle 4))

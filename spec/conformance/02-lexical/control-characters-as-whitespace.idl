@@ -1,0 +1,9 @@
+-- spec: §2.3.1 L-White [D-2.1]
+-- expect: value 3 : Int
+-- divergence: D-2.1
+-- U+0005 (ENQ) and U+000B (VT) separate tokens as a space does: between
+-- the `1` and the `+` below is a U+0005, before the `2` a U+000B.
+x : Int
+x = 1+2
+
+x

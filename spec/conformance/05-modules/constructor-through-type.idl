@@ -1,0 +1,5 @@
+-- spec: §5.5.5, §5.5.4 (N-Step-Ctor)
+-- expect: value Red
+data Colour = Red | Green
+
+Colour.Red

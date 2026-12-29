@@ -1,0 +1,8 @@
+-- spec: §8.10.2 G-LinUse; §8.5.4 G-Let
+-- expect: reject grade
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+dupe : (m : [1] MArray Int) -> (Array Int, Array Int)
+dupe m = let g = \(u : ()) -> m in (freeze (write (g ()) 0 1), freeze (write (g ()) 1 2))
+
+dupe (new 2 0)

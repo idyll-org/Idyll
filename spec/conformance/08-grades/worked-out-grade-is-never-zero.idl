@@ -1,0 +1,9 @@
+-- spec: §8.4.3 G-Settle
+-- expect: reject grade
+unused : Int -> Int
+unused n = 5
+
+erased : (m : [0] Int) -> Int
+erased m = unused m
+
+erased 1

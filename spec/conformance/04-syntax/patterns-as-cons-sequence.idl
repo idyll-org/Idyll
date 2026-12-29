@@ -1,0 +1,8 @@
+-- spec: §4.6
+-- expect: value (3, 1, 0)
+f : List Int -> Int
+f #[a, b] = a + b
+f xs@(_ :: _) = 1
+f _ = 0
+
+(f #[1, 2], f #[1], f Nil)

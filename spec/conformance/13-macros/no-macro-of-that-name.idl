@@ -1,0 +1,6 @@
+-- spec: §13.6.1 §13.7.7
+-- expect: reject macro
+xs : List Int
+xs = vec![1, 2]
+
+xs

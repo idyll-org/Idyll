@@ -1,0 +1,7 @@
+-- spec: §4.4.2, §5.10.2
+-- expect: value 3
+one : Int = 1
+
+succ (n : Int) : Int = n + one
+
+succ (succ one)

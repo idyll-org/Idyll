@@ -1,0 +1,7 @@
+-- spec: §4.2, §4.3
+-- expect: reject parse
+x : Int
+x = 1
+
+@pub
+x

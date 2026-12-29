@@ -1,0 +1,11 @@
+-- spec: §10.3 El-Delay; El-Force
+-- expect: value 42
+use Std.Thunk (Thunk)
+
+later : Thunk Int
+later = 42
+
+f : (t : Thunk Int) -> Int
+f t = t
+
+f later

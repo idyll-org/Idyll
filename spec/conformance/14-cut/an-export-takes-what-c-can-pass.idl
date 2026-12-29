@@ -1,0 +1,13 @@
+-- spec: §14.15.2
+-- expect: accept
+@export
+twice : Int32 -> Int32
+twice n = n * 2
+
+@export(sum_of_squares)
+squares : Float -> Float -> Float
+squares x y = x * x + y * y
+
+@export
+beforeBracket : Char -> Bool
+beforeBracket c = charCode c < 91

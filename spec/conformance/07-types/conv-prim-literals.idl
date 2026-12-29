@@ -1,0 +1,11 @@
+-- spec: §7.5.3 Eq-Prim
+-- expect: accept
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+arith : IEq (2 + 3 * 4) 14
+arith = IRefl
+
+wraps : IEq (9223372036854775807 + 1) (0 - 9223372036854775807 - 1)
+wraps = IRefl

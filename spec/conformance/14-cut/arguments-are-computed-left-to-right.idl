@@ -1,0 +1,13 @@
+-- spec: §14.8.4
+-- expect: output
+-- | first
+-- | second
+-- | 2
+say : String -> Int ! Console
+say s = let u = putStrLn s in 1
+
+add : Int -> Int -> Int
+add x y = x + y
+
+main : () -> () ! Eff
+main () = printInt (add (say "first") (say "second"))

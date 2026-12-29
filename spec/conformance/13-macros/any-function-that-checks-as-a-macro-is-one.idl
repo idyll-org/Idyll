@@ -1,0 +1,9 @@
+-- spec: §13.6.1 M-Find
+-- expect: value -2 : Int
+-- `reverse : List a -> List a` checks as List TokenTree -> List TokenTree ! Expand
+use Std.Collections.List (reverse)
+
+n : Int
+n = reverse!(3 - 1)
+
+n

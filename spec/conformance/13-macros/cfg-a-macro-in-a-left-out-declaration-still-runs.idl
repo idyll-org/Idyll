@@ -1,0 +1,10 @@
+-- spec: §13.2.5
+-- expect: reject macro
+macro one where
+  ($a:lit) => $a
+
+@cfg(any())
+x : Int
+x = one!(not a literal)
+
+0

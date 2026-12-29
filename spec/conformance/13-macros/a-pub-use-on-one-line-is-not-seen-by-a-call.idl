@@ -1,0 +1,6 @@
+-- spec: §13.6.1
+-- expect: reject macro
+-- divergence: D-13.12
+@pub use Std.Macro (quote)
+
+Std.Macro.spaced quote! { a b }
