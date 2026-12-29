@@ -811,10 +811,12 @@ impl View {
         if !idyllic::literate::is_literate(&to) {
             return Err(format!("{} is not a notebook's name: a notebook is a `.lidl` file", to.display()));
         }
-        if to.exists() {
+        // (a link to nothing is there too: it is never written through)
+        if std::fs::symlink_metadata(&to).is_ok() {
             return Err(format!("{} is there already", to.display()));
         }
-        std::fs::write(&to, &self.notebook.text).map_err(|e| format!("could not write {}: {e}", to.display()))?;
+        let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&to);
+        made.and_then(|mut file| std::io::Write::write_all(&mut file, self.notebook.text.as_bytes())).map_err(|e| format!("could not write {}: {e}", to.display()))?;
         let from = std::mem::replace(&mut self.notebook.path, to);
         let _ = std::fs::remove_file(&from);
         self.dirty = None;
@@ -6281,5 +6283,19 @@ mod tests {
             screen(&mut v, w, h);
         }
         assert!(marked(&screen(&mut v, 24, 5)).contains("6. modules"));
+    }
+
+    /// `:w` onto a link to a file that is not there writes nothing through
+    /// the link: the name is taken, and the notebook stays where it was.
+    #[cfg(unix)]
+    #[test]
+    fn moving_a_notebook_onto_a_link_to_nothing_writes_nothing_through_it() {
+        let (dir, mut v) = project_view("move-link");
+        std::os::unix::fs::symlink(dir.join("more/victim.txt"), dir.join("Moved.lidl")).expect("linked");
+        assert!(v.move_to(dir.join("Moved.lidl")).is_err(), "the name is taken");
+        assert!(!dir.join("more/victim.txt").exists(), "nothing was written through the link");
+        assert_eq!(v.notebook.path, dir.join("Collatz.lidl"));
+        assert!(dir.join("Collatz.lidl").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

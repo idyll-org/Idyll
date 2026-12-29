@@ -26,10 +26,42 @@ pub enum Piece {
 }
 
 /// What a new notebook holds: a heading from its file's name, and an empty
-/// code cell to start in.
+/// code cell to start in. The heading is one line, whatever the name holds
+/// (a file's name may hold any character but `/`, a line break too).
 pub fn starter(path: &Path) -> String {
-    let name = path.file_stem().map_or_else(|| "Notebook".to_string(), |s| s.to_string_lossy().into_owned());
+    let words = path.file_stem().map(|s| s.to_string_lossy().split(char::is_control).map(str::trim).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let name = words.filter(|n| !n.is_empty()).unwrap_or_else(|| "Notebook".to_string());
     format!("# {name}\n\n```idyll\n```\n")
+}
+
+/// Whether what `meta` describes is a link, rather than a file or folder of
+/// its own (on Windows, any reparse point: a junction too).
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+/// Refuse a notebook in a package that is only reached through a folder
+/// linked out of it: its package's `notebooks/` must not be a way to read,
+/// or make, a file somewhere else.
+fn inside_its_package(path: &Path) -> std::io::Result<()> {
+    let Ok(path) = std::path::absolute(path) else { return Ok(()) };
+    let (Some(root), Some(dir)) = (crate::package::enclosing_root(&path), path.parent()) else {
+        return Ok(());
+    };
+    let (Ok(root), Ok(dir)) = (root.canonicalize(), dir.canonicalize()) else { return Ok(()) };
+    if dir.starts_with(&root) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("it is outside its package {}: a folder on the way to it is a link to {}", root.display(), dir.display())))
+    }
 }
 
 impl Notebook {
@@ -39,13 +71,22 @@ impl Notebook {
     }
 
     /// The notebook in the file at `path`, which is made, with
-    /// [`starter`]'s text, when there is none.
+    /// [`starter`]'s text, when there is none. A notebook is a file of its
+    /// own: a link is refused, a link to nothing included, and so is a
+    /// notebook a link takes out of its package -- a package cloned from
+    /// someone else may hold either, to have a file written, or saved over,
+    /// somewhere else.
     pub fn open(path: &Path) -> std::io::Result<Notebook> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        inside_its_package(path)?;
+        let text = match std::fs::symlink_metadata(path) {
+            Ok(meta) if is_link(&meta) => return Err(std::io::Error::other("it is a link, and a notebook is opened only as a file of its own")),
+            Ok(_) => std::fs::read_to_string(path)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                use std::io::Write;
                 let text = starter(path);
-                std::fs::write(path, &text)?;
+                // `create_new`: never through a link, or over a file, put
+                // there since
+                std::fs::OpenOptions::new().write(true).create_new(true).open(path)?.write_all(text.as_bytes())?;
                 text
             }
             Err(e) => return Err(e),
@@ -71,8 +112,11 @@ impl Notebook {
         }
     }
 
+    /// Write the notebook to its file, whole: written beside it and renamed
+    /// over it, so that whatever is at its path, a link put there since it
+    /// was opened included, is replaced and never written through.
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::write(&self.path, &self.text)
+        crate::lock::write_replacing(&self.path, &self.text)
     }
 
     /// The title: the front matter's `title`, or the first `#` heading, or
