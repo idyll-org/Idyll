@@ -95,7 +95,7 @@ fn a_local_function_over_an_array_from_outside_it_is_called_once() {
     let mk = "mk : M.Array Int -> () -> M.Array Int\nmk m =\n  let get u = m\n  in get\n\n";
     refused_as(&format!("{mk}let get = mk (M.new 2 0)\nin {TWICE}\n"), "a function that may be called only once");
     // one with a signature is one to be called once too: called once, it is fine
-    let local = |body: &str| format!("f : M.Array Int -> Array Int\nf m =\n  let { get : () -> M.Array Int; get u = m }\n  in {body}\n\nf (M.new 2 0)\n");
+    let local = |body: &str| format!("f : M.Array Int -> Array Int\nf m =\n  let {{ get : () -> M.Array Int; get u = m }}\n  in {body}\n\nf (M.new 2 0)\n");
     assert_eq!(value(&local("M.freeze (M.write (get ()) 0 1)")), "#[1; 0]");
     refused_as(&local("let a = M.freeze (get ()) in M.freeze (get ())"), "a linear value used more than once");
 }
