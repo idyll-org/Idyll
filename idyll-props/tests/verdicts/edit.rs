@@ -488,6 +488,16 @@ fn resolved(all: &[(Span, usize, bool)], own: impl Fn(usize) -> bool) -> Vec<(us
         .collect()
 }
 
+/// Whether Std or the prelude has a constructor of this name.
+fn is_a_constructor_of_std(name: &str) -> bool {
+    thread_local!(static NAMES: BTreeSet<String> = {
+        let std = idyllic::stdlib::compiled();
+        let ctors: BTreeSet<usize> = std.ctors.iter().map(|(u, _)| *u).collect();
+        std.symbols.iter().filter(|(u, ..)| ctors.contains(u)).map(|(_, _, path)| path.rsplit('.').next().unwrap_or(path).to_string()).collect()
+    });
+    NAMES.with(|names| names.contains(name))
+}
+
 /// One thing the program names called something else, everywhere it is
 /// named: something new, or, for a local one, as something else there is
 /// that is not meant where it would be hidden.
@@ -506,8 +516,9 @@ fn renamed(how: How, w: &Written, at: usize) -> Option<Done> {
     let u = pick(from, at)?;
     let old = all.iter().find(|(_, v, binds)| *v == u && *binds).map(|(s, ..)| w.at(*s).to_string())?;
     let upper = old.starts_with(|c: char| c.is_ascii_uppercase());
-    // (which of two a constructor's name is, is told by the types, later)
-    if upper && all.iter().any(|(s, v, binds)| *binds && *v != u && w.at(*s) == old) {
+    // (which of two a constructor's name is, is told by the types, later: of
+    // two here, or of one here and one of Std's, which a `use` may bring in)
+    if upper && (all.iter().any(|(s, v, binds)| *binds && *v != u && w.at(*s) == old) || is_a_constructor_of_std(&old)) {
         return None;
     }
     // a field is also bound where a pattern has it for a name
