@@ -412,6 +412,17 @@ const PARSE_CORNERS: &[&str] = &[
     // guards with a `where`: an `if` chain inside it when the last guard is
     // `True`, and each guard inside it when the guards may all fail
     "f x | x > m = 1\n    | x < m = 2\n    | True = 0\n  where m = 3\ng x | x > m = 1\n    | x < m = 2\n  where m = 3\ng x = 0",
+    // a last `| otherwise` with a `where` stays, as the guard over the
+    // chain, unless the `where` binds `otherwise` (by a definition or in a
+    // pattern, not by a signature alone, nor inside a function it defines),
+    // when each guard is inside the `where`; a parameter called `otherwise`
+    // is still tested
+    "pick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7",
+    "pick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7",
+    "f n\n  | n < y = 0\n  | otherwise = n\n  where (otherwise, y) = (n > 5, 3)\ng n\n  | n < y = 0\n  | otherwise = n\n  where all@(otherwise, y) = (n > 5, 3)",
+    "f n\n  | otherwise = 1\n  | n < y = 2\n  where otherwise = n > 5\n        (y, z) = (3, 4)\ng n\n  | otherwise = 1\n  | n < y = 2\n  where (y, z) = (3, 4)",
+    "f n\n  | n < 0 = 0\n  | True = n\n  where otherwise = False\ng n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise : Bool",
+    "f n\n  | n < 0 = 0\n  | otherwise = n\n  where g otherwise = otherwise\n        h = let otherwise = False in otherwise",
     "x = [] \ny = [1..2]\nz = (+)\nw = (:: xs)\nv = (`div` 2)\nu = (a `div`)",
     "x : Int = 1",
     "f x",
@@ -2385,7 +2396,10 @@ const EVAL_CORNERS: &[&str] = &[
     // a recursive definition, evaluated again where it was defined, and a
     // run that never ends
     "sumTo : Int -> Int ! Div\nsumTo n = if n <= 0 then 0 else n + sumTo (n - 1)\n\nsumTo 100\n",
-    "loop : Int -> Int ! Div\nloop n = loop (n + 1)\n\nloop 0\n",
+    "loop : Int -> Int ! Div\nloop n = loop (n + 1)\n\nloop 0\n",    // `otherwise` under a `where`: a parameter called that, and what the
+    // `where` binds, are what the last guard tests
+    "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n",
+    "pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n",
 ];
 
 /// What the checks of Cut find of what each program is lowered to

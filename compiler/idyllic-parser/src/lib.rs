@@ -2518,9 +2518,12 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     // still seen to hold: `case p of (a, b) -> True` holds only once `p` is
     // known.
     let binds = local.iter().any(|l| matches!(l, Line::Bind(..)));
+    // `otherwise` is a name, not a keyword: the prelude's holds, but one the
+    // `where` binds is whatever it says
+    let own_otherwise = local.iter().any(|l| line_binds(l, "otherwise"));
     let always = |g: &LTerm| match &g.node {
         Term::Lit(Lit::Bool(true)) => true,
-        Term::Var(x) => x.node == "otherwise",
+        Term::Var(x) => x.node == "otherwise" && !own_otherwise,
         _ => false,
     };
     match rhs {
@@ -2530,9 +2533,19 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
         // around it once: what it binds is computed once, before the
         // first guard, not again in each guard.
         Rhs::Guarded(gs) if gs.last().is_some_and(|(g, _)| always(g)) => {
+            // `otherwise` stays, as the guard over the whole chain: the
+            // parser can't tell that it is the prelude's, and where it is a
+            // parameter (or any other local) that is false, the next
+            // equation is tried. The prelude's is seen to hold, and costs
+            // nothing at run time.
+            let last = gs.last().map(|(g, _)| g.clone()).filter(|g| matches!(g.node, Term::Var(_)));
             let chain = guard_chain(gs);
             let span = chain.span;
-            Rhs::Plain(let_lines(local, chain, span))
+            let body = let_lines(local, chain, span);
+            match last {
+                Some(otherwise) => Rhs::Guarded(vec![(otherwise, body)]),
+                None => Rhs::Plain(body),
+            }
         }
         Rhs::Guarded(gs) => {
             Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
@@ -2540,6 +2553,28 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
         Rhs::Impossible => Rhs::Impossible,
         // (a `with`'s equations have `where`s of their own)
         Rhs::With(e, clauses) => Rhs::With(e, clauses),
+    }
+}
+
+/// Whether a line of a `let` block or a `where` clause binds `x`.
+fn line_binds(line: &Line, x: &str) -> bool {
+    match line {
+        Line::Decl(d) => matches!(&d.node, Decl::Def(f, ..) if f.node == x),
+        Line::Bind(p, ..) => pat_binds(p, x),
+    }
+}
+
+/// Whether a pattern binds `x`.
+fn pat_binds(p: &LPat, x: &str) -> bool {
+    match &p.node {
+        Pat::Bind(param) => param.name.node == x,
+        // a lower-case name with nothing after it is a variable
+        Pat::Con(c, args) => (args.is_empty() && c.node == x) || args.iter().any(|q| pat_binds(q, x)),
+        Pat::As(n, q) => n.node == x || pat_binds(q, x),
+        Pat::Seq(ps) => ps.iter().any(|q| pat_binds(q, x)),
+        Pat::Record(_, fields) => fields.iter().any(|(_, q)| pat_binds(q, x)),
+        Pat::Implicit(_, q) => pat_binds(q, x),
+        _ => false,
     }
 }
 
