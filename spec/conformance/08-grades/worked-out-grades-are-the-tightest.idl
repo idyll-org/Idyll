@@ -1,0 +1,10 @@
+-- spec: §8.4.3 G-Settle
+-- expect: value 7
+pick : Bool -> Int -> Int -> Int
+pick b x y = if b then x else y
+
+-- pick's grades are 1, 0..1, 0..1: a 0..1 binder may be handed on
+choose : (b : [1] Bool) -> (x : [0..1] Int) -> (y : [0..1] Int) -> Int
+choose b x y = pick b x y
+
+choose False 3 7

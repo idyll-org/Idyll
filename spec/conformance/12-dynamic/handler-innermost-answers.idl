@@ -1,0 +1,6 @@
+-- spec: §12.4.6 R-Handle-Op (the nearest handler of the operation)
+-- expect: value 2
+effect Ask where
+  ask : () -> Int
+
+handle (handle ask () with ask _ k -> k 2) with ask _ k -> k 1

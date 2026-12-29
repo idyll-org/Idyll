@@ -1,0 +1,6 @@
+-- spec: §3.4 Lay-Semi
+-- expect: reject parse
+-- A line in column 1 begins a new declaration, even after `in`.
+x : Int
+x = let y = 1 in
+y

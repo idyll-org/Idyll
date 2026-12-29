@@ -1,0 +1,6 @@
+-- spec: §8.5.5 G-Case
+-- expect: value 10
+pick : (b : [1] Bool) -> (x : [0..1] Int) -> (y : [0..1] Int) -> Int
+pick b x y = if b then x else y
+
+pick True 10 20

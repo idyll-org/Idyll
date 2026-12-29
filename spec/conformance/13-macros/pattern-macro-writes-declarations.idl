@@ -1,0 +1,8 @@
+-- spec: §13.7.1 §13.7.2 M-Splice-Item
+-- expect: value 42 : Int
+macro getter where
+  ($n:ident = $v:term) => @pub; $n : Int; $n = $v
+
+getter! { answer = 6 * 7 }
+
+answer

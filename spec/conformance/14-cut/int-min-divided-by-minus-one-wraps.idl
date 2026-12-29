@@ -1,0 +1,6 @@
+-- spec: §14.9.1 div mod
+-- expect: value (-9223372036854775808, 0) : (Int, Int)
+minInt : Int
+minInt = 0 - 9223372036854775807 - 1
+
+(minInt / (0 - 1), minInt % (0 - 1))

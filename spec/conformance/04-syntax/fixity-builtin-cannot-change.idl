@@ -1,0 +1,5 @@
+-- spec: §4.9.1
+-- expect: reject parse
+infixl 7 +
+
+1 + 2

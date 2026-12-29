@@ -1,0 +1,14 @@
+-- spec: §11.3.8 El-D-GuardsWhere
+-- expect: output
+-- | m
+-- | 1
+sign : Int -> Int ! Console
+sign n
+  | m < 0 = -1
+  | m == 0 = 0
+  | otherwise = 1
+  where
+    m = let _ = putStrLn "m" in n
+
+main : () -> () ! Console
+main () = putStrLn (showInt (sign 5))

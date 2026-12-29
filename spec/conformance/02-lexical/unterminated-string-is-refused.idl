@@ -1,0 +1,6 @@
+-- spec: §2.9.1, §2.13
+-- expect: reject lex
+-- A string ends on its line: there are no multi-line strings.
+s : String
+s = "one
+two"

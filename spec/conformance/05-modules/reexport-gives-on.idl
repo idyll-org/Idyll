@@ -1,0 +1,13 @@
+-- spec: §5.6.3
+-- expect: value 1
+module C where
+  @pub(pkg)
+  x : Int
+  x = 1
+
+module B where
+  @pub use C (x)
+
+use B (x)
+
+x

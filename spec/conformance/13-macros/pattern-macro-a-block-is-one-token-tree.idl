@@ -1,0 +1,14 @@
+-- spec: §13.4.2 §13.7.1
+-- expect: value 2 : Int
+-- `case`, `n`, `of` and the laid-out block: four token trees
+macro four where
+  ($a:tt $b:tt $c:tt $d:tt) => $a $b $c $d
+
+pick : Int -> Int
+pick n = four!(
+  case n of
+    1 -> 2
+    _ -> 3
+)
+
+pick 1

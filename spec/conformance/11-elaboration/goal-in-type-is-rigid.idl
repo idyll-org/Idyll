@@ -1,0 +1,10 @@
+-- spec: §11.19.3 (decision 2: goals in types are rigid)
+-- expect: reject type
+-- divergence: D-11.6
+x : ?t
+x = 3
+
+y : Bool
+y = x
+
+1

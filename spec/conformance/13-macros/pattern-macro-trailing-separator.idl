@@ -1,0 +1,9 @@
+-- spec: §13.5.3
+-- expect: value 1 :: 2 :: Nil : List Int
+macro list where
+  ($($x:term),*) => #[$($x),*]
+
+xs : List Int
+xs = list![1, 2,]
+
+xs

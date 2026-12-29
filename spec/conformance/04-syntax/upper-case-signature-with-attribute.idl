@@ -1,0 +1,10 @@
+-- spec: §4.4.1, §4.3
+-- expect: value 2
+@pub
+Size : Type
+Size = Int
+
+s : Size
+s = 2
+
+s

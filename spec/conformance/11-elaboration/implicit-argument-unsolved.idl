@@ -1,0 +1,6 @@
+-- spec: §11.5.1 El-Ins-Imp; §11.6.6
+-- expect: reject type
+phantom : {a : Type} -> Int -> Int
+phantom n = n
+
+phantom 1

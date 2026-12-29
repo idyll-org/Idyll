@@ -1,0 +1,8 @@
+-- spec: §10.3 El-Delay; §10.1
+-- expect: reject grade
+use Std.Thunk (Thunk)
+
+keep : (x : [1] Int) -> Thunk Int
+keep x = x
+
+0

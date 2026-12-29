@@ -1,0 +1,9 @@
+-- spec: §5.6.1
+-- expect: value R
+module A where
+  @pub
+  data C = R | G
+
+use A.C
+
+C.R

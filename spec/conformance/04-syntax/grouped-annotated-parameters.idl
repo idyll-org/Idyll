@@ -1,0 +1,5 @@
+-- spec: §4.4.2
+-- expect: value 6
+add3 (x y : Int) (z : [1] Int) = x + y + z
+
+add3 1 2 3

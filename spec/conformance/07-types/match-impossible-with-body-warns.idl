@@ -1,0 +1,15 @@
+-- spec: §7.8.5
+-- expect: value 7 : Int
+data Nat = Z | S Nat
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+use Vec.*
+
+head : {n : Nat} -> {a : Type} -> Vec (S n) a -> a
+head Nil = 0
+head (Cons x xs) = x
+
+head (Cons 7 Nil)

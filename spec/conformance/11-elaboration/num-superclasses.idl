@@ -1,0 +1,21 @@
+-- spec: §11.8.6
+-- expect: value (25, V2 10 20) : (Int, V2)
+data V2 = V2 Int Int
+
+use V2.*
+
+instance Add V2 where
+  (V2 a b) + (V2 c d) = V2 (a + c) (b + d)
+
+instance Sub V2 where
+  (V2 a b) - (V2 c d) = V2 (a - c) (b - d)
+
+instance Mul V2 where
+  (V2 a b) * (V2 c d) = V2 (a * c) (b * d)
+
+instance Num V2 where
+
+sumOfSquares : {a : Type} -> Num a => a -> a -> a
+sumOfSquares x y = x * x + y * y
+
+(sumOfSquares 3 4, sumOfSquares (V2 1 2) (V2 3 4))

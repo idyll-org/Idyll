@@ -1,0 +1,8 @@
+-- spec: §12.5.1 world (Test.fail); §12.5.4 outcomes (stop)
+-- expect: stop
+-- | checked one
+main : () -> () ! Eff
+main () =
+  let a = putStrLn "checked one"
+      b = fail "the second check failed"
+  in putStrLn "checked two"

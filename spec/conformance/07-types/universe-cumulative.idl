@@ -1,0 +1,4 @@
+-- spec: §7.6 Sub-Univ, T-Sub
+-- expect: accept
+t : Type 1
+t = Int

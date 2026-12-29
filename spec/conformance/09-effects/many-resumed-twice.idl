@@ -1,0 +1,9 @@
+-- spec: §9.8.3 E-Handle; §9.12
+-- expect: value 11
+effect Choose where
+  @many flip : () -> Bool
+
+pick : () -> Int ! Choose
+pick u = if flip () then 1 else 10
+
+handle pick () with flip _ k -> k True + k False

@@ -1,0 +1,9 @@
+-- spec: §8.9 G-SubPi
+-- expect: reject type
+double : (n : [] Int) -> Int
+double n = n + n
+
+apply : (f : (n : [1] Int) -> Int) -> Int
+apply f = f 3
+
+apply double

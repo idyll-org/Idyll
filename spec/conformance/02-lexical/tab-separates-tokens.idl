@@ -1,0 +1,7 @@
+-- spec: §2.3.1 L-White
+-- expect: value 3 : Int
+-- A tab separates tokens as a space does.
+x : Int
+x	=	1	+	2
+
+x

@@ -1,0 +1,5 @@
+-- spec: §14.9.3 shr ushr
+-- expect: value (-4, 15, -8, -64, 64, 127) : (Int, Int, Int, Int8, Int8, UInt8)
+use Std.Num.Bits (Bits, shr, ushr)
+
+(shr (0 - 8) 1, ushr (0 - 8) 60, shr (0 - 8) 64, shr (toInt8 (0 - 128)) 9, ushr (toInt8 (0 - 128)) 1, shr (toUInt8 255) 1)

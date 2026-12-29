@@ -1,0 +1,4 @@
+-- spec: §14.12.2, §14.11.1
+-- expect: exit 1
+main : () -> () ! Eff
+main () = printInt (arrayGet (arrayFromList (1 :: 2 :: Nil)) 2)

@@ -1,0 +1,12 @@
+-- spec: §11.15.1 El-Seq-Cons
+-- expect: reject type
+data Nat = Z | S Nat
+
+use Nat.*
+
+@seq(nil = Nil, cons = Cons)
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+
+(#[1, 2, 3] : Vec (S (S Z)) Int)

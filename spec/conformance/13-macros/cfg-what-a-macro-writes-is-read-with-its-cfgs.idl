@@ -1,0 +1,12 @@
+-- spec: §13.2.5 §13.7.2
+-- expect: value 3 : Int
+macro numbers where
+  ($($n:ident = $v:lit);*) => $(@cfg(not(nobodySetThisFlag)); $n : Int; $n = $v);*
+
+numbers! { one = 1; two = 2 }
+
+@cfg(nobodySetThisFlag)
+one : Int
+one = 10
+
+one + two

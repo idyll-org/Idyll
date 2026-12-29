@@ -1,0 +1,11 @@
+-- spec: §4.5.7
+-- expect: value (3, "big")
+size : Int -> String
+size n =
+  case n of
+    0 -> "zero"
+    m
+      | m > 10 -> "big"
+      | otherwise -> "small"
+
+(case 3 of { 1 -> 2; _ -> 3 }, size 20)

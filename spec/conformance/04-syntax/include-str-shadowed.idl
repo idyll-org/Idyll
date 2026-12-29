@@ -1,0 +1,6 @@
+-- spec: §5.5.8
+-- expect: value 6
+includeStr : String -> Int
+includeStr s = 6
+
+includeStr "no such file"

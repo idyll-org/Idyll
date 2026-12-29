@@ -1,0 +1,8 @@
+-- spec: §11.9.4 El-Update (the record is taken apart, its old field dropped)
+-- expect: reject grade
+record Point = { x : Int, y : Int }
+
+moved : (p : [1] Point) -> Point
+moved p = { p | x = 3 }
+
+moved (Point { x = 1, y = 2 })

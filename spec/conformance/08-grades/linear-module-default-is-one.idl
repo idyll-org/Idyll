@@ -1,0 +1,8 @@
+-- spec: §8.4.4
+-- expect: reject grade
+@linear
+
+ignore : Int -> Int
+ignore x = 5
+
+ignore 1

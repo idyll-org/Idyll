@@ -1,0 +1,11 @@
+-- spec: §5.9.2 (N-Vis-Super)
+-- expect: reject rename
+module Outer where
+  module Inner where
+    @pub(super)
+    z : Int
+    z = 3
+
+use Outer.Inner (z)
+
+z

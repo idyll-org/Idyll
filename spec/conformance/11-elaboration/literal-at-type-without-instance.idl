@@ -1,0 +1,3 @@
+-- spec: §11.16.2; §11.4.10 El-Sub
+-- expect: reject type
+(5 : List Int)

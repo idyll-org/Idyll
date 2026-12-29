@@ -1,0 +1,6 @@
+-- spec: §13.8.7
+-- expect: reject
+@derive(Reflect)
+data T = A
+
+0

@@ -1,0 +1,4 @@
+-- spec: §2.9.2, §2.13
+-- expect: reject lex
+c : Char
+c = 'ab'

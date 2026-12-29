@@ -1,0 +1,6 @@
+-- spec: §8.6 G-Box
+-- expect: reject grade
+foo : Int [3] -> Int [5] -> Int [3]
+foo [x] [y] = [x + y + y]
+
+0

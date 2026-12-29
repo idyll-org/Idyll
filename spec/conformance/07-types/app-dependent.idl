@@ -1,0 +1,5 @@
+-- spec: §7.4.2 T-App, T-Lam
+-- expect: value 3 : Int
+apply (a : [0] Type) (b : [0] (x : [0] a) -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
+
+apply Int (\n -> Int) (\n -> n) 3

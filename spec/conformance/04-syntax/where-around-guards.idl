@@ -1,0 +1,11 @@
+-- spec: §4.4.2
+-- expect: value ("neg", "big", "small")
+classify : Int -> String
+classify n
+  | n < 0 = "neg"
+  | n > limit = "big"
+  | otherwise = "small"
+  where
+    limit = 10
+
+(classify -1, classify 11, classify 3)

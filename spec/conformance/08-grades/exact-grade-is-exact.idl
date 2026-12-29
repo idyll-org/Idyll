@@ -1,0 +1,6 @@
+-- spec: §8.1.4 G-Fits; §8.5.2 G-Lam
+-- expect: value 42
+dup : (n : [2] Int) -> Int
+dup n = n + n
+
+dup 21

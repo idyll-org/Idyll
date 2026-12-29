@@ -1,0 +1,21 @@
+-- spec: §11.14 El-MatchPattern
+-- expect: value ("two", "many", S (S (S (S Z)))) : (String, String, Nat)
+data Nat = Z | S Nat
+
+use Nat.*
+
+@match_pattern
+two : Nat
+two = S (S Z)
+
+@match_pattern
+succ2 : Nat -> Nat
+succ2 n = S (S n)
+
+name : Nat -> String
+name Z = "zero"
+name (S Z) = "one"
+name two = "two"
+name (succ2 n) = "many"
+
+(name (S (S Z)), name (S (S (S Z))), succ2 two)

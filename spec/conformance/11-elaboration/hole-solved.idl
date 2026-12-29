@@ -1,0 +1,6 @@
+-- spec: §11.19.1 El-Hole-Chk
+-- expect: value 3 : Int
+idt : (a : [0] Type) -> a -> a
+idt a x = x
+
+idt _ 3

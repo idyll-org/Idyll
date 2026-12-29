@@ -1,0 +1,11 @@
+-- spec: §10.3 El-Delay; §10.5
+-- expect: value False
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk, force)
+
+myAnd : Bool -> Thunk Bool -> Bool
+myAnd a b
+  | a = force b
+  | otherwise = False
+
+myAnd False (1 / 0 == 7)

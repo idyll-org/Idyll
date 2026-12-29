@@ -1,0 +1,6 @@
+-- spec: §13.8.8
+-- expect: value ("B(5, x)", "B(5, \"x\")", True, True, False) : (String, String, Bool, Bool, Bool)
+@derive(Display, Debug, PartialEq, PartialOrd)
+data C = R | G Int | B Int String
+
+(display (C.B 5 "x"), debug (C.B 5 "x"), C.G 1 == C.G 1, C.R < C.G 0, C.G 2 < C.G 1)

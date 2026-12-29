@@ -1,0 +1,3 @@
+-- spec: §14.9.4 floor
+-- expect: value (-2, 1, -1, 3) : (Int, Int, Int, Int)
+(floatFloor (0.0 - 1.5), floatFloor 1.5, floatFloor (0.0 - 0.5), floatFloor 3.0)

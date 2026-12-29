@@ -1,0 +1,10 @@
+-- spec: §3.3.1 Lay-Mark-Herald
+-- expect: value 3 : Int
+module M where
+  x : Int
+  x = 1
+
+  y : Int
+  y = 2
+
+M.x + M.y

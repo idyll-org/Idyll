@@ -1,0 +1,6 @@
+-- spec: §9.2.3
+-- expect: accept
+data Task = Task (() -> () ! Sched)
+
+effect Sched where
+  fork : Task -> ()

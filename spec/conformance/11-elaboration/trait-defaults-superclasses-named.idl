@@ -1,0 +1,23 @@
+-- spec: §11.8.1 El-D-Trait; §11.8.2; §11.8.3 El-D-Instance
+-- expect: value ("ii", "L", "LL", "i!i") : (String, String, String, String)
+trait Describe (a : Type) where
+  describe : a -> String
+  twice : a -> String
+  twice x = describe x ++ describe x
+
+instance Describe Int where
+  describe n = "i"
+
+instance loud : Describe Int where
+  describe n = "L"
+
+trait Describe a => Loud (a : Type) where
+  shout : a -> String
+  shout x = describe x ++ "!"
+
+instance Loud Int where
+
+louder : {a : Type} -> Loud a => a -> String
+louder x = shout x ++ describe x
+
+(twice 4, describe @{loud} 3, twice @{loud} 3, louder 5)

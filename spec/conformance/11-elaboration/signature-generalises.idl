@@ -1,0 +1,6 @@
+-- spec: §11.3.10 El-D-SigBind; §11.5.4
+-- expect: value (True, 1) : (Bool, Int)
+swap : (a, b) -> (b, a)
+swap (x, y) = (y, x)
+
+swap (1, True)

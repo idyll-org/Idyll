@@ -1,0 +1,3 @@
+-- spec: §7.3.3 T-Lit
+-- expect: value 200 : UInt8
+(200 : UInt8)

@@ -1,0 +1,20 @@
+-- spec: §9.6 E-SubRow; E-SubComp
+-- expect: value 11
+effect Ask where
+  ask : () -> Int
+
+effect Log where
+  log : Int -> ()
+
+addAsk : Int -> Int ! Ask
+addAsk n = n + ask ()
+
+logged : Int -> Int ! Log
+logged n = let _ = log n in n
+
+compose : (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
+compose f g x = f (g x)
+
+both n = compose logged addAsk n
+
+handle (handle both 1 with ask _ k -> k 10) with log _ k -> k ()

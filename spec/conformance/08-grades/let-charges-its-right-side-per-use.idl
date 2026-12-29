@@ -1,0 +1,6 @@
+-- spec: §8.5.4 G-Let
+-- expect: reject grade
+pair : (x : [1] Int) -> (Int, Int)
+pair x = let y = x in (y, y)
+
+pair 1

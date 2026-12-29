@@ -1,0 +1,11 @@
+-- spec: §13.5.3 M-Match-Var M-Match-Again §13.5.4 §13.7.3
+-- expect: value 1 :: 5 :: 4 :: Nil : List Int
+macro list where
+  () => Nil
+  ($x:term) => $x :: Nil
+  ($x:term, $($rest:term),*) => $x :: list!($($rest),*)
+
+xs : List Int
+xs = list![1, 2 + 3, 4]
+
+xs

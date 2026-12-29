@@ -3258,3 +3258,106 @@ fn driver_cases_written() {
     eprintln!("the tree is at {}", dir.display());
 }
 
+// ---- the specification's conformance programs ----
+
+#[path = "support/conformance.rs"]
+#[allow(dead_code)]
+mod conformance;
+
+/// The specification's conformance programs (`spec/conformance/`, read by
+/// `support/conformance.rs`), named for their paths there, and whether each
+/// names a divergence (`-- divergence: D-N.k`); none if they are to be
+/// compared with nothing (`IDYLL_BOOT_SKIP`).
+fn spec_programs() -> (Vec<(String, String)>, Vec<bool>) {
+    if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
+        return (Vec::new(), Vec::new());
+    }
+    conformance::programs()
+        .into_iter()
+        .map(|p| {
+            let name = format!("spec-{}", p.name.trim_end_matches(".idl").replace(['/', '\\', '.'], "-"));
+            let diverges = p.header.as_ref().is_ok_and(|h| !h.divergences.is_empty());
+            ((name, p.source), diverges)
+        })
+        .unzip()
+}
+
+/// [`agree_on`], over the conformance programs: but one that names a
+/// divergence may differ, and is listed as an expected failure, not failed,
+/// since what it is known to differ by may be IdyllBoot/'s. (So a
+/// conformance program checks, is refused, and runs the same in both
+/// compilers, or says why not. One that names a divergence and agrees is
+/// not listed: its divergence may be the spec's with both.)
+fn spec_agree_on(args: &[&str], extra: &[(&str, &str)], ours: impl Fn(&str) -> String + Sync, canon: impl Fn(&str) -> String + Sync) {
+    let (programs, diverging) = spec_programs();
+    if programs.is_empty() {
+        eprintln!("{}: no conformance programs to compare", args[0]);
+        return;
+    }
+    // this compiler's dumps made while IdyllBoot/ makes its own, on a thread
+    // with the stack the compiler runs on
+    let (theirs, ours) = std::thread::scope(|s| {
+        let here = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(s, || programs.iter().map(|(_, src)| canon(&ours(src))).collect::<Vec<String>>())
+            .expect("a thread starts");
+        (dumps_of(boot(), args, extra, &programs), here.join().expect("this compiler's dumps"))
+    });
+    let theirs = match theirs {
+        Ok(d) => d,
+        // as `agree_with`: on CI the runtimes are installed
+        Err(why) if why.starts_with("no runtime") && std::env::var_os("CI").is_none() => {
+            eprintln!("{why}: nothing was compared");
+            return;
+        }
+        Err(why) => panic!("{why}"),
+    };
+    let (mut differ, mut expected, mut unsupported) = (Vec::new(), Vec::new(), 0);
+    for ((((name, _), theirs), ours), diverges) in programs.iter().zip(&theirs).zip(&ours).zip(&diverging) {
+        if theirs.starts_with("(unsupported") {
+            unsupported += 1;
+            continue;
+        }
+        let theirs = canon(theirs);
+        match (*ours == theirs, *diverges) {
+            (false, false) => differ.push(format!("{name}: {}", first_difference(ours, &theirs))),
+            (false, true) => expected.push(name.as_str()),
+            (true, _) => {}
+        }
+    }
+    let listed = if expected.is_empty() { String::new() } else { format!(": {}", expected.join(" ")) };
+    eprintln!(
+        "{}: {} conformance programs, {unsupported} not handled by IdyllBoot/ yet, {} differ and name a divergence (expected failures){listed}",
+        args[0],
+        programs.len(),
+        expected.len(),
+    );
+    assert!(differ.is_empty(), "{} of {} conformance programs differ:\n{}", differ.len(), programs.len(), differ.join("\n"));
+}
+
+/// Their tokens, laid out and not, and what they parse to.
+#[test]
+fn boot_reads_the_spec_programs_as_this_compiler_does() {
+    for pass in LEXICAL_PASSES {
+        let ours = if *pass == "kinds" { kinds } else { tokens };
+        spec_agree_on(&[pass], &[], ours, |d| d.to_string());
+    }
+    spec_agree_on(&["parse", "--cfg", cfg_key()], &[], parsed, |d| d.to_string());
+}
+
+/// What they rename to, with Std, and what checking them with Std makes of
+/// them: their types, or what is wrong with them.
+#[test]
+fn boot_checks_the_spec_programs_as_this_compiler_does() {
+    let files = std_files();
+    spec_agree_on(&["rename", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| renamed(src), renumbered);
+    spec_agree_on(&["types", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| typed(src), |d| renumbered_by(d, '?'));
+}
+
+/// What they come to on each compiler's reference interpreter, as
+/// [`boot_evaluates_as_idyll_eval`] runs a program.
+#[test]
+fn boot_evaluates_the_spec_programs_as_idyll_eval() {
+    let files = std_files();
+    spec_agree_on(&["evaluate", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| evaluated(src), |d| d.to_string());
+}
