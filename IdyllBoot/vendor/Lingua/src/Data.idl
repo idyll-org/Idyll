@@ -1,0 +1,97 @@
+-- Lingua.Data: a value written as plain data -- what a database's snapshot
+-- keeps its keys and answers as, and a build's interfaces.
+--
+-- In the original these were the compiler's own (`Datum`, and the trait
+-- `Reflect` every type could derive); Idyll has no such module yet, so they
+-- are here, and a type that is to be written down gives its instance of
+-- `Reflect` by hand.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+@pub
+@derive(Debug, PartialEq)
+data Datum
+  = Sym String
+  | Str String
+  | Int Int
+  | Float Float
+  | Bool Bool
+  | List (Vector Datum)
+  | Rec (Vector (String, Datum))
+  | Tag String (Vector Datum)
+
+-- A type whose values can be written as a `Datum` and read back.
+@pub
+trait Reflect (a : Type) where
+  toDatum : a -> Datum
+  fromDatum : Datum -> Result String a
+
+instance Reflect Int where
+  toDatum n = Datum.Int n
+  fromDatum d = intOf d
+
+intOf : Datum -> Result String Int
+intOf (Datum.Int n) = Ok n
+intOf _ = Err "not a number"
+
+instance Reflect String where
+  toDatum s = Datum.Str s
+  fromDatum d = strOf d
+
+strOf : Datum -> Result String String
+strOf (Datum.Str s) = Ok s
+strOf _ = Err "not a string"
+
+instance Reflect Bool where
+  toDatum b = Datum.Bool b
+  fromDatum d = boolOf d
+
+boolOf : Datum -> Result String Bool
+boolOf (Datum.Bool b) = Ok b
+boolOf _ = Err "not a truth"
+
+instance Reflect a => Reflect (Vector a) where
+  toDatum xs = Datum.List (V.map (\(x : a) -> toDatum x) xs)
+  fromDatum d = vectorOf d
+
+vectorOf : {a : Type} -> {auto r : Reflect a} -> Datum -> Result String (Vector a)
+vectorOf (Datum.List ds) =
+  V.foldl (\(acc : Result String (Vector a)) (d : Datum) ->
+    pushed acc (fromDatum d)) (Ok V.empty) ds
+vectorOf _ = Err "not a list"
+
+pushed : {a : Type} -> Result String (Vector a) -> Result String a -> Result String (Vector a)
+pushed (Ok xs) (Ok x) = Ok (V.pushBack xs x)
+pushed (Err e) _ = Err e
+pushed _ (Err e) = Err e
+
+-- A constructor as a datum: its name, and its fields.
+@pub
+ctor : String -> Vector Datum -> Datum
+ctor name fields = Datum.Tag name fields
+
+-- The fields of a datum that is constructor `name` with `n` of them.
+@pub
+fieldsOf : String -> Int -> Datum -> Result String (Vector Datum)
+fieldsOf name n (Datum.Tag t ds)
+  | t == name and V.len ds == n = Ok ds
+  | otherwise = Err "not a `${name}`"
+fieldsOf name n _ = Err "not a `${name}`"
+
+-- Field `i` of `ds`, read back.
+@pub
+fieldAt : {a : Type} -> {auto r : Reflect a} -> Vector Datum -> Int -> Result String a
+fieldAt ds i =
+  case V.get ds i of
+    Just d -> fromDatum d
+    Nothing -> Err "no field ${i}"
+
+-- What a program has to give for a value it does not hold: Idyll's array read
+-- is total and needs something to answer, though no reader asks for a field
+-- its row does not have. Numbers, truths and strings need none; a language
+-- with a field of a type of its own (`Expr * { ty : MType }`) gives that
+-- type's.
+@pub
+trait Blank (a : Type) where
+  blank : () -> a

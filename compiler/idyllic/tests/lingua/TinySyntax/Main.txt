@@ -1,0 +1,51 @@
+-- A calculator's syntax and nothing else: Lingua's syntax! alone, the tree
+-- of a parse drawn. Built with IdyllBoot/vendor/'s Lingua by
+-- compiler/idyllic/tests/boot.rs's boot_builds_with_lingua_as_the_driver_does,
+-- which writes its manifest. The grammar is Lingua's examples/Calc's, and
+-- Tokens.idl is that example's lexer, as Scythe wrote it from its
+-- calc.scythe (Lingua 4d445b1acf461133fbbe143fa9471c4caa960bc6).
+
+use Lingua (syntax)
+use TinySyntax.Tokens (Token, foldToken)
+use Std.Tuple (fst)
+
+syntax! {
+  pub Calc
+  lexer Token
+  trivia { Whitespace, Comment }
+  tokens {
+    "let" = Let,
+    "=" = Equals,
+    ";" = Semi,
+    "(" = LParen,
+    ")" = RParen,
+    "," = Comma,
+    "+" = Plus,
+    "-" = Minus,
+    "*" = Star,
+    "/" = Slash,
+    "ident" = Ident _,
+    "int_number" = Number _
+  }
+  precedence Expr { left "+" "-", left "*" "/", postfix Call }
+  grammar {
+    File = Stmt*
+
+    Stmt = Let | ExprStmt
+    Let = "let" name:Name "=" value:Expr ";"
+    ExprStmt = Expr ";"
+
+    Expr = Literal | NameRef | Paren | Bin | Call
+    Literal = "int_number"
+    NameRef = "ident"
+    Paren = "(" Expr ")"
+    Bin = lhs:Expr op:("+" | "-" | "*" | "/") rhs:Expr
+    Call = callee:Expr ArgList
+    ArgList = "(" args:(Expr ("," Expr)*)? ")"
+
+    Name = "ident"
+  }
+}
+
+main : () -> () ! Console
+main u = putStrLn ("let x = 1 + 2 * f(3);\nx - ;\n" |> parseCalc |> fst |> drawCalc)

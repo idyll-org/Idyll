@@ -1,0 +1,203 @@
+-- Tests of the port's own for `Lingua.Internal.Format`, which the original tested only
+-- through the formatters its `format!` wrote: three trees -- comments, blank
+-- lines, a node no rule is for, an error node, an unfinished entry -- laid
+-- out at several widths, set in, and continued, compared with what the
+-- original wrote for the same trees and rules.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.String (concatAll)
+use Lingua.Internal.Green (Green)
+use Lingua.Internal.Green as G
+use Lingua.Internal.Format as F
+use Lingua.Internal.Format (Elem, Style)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+t : String -> String -> Green String
+t k s = G.token k s
+
+n : String -> List (Green String) -> Green String
+n k xs = G.node k (V.fromList xs)
+
+ws : String -> Green String
+ws s = G.token "Ws" s
+
+exprs : Vector String
+exprs = vec #["Bin", "Num", "Name", "Let", "Paren", "Call", "Raw"]
+
+rules : Vector (String, Vector Elem)
+rules =
+  vec #[
+    ("Let", vec #[
+      F.tok "let",
+      F.child (vec #["Name"]) False,
+      F.tok "=",
+      F.grouped (vec #[F.indented (vec #[F.line, F.child exprs False]), F.line, F.tok "in"]),
+      F.newline,
+      F.child exprs False
+    ]),
+    ("Bin", vec #[F.child exprs False, F.tok "+", F.indented (vec #[F.line, F.child exprs False])]),
+    ("Paren", vec #[F.tok "(", F.indented (vec #[F.cut, F.child exprs False]), F.cut, F.tok ")"]),
+    ("Call", vec #[
+      F.child (vec #["Name"]) False,
+      F.tight,
+      F.tok "(",
+      F.aligned (vec #[F.child exprs True]),
+      F.tight,
+      F.tok ")"
+    ]),
+    ("Seq", vec #[F.nogroup, F.child (vec #["Item"]) True]),
+    ("Item", vec #[F.child exprs False, F.tight, F.tok ";", F.newline]),
+    ("Within", vec #[F.groupedWithin 12 (vec #[F.tok "[", F.child exprs True, F.tok "]"])]),
+    ("Deep", vec #[F.tok "do", F.indentedBy 4 (vec #[F.newline, F.child exprs True])])
+  ]
+
+triv : String -> Bool
+triv k = k == "Ws" or k == "Comment"
+
+styled : Int -> Style String
+styled w = F.style 2 w (\(k : String) -> k) triv rules
+
+num : String -> Green String
+num s = n "Num" #[t "Int" s]
+
+name : String -> Green String
+name s = n "Name" #[t "Id" s]
+
+tree1 : Green String
+tree1 =
+  n "Seq" #[
+    n "Item" #[
+      n "Let" #[
+        t "Kw" "let",
+        ws " ",
+        name "total",
+        ws " ",
+        t "Op" "=",
+        ws "\n   ",
+        n "Bin" #[
+          num "1",
+          ws " ",
+          t "Op" "+",
+          ws "  ",
+          n "Paren" #[t "Op" "(", num "2", ws " ", t "Op" "+", ws " ", name "three", t "Op" ")"]
+        ],
+        ws " ",
+        t "Kw" "in",
+        ws "\n",
+        n "Call" #[
+          name "show",
+          t "Op" "(",
+          name "total",
+          ws " ",
+          num "4",
+          ws " ",
+          num "55",
+          t "Op" ")"
+        ]
+      ],
+      t "Op" ";"
+    ],
+    ws "\n\n\n",
+    t "Comment" "-- a comment",
+    ws "\n",
+    n "Item" #[
+      n "Raw" #[
+        t "Id" "keep",
+        ws "   ",
+        t "Id" "as",
+        ws "\n      ",
+        t "Id" "it",
+        ws " ",
+        t "Comment" "-- was"
+      ],
+      t "Op" ";"
+    ],
+    ws "\n",
+    n "Item" #[
+      n "Within" #[
+        t "Op" "[",
+        num "1",
+        ws " ",
+        num "2",
+        ws " ",
+        num "3",
+        ws " ",
+        num "4",
+        ws " ",
+        num "5",
+        t "Op" "]"
+      ],
+      t "Op" ";"
+    ],
+    ws "  ",
+    t "Comment" "-- end of line",
+    ws "\n",
+    n "Item" #[n "Deep" #[t "Kw" "do", ws " ", name "a", ws " ", name "b"], t "Op" ";"],
+    ws "\n"
+  ]
+
+tree2 : Green String
+tree2 =
+  n "Let" #[
+    t "Kw" "let",
+    ws " ",
+    name "x",
+    ws " ",
+    t "Op" "=",
+    ws "\n",
+    n "Bin" #[num "1", ws " ", t "Op" "+"]
+  ]
+
+tree3 : Green String
+tree3 =
+  n "Seq" #[
+    n "Item" #[
+      n "Let" #[
+        t "Kw" "let",
+        ws " ",
+        name "y",
+        ws " ",
+        t "Op" "=",
+        ws " ",
+        n "ErrorNode" #[t "Op" "?"],
+        num "7",
+        ws "\n    ",
+        t "Kw" "in",
+        ws "\n        ",
+        name "y"
+      ],
+      t "Op" ";"
+    ],
+    ws "\n"
+  ]
+
+atWidth : String -> Green String -> Int -> String
+atWidth label g w =
+  "== " ++ label ++ " width " ++ showInt w ++ "\n" ++ F.formatWithin (styled 0) w g ++ "\n"
+
+shown : String -> Green String -> String
+shown label g =
+  S.join "" (V.toList (V.map (\(w : Int) -> atWidth label g w) (vec #[
+    0,
+    8,
+    16,
+    30,
+    80
+  ]))) ++ "== " ++ label ++ " continuation [" ++ F.continuation (styled 0) g ++ "]\n"
+
+@test
+eachTreeIsLaidOutAsTheOriginalLaidItOut : () -> () ! Test
+eachTreeIsLaidOutAsTheOriginalLaidItOut u =
+  assertEq (shown "tree1" tree1 ++ shown "tree2" tree2 ++ shown "tree3" tree3) expected "at each width, set in, and the next line's indent"
+
+-- What the original wrote for the same cases.
+expected : String
+expected =
+  concatAll #[
+    "== tree1 width 0\nlet total =\n  1 +  (2 + three) in\nshow(total 4 55);\n\n\n-- a comment\nkeep   as\nit -- was;\n[1 2 3 4 5];  -- end of line\ndo a b;\n\n== tree1 width 8\nlet total =\n  1 +\n    (\n      2\n    + three )\nin\nshow( total 4 55);\n\n-- a comment\nkeep   as\n      it -- was\n;\n[ 1 2 3 4 5 ] ;\n-- end of line\ndo\n    a b ;\n\n== tree1 width 16\nlet total =\n  1 +\n    (2+ three )\nin\nshow( total 4 55);\n\n-- a comment\nkeep   as\n      it -- was\n;\n[ 1 2 3 4 5 ] ;\n-- end of line\ndo\n    a b ;\n\n== tree1 width 30\nlet total = 1 + (2+ three ) in\nshow( total 4 55);\n\n-- a comment\nkeep   as\n      it -- was\n;\n[ 1 2 3 4 5 ] ;\n-- end of line\ndo\n    a b ;\n\n== tree1 width 80\nlet total = 1 + (2+ three ) in\nshow( total 4 55);\n\n-- a comment\nkeep   as\n      it -- was\n;\n[ 1 2 3 4 5 ] ;\n-- end of line\ndo\n    a b ;\n\n== tree1 continuation []\n== tree2 width 0\nlet x =\n  1 +\n== tree2 width 8\nlet x =\n  1 +\n== tree2 width 16\nlet x = 1 +\n== tree2 width 30\nlet x = 1 +\n== tree2 width 80\nlet x = 1 +\n== tree2 continuation [    ]\n== tree3 width 0\nlet y = ?7\nin\ny;\n\n== tree3 width 8\nlet y =\n  ? 7\nin\ny;\n\n== tree3 width 16\nlet y = ? 7 in\ny;\n\n== tree3 width 30\nlet y = ? 7 in\ny;\n\n== tree3 width 80\nlet y = ? 7 in\ny;\n\n== tree3 continuation []\n"
+  ]

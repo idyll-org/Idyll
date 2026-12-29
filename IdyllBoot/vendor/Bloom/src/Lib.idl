@@ -1,0 +1,15 @@
+-- Bloom: styles for terminal text -- colours and effects -- and the ANSI
+-- escape sequences that turn them on and off. A port of Rust's `anstyle`
+-- crate, version 1.0.14.
+--
+--   use Bloom (style, bold, withFg, Ansi, Red, render, renderReset, paint)
+--
+--   warning = bold (withFg (Just (Ansi Red)) style)
+--   paint warning "careful"  -- "\U0000001B[1m\U0000001B[31mcareful\U0000001B[0m"
+
+@pub use Bloom.Color.*
+@pub use Bloom.Color.AnsiColor.*
+@pub use Bloom.Color.Color.*
+@pub use Bloom.Effects.*
+@pub use Bloom.Effects.Effect.*
+@pub use Bloom.Style.*

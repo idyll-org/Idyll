@@ -1,0 +1,2009 @@
+-- Lingua.Internal.Make: a build system over compilation units.
+--
+-- A **unit** is a directory with a manifest in it: a file named by the
+-- build's `manifest`, each line of which is a unit it depends on, as a path
+-- from it. Its sources are its files ending in the build's `ext`. The build
+-- system works out the graph of units from the one it is asked to build, and
+-- gives each to the compiler -- a function of a `Given`: its sources, the
+-- interfaces of the units it depends on, and a directory of its own to write
+-- into -- in dependency order, each on a thread of its own as soon as the
+-- units it depends on are done (`onThreads`), or one after another
+-- (`inTurn`, a build with no thread in it).
+--
+-- What happens between units is the build system's: a unit is compiled again
+-- only if its sources, or an interface it was compiled against, are not what
+-- they were -- so a change to a unit that leaves its interface as it was
+-- compiles that unit and nothing that depends on it. What was built is kept
+-- between runs under `target`: fingerprints in `lingua-build.json`, and each
+-- unit's interface -- a `Lingua.Data.Datum`, as JSON -- in a file of its own
+-- under `interfaces`, read only when something needs it. What happens inside
+-- a unit is the compiler's: its own queries, its own threads, its own cache in
+-- the directory it is given.
+--
+-- The compiler is held to that. It runs under a handler for `Fs` through
+-- which it can read its unit's sources and what is in its own directory, and
+-- write only in that directory; anything else it asks for fails -- and what it
+-- may not read is not there, to anything that asks whether it is -- so a read
+-- the build system did not know about cannot leave a unit's answer stale.
+--
+-- A language whose units say more than a list of paths says how to read a
+-- manifest (`deps`, of the root unit, a unit's directory and its manifest's
+-- text), and one whose sources are not the files beside the manifest says
+-- where they are (`files`). A language whose program is more than its units'
+-- interfaces says how it is put together: a link, a function of a `Linking`,
+-- run once every unit is built, and again only if a unit was compiled from
+-- something else than it was the last time it ran.
+--
+-- Everything the build runs -- the compiler, the link, a manifest's reader --
+-- runs in `Runtime`: a unit may be compiled on a thread of its own, and a
+-- thread does only what the runtime answers.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.HashMap as HashMap
+use Std.Collections.HashMap (HashMap)
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Hash (Hash, hash)
+use Std.Tuple (fst, snd)
+use Std.Path as Path
+use Std.Json as J
+use Std.Json (Json)
+use Std.Thread as Thread
+use Std.Sort (sortBy)
+use Std.Collections.List as L
+use Std.Num.Int (max)
+use Std.Ordering (Ordering)
+use Std.Ordering.Ordering.*
+use Lingua.Data (Datum, Reflect, toDatum, fromDatum)
+use Lingua.Internal.Query (datumJson, jsonDatum)
+use Lingua.Internal.Resolve as R
+
+okOf : {a b : Type} -> Result a b -> Maybe b
+okOf (Ok x) = Just x
+okOf (Err _) = Nothing
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+has : String -> Vector String -> Bool
+has x xs = V.any (\(y : String) -> y == x) xs
+
+showI : Int -> String
+showI n = S.fromInt n
+
+sortStrings : Vector String -> Vector String
+sortStrings xs = xs |> V.toList |> sortBy S.compare |> V.fromList
+
+joinWith : String -> Vector String -> String
+joinWith sep xs = S.join sep (V.toList xs)
+
+-- --- what a compiler reads and writes -------------------------------------
+
+-- The file system as a compiler under the build sees it: what it reads and
+-- writes goes through these, which the build answers -- only its unit's
+-- sources and its own directory are there to it. They are the prelude's
+-- `Fs`, under names of their own (the prelude's operations take their paths
+-- linearly, so a handler of them cannot look at a path and pass it on); a
+-- compiler that asks `Fs` itself is refused, whatever it asks for.
+@pub
+effect Files where
+  readFile : String -> Result String String
+  writeFile : String -> String -> Result String ()
+  appendFile : String -> String -> Result String ()
+  deleteFile : String -> Result String ()
+  makeDir : String -> Result String ()
+  makeDirAll : String -> Result String ()
+  deleteDir : String -> Result String ()
+  deleteDirAll : String -> Result String ()
+  moveFile : String -> String -> Result String ()
+  copyFile : String -> String -> Result String Int
+  listFiles : String -> Result String (List String)
+  fileExists : String -> Bool
+  isFileAt : String -> Bool
+  isDirAt : String -> Bool
+
+-- What a compiler, a link and a language's readers run in: the runtime and
+-- `Files`.
+@pub
+effect Building = {Files, Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread}
+
+-- --- a unit ------------------------------------------------------------------
+
+-- What the compiler is given: the unit's directory, its sources -- each path
+-- and its text -- the interface of each unit it depends on, by directory,
+-- and the directory it may write into.
+@pub
+data Given i = Given String (Vector (String, String)) (Vector (String, i)) String
+
+use Given.*
+
+@pub
+unitDir : {i : Type} -> Given i -> String
+unitDir (Given d _ _ _) = d
+
+@pub
+unitSources : {i : Type} -> Given i -> Vector (String, String)
+unitSources (Given _ s _ _) = s
+
+@pub
+unitImports : {i : Type} -> Given i -> Vector (String, i)
+unitImports (Given _ _ is _) = is
+
+@pub
+unitOut : {i : Type} -> Given i -> String
+unitOut (Given _ _ _ o) = o
+
+-- What a link is given: the root unit's directory, every unit of the build
+-- in dependency order -- its directory, its interface and the directory it
+-- wrote into -- and the directory the link may write into.
+@pub
+data Linking i = Linking String (Vector (String, i, String)) String
+
+use Linking.*
+
+@pub
+linkRoot : {i : Type} -> Linking i -> String
+linkRoot (Linking r _ _) = r
+
+@pub
+linkUnits : {i : Type} -> Linking i -> Vector (String, i, String)
+linkUnits (Linking _ us _) = us
+
+@pub
+linkOut : {i : Type} -> Linking i -> String
+linkOut (Linking _ _ o) = o
+
+-- --- the graph ---------------------------------------------------------------
+
+-- How units are found: the manifest's name, the sources' ending, the
+-- profile a build keeps what it builds under (`""` for none), what the
+-- language says of its compiler (`salt`), and -- when the language says --
+-- how to read a manifest (`deps`) and where a unit's sources are (`files`).
+@pub
+record Units = {
+  manifest : String,
+  ext : String,
+  sub : String,
+  salt : String,
+  deps : Maybe (String -> String -> String -> Result String (Vector String) ! Runtime),
+  files : Maybe (String -> Vector String ! Runtime)
+}
+
+-- Units with a manifest named `manifest` and sources ending in `ext`, and
+-- nothing else said.
+@pub
+units : String -> String -> Units
+units manifest ext =
+  Units { manifest = manifest, ext = ext, sub = "", salt = "", deps = Nothing, files = Nothing }
+
+-- The units `dir` depends on, as its manifest names them -- or why they
+-- cannot be read.
+depsOf : Units -> String -> String -> Result String (Vector String) ! Runtime
+depsOf us root dir =
+  case readToString (Path.join dir us.manifest) of
+    Err _ -> Err (dir ++ " is not a unit: it has no `" ++ us.manifest ++ "`")
+    Ok text -> depsRead us root dir text
+
+depsRead : Units -> String -> String -> String -> Result String (Vector String) ! Runtime
+depsRead us root dir text =
+  case us.deps of
+    Just read ->
+      case read root dir text of
+        Ok ds -> Ok (V.map Path.normalize ds)
+        Err e -> Err e
+    Nothing ->
+      Ok (V.map (\(l : String) ->
+        l |> S.trim |> Path.join dir |> Path.normalize) (V.filter listed (vec (S.lines text))))
+
+listed : String -> Bool
+listed l = (l |> S.trim |> S.isEmpty |> not) and (l |> S.trim |> S.startsWith "#" |> not)
+
+-- A unit's sources: where the language says, or its files ending in `ext`.
+filesOf : Units -> String -> Vector String ! Runtime
+filesOf us dir =
+  case us.files of
+    Just list -> sortStrings (list dir)
+    Nothing ->
+      M.withDefault V.empty (M.map vec (okOf (readDir dir)))
+        |> V.filter (\(f : String) -> S.endsWith us.ext f)
+        |> V.map (\(f : String) -> Path.join dir f)
+        |> sortStrings
+
+-- Every unit `root` reaches, each with the units it depends on -- or the
+-- first thing wrong: a unit that is not one, or units that depend on each
+-- other in a circle.
+graph : Units -> String -> Result String (Vector (String, Vector String)) ! Runtime
+graph us root = graphOf us root (vec #[root])
+
+-- The same of several roots, each unit once whichever reaches it: `home` is
+-- the root a language's `deps` is told of.
+graphOf
+   : Units
+  -> String
+  -> Vector String
+  -> Result String (Vector (String, Vector String)) ! Runtime
+graphOf us home roots =
+  V.foldl (\(acc : Result String (Vector (String, Vector String))) (r : String) ->
+    case acc of
+      Err e -> Err e
+      Ok done -> visit us (Path.normalize home) V.empty done (Path.normalize r)) (Ok V.empty) roots
+
+@terminating
+visit
+   : Units
+  -> String
+  -> Vector String
+  -> Vector (String, Vector String)
+  -> String
+  -> Result String (Vector (String, Vector String)) ! Runtime
+visit us root path done dir
+  | V.any (\(d : (String, Vector String)) -> fst d == dir) done = Ok done
+  | has dir path = Err (circle path dir)
+  | otherwise =
+    case depsOf us root dir of
+      Err why -> Err why
+      Ok deps -> visitDeps us root path done dir deps
+
+@terminating
+visitDeps
+   : Units
+  -> String
+  -> Vector String
+  -> Vector (String, Vector String)
+  -> String
+  -> Vector String
+  -> Result String (Vector (String, Vector String)) ! Runtime
+visitDeps us root path done dir deps =
+  case V.foldl (\(acc : Result String (Vector (String, Vector String))) (d : String) ->
+    case acc of
+      Err e -> Err e
+      Ok ds -> visit us root (V.pushBack path dir) ds d) (Ok done) deps of
+    Err e -> Err e
+    Ok ds -> Ok (V.pushBack ds (dir, deps))
+
+circle : Vector String -> String -> String
+circle path dir =
+  let at =
+        V.foldl (\(a : Int) (i : Int) ->
+          if V.get path i == Just dir then i else a) 0 (V.range 0 (V.len path))
+  in "the units " ++ joinWith " -> " (V.pushBack (V.drop path at) dir) ++ " depend on each other in a circle"
+
+-- The units in rounds: each round's units depend only on earlier rounds'.
+-- The order a build in turn takes them in.
+@pub
+rounds : Vector (String, Vector String) -> Vector (Vector String)
+rounds us = roundsFrom us V.empty
+
+@terminating
+roundsFrom : Vector (String, Vector String) -> Vector String -> Vector (Vector String)
+roundsFrom us placed =
+  let left = V.filter (\(u : (String, Vector String)) -> not (has (fst u) placed)) us
+      ready =
+        V.map (\(u : (String, Vector String)) -> fst u) (V.filter (\(u : (String, Vector String)) ->
+          V.all (\(d : String) -> has d placed) (snd u)) left)
+  in if V.isEmpty left or V.isEmpty ready
+    then V.empty
+    else V.pushFront (roundsFrom us (V.append placed ready)) ready
+
+-- --- what was built before ---------------------------------------------------
+
+-- For each unit built: the fingerprint of its sources, of each interface it
+-- was compiled against, and of its own interface. The interface itself is in
+-- a file of its own (`interfacePath`), read only when something needs it.
+@derive(Debug, PartialEq)
+data Built = Built Int (Vector (String, Int)) Int
+
+use Built.*
+
+-- How what is kept is laid out: a build by another layout is no build.
+layout : Int
+layout = 4
+
+-- Where a build keeps what it builds: `target`, or -- for a build with
+-- profiles -- a directory of the profile's own in it.
+home : String -> String -> String
+home root sub
+  | S.isEmpty sub = Path.joinAll #[root, "target"]
+  | otherwise = Path.joinAll #[root, "target", sub]
+
+statePath : String -> String -> String
+statePath root sub = Path.join (home root sub) "lingua-build.json"
+
+readJson : String -> Maybe Json ! Runtime
+readJson path = path |> readToString |> okOf |> M.andThen (\(text : String) -> okOf (J.parse text))
+
+-- Whether what is kept was kept by this compiler and this layout: what
+-- another compiler built says nothing about what this one would.
+ours : Json -> Bool ! Runtime
+ours state =
+  let c = M.andThen J.asString (J.get "compiler" state)
+      l = M.andThen J.asInt (J.get "lingua" state)
+  in c == Just (compilerId ()) and l == Just layout
+
+-- What the units were compiled from when each link last ran, as one number,
+-- by the directory it wrote into.
+loadLinks : String -> String -> Vector (String, Int) ! Runtime
+loadLinks root sub =
+  case readJson (statePath root sub) of
+    Nothing -> V.empty
+    Just state ->
+      if not (ours state)
+        then V.empty
+        else V.concatMap (\(l : (String, Json)) ->
+          case J.asInt (snd l) of
+            Just f -> V.singleton (fst l, f)
+            Nothing -> V.empty) (M.withDefault V.empty (M.andThen J.asObject (J.get "links" state)))
+
+loadState : String -> String -> HashMap String Built ! Runtime
+loadState root sub =
+  case readJson (statePath root sub) of
+    Nothing -> HashMap.empty
+    Just state ->
+      if not (ours state)
+        then HashMap.empty
+        else case M.andThen J.asObject (J.get "units" state) of
+          Nothing -> HashMap.empty
+          Just us ->
+            V.foldl (\(m : HashMap String Built) (u : (String, Json)) ->
+              case builtOf (snd u) of
+                Just b -> HashMap.insert (fst u) b m
+                Nothing -> m) HashMap.empty us
+
+-- The compiler running this build, as far as it can tell: the program the
+-- process is, how long it is, and when it was written, which a rebuilt
+-- compiler always changes. A driver that knows better -- or a test that
+-- plays another compiler -- says so in `LINGUA_COMPILER`.
+@pub
+compilerId : () -> String ! Runtime
+compilerId u =
+  case getEnv "LINGUA_COMPILER" of
+    Just named -> named
+    Nothing -> runningCompiler ()
+
+runningCompiler : () -> String ! Runtime
+runningCompiler u =
+  let exe = currentExe ()
+  in if S.isEmpty exe
+    then ""
+    else case metadata exe of
+      Ok m -> exe ++ "#" ++ showI m.len ++ "#" ++ showI m.modified
+      Err _ -> ""
+
+builtOf : Json -> Maybe Built
+builtOf j =
+  case (M.andThen J.asInt (J.get "sources" j), M.andThen J.asArray (J.get "against" j), M.andThen J.asInt (J.get "fingerprint" j)) of
+    (Just s, Just ds, Just f) -> Just (Built s (V.concatMap againstOf ds) f)
+    _ -> Nothing
+
+againstOf : Json -> Vector (String, Int)
+againstOf d =
+  case (M.andThen J.asString (J.index 0 d), M.andThen J.asInt (J.index 1 d)) of
+    (Just n, Just h) -> V.singleton (n, h)
+    _ -> V.empty
+
+-- Where the interface of unit `dir` is kept: beside the units' own
+-- directories and not in one, so that no compiler can read another's but
+-- through what the build gives it.
+interfacePath : String -> String -> String -> String
+interfacePath root sub dir =
+  Path.joinAll #[home (Path.normalize root) sub, "interfaces", outName root dir ++ ".json"]
+
+-- A unit's interface, as it was written when the unit was last compiled.
+readInterface
+   : {i : Type}
+  -> String
+  -> String
+  -> String
+  -> (Datum -> Result String i)
+  -> Maybe i ! Runtime
+readInterface root sub dir decode = readKept (interfacePath root sub dir) decode
+
+readKept : {i : Type} -> String -> (Datum -> Result String i) -> Maybe i ! Runtime
+readKept path decode =
+  path |> readJson |> M.andThen jsonDatum |> M.andThen (\(d : Datum) -> okOf (decode d))
+
+-- Whether it was written: `Err` says why not. Written aside and moved into
+-- place, so that a build running beside this one never reads half of it.
+writeInterface : String -> Datum -> Result String () ! Runtime
+writeInterface path d =
+  let made = M.map createDirAll (Path.parent path)
+      aside = path ++ "." ++ showI (currentPid ())
+  in case d |> datumJson |> J.render |> writeString aside of
+    Err why -> Err ("could not write " ++ path ++ ": " ++ why ++ "\n")
+    Ok _ ->
+      case rename aside path of
+        Err why -> Err ("could not write " ++ path ++ ": " ++ why ++ "\n")
+        Ok _ -> Ok ()
+
+-- What an interface is known by: its fingerprint, the hash of what it is
+-- written down as.
+fingerprintOf : {i : Type} -> (i -> Datum) -> i -> Int
+fingerprintOf encode x = hash (J.render (datumJson (encode x)))
+
+namesIn : String -> Vector String ! Runtime
+namesIn dir = M.withDefault V.empty (M.map vec (okOf (readDir dir)))
+
+-- Remove what is under `target/units` that no unit of the build owns: a unit
+-- no longer depended on, or one named another way by an older Lingua.
+prune : String -> String -> Vector String -> () ! Runtime
+prune root sub owned =
+  let unitsDir = Path.join (home (Path.normalize root) sub) "units"
+      interfaces = Path.join (home (Path.normalize root) sub) "interfaces"
+      a =
+        V.foldl (\(u : ()) (name : String) ->
+          if has name owned
+            then u
+            else name |> Path.join unitsDir |> removeDirAll |> dropped) () (namesIn unitsDir)
+  in V.foldl (\(u : ()) (name : String) ->
+    -- A unit's interface, or one being written beside it -- by this build
+    -- or by another of the same units running now.
+    if V.any (\(o : String) -> S.startsWith (o ++ ".json") name) owned
+      then u
+      else name |> Path.join interfaces |> removeFile |> dropped) () (namesIn interfaces)
+
+dropped : Result String () -> ()
+dropped r = ()
+
+saveState : String -> String -> HashMap String Built -> Vector (String, Int) -> () ! Runtime
+saveState root sub state links =
+  let us = V.map (\(p : (String, Built)) -> (fst p, builtJson (snd p))) (HashMap.toVec state)
+      made = createDirAll (home root sub)
+      aside = statePath root sub ++ "." ++ showI (currentPid ())
+      w =
+        vec #[
+          ("lingua", J.jInt layout),
+          ("compiler", J.jString (compilerId ())),
+          ("units", J.jObject us),
+          ("links", J.jObject (V.map (\(l : (String, Int)) -> (fst l, J.jInt (snd l))) links))
+        ]
+          |> J.jObject
+          |> J.render
+          |> writeString aside
+  in sub |> statePath root |> rename aside |> dropped
+
+builtJson : Built -> Json
+builtJson (Built s ds f) =
+  J.jObject (vec #[
+    ("sources", J.jInt s),
+    ("against", J.jArray (V.map (\(d : (String, Int)) ->
+      J.jArray (vec #[J.jString (fst d), J.jInt (snd d)])) ds)),
+    ("fingerprint", J.jInt f)
+  ])
+
+-- --- building ----------------------------------------------------------------
+
+-- How a unit went.
+@pub
+@derive(Debug, PartialEq)
+data Outcome = Compiled | Fresh | Broke String | Blocked String
+
+use Outcome.*
+
+-- What came of a unit: its directory, how it went, what was built (nothing
+-- if it was not), and its interface, if it was compiled in this build.
+@pub
+data Done i = Done String Outcome (Maybe Built) (Maybe i)
+
+use Done.*
+
+dirOf : {i : Type} -> Done i -> String
+dirOf (Done d _ _ _) = d
+
+-- A build's options: what a unit's are, from its directory and its
+-- manifest's text (`resolve`) -- or why they cannot be read -- and what of
+-- them compiling and linking each depend on, as a number.
+@pub
+record BuildOptions o = {
+  resolve : String -> String -> Result String o ! Runtime,
+  compileKey : o -> Int,
+  linkKey : o -> Int
+}
+
+@pub
+buildOptions
+   : {o : Type}
+  -> (String -> String -> Result String o ! Runtime)
+  -> (o -> Int)
+  -> (o -> Int)
+  -> BuildOptions o
+buildOptions r c l = BuildOptions { resolve = r, compileKey = c, linkKey = l }
+
+-- A build with no options: every unit's are nothing, and nothing depends on
+-- them.
+@pub
+noOptions : BuildOptions ()
+noOptions = buildOptions noResolve (\(o : ()) -> 0) (\(o : ()) -> 0)
+
+noResolve : String -> String -> Result String () ! Runtime
+noResolve dir manifest = Ok ()
+
+-- When each unit is compiled: given how a unit is planned from what is done
+-- so far, how a plan is carried out, what is left to do once it is known,
+-- how what came of it is said, and the units, each with those it depends on.
+@pub
+effect Scheduling = Runtime
+
+-- The unit at `root`, and every unit it depends on, brought up to date: each
+-- said as it goes, and whether all of them are. `schedule` is `onThreads` or
+-- `inTurn`; `link`, if the language has one, puts the program together once
+-- they all are. A unit is compiled with its own options, and they are part
+-- of what it is compiled from.
+@pub
+makeUnits
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> Units
+  -> String
+  -> BuildOptions o
+  -> (o -> Given i -> Result String i ! Building)
+  -> Maybe (o -> Linking i -> Result String () ! Building)
+  -> (i -> Datum)
+  -> (Datum -> Result String i)
+  -> Bool ! Runtime
+makeUnits parallel lang us root opts compile link encode decode =
+  made parallel lang us root (V.singleton (Path.normalize root, linkDirIn root us.sub)) True opts compile link encode decode
+
+-- The same of several roots, kept in `home`'s `target`: every unit they reach
+-- as one graph, each compiled once, and the link run for each root by itself,
+-- each in a directory of its own (`linkDirOf`). It takes away nothing it did
+-- not reach: what another root built is there when that root is built again.
+@pub
+makeRoots
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> Units
+  -> String
+  -> Vector String
+  -> BuildOptions o
+  -> (o -> Given i -> Result String i ! Building)
+  -> Maybe (o -> Linking i -> Result String () ! Building)
+  -> (i -> Datum)
+  -> (Datum -> Result String i)
+  -> Bool ! Runtime
+makeRoots parallel lang us base roots opts compile link encode decode =
+  let each =
+        V.foldl (\(acc : Vector String) (r : String) ->
+          if has r acc then acc else V.pushBack acc r) V.empty (V.map Path.normalize roots)
+  in if V.isEmpty each
+    then sayFailed ("there are no roots to build in " ++ base)
+    else made parallel lang us base (V.map (\(r : String) ->
+      (r, linkDirOf base us.sub r)) each) False opts compile link encode decode
+
+-- Say that a build cannot be made, and answer that it was not.
+@pub
+sayFailed : String -> Bool ! Runtime
+sayFailed why = let u = sayError why in False
+
+-- Each root's options, in turn, or the first thing wrong.
+rootOptions
+   : {o : Type}
+  -> Units
+  -> BuildOptions o
+  -> Vector (String, String)
+  -> Result String (Vector (String, String, o)) ! Runtime
+rootOptions us opts places =
+  V.foldl (\(acc : Result String (Vector (String, String, o))) (p : (String, String)) ->
+    case acc of
+      Err e -> Err e
+      Ok os ->
+        case opts.resolve (fst p) (M.withDefault "" (okOf (readToString (Path.join (fst p) us.manifest)))) of
+          Err e -> Err e
+          Ok x -> Ok (V.pushBack os (fst p, snd p, x))) (Ok V.empty) places
+
+-- A build kept at `base` of `places`, each root and where its link writes:
+-- the whole of what is kept there, or -- not `whole` -- a part of it.
+made
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> Units
+  -> String
+  -> Vector (String, String)
+  -> Bool
+  -> BuildOptions o
+  -> (o -> Given i -> Result String i ! Building)
+  -> Maybe (o -> Linking i -> Result String () ! Building)
+  -> (i -> Datum)
+  -> (Datum -> Result String i)
+  -> Bool ! Runtime
+made parallel lang us base places whole opts compile link encode decode =
+  case (graphOf us base (V.map (\(p : (String, String)) ->
+    fst p) places), rootOptions us opts places) of
+    (Err why, _) -> sayFailed why
+    (_, Err why) -> sayFailed why
+    (Ok graphed, Ok roots) ->
+      madeOf parallel lang us base whole opts compile link encode decode graphed roots
+
+madeOf
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> Units
+  -> String
+  -> Bool
+  -> BuildOptions o
+  -> (o -> Given i -> Result String i ! Building)
+  -> Maybe (o -> Linking i -> Result String () ! Building)
+  -> (i -> Datum)
+  -> (Datum -> Result String i)
+  -> Vector (String, Vector String)
+  -> Vector (String, String, o)
+  -> Bool ! Runtime
+madeOf parallel lang us base whole opts compile link encode decode graphed roots =
+  let sub = us.sub
+      before = loadState base sub
+      done =
+        scheduled parallel (planFor us base before graphed decode opts) (carryOut encode compile) (keeping base sub encode) (reported lang base) graphed
+      dirs = V.map (\(u : (String, Vector String)) -> fst u) graphed
+      kept =
+        if not whole
+          then before
+          else V.foldl (\(m : HashMap String Built) (kv : (String, Built)) ->
+            if has (fst kv) dirs
+              then HashMap.insert (fst kv) (snd kv) m
+              else m) HashMap.empty (HashMap.toVec before)
+      state =
+        V.foldl (\(m : HashMap String Built) (d : Done i) ->
+          case d of
+            Done dir _ (Just b) _ -> HashMap.insert dir b m
+            _ -> m) kept done
+      pruned = if whole then prune base sub (V.map (\(d : String) -> outName base d) dirs) else ()
+      compiled = V.len (V.filter (\(d : Done i) -> outcomeOf d == Compiled) done)
+      fresh = V.len (V.filter (\(d : Done i) -> outcomeOf d == Fresh) done)
+      failed = V.len (V.filter (\(d : Done i) -> failedOutcome (outcomeOf d)) done)
+      w =
+        writeOutput (lang ++ ": " ++ showI compiled ++ " compiled, " ++ showI fresh ++ " up to date" ++ (if failed > 0
+          then ", " ++ showI failed ++ " failed"
+          else "") ++ "\n")
+      was = loadLinks base sub
+      -- What is kept is written again only when it is not what was read: a
+      -- build that compiled nothing writes nothing.
+      same = compiled == 0 and HashMap.size state == HashMap.size before
+  in case link of
+    Nothing -> let k = keepState base sub state same was was in failed == 0
+    Just put ->
+      let ran = linkAll whole base sub opts put decode done graphed state roots was
+          k = keepState base sub state same was (fst ran)
+      in snd ran
+
+scheduled
+   : {o i : Type}
+  -> Bool
+  -> (Vector (Done i) -> String -> Plan o i ! Runtime)
+  -> (Plan o i -> Done i ! Runtime)
+  -> (Done i -> Maybe (() -> Result String () ! Runtime))
+  -> (Done i -> Done i ! Runtime)
+  -> Vector (String, Vector String)
+  -> Vector (Done i) ! Runtime
+scheduled parallel planOf work keep report graphed
+  | parallel = onThreads planOf work keep report graphed
+  | otherwise = inTurn planOf work keep report graphed
+
+planFor
+   : {o i : Type}
+  -> Units
+  -> String
+  -> HashMap String Built
+  -> Vector (String, Vector String)
+  -> (Datum -> Result String i)
+  -> BuildOptions o
+  -> Vector (Done i)
+  -> String
+  -> Plan o i ! Runtime
+planFor us base before graphed decode opts done dir =
+  plan us base before done dir (M.withDefault V.empty (M.map (\(u : (String, Vector String)) ->
+    snd u) (V.find (\(u : (String, Vector String)) -> fst u == dir) graphed))) decode opts
+
+keepState
+   : String
+  -> String
+  -> HashMap String Built
+  -> Bool
+  -> Vector (String, Int)
+  -> Vector (String, Int)
+  -> () ! Runtime
+keepState base sub state same was links
+  | same and links == was = ()
+  | otherwise = saveState base sub state links
+
+outcomeOf : {i : Type} -> Done i -> Outcome
+outcomeOf (Done _ o _ _) = o
+
+failedOutcome : Outcome -> Bool
+failedOutcome (Broke _) = True
+failedOutcome (Blocked _) = True
+failedOutcome _ = False
+
+writeOutput : String -> () ! Runtime
+writeOutput s = putStr s
+
+-- Each root's link, once every unit it reaches is built: unless they are
+-- compiled from what they were when it last ran, and what it wrote is there.
+-- It reads what its root reaches and no more.
+linkAll
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> String
+  -> BuildOptions o
+  -> (o -> Linking i -> Result String () ! Building)
+  -> (Datum -> Result String i)
+  -> Vector (Done i)
+  -> Vector (String, Vector String)
+  -> HashMap String Built
+  -> Vector (String, String, o)
+  -> Vector (String, Int)
+  -> (Vector (String, Int), Bool) ! Runtime
+linkAll whole base sub opts put decode done graphed state roots was =
+  let inOrder = V.concat (rounds graphed)
+      table =
+        V.foldl (\(m : HashMap String (Vector String)) (u : (String, Vector String)) ->
+          HashMap.insert (fst u) (snd u) m) HashMap.empty graphed
+      unbuilt =
+        V.concatMap (\(d : Done i) ->
+          case d of
+            Done dir _ Nothing _ -> V.singleton dir
+            _ -> V.empty) done
+  in V.foldl (\(acc : (Vector (String, Int), Bool)) (r : (String, String, o)) ->
+    linkOne whole base sub opts put decode done state inOrder table unbuilt acc r) (was, True) roots
+
+linkOne
+   : {o i : Type}
+  -> Bool
+  -> String
+  -> String
+  -> BuildOptions o
+  -> (o -> Linking i -> Result String () ! Building)
+  -> (Datum -> Result String i)
+  -> Vector (Done i)
+  -> HashMap String Built
+  -> Vector String
+  -> HashMap String (Vector String)
+  -> Vector String
+  -> (Vector (String, Int), Bool)
+  -> (String, String, o)
+  -> (Vector (String, Int), Bool) ! Runtime
+linkOne whole base sub opts put decode done state inOrder table unbuilt acc r =
+  case (acc, r) of
+    ((links, ok), (root, out, linkOptions)) ->
+      let reached = reachFrom table table root
+          these = V.filter (\(d : String) -> HashMap.member d reached) inOrder
+          from =
+            hash (opts.linkKey linkOptions, V.toList (V.concatMap (\(dir : String) ->
+              case HashMap.lookup dir state of
+                Just (Built s ds _) -> V.singleton (dir, s, V.toList ds)
+                Nothing -> V.empty) these))
+          others = V.filter (\(l : (String, Int)) -> fst l != out) links
+      in if V.any (\(d : String) -> has d unbuilt) these
+        then (links, False)
+        else if M.map (\(l : (String, Int)) -> snd l) (V.find (\(l : (String, Int)) ->
+          fst l == out) links) == Just from and exists out
+          then let v =
+                     writeOutput ("   Fresh link" ++ (if whole
+                       then ""
+                       else " " ++ relative base root) ++ "\n")
+               in acc
+          else let linking =
+                     Linking
+                       root
+                       (V.concatMap (\(dir : String) ->
+                         case interfaceIn base sub decode done dir of
+                           Just c -> V.singleton (dir, c, outDir base sub dir)
+                           Nothing -> V.empty) these)
+                       out
+               in case linkingIn (V.map (\(dir : String) -> outDir base sub dir) these) out (\(u
+                  : ()) ->
+                 put linkOptions linking) of
+                 Ok _ ->
+                   let v = writeOutput ("   Linked " ++ relative base root ++ "\n")
+                   in (V.pushBack others (out, from), ok)
+                 Err report -> let v = writeOutput ("   Failed link\n" ++ report) in (others, False)
+
+-- Where a build's link may write: a directory of its own under `target`.
+@pub
+linkDir : String -> String
+linkDir root = linkDirIn root ""
+
+-- The same, of a build as profile `sub`.
+@pub
+linkDirIn : String -> String -> String
+linkDirIn root sub = Path.join (home (Path.normalize root) sub) "link"
+
+-- The same, of `root` among the roots of a build kept in `home`.
+@pub
+linkDirOf : String -> String -> String -> String
+linkDirOf base sub root = Path.join (linkDirIn base sub) (outName base root)
+
+-- Each unit on a thread of its own, started as soon as every unit it depends
+-- on is done -- not when every unit that could have started with those is.
+-- A thread says what came of its unit on a channel, and each answer starts
+-- whatever it was the last thing in the way of.
+@pub
+onThreads
+   : {o i : Type}
+  -> (Vector (Done i) -> String -> Plan o i ! Runtime)
+  -> (Plan o i -> Done i ! Runtime)
+  -> (Done i -> Maybe (() -> Result String () ! Runtime))
+  -> (Done i -> Done i ! Runtime)
+  -> Vector (String, Vector String)
+  -> Vector (Done i) ! Runtime
+onThreads planOf work keep report us =
+  let ch = Thread.newChannel () in running ch planOf work keep report us V.empty Nil Nil V.empty
+
+@terminating
+running
+   : {o i : Type}
+  -> Channel (Done i)
+  -> (Vector (Done i) -> String -> Plan o i ! Runtime)
+  -> (Plan o i -> Done i ! Runtime)
+  -> (Done i -> Maybe (() -> Result String () ! Runtime))
+  -> (Done i -> Done i ! Runtime)
+  -> Vector (String, Vector String)
+  -> Vector String
+  -> List (Task ())
+  -> List (Task (String, Result String ()))
+  -> Vector (Done i)
+  -> Vector (Done i) ! Runtime
+running ch planOf work keep report us started tasks keepers done =
+  let finished = \(d : String) -> V.any (\(x : Done i) -> dirOf x == d) done
+      ready =
+        V.filter (\(u : (String, Vector String)) ->
+          not (has (fst u) started) and V.all finished (snd u)) us
+      begun =
+        V.toList (V.map (\(u : (String, Vector String)) ->
+          u |> fst |> planOf done |> startUnit ch work) ready)
+      started2 = V.append started (V.map (\(u : (String, Vector String)) -> fst u) ready)
+      tasks2 = L.append tasks begun
+  in if V.len started2 == V.len done
+    then let -- Every thread is waited for: a build is not done while a unit's
+         -- interface is still being kept, and a unit whose could not be is not
+         -- built.
+         a = Thread.awaitAll tasks2
+         ends = vec (Thread.awaitAll keepers)
+         in V.map (\(d : Done i) ->
+           case V.find (\(e : (String, Result String ())) -> fst e == dirOf d) ends of
+             Just (dir, Err why) -> report (unkept dir why)
+             _ -> d) done
+    else let r = report (Thread.receive ch)
+             keepers2 =
+               case keep r of
+                 Just later -> L.append keepers ((keepOnThread (dirOf r) later) :: Nil)
+                 Nothing -> keepers
+         in running ch planOf work keep report us started2 tasks2 keepers2 (V.pushBack done r)
+
+startUnit
+   : {o i : Type}
+  -> Channel (Done i)
+  -> (Plan o i -> Done i ! Runtime)
+  -> Plan o i
+  -> Task () ! Runtime
+startUnit ch work p = Thread.spawn (\(u : ()) -> Thread.send ch (work p))
+
+keepOnThread
+   : String
+  -> (() -> Result String () ! Runtime)
+  -> Task (String, Result String ()) ! Runtime
+keepOnThread dir later = Thread.spawn (\(u : ()) -> (dir, later ()))
+
+-- The units one after another, in an order that has each after the units it
+-- depends on.
+@pub
+inTurn
+   : {o i : Type}
+  -> (Vector (Done i) -> String -> Plan o i ! Runtime)
+  -> (Plan o i -> Done i ! Runtime)
+  -> (Done i -> Maybe (() -> Result String () ! Runtime))
+  -> (Done i -> Done i ! Runtime)
+  -> Vector (String, Vector String)
+  -> Vector (Done i) ! Runtime
+inTurn planOf work keep report us =
+  V.foldl (\(done : Vector (Done i)) (dir : String) ->
+    let r = work (planOf done dir)
+    in case keep r of
+      Just later ->
+        case later () of
+          Err why -> V.pushBack done (report (unkept dir why))
+          Ok _ -> V.pushBack done (report r)
+      Nothing -> V.pushBack done (report r)) V.empty (V.concat (rounds us))
+
+reported : {i : Type} -> String -> String -> Done i -> Done i ! Runtime
+reported lang root r = let w = writeOutput (said root (dirOf r) (outcomeOf r)) in r
+
+said : String -> String -> Outcome -> String
+said root dir outcome =
+  let name = relative root dir
+  in case outcome of
+    Compiled -> "   Compiled " ++ name ++ "\n"
+    Fresh -> "   Fresh " ++ name ++ "\n"
+    Broke report -> "   Failed " ++ name ++ "\n" ++ report
+    Blocked why -> "   Blocked " ++ name ++ ": " ++ why ++ "\n"
+
+-- Where unit `dir` of `root`'s build may write: a directory of its own under
+-- `target/units`, named for its path from the directory the root unit is in
+-- (`lib`, `app`) -- or, for one elsewhere, for its last part and a hash of the
+-- whole. A `_` stands between the parts of a path, so a path with one in a
+-- part has a hash too: `a_b/c` and `a/b_c` are not one unit.
+@pub
+outDir : String -> String -> String -> String
+outDir root sub dir = Path.joinAll #[home (Path.normalize root) sub, "units", outName root dir]
+
+@pub
+outName : String -> String -> String
+outName root dir
+  | name == d = hashedName (Path.fileName d) d
+  | V.any (\(p : String) -> S.contains "_" p) parts = hashedName (joinWith "_" parts) name
+  | otherwise = joinWith "_" parts
+  where
+    d = Path.normalize dir
+    name = relative root d
+    parts = vec (Path.components name)
+
+hashedName : String -> String -> String
+hashedName name whole = let h = hash whole in name ++ "-" ++ showI (if h < 0 then 0 - h else h)
+
+-- A unit's name: its path from the directory the root unit is in -- `lib`
+-- and `app`, side by side -- or the whole of it, for one elsewhere.
+relative : String -> String -> String
+relative root dir
+  | base == "." or base == "" = dir
+  | S.startsWith (base ++ "/") dir = S.drop dir (S.byteLength base + 1)
+  | otherwise = dir
+  where
+    base = root |> Path.normalize |> Path.parent |> M.withDefault "."
+
+-- What is to be done about a unit: nothing can be, since something it
+-- depends on failed; nothing need be, since what it would be compiled from
+-- is what it was; or it is to be compiled -- from its sources, read, and the
+-- interfaces it depends on, each with its fingerprint -- and its interface
+-- written where the build keeps it.
+@pub
+data Plan o i
+  = Stopped String String
+  | Kept String Built
+  | Ready String (Vector (String, String)) Int (Vector (String, i, Int)) String o
+
+use Plan.*
+
+-- What came of a unit already: its interface's fingerprint, if it was built.
+fingerprintIn : {i : Type} -> Vector (Done i) -> String -> Maybe Int
+fingerprintIn done d =
+  V.get (V.concatMap (\(x : Done i) ->
+    case x of
+      Done n _ (Just (Built _ _ f)) _ -> if n == d then V.singleton f else V.empty
+      _ -> V.empty) done) 0
+
+-- The interface of a unit that is done: the one its compiler just answered,
+-- or -- for a unit that was not compiled again -- the one kept from when it
+-- was.
+interfaceIn
+   : {i : Type}
+  -> String
+  -> String
+  -> (Datum -> Result String i)
+  -> Vector (Done i)
+  -> String
+  -> Maybe i ! Runtime
+interfaceIn root sub decode done d =
+  case V.find (\(x : Done i) -> dirOf x == d) done of
+    Just (Done _ _ _ (Just c)) -> Just c
+    Just (Done _ _ (Just _) Nothing) -> readInterface root sub d decode
+    _ -> Nothing
+
+plan
+   : {o i : Type}
+  -> Units
+  -> String
+  -> HashMap String Built
+  -> Vector (Done i)
+  -> String
+  -> Vector String
+  -> (Datum -> Result String i)
+  -> BuildOptions o
+  -> Plan o i ! Runtime
+plan us root before done dir deps decode opts =
+  let failedDep =
+        V.find (\(d : String) ->
+          V.any (\(x : Done i) ->
+            case x of
+              Done n _ Nothing _ -> n == d
+              _ -> False) done) deps
+  in case failedDep of
+    Just d -> Stopped dir (relative root d ++ " did not build")
+    Nothing ->
+      planRead us root before done dir deps decode opts (V.map (\(f : String) ->
+        (f, M.withDefault "" (okOf (readToString f)))) (filesOf us dir)) (M.withDefault "" (okOf (readToString (Path.join dir us.manifest))))
+
+planRead
+   : {o i : Type}
+  -> Units
+  -> String
+  -> HashMap String Built
+  -> Vector (Done i)
+  -> String
+  -> Vector String
+  -> (Datum -> Result String i)
+  -> BuildOptions o
+  -> Vector (String, String)
+  -> String
+  -> Plan o i ! Runtime
+planRead us root before done dir deps decode opts sources manifest =
+  case opts.resolve dir manifest of
+    Err why -> Stopped dir why
+    Ok o ->
+      let -- What a unit is compiled from: its sources, what of its options
+      -- compiling depends on, and what the language says of the compiler.
+      fp = hash (V.toList sources, saltedKey us.salt (opts.compileKey o))
+      against =
+        V.concatMap (\(d : String) ->
+          M.withDefault V.empty (M.map (\(f : Int) ->
+            V.singleton (d, f)) (fingerprintIn done d))) deps
+      in case HashMap.lookup dir before of -- Fresh by fingerprints alone: no interface is read to say so, its own
+      -- or another's -- only that its own is still there.
+        Just (Built s ds f) ->
+          if s == fp and ds == against and exists (interfacePath root us.sub dir)
+            then Kept dir (Built s ds f)
+            else compiling root us.sub decode done dir deps sources fp o
+        Nothing -> compiling root us.sub decode done dir deps sources fp o
+
+-- A key with what a language says of its compiler in it: `salt`, which
+-- `compilerId` cannot see when the compiler is run by something else -- a
+-- runtime running the program. No salt is the key as it is.
+@pub
+saltedKey : String -> Int -> Int
+saltedKey salt key
+  | S.isEmpty salt = key
+  | otherwise = hash (salt, key)
+
+compiling
+   : {o i : Type}
+  -> String
+  -> String
+  -> (Datum -> Result String i)
+  -> Vector (Done i)
+  -> String
+  -> Vector String
+  -> Vector (String, String)
+  -> Int
+  -> o
+  -> Plan o i ! Runtime
+compiling root sub decode done dir deps sources fp o =
+  let imports = V.map (\(d : String) -> importOf root sub decode done d) deps
+  in case V.find (\(x : Result String (String, i, Int)) -> isErr x) imports of
+    Just (Err d) ->
+      Stopped
+        dir
+        ("the interface kept for " ++ relative root d ++ " cannot be read: remove " ++ Path.join (home root sub) "interfaces" ++ " and build again")
+    _ ->
+      Ready
+        dir
+        sources
+        fp
+        (V.concatMap (\(x : Result String (String, i, Int)) ->
+          case x of
+            Ok t -> V.singleton t
+            Err _ -> V.empty) imports)
+        (outDir root sub dir)
+        o
+
+importOf
+   : {i : Type}
+  -> String
+  -> String
+  -> (Datum -> Result String i)
+  -> Vector (Done i)
+  -> String
+  -> Result String (String, i, Int) ! Runtime
+importOf root sub decode done d =
+  case (interfaceIn root sub decode done d, fingerprintIn done d) of
+    (Just x, Just f) -> Ok (d, x, f)
+    _ -> Err d
+
+isErr : {a b : Type} -> Result a b -> Bool
+isErr (Err _) = True
+isErr (Ok _) = False
+
+-- Compile the unit, unless what it would be compiled from is what it was.
+-- An interface is held as the value it is (each thread it is handed to gets
+-- its own copy); its fingerprint is of what it is written down as.
+carryOut
+   : {o i : Type}
+  -> (i -> Datum)
+  -> (o -> Given i -> Result String i ! Building)
+  -> Plan o i
+  -> Done i ! Runtime
+carryOut encode compile (Stopped dir why) = Done dir (Blocked why) Nothing Nothing
+carryOut encode compile (Kept dir b) = Done dir Fresh (Just b) Nothing
+carryOut encode compile (Ready dir sources fp imports out o) =
+  let against = V.map (\(x : (String, i, Int)) -> case x of (d, _, f) -> (d, f)) imports
+      unit =
+        Given
+          dir
+          sources
+          (V.map (\(x : (String, i, Int)) -> case x of (d, c, _) -> (d, c)) imports)
+          out
+  in case sandboxed (V.map (\(s : (String, String)) -> fst s) sources) out (\(u : ()) ->
+    compile o unit) of
+    Err report -> Done dir (Broke report) Nothing Nothing
+    Ok x -> Done dir Compiled (Just (Built fp against (fingerprintOf encode x))) (Just x)
+
+-- What is left to do about a unit once what came of it is known: keep its
+-- interface for the next build, if it was compiled. The slower part, and
+-- nothing waits for it but the end of the build: so it is done after the
+-- answer has gone to whoever waited.
+keeping
+   : {i : Type}
+  -> String
+  -> String
+  -> (i -> Datum)
+  -> Done i
+  -> Maybe (() -> Result String () ! Runtime)
+keeping root sub encode (Done dir Compiled _ (Just c)) =
+  Just (\(u : ()) -> writeInterface (interfacePath root sub dir) (encode c))
+keeping root sub encode _ = Nothing
+
+-- What came of a unit whose interface could not be kept: it is not built,
+-- whatever its compiler answered, since the next build could not read it.
+unkept : {i : Type} -> String -> String -> Done i
+unkept dir why = Done dir (Broke why) Nothing Nothing
+
+-- What the unit at `dir` was compiled from in `root`'s last build: its
+-- sources as they are now, and the interfaces of the units it depends on as
+-- that build left them -- or why there is none.
+@pub
+givenOf
+   : {i : Type}
+  -> Units
+  -> String
+  -> String
+  -> (Datum -> Result String i)
+  -> Result String (Given i) ! Runtime
+givenOf us root dir decode = givenIn us root (V.singleton root) dir decode
+
+-- The same of the last build of `roots` kept in `root`.
+@pub
+givenIn
+   : {i : Type}
+  -> Units
+  -> String
+  -> Vector String
+  -> String
+  -> (Datum -> Result String i)
+  -> Result String (Given i) ! Runtime
+givenIn us root roots dir decode =
+  let r = Path.normalize root
+      d = Path.normalize dir
+  in case graphOf us r roots of
+    Err why -> Err why
+    Ok graphed ->
+      let state = loadState r us.sub
+          deps =
+            M.withDefault V.empty (M.map (\(u : (String, Vector String)) -> snd u) (V.find (\(u
+               : (String, Vector String)) ->
+              fst u == d) graphed))
+          imports =
+            V.foldl (\(acc : Result String (Vector (String, i))) (x : String) ->
+              case acc of
+                Err e -> Err e
+                Ok is ->
+                  case M.andThen (\(b : Built) ->
+                    readInterface r us.sub x decode) (HashMap.lookup x state) of
+                    Just c -> Ok (V.pushBack is (x, c))
+                    Nothing -> Err (relative r x ++ " has not been built")) (Ok V.empty) deps
+      in case imports of
+        Err e -> Err e
+        Ok is ->
+          Ok (Given d (V.map (\(f : String) ->
+            (f, M.withDefault "" (okOf (readToString f)))) (filesOf us d)) is (outDir r us.sub d))
+
+-- --- the parts of a unit ------------------------------------------------------
+--
+-- A unit whose sources import each other is not one thing to check: what
+-- imports nothing of the rest is checked first, and sources that import each
+-- other in a circle are checked together. Those groups -- the import graph's
+-- strongly connected components -- are a unit's parts. `inParts` compiles
+-- each part on its own, in dependency order, those that do not depend on
+-- each other at once, and each again only if its sources, or the interface
+-- of a part it imports, changed; then makes the unit's interface of its
+-- parts'. What a part was compiled from, and its interface, are kept under
+-- the unit's own directory, `parts/`.
+
+-- What a part is compiled from: the unit's directory, the part's sources,
+-- the interface of each part it imports, by that part's name, the interface
+-- of each unit the unit depends on, the directory it may write into, the
+-- unit's, and the paths of every source of the unit, sorted.
+@pub
+data Part i p
+  = Part
+    String
+    (Vector (String, String))
+    (Vector (String, p))
+    (Vector (String, i))
+    String
+    (Vector String)
+
+use Part.*
+
+@pub
+partDir : {i p : Type} -> Part i p -> String
+partDir (Part d _ _ _ _ _) = d
+
+@pub
+partSources : {i p : Type} -> Part i p -> Vector (String, String)
+partSources (Part _ s _ _ _ _) = s
+
+@pub
+partImports : {i p : Type} -> Part i p -> Vector (String, p)
+partImports (Part _ _ ps _ _ _) = ps
+
+@pub
+partUnitImports : {i p : Type} -> Part i p -> Vector (String, i)
+partUnitImports (Part _ _ _ is _ _) = is
+
+@pub
+partOut : {i p : Type} -> Part i p -> String
+partOut (Part _ _ _ _ o _) = o
+
+-- The paths of every source of the unit, sorted: what a part may name its
+-- things after so that no other part of the unit names its own the same.
+@pub
+partUnitPaths : {i p : Type} -> Part i p -> Vector String
+partUnitPaths (Part _ _ _ _ _ ps) = ps
+
+-- What each node of `table` reaches, itself included, among `known`.
+reachFrom
+   : {a : Type}
+  -> HashMap String (Vector String)
+  -> HashMap String a
+  -> String
+  -> HashMap String Bool
+reachFrom table known start = walk table known (V.singleton start) HashMap.empty
+
+@terminating
+walk
+   : {a : Type}
+  -> HashMap String (Vector String)
+  -> HashMap String a
+  -> Vector String
+  -> HashMap String Bool
+  -> HashMap String Bool
+walk table known frontier seen =
+  case V.get frontier 0 of
+    Nothing -> seen
+    Just n ->
+      if HashMap.member n seen
+        then walk table known (V.drop frontier 1) seen
+        else walk table known (V.append (V.drop frontier 1) (V.filter (\(d : String) ->
+          HashMap.member d known) (HashMap.getOr V.empty n table))) (HashMap.insert n True seen)
+
+-- The strongly connected components of `graph` -- each node and the nodes it
+-- has an edge to -- each its nodes in the order the graph names them, and
+-- every component after those it reaches: the order to check them in. An
+-- edge to a node the graph does not name is left out.
+@pub
+sccs : Vector (String, Vector String) -> Vector (Vector String)
+sccs g =
+  let nodes = V.map (\(x : (String, Vector String)) -> fst x) g
+      known =
+        V.foldl (\(m : HashMap String Bool) (n : String) ->
+          HashMap.insert n True m) HashMap.empty nodes
+      table =
+        V.foldl (\(m : HashMap String (Vector String)) (x : (String, Vector String)) ->
+          HashMap.insert (fst x) (snd x) m) HashMap.empty g
+      reach =
+        V.foldl (\(m : HashMap String (HashMap String Bool)) (n : String) ->
+          HashMap.insert n (reachFrom table known n) m) HashMap.empty nodes
+      comps =
+        V.foldl (\(acc : Vector (Vector String)) (n : String) ->
+          if V.any (\(c : Vector String) -> has n c) acc
+            then acc
+            else V.pushBack acc (V.filter (\(m : String) ->
+              reaches reach n m and reaches reach m n) nodes)) V.empty nodes
+  in -- A component reaches strictly more than any it depends on, which does
+  -- not reach it back: by how much each reaches is an order to check them in.
+  V.range 0 (V.len comps)
+    |> V.map (\(i : Int) ->
+      ((reachSize reach (V.getOr V.empty comps i), i), V.getOr V.empty comps i))
+    |> V.toList
+    |> sortBy bySize
+    |> V.fromList
+    |> V.map (\(x : ((Int, Int), Vector String)) -> snd x)
+
+reaches : HashMap String (HashMap String Bool) -> String -> String -> Bool
+reaches reach a b = HashMap.member b (HashMap.getOr HashMap.empty a reach)
+
+reachSize : HashMap String (HashMap String Bool) -> Vector String -> Int
+reachSize reach c = HashMap.size (HashMap.getOr HashMap.empty (V.getOr "" c 0) reach)
+
+bySize : ((Int, Int), Vector String) -> ((Int, Int), Vector String) -> Ordering
+bySize a b =
+  case (fst a, fst b) of
+    ((s1, i1), (s2, i2))
+      | s1 < s2 -> Less
+      | s1 > s2 -> Greater
+      | i1 < i2 -> Less
+      | i1 > i2 -> Greater
+      | otherwise -> Equal
+
+-- A part's name: of its sources, so the same sources are the same part from
+-- one build to the next.
+@pub
+partName : Vector String -> String
+partName members =
+  let h = hash (V.toList (sortStrings members)) in "p" ++ showI (if h < 0 then 0 - h else h)
+
+-- What was kept of each part: what it was compiled from -- its sources, and
+-- the interface of each part it imports -- and its own interface's
+-- fingerprint, by its name.
+partsKept : String -> HashMap String (Int, Vector (String, Int), Int) ! Building
+partsKept dir =
+  case readJsonIn (Path.join dir "parts.json") of
+    Nothing -> HashMap.empty
+    Just j -> V.foldl partKept HashMap.empty (M.withDefault V.empty (J.asArray j))
+
+partKept
+   : HashMap String (Int, Vector (String, Int), Int)
+  -> Json
+  -> HashMap String (Int, Vector (String, Int), Int)
+partKept m e =
+  case M.andThen J.asString (J.get "name" e) of
+    Nothing -> m
+    Just name ->
+      let n = \(k : String) -> M.withDefault 0 (M.andThen J.asInt (J.get k e))
+          against =
+            V.concatMap (\(a : Json) ->
+              case (M.andThen J.asString (J.get "name" a), M.andThen J.asInt (J.get "interface" a)) of
+                (Just an, Just af) -> V.singleton (an, af)
+                _ -> V.empty) (M.withDefault V.empty (M.andThen J.asArray (J.get "against" e)))
+      in HashMap.insert name (n "sources", against, n "interface") m
+
+keepParts : String -> Vector (String, Int, Vector (String, Int), Int) -> Result String () ! Building
+keepParts dir kept =
+  let u = makeDirAll dir
+  in writeFile (Path.join dir "parts.json") (kept |> V.map keptJson |> J.jArray |> J.render)
+
+keptJson : (String, Int, Vector (String, Int), Int) -> Json
+keptJson (name, src, against, f) =
+  J.jObject (vec #[
+    ("name", J.jString name),
+    ("sources", J.jInt src),
+    ("against", J.jArray (V.map (\(a : (String, Int)) ->
+      J.jObject (vec #[("name", J.jString (fst a)), ("interface", J.jInt (snd a))])) against)),
+    ("interface", J.jInt f)
+  ])
+
+-- What became of a part: its name, its sources' fingerprint, what it was
+-- compiled against, and its interface and that interface's fingerprint --
+-- or why it has none: its compiler said why (`False`), or a part it imports
+-- has none (`True`).
+@pub
+data PartDone p = PartDone String Int (Vector (String, Int)) (Result (Bool, String) (p, Int))
+
+use PartDone.*
+
+partDoneName : {p : Type} -> PartDone p -> String
+partDoneName (PartDone n _ _ _) = n
+
+-- How a unit's parts are laid out: each part, its name, the parts it
+-- imports, and how deep it is.
+record Parted = {
+  comps : Vector (Vector String),
+  names : Vector String,
+  imported : Vector (Vector String),
+  depths : HashMap String Int
+}
+
+parted : Vector (String, String) -> Vector (String, Vector String) -> Parted
+parted sources said =
+  let paths = V.map (\(s : (String, String)) -> fst s) sources
+      g =
+        V.map (\(path : String) ->
+          (path, V.filter (\(d : String) -> has d paths) (M.withDefault V.empty (M.map (\(x
+             : (String, Vector String)) ->
+            snd x) (V.find (\(x : (String, Vector String)) -> fst x == path) said))))) paths
+      cs = sccs g
+      ns = V.map partName cs
+      partOfPath =
+        V.foldl (\(m : HashMap String String) (i : Int) ->
+          V.foldl (\(m2 : HashMap String String) (path : String) ->
+            HashMap.insert path (V.getOr "" ns i) m2) m (V.getOr V.empty cs i)) HashMap.empty (V.range 0 (V.len cs))
+      table =
+        V.foldl (\(m : HashMap String (Vector String)) (x : (String, Vector String)) ->
+          HashMap.insert (fst x) (snd x) m) HashMap.empty g
+      -- The parts each part imports: those its sources import, but itself.
+      imps =
+        V.map (\(i : Int) ->
+          importsOfPart table partOfPath (V.getOr "" ns i) (V.getOr V.empty cs i)) (V.range 0 (V.len cs))
+      -- How deep each part is: one more than the deepest it imports. Parts of
+      -- one depth do not import each other, and are compiled at once.
+      ds =
+        V.foldl (\(m : HashMap String Int) (i : Int) ->
+          HashMap.insert (V.getOr "" ns i) (1 + V.foldl (\(d : Int) (n : String) ->
+            max d (HashMap.getOr 0 n m)) 0 (V.getOr V.empty imps i)) m) HashMap.empty (V.range 0 (V.len cs))
+  in Parted { comps = cs, names = ns, imported = imps, depths = ds }
+
+importsOfPart
+   : HashMap String (Vector String)
+  -> HashMap String String
+  -> String
+  -> Vector String
+  -> Vector String
+importsOfPart table partOfPath me members =
+  V.foldl (\(acc : Vector String) (path : String) ->
+    V.foldl (\(acc2 : Vector String) (d : String) ->
+      let n = HashMap.getOr "" d partOfPath
+      in if n == me or has n acc2
+        then acc2
+        else V.pushBack acc2 n) acc (HashMap.getOr V.empty path table)) V.empty members
+
+-- The unit `u` compiled a part at a time and its interface made of its
+-- parts' -- or the reports of the parts that failed. `key` is what of the
+-- unit's options compiling depends on.
+@pub
+inParts
+   : {i p : Type}
+  -> {auto hi : Hash i}
+  -> Bool
+  -> Int
+  -> (Vector (String, String) -> Vector (String, Vector String) ! Building)
+  -> (Part i p -> Result String p ! Building)
+  -> (Given i -> Vector p -> Result String i ! Building)
+  -> (p -> Datum)
+  -> (Datum -> Result String p)
+  -> Given i
+  -> Result String i ! Building
+inParts parallel key partsOf compilePart assemble encode decode u =
+  let out = unitOut u
+      dir = Path.join out "parts"
+      paths = V.map (\(s : (String, String)) -> fst s) (unitSources u)
+      ps = parted (unitSources u) (partsOf (unitSources u))
+      before = partsKept dir
+      deepest = V.foldl (\(d : Int) (n : String) -> max d (HashMap.getOr 0 n ps.depths)) 0 ps.names
+      -- A part is compiled against every unit its unit depends on: each one's
+      -- interface is something it was compiled from. Hashed once, for all.
+      unitKeys = V.map (\(x : (String, i)) -> (fst x, hash (snd x))) (unitImports u)
+      stepped =
+        V.foldl (\(done : Vector (PartDone p)) (depth : Int) ->
+          stepDepth parallel key unitKeys compilePart encode decode u dir ps before paths done depth) V.empty (V.range 1 (deepest + 1))
+      failed =
+        V.concatMap (\(d : PartDone p) ->
+          case d of
+            PartDone _ _ _ (Err (False, why)) -> V.singleton why
+            _ -> V.empty) stepped
+  in if not (V.isEmpty failed)
+    then Err (joinWith "\n" failed)
+    else let kept =
+               V.concatMap (\(d : PartDone p) ->
+                 case d of
+                   PartDone n src against (Ok (_, f)) -> V.singleton (n, src, against, f)
+                   _ -> V.empty) stepped
+             w = keepParts dir kept
+             -- What is kept of a part no longer in the unit goes.
+             gone =
+               V.foldl (\(acc : ()) (f : String) ->
+                 if f != "parts.json" and S.startsWith "p" f and S.endsWith ".json" f and not (has (S.take f (S.byteLength f - 5)) ps.names)
+                   then f |> Path.join dir |> deleteFile |> dropped
+                   else acc) () (namesInUnit dir)
+         in assemble u (V.concatMap (\(d : PartDone p) ->
+           case d of
+             PartDone _ _ _ (Ok (x, _)) -> V.singleton x
+             _ -> V.empty) stepped)
+
+stepDepth
+   : {i p : Type}
+  -> Bool
+  -> Int
+  -> Vector (String, Int)
+  -> (Part i p -> Result String p ! Building)
+  -> (p -> Datum)
+  -> (Datum -> Result String p)
+  -> Given i
+  -> String
+  -> Parted
+  -> HashMap String (Int, Vector (String, Int), Int)
+  -> Vector String
+  -> Vector (PartDone p)
+  -> Int
+  -> Vector (PartDone p) ! Building
+stepDepth parallel key unitKeys compilePart encode decode u dir ps before paths done depth =
+  let here =
+        V.filter (\(i : Int) ->
+          HashMap.getOr 0 (V.getOr "" ps.names i) ps.depths == depth) (V.range 0 (V.len ps.comps))
+      step = \(i : Int) -> partStep key unitKeys compilePart encode decode u dir ps before done i
+  in if parallel and V.len here > 1
+    -- A thread starts with no handlers: each part's compiler is held to the
+    -- unit there as the unit's own is.
+    then here
+      |> V.map (\(i : Int) -> stepOnThread paths (unitOut u) step i)
+      |> V.toList
+      |> Thread.awaitAll
+      |> vec
+      |> V.append done
+    else V.append done (V.map step here)
+
+stepOnThread
+   : {p : Type}
+  -> Vector String
+  -> String
+  -> (Int -> PartDone p ! Building)
+  -> Int
+  -> Task (PartDone p) ! Building
+stepOnThread paths out step i =
+  Thread.spawn (\(u : ()) -> sandboxed paths out (\(w : ()) -> step i))
+
+-- Part `i`, compiled -- unless what it would be compiled from is what it was,
+-- and its interface is still kept -- given what became of the parts before it.
+partStep
+   : {i p : Type}
+  -> Int
+  -> Vector (String, Int)
+  -> (Part i p -> Result String p ! Building)
+  -> (p -> Datum)
+  -> (Datum -> Result String p)
+  -> Given i
+  -> String
+  -> Parted
+  -> HashMap String (Int, Vector (String, Int), Int)
+  -> Vector (PartDone p)
+  -> Int
+  -> PartDone p ! Building
+partStep key unitKeys compilePart encode decode u dir ps before done i =
+  let name = V.getOr "" ps.names i
+      members = V.getOr V.empty ps.comps i
+      deps = V.getOr V.empty ps.imported i
+      mine = V.filter (\(x : (String, String)) -> has (fst x) members) (unitSources u)
+      -- A part is given every path of the unit, so a source added or removed
+      -- anywhere in it is something every part was compiled from.
+      src =
+        hash (V.toList mine, key, V.toList (sortStrings (V.map (\(x : (String, String)) ->
+          fst x) (unitSources u))), V.toList unitKeys)
+      blocker = V.find (\(n : String) -> not (builtPart done n)) deps
+  in case blocker of
+    Just n ->
+      PartDone name src V.empty (Err (True, name ++ " imports " ++ n ++ ", which did not build"))
+    Nothing ->
+      let imported =
+            V.concatMap (\(n : String) ->
+              case V.find (\(d : PartDone p) -> partDoneName d == n) done of
+                Just (PartDone _ _ _ (Ok (x, f))) -> V.singleton (n, x, f)
+                _ -> V.empty) deps
+          against = V.map (\(x : (String, p, Int)) -> case x of (n, _, f) -> (n, f)) imported
+          file = Path.join dir (name ++ ".json")
+          fresh =
+            case HashMap.lookup name before of
+              Just (s0, a0, f0) ->
+                if s0 == src and a0 == against
+                  then M.map (\(x : p) -> (x, f0)) (readKeptIn file decode)
+                  else Nothing
+              Nothing -> Nothing
+      in case fresh of
+        Just (x, f) -> PartDone name src against (Ok (x, f))
+        Nothing ->
+          let part =
+                Part
+                  (unitDir u)
+                  mine
+                  (V.map (\(x : (String, p, Int)) -> case x of (n, q, _) -> (n, q)) imported)
+                  (unitImports u)
+                  (unitOut u)
+                  (u |> unitSources |> V.map (\(x : (String, String)) -> fst x) |> sortStrings)
+          in case compilePart part of
+            Err why -> PartDone name src against (Err (False, why))
+            Ok x ->
+              case writeInterfaceIn file (encode x) of
+                Err why -> PartDone name src against (Err (False, why))
+                Ok _ -> PartDone name src against (Ok (x, fingerprintOf encode x))
+
+-- What `Lingua.Internal.Make` itself reads and writes of a unit's own directory, as
+-- its compiler would: through `Files`.
+readJsonIn : String -> Maybe Json ! Building
+readJsonIn path = path |> readFile |> okOf |> M.andThen (\(text : String) -> okOf (J.parse text))
+
+readKeptIn : {i : Type} -> String -> (Datum -> Result String i) -> Maybe i ! Building
+readKeptIn path decode =
+  path |> readJsonIn |> M.andThen jsonDatum |> M.andThen (\(d : Datum) -> okOf (decode d))
+
+writeInterfaceIn : String -> Datum -> Result String () ! Building
+writeInterfaceIn path d =
+  let made = M.map makeDirAll (Path.parent path)
+      aside = path ++ "." ++ showI (currentPid ())
+  in case d |> datumJson |> J.render |> writeFile aside of
+    Err why -> Err ("could not write " ++ path ++ ": " ++ why ++ "\n")
+    Ok _ ->
+      case moveFile aside path of
+        Err why -> Err ("could not write " ++ path ++ ": " ++ why ++ "\n")
+        Ok _ -> Ok ()
+
+namesInUnit : String -> Vector String ! Building
+namesInUnit dir = M.withDefault V.empty (M.map vec (okOf (listFiles dir)))
+
+builtPart : {p : Type} -> Vector (PartDone p) -> String -> Bool
+builtPart done n =
+  case V.find (\(d : PartDone p) -> partDoneName d == n) done of
+    Just (PartDone _ _ _ (Ok _)) -> True
+    _ -> False
+
+-- --- options ------------------------------------------------------------------
+
+-- Say that a build cannot be made, as `makeUnits` says it.
+@pub
+sayError : String -> () ! Runtime
+sayError why = writeOutput ("error: " ++ why ++ "\n")
+
+-- --- dependencies fetched --------------------------------------------------------
+
+-- The resolver of the build of the unit at `root`: what it fetches kept in
+-- `cache` -- or, when the variable `env` is set, under it -- and what it
+-- resolved recorded in the lock file `lock`, beside the root unit's manifest.
+-- See `Lingua.Internal.Resolve`.
+@pub
+resolverOf
+   : String
+  -> String
+  -> String
+  -> String
+  -> Bool
+  -> Bool
+  -> Bool
+  -> Vector String
+  -> R.Resolver ! Runtime
+resolverOf cache env lock root offline locked update only =
+  R.resolver (R.cacheDir cache env) (Path.join (Path.normalize root) lock) offline locked update only
+
+-- The directories the dependencies a manifest names are, for the unit at
+-- `from`: each path beside it, each repository fetched or found in the cache.
+@pub
+resolvedDirs
+   : R.Resolver
+  -> String
+  -> Result String (Vector R.Dep)
+  -> Result String (Vector String) ! Runtime
+resolvedDirs r from deps = R.dirsOf r from deps
+
+-- Every unit `roots` reach, the dependencies their manifests name resolved by
+-- `r`, and the lock file in `root` brought to what they resolved to: whether
+-- it could be, the first thing wrong said. Unless `whole` -- these are all the
+-- roots the lock file covers -- it only gains.
+@pub
+settled : R.Resolver -> String -> Units -> String -> Vector String -> Bool -> Bool ! Runtime
+settled r lang us root roots whole =
+  case graphOf us root roots of
+    Err why -> sayFailed why
+    Ok _ ->
+      case (if whole then R.settle r lang else R.settleSome r lang) of
+        Err why -> sayFailed why
+        Ok _ -> True
+
+-- An update of the build of `roots`, every root the lock file in `root`
+-- covers: the dependencies they reach brought to the newest their manifests
+-- take -- those in `names`, or every one when it is empty -- what moved said,
+-- and the lock file written unless this is a dry run. Whether it could be.
+@pub
+updated
+   : R.Resolver
+  -> String
+  -> Units
+  -> String
+  -> Vector String
+  -> Vector String
+  -> Bool
+  -> Bool ! Runtime
+updated r lang us root roots names dryRun
+  | V.isEmpty roots = sayFailed ("there are no roots to update in " ++ root)
+  | otherwise =
+    case graphOf us root roots of
+      Err why -> sayFailed why
+      Ok _ -> updatedNames r lang names dryRun (R.seenNames r)
+
+updatedNames : R.Resolver -> String -> Vector String -> Bool -> Vector String -> Bool ! Runtime
+updatedNames r lang names dryRun known =
+  case V.find (\(n : String) -> not (has n known)) names of
+    Just n ->
+      sayFailed ("`" ++ n ++ "` is not a git dependency of this unit.\nIts dependencies are: " ++ (if V.isEmpty known
+        then "none"
+        else joinWith ", " known))
+    Nothing -> updatedMoved r lang dryRun (R.movedBy r)
+
+updatedMoved : R.Resolver -> String -> Bool -> Vector (String, String, String) -> Bool ! Runtime
+updatedMoved r lang dryRun moved =
+  let one = V.len moved == 1
+      u =
+        writeOutput ("   Locking " ++ showI (V.len moved) ++ " " ++ (if one
+          then "dependency"
+          else "dependencies") ++ " to the latest commit" ++ (if one then "" else "s") ++ "\n")
+  in if V.isEmpty moved
+    then let w = writeOutput "   Unchanged every git dependency is already current\n"
+         in settling r lang dryRun
+    else let w =
+               V.foldl (\(acc : ()) (m : (String, String, String)) ->
+                 case m of
+                   (n, was, now) ->
+                     writeOutput (if S.isEmpty was
+                       then "   Adding " ++ n ++ " " ++ now ++ "\n"
+                       else "   Updating " ++ n ++ " " ++ was ++ " -> " ++ now ++ "\n")) () moved
+             x =
+               if dryRun
+                 then writeOutput "warning: not updating the lock file, as this is a dry run\n"
+                 else ()
+         in settling r lang dryRun
+
+settling : R.Resolver -> String -> Bool -> Bool ! Runtime
+settling r lang dryRun
+  | dryRun = True
+  | otherwise =
+    case R.settle r lang of
+      Err why -> sayFailed why
+      Ok _ -> True
+
+-- A truth, as an option is given one on a command line or in a manifest.
+@pub
+asBool : String -> Maybe Bool
+asBool value
+  | has value (vec #["true", "True", "yes", "on", "1"]) = Just True
+  | has value (vec #["false", "False", "no", "off", "0"]) = Just False
+  | otherwise = Nothing
+
+-- Several texts, given as one with commas between: none, for an empty one.
+@pub
+asList : String -> Vector String
+asList value =
+  value |> S.split "," |> vec |> V.map S.trim |> V.filter (\(x : String) -> not (S.isEmpty x))
+
+-- `pairs` applied in turn to `o`, by `set` -- an option's name and what it
+-- is given as -- or the first thing wrong.
+@pub
+withAll
+   : {o : Type}
+  -> (o -> String -> String -> Result String o)
+  -> o
+  -> Vector (String, String)
+  -> Result String o
+withAll set start pairs =
+  V.foldl (\(acc : Result String o) (p : (String, String)) ->
+    case acc of
+      Err e -> Err e
+      Ok x -> set x (fst p) (snd p)) (Ok start) pairs
+
+-- --- the compiler, held to its unit ------------------------------------------
+
+-- `act`, able to read `sources` and what is under `out`, and to write only
+-- under `out`: anything else it asks the file system for fails, saying why.
+@pub
+sandboxed : {a : Type} -> Vector String -> String -> (() -> a ! Building) -> a ! Runtime
+sandboxed sources out act =
+  let inputs = V.map Path.normalize sources
+  in heldTo (\(p : String) ->
+    has (Path.normalize p) inputs or under out p) "is not an input of this unit" out act
+
+-- A link, able to read what is under each of `units` -- the directories the
+-- units wrote into -- and under `out`, and to write only under `out`.
+@pub
+linkingIn : {a : Type} -> Vector String -> String -> (() -> a ! Building) -> a ! Runtime
+linkingIn us out act =
+  heldTo (\(p : String) ->
+    under out p or V.any (\(d : String) ->
+      under d p) us) "is not what a unit of this build wrote" out act
+
+-- `act`, able to read what is `readable` and to change what is under `out`.
+-- What it may not ask fails, saying `why`; whether a thing is there has no way
+-- to fail, and what it may not read is not there. A copy goes from what it may
+-- read to under `out`, into a directory made for it.
+heldTo : {a : Type} -> (String -> Bool) -> String -> String -> (() -> a ! Building) -> a ! Runtime
+heldTo readable why out act =
+  handle refusingFs why act with
+    return x -> x
+    readFile p k -> k (if readable p then readToString p else refused p why)
+    listFiles p k -> k (heldList readable why p)
+    fileExists p k -> k (readable p and exists p)
+    isFileAt p k -> k (readable p and isFile p)
+    isDirAt p k -> k (readable p and isDir p)
+    writeFile p t k -> k (heldWrite out why p t)
+    appendFile p t k -> k (heldAppend out why p t)
+    deleteFile p k -> k (if under out p then removeFile p else refused p why)
+    deleteDir p k -> k (if under out p then removeDir p else refused p why)
+    deleteDirAll p k -> k (if under out p then removeDirAll p else refused p why)
+    makeDir p k -> k (if under out p then createDir p else refused p why)
+    makeDirAll p k -> k (if under out p then createDirAll p else refused p why)
+    moveFile a b k -> k (heldRename out why a b)
+    copyFile a b k -> k (heldCopy readable out why a b)
+
+-- The prelude's `Fs`, asked directly rather than through `Files`: refused,
+-- whatever it asks for. (An operation's path is the prelude's, used once: a
+-- clause can say it in the refusal, and cannot both look at it and pass it
+-- on.) Whether a thing is there is no.
+refusingFs : {a : Type} -> String -> (() -> a ! Building) -> a ! Building
+refusingFs why act =
+  handle act () with
+    return x -> x
+    readToString p k -> k (Err (p ++ " " ++ why))
+    readBytes p k -> k (Err (p ++ " " ++ why))
+    writeString p t k -> k (Err (p ++ " " ++ why))
+    writeBytes p bs k -> k (Err (p ++ " " ++ why))
+    appendString p t k -> k (Err (p ++ " " ++ why))
+    removeFile p k -> k (Err (p ++ " " ++ why))
+    createDir p k -> k (Err (p ++ " " ++ why))
+    createDirAll p k -> k (Err (p ++ " " ++ why))
+    removeDir p k -> k (Err (p ++ " " ++ why))
+    removeDirAll p k -> k (Err (p ++ " " ++ why))
+    rename a b k -> k (Err (a ++ " " ++ why))
+    copy a b k -> k (Err (a ++ " " ++ why))
+    listDir p k -> k (Err (p ++ " " ++ why))
+    exists p k -> k (if exists p then False else False)
+    isFile p k -> k (if isFile p then False else False)
+    isDir p k -> k (if isDir p then False else False)
+    metadata p k -> k (Err (p ++ " " ++ why))
+
+heldList : (String -> Bool) -> String -> String -> Result String (List String) ! Fs
+heldList readable why p
+  | not (readable p) = refused p why
+  | exists p = readDir p
+  | otherwise = Ok Nil
+
+heldWrite : String -> String -> String -> String -> Result String () ! Fs
+heldWrite out why p t
+  | under out p = madeThen p (\(u : ()) -> writeString p t)
+  | otherwise = refused p why
+
+heldAppend : String -> String -> String -> String -> Result String () ! Fs
+heldAppend out why p t
+  | under out p = madeThen p (\(u : ()) -> appendString p t)
+  | otherwise = refused p why
+
+heldRename : String -> String -> String -> String -> Result String () ! Fs
+heldRename out why a b
+  | not (under out a) = refused a why
+  | not (under out b) = refused b why
+  | otherwise = rename a b
+
+heldCopy : (String -> Bool) -> String -> String -> String -> String -> Result String Int ! Fs
+heldCopy readable out why a b
+  | not (readable a) = refused a why
+  | not (under out b) = refused b why
+  | otherwise = madeThen b (\(u : ()) -> copy a b)
+
+madeThen : {a : Type} -> String -> (() -> Result String a ! Fs) -> Result String a ! Fs
+madeThen p act = let m = madeFor p in act ()
+
+refused : {a : Type} -> String -> String -> Result String a
+refused p why = Err (p ++ " " ++ why)
+
+madeFor : String -> () ! Fs
+madeFor p =
+  case Path.parent p of
+    Just d -> dropped (createDirAll d)
+    Nothing -> ()
+
+under : String -> String -> Bool
+under dir p =
+  let d = Path.normalize dir
+      q = Path.normalize p
+  in q == d or S.startsWith (d ++ "/") q
+
+-- An interface, written down and read back -- at whatever `Reflect` type the
+-- compiler's interfaces are.
+@pub
+encodeReflect : {a : Type} -> {auto r : Reflect a} -> a -> Datum
+encodeReflect x = toDatum x
+
+@pub
+decodeReflect : {a : Type} -> {auto r : Reflect a} -> Datum -> Result String a
+decodeReflect d = fromDatum d
+
+-- --- what `make!` writes calls ------------------------------------------------
+
+-- Units as a build declares them: the manifest's name, the sources' ending,
+-- the profile, what the language says of its compiler, and how to read a
+-- manifest and find the sources, where it says.
+@pub
+unitsOf
+   : String
+  -> String
+  -> String
+  -> String
+  -> Maybe (String -> String -> String -> Result String (Vector String) ! Runtime)
+  -> Maybe (String -> Vector String ! Runtime)
+  -> Units
+unitsOf manifest ext sub salt deps files =
+  Units { manifest = manifest, ext = ext, sub = sub, salt = salt, deps = deps, files = files }
+
+-- A compiler of a build with no options, given the nothing they are.
+@pub
+withoutOptions
+   : {i : Type}
+  -> (Given i -> Result String i ! Building)
+  -> ()
+  -> Given i
+  -> Result String i ! Building
+withoutOptions compile o u = compile u
+
+-- A link of a build with no options, the same.
+@pub
+linkWithout
+   : {i : Type}
+  -> (Linking i -> Result String () ! Building)
+  -> ()
+  -> Linking i
+  -> Result String () ! Building
+linkWithout link o l = link l
+
+-- A unit compiled a part at a time, in a build with no options: `key` is
+-- what the language and the compiler running say of it.
+@pub
+partsWithout
+   : {i p : Type}
+  -> {auto hi : Hash i}
+  -> {auto rp : Reflect p}
+  -> Bool
+  -> Int
+  -> (Vector (String, String) -> Vector (String, Vector String) ! Building)
+  -> (Part i p -> Result String p ! Building)
+  -> (Given i -> Vector p -> Result String i ! Building)
+  -> ()
+  -> Given i
+  -> Result String i ! Building
+partsWithout parallel key partsOf compilePart assemble o u =
+  inParts parallel key partsOf compilePart assemble encodeReflect decodeReflect u
+
+-- The same with options, which a part's compiler and the assembly are given
+-- first, and which the key is made of: what of them compiling depends on,
+-- salted with what the language says (`salt`) and with the compiler running
+-- (`compiler`), since what is kept of a part is read whatever kept it.
+@pub
+partsWith
+   : {o i p : Type}
+  -> {auto hi : Hash i}
+  -> {auto rp : Reflect p}
+  -> Bool
+  -> String
+  -> String
+  -> (o -> Int)
+  -> (Vector (String, String) -> Vector (String, Vector String) ! Building)
+  -> (o -> Part i p -> Result String p ! Building)
+  -> (o -> Given i -> Vector p -> Result String i ! Building)
+  -> o
+  -> Given i
+  -> Result String i ! Building
+partsWith parallel compiler salt keyOf partsOf compilePart assemble o u =
+  inParts parallel (saltedKey compiler (saltedKey salt (keyOf o))) partsOf (compilePart o) (assemble o) encodeReflect decodeReflect u
+
+-- A manifest's reader of a build with a lock file: what it names, resolved
+-- by `r` to directories.
+@pub
+resolvingBy
+   : R.Resolver
+  -> (String -> String -> String -> Result String (Vector R.Dep) ! Runtime)
+  -> String
+  -> String
+  -> String
+  -> Result String (Vector String) ! Runtime
+resolvingBy r read root dir text = resolvedDirs r dir (read root dir text)
+
+-- What a setting's function is, as the field of the build that holds it.
+-- (A function goes where one is wanted with grades of its own, but not
+-- inside a `Just` written around it: these take it first.)
+@pub
+linkWith
+   : {o i : Type}
+  -> (o -> Linking i -> Result String () ! Building)
+  -> Maybe (o -> Linking i -> Result String () ! Building)
+linkWith link = Just link
+
+@pub
+depsBy
+   : (String -> String -> String -> Result String (Vector String) ! Runtime)
+  -> Maybe (String -> String -> String -> Result String (Vector String) ! Runtime)
+depsBy read = Just read
+
+@pub
+filesBy : (String -> Vector String ! Runtime) -> Maybe (String -> Vector String ! Runtime)
+filesBy list = Just list
+
+@pub
+resolvedBy
+   : R.Resolver
+  -> (String -> String -> String -> Result String (Vector R.Dep) ! Runtime)
+  -> Maybe (String -> String -> String -> Result String (Vector String) ! Runtime)
+resolvedBy r read = Just (resolvingBy r read)

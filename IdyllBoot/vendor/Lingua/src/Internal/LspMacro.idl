@@ -1,0 +1,264 @@
+-- `lsp!`: a language server for a compiler's database (`Lingua.Internal.Lsp`).
+--
+--   lsp! {
+--     pub Server "session" for Session
+--       | text = setSessionSource
+--       | diagnostics = diagnosticsOf
+--       | tree = treeOf
+--       | hover = hoverAt
+--       | requests = serverRequests
+--   }
+--
+-- Each feature is a function of the database and a file, as the original's
+-- were:
+--
+--   text           db -> Int -> String -> ()           an edit's whole text
+--   diagnostics    db -> Int -> Vector Diagnostic       what is wrong in it
+--   tree           db -> Int -> Green k                 its lossless tree:
+--                                                       tokens, folds and
+--                                                       selections
+--   hover          db -> Int -> Int -> Maybe (Span, String)
+--   definition     db -> Int -> Int -> Vector (Int, Span)
+--   references     db -> Int -> Int -> Vector (Int, Span)   also highlights
+--                                                       and renames
+--   completion     db -> Int -> Int -> Vector (String, String)
+--   symbols        db -> Int -> Vector (String, String, Span)
+--   format         db -> Int -> String                  the file, formatted
+--   resolved       db -> Int -> Vector (Int, String)    what the tree's names
+--                                                       are, by where each
+--                                                       starts (needs `tree`)
+--   requests       Vector (String, db -> Asked -> Json)     methods the
+--                                                       language answers itself
+--   notifications  Vector (String, db -> Asked -> Bool) notifications it hears
+--   refuse         db -> Asked -> Maybe (Int, String)   a request it refuses
+--   capabilities   Vector (String, Json)                what else it can do
+--   opened         db -> Int -> String -> ()           a file opened, and its
+--                                                       uri, before its text
+--   closed         db -> Int -> ()                     a file closed
+--
+-- What is written, for a server `Server` of a database `Session`:
+-- `serveServer ()`, the server on standard input and output, until the
+-- editor says `exit`, on a new database -- with `threaded` after the
+-- database, reading, looking for what is wrong and answering each on a
+-- thread (`Lingua.Internal.Lsp.serveOnThreads`); and `serveServerInTurn ()`, the same
+-- server a message at a time over the effect `Lingua.Internal.Lsp.Wire`, which a test
+-- tells (`Lingua.Internal.Lsp.told`). With a `tree`, `tokensServer db file`, what the
+-- editor colours (and what a prompt over the same database, `repl!`, colours
+-- what is typed with). The features run with what asking a database needs,
+-- `ServerEffects` (`{Thread, Mut, Div}`); the server in turn with the wire
+-- too, `ServerServing`, and on the console with `Console` and `Stdin`, `ServerRunning`. A
+-- server whose features need more says so after the database: `for Session
+-- ! { Fs }`. A threaded server's `diagnostics` runs on a thread of its own,
+-- so it has only what asking a database needs.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Macro as MacroP
+use Std.Macro (Expand)
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, startOf)
+use Lingua.Internal.Decl.Delim.*
+use Lingua.Internal.Emit (fromMacro, templates, failAtByte, Piece, cut, macroLoc)
+use Lingua.Internal.Emit.Piece.*
+use Lingua.Internal.Pipe (Parser, parseTokens, ident, keyword, punct, stringLit, group, named, keep, skip, skipThen, optional, some, pure, runUntil)
+
+-- A feature as it is read: its name and where, and the function and where.
+data LspFeature = LspFeature (Pair String Loc) (Pair String Loc)
+
+use LspFeature.*
+
+featureName : LspFeature -> String
+featureName (LspFeature n _) = fst n
+
+featureAt : LspFeature -> Loc
+featureAt (LspFeature n _) = snd n
+
+-- `| hover = hoverAt`.
+featureP : Parser LspFeature
+featureP = keep named (skip (punct "=") (keep named (skip (punct "|") (pure featureOf))))
+
+featureOf : (n : [] (String, Loc)) -> (f : [] (String, Loc)) -> LspFeature
+featureOf n f = LspFeature n f
+
+-- `pub`, the server's name, the language's, the database's, whether it is
+-- threaded, what more its features need, and the features.
+lspCall : Parser (Bool, String, String, String, Bool, Maybe (Int, Int), Vector LspFeature)
+lspCall =
+  keep (some featureP) (keep (optional (skipThen (punct "!") (group Brace (runUntil (\(t
+     : TokenTree) ->
+    False))))) (keep (optional (keyword "threaded")) (keep named (skip (keyword "for") (keep stringLit (keep ident (keep (optional (keyword "pub")) (pure callOf))))))))
+
+callOf
+   : (pub : [] Maybe Loc)
+  -> (name : [] (String, Loc))
+  -> (lang : [] (String, Loc))
+  -> (db : [] (String, Loc))
+  -> (threaded : [] Maybe Loc)
+  -> (more : [] Maybe (Int, Int))
+  -> (fs : [] Vector LspFeature)
+  -> (Bool, String, String, String, Bool, Maybe (Int, Int), Vector LspFeature)
+callOf pub name lang db threaded more fs =
+  (M.isJust pub, fst name, fst lang, fst db, M.isJust threaded, more, fs)
+
+-- The features a server can be given.
+features : Vector String
+features =
+  V.fromList #[
+    "text",
+    "diagnostics",
+    "tree",
+    "hover",
+    "definition",
+    "references",
+    "completion",
+    "symbols",
+    "format",
+    "resolved",
+    "requests",
+    "capabilities",
+    "opened",
+    "closed",
+    "refuse",
+    "notifications"
+  ]
+
+hasName : String -> Vector String -> Bool
+hasName x xs = V.any (\(y : String) -> y == x) xs
+
+has : Vector LspFeature -> String -> Bool
+has fs k = V.any (\(f : LspFeature) -> featureName f == k) fs
+
+-- What is wrong with a server's features, and where, if anything.
+lspProblems : Vector LspFeature -> Maybe (Loc, String)
+lspProblems fs =
+  case V.find (\(f : LspFeature) -> not (hasName (featureName f) features)) fs of
+    Just f ->
+      Just (featureAt f, "a server has no feature `${featureName f}`: the features are ${S.join ", " (V.toList (V.map (\(x : String) -> "`${x}`") features))}")
+    Nothing
+      | not (has fs "text") ->
+        Just (Lingua.Internal.Decl.Loc.Nowhere, "a server needs `text`: how the editor's text is given to the compiler")
+      | has fs "resolved" and not (has fs "tree") ->
+        Just (Lingua.Internal.Decl.Loc.Nowhere, "`resolved` says what the tree's tokens are: a server that has it needs `tree`")
+      | otherwise -> Nothing
+
+-- What the server of database `db` is recorded under, for `repl!` to find.
+@pub
+serverOf : String -> String
+serverOf db = "LinguaLspFor${db}"
+
+-- --- the macro ---------------------------------------------------------------
+
+-- `lsp! { … }`: a language server over a database.
+@pub
+lsp : List MacroP.TokenTree -> List MacroP.TokenTree ! Expand
+lsp call =
+  case parseTokens lspCall (fromMacro call) of
+    Err (at, why) -> failAtByte at why
+    Ok (pub, name, lang, db, threaded, more, fs) ->
+      case lspProblems fs of
+        Just (Lingua.Internal.Decl.Loc.Nowhere, why) -> MacroP.fail why
+        Just (at, why) -> failAtByte (startOf at) why
+        Nothing ->
+          -- A server that has the tree says so, for a prompt over the same
+          -- database to colour what is typed as the editor would.
+          let u = if has fs "tree" then MacroP.defineAs (serverOf db) name else ()
+          in templates (holesOf call more fs) (lspCode (if pub
+            then "@pub\n"
+            else "") name lang db threaded fs)
+
+-- --- writing -----------------------------------------------------------------
+
+-- Each function a feature names, as the caller wrote it and where
+-- (`$f_hover` for `hover`), and what more the features need (`more`).
+holesOf
+   : List MacroP.TokenTree
+  -> Maybe (Int, Int)
+  -> Vector LspFeature
+  -> List (String, List MacroP.TokenTree)
+holesOf call more fs =
+  ("more", case more of
+    Just range -> MacroP.punct "," :: cut call range
+    Nothing -> Nil) :: V.toList (V.map holeOf fs)
+
+holeOf : LspFeature -> (String, List MacroP.TokenTree)
+holeOf (LspFeature n f) = ("f_${fst n}", Std.Macro.TokenTree.Word (fst f) (macroLoc (snd f)) :: Nil)
+
+-- `if method == "…" then Just (…)`, for a feature the server has.
+arm : Vector LspFeature -> String -> String -> String -> String
+arm fs f method reply
+  | has fs f = " else if lingua_method == \"${method}\" then Just (${reply})"
+  | otherwise = ""
+
+lspCode : String -> String -> String -> String -> Bool -> Vector LspFeature -> List Piece
+lspCode pub name lang db threaded fs =
+  let dbTy = "Lingua.Internal.Query.Db ${db}Key ${db}Value"
+      vec = "Std.Collections.Vector"
+      requests = if has fs "requests" then "$f_requests" else "${vec}.empty"
+      notifications = if has fs "notifications" then "$f_notifications" else "${vec}.empty"
+      asked =
+        "(Lingua.Internal.Lsp.asked lingua_docs lingua_method lingua_file lingua_t lingua_offset lingua_params)"
+      -- A language's own answer comes first, so that it may answer in
+      -- Lingua's place; and nothing of Lingua's is asked of no file.
+      own =
+        if has fs "requests"
+          then " else if Lingua.Internal.Lsp.isOneOf lingua_method (Lingua.Internal.Lsp.methodsOf $f_requests) then Lingua.Internal.Lsp.answered $f_requests lingua_db ${asked}"
+          else ""
+      -- Before either, whether the language refuses it.
+      refusal = if has fs "refuse" then "($f_refuse lingua_db ${asked})" else "Nothing"
+      tree = "($f_tree lingua_db lingua_file)"
+      refs = "($f_references lingua_db lingua_file lingua_offset)"
+      arms =
+        S.concatAll (V.toList (V.fromList #[
+          arm fs "hover" "textDocument/hover" "Lingua.Internal.Lsp.hoverReply lingua_t ($f_hover lingua_db lingua_file lingua_offset)",
+          arm fs "tree" "textDocument/semanticTokens/full" "Lingua.Internal.Lsp.tokensReply lingua_t (tokens${name} lingua_db lingua_file)",
+          arm fs "tree" "textDocument/foldingRange" "Lingua.Internal.Lsp.foldingReply lingua_t ${tree}",
+          arm fs "tree" "textDocument/selectionRange" "Lingua.Internal.Lsp.selectionReply lingua_t ${tree} lingua_params",
+          arm fs "definition" "textDocument/definition" "Lingua.Internal.Lsp.locationsReply lingua_docs ($f_definition lingua_db lingua_file lingua_offset)",
+          arm fs "references" "textDocument/references" "Lingua.Internal.Lsp.locationsReply lingua_docs ${refs}",
+          arm fs "references" "textDocument/documentHighlight" "Lingua.Internal.Lsp.highlightsReply lingua_t lingua_file ${refs}",
+          arm fs "references" "textDocument/prepareRename" "Lingua.Internal.Lsp.prepareRenameReply lingua_t lingua_file lingua_offset ${refs}",
+          arm fs "references" "textDocument/rename" "Lingua.Internal.Lsp.renameReply lingua_docs ${refs} (Lingua.Internal.Lsp.newName lingua_params)",
+          arm fs "completion" "textDocument/completion" "Lingua.Internal.Lsp.completionReply ($f_completion lingua_db lingua_file lingua_offset)",
+          arm fs "symbols" "textDocument/documentSymbol" "Lingua.Internal.Lsp.symbolsReply lingua_t ($f_symbols lingua_db lingua_file)",
+          arm fs "format" "textDocument/formatting" "Lingua.Internal.Lsp.formatReply lingua_t ($f_format lingua_db lingua_file)"
+        ]))
+      featureList =
+        "(${vec}.fromList #[${S.join ", " (V.toList (V.map (\(f : LspFeature) -> "\"${featureName f}\"") fs))}])"
+      opened = if has fs "opened" then "($f_opened lingua_db)" else "Lingua.Internal.Lsp.noOpened"
+      closed = if has fs "closed" then "(Just ($f_closed lingua_db))" else "Nothing"
+      diagnose =
+        if has fs "diagnostics"
+          then "($f_diagnostics lingua_db)"
+          else "Lingua.Internal.Lsp.noDiagnostics"
+      heard =
+        if has fs "notifications"
+          then "(Lingua.Internal.Lsp.heard $f_notifications lingua_db)"
+          else "Lingua.Internal.Lsp.hearsNothing"
+      capabilities = if has fs "capabilities" then "$f_capabilities" else "${vec}.empty"
+      tokens =
+        if has fs "tree"
+          then V.singleton (Text "${pub}tokens${name} : (lingua_db : [] ${dbTy}) -> (lingua_file : [] Int) -> ${vec}.Vector (Int, Int, Int) ! ${name}Effects\ntokens${name} lingua_db lingua_file = ${if has fs "resolved" then "Lingua.Internal.Lsp.refined (Lingua.Internal.Lsp.classified display ${tree}) ($f_resolved lingua_db lingua_file)" else "Lingua.Internal.Lsp.classified display ${tree}"}")
+          else V.empty
+      answer =
+        Text "lingua_lsp${name}Answer : (lingua_db : [] ${dbTy}) -> (lingua_docs : [] Lingua.Internal.Lsp.Docs) -> (lingua_method : [] String) -> (lingua_file : [] Int) -> (lingua_t : [] String) -> (lingua_offset : [] Int) -> (lingua_params : [] Std.Json.Json) -> Maybe (Result (Int, String) Std.Json.Json) ! ${name}Effects\nlingua_lsp${name}Answer lingua_db lingua_docs lingua_method lingua_file lingua_t lingua_offset lingua_params = Lingua.Internal.Lsp.answerOr ${refusal} (\\(lingua_u : ()) -> if False then Nothing${own} else if lingua_file < 0 then Nothing${arms} else Nothing)"
+      args =
+        "\"${lang}\" ${featureList} (Lingua.Internal.Lsp.methodsOf ${requests}) (Lingua.Internal.Lsp.methodsOf ${notifications}) ${capabilities} ${opened} ${closed} ($f_text lingua_db) ${diagnose} (lingua_lsp${name}Answer lingua_db) ${heard}"
+      served =
+        Text "lingua_lsp${name}Serve : (lingua_db : [] ${dbTy}) -> () ! ${name}Serving\nlingua_lsp${name}Serve lingua_db = Lingua.Internal.Lsp.serve ${args}"
+      inTurn =
+        Text "${pub}serve${name}InTurn : () -> () ! ${name}Serving\nserve${name}InTurn lingua_u = lingua_lsp${name}Serve (new${db} ())"
+      console =
+        if threaded
+          then Text "${pub}serve${name} : () -> () ! ${name}Running\nserve${name} lingua_u = let { lingua_db = new${db} () } in Lingua.Internal.Lsp.writtenOut (\\(lingua_v : ()) -> Lingua.Internal.Lsp.serveOnThreads ${args} (\\(lingua_w : ()) -> interrupt${db} lingua_db) (\\(lingua_w : ()) -> allow${db} lingua_db))"
+          else Text "${pub}serve${name} : () -> () ! ${name}Running\nserve${name} lingua_u = Lingua.Internal.Lsp.overConsole (\\(lingua_v : ()) -> lingua_lsp${name}Serve (new${db} ()))"
+      effects =
+        Text "${pub}effect ${name}Effects = {Thread, Mut, Div $more}\n${pub}effect ${name}Serving = {Lingua.Internal.Lsp.Wire, Thread, Mut, Div $more}\n${pub}effect ${name}Running = {Console, Stdin, Thread, Mut, Div $more}"
+  in V.toList (V.concat (V.fromList #[
+    V.singleton effects,
+    tokens,
+    V.fromList #[answer, served, inTurn, console]
+  ]))

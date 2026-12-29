@@ -1,0 +1,287 @@
+-- Fuzzy: finding the things a few typed letters mean.
+--
+--   use Fuzzy (rank, found, score, places)
+--
+--   rank "vlen" (\d -> d) (V.fromList #["Vector.flatten", "valueOf", "Vector.length"])
+--   -- [("Vector.length", …), …] -- best first; "valueOf" has no `n`, and is not there
+--
+-- A query matches a text when its letters are in the text, in order, with
+-- anything between them: `vlen` is in `Vector.length`. What a picker wants is
+-- the texts a query matches, the likeliest first, and where in each the
+-- letters fell, to show them. So a match has a **score**, and of all the ways
+-- a query's letters can be found in a text, the one found is the one that
+-- scores highest:
+--
+-- - a letter at the **start of a word** counts for more -- the first letter,
+--   one after a `.`, `_`, `/`, `-` or a space, and a capital after a small
+--   letter, so `vl` finds `Vector.length` and `gT` finds `getText`;
+-- - letters **next to each other** count for more than the same letters
+--   apart, and each letter skipped between two costs a little;
+-- - nothing else: a shorter text is not a better one, though of two that
+--   score the same `rank` puts the shorter first.
+--
+-- A query is **several words** when it has spaces in it: each has to be in
+-- the text, anywhere, and the score is the sum. `vec len` finds
+-- `Std.Collections.Vector.length`, and so does `len vec`.
+--
+-- **Case.** A query in small letters matches either case. A capital in the
+-- query matches only a capital -- so typing one is asking for it.
+--
+-- Letters are characters, not bytes, and a place is a character's index in
+-- the text: `places` are what to highlight.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Char as C
+use Std.Bool (not)
+use Std.Sort (sortVectorBy)
+use Std.Num.Int (compare)
+use Std.Ordering (Ordering)
+use Std.Tuple (fst, snd)
+
+-- A query found in a text: how well, and which characters of the text its
+-- letters are, in order.
+@pub
+@derive(Debug, PartialEq)
+data Found = Found Int (Vector Int)
+
+@pub
+score : Found -> Int
+score (Found s _) = s
+
+@pub
+places : Found -> Vector Int
+places (Found _ ps) = ps
+
+-- What a letter matched is worth; more at the start of a word, or the text;
+-- more again right after the letter before; and what skipping costs -- the
+-- first character skipped, and each after it.
+matched : Int
+matched = 16
+
+atWordStart : Int
+atWordStart = 8
+
+atCamel : Int
+atCamel = 7
+
+atTextStart : Int
+atTextStart = 8
+
+adjacent : Int
+adjacent = 6
+
+gapOpens : Int
+gapOpens = 3
+
+gapGoesOn : Int
+gapGoesOn = 1
+
+-- So low that nothing adds up to it: no way to get here.
+never : Int
+never = 0 - 1000000
+
+-- `query` in `text`, as well as it can be found -- every word of it, when it
+-- is several -- or `Nothing` when it is not there. An empty query is found in
+-- anything, for nothing.
+@pub
+found : String -> String -> Maybe Found
+found query text =
+  let words = L.filter (\w -> not (S.isEmpty w)) (S.split " " query)
+      cs = stringToChars text
+  in L.foldl (\acc w -> addWord cs acc w) (Just (Found 0 V.empty)) words
+
+-- One more word of a query, found in the text's characters `cs`, added to
+-- what the words before it came to.
+addWord : Array Char -> Maybe Found -> String -> Maybe Found
+addWord cs acc w =
+  case acc of
+    Nothing -> Nothing
+    Just (Found total ps) ->
+      case foundWord (stringToChars w) cs of
+        Just (Found s qs) -> Just (Found (total + s) (merged ps qs))
+        Nothing -> Nothing
+
+-- Two lists of places, each in order, as one.
+merged : Vector Int -> Vector Int -> Vector Int
+merged xs ys = mergeFrom xs ys 0 0 V.empty
+
+@terminating
+mergeFrom : Vector Int -> Vector Int -> Int -> Int -> Vector Int -> Vector Int
+mergeFrom xs ys i j out =
+  case (V.get xs i, V.get ys j) of
+    (Nothing, Nothing) -> out
+    (Just x, Nothing) -> mergeFrom xs ys (i + 1) j (V.pushBack out x)
+    (Nothing, Just y) -> mergeFrom xs ys i (j + 1) (V.pushBack out y)
+    (Just x, Just y)
+      | x < y -> mergeFrom xs ys (i + 1) j (V.pushBack out x)
+      | y < x -> mergeFrom xs ys i (j + 1) (V.pushBack out y)
+      | otherwise -> mergeFrom xs ys (i + 1) (j + 1) (V.pushBack out x)
+
+-- Whether query letter `q` is text letter `t`: a small letter is either case.
+same : Char -> Char -> Bool
+same q t = q == t or (C.isLower q and C.toLower t == q)
+
+-- The character at `i`, where `i` is known to be one of `cs`'s.
+charAt : Array Char -> Int -> Char
+charAt cs i = arrayGetOr ' ' cs i
+
+-- Whether the letters of `q` are in `t` in order at all: what most texts are
+-- told apart by, before anything is scored.
+@terminating
+within : Array Char -> Array Char -> Int -> Int -> Bool
+within q t i j
+  | i >= arrayLen q = True
+  | j >= arrayLen t = False
+  | same (charAt q i) (charAt t j) = within q t (i + 1) (j + 1)
+  | otherwise = within q t i (j + 1)
+
+-- What matching at character `j` of `t` adds for where it is.
+bonus : Array Char -> Int -> Int
+bonus t j
+  | j == 0 = atWordStart + atTextStart
+  | otherwise =
+    let before = charAt t (j - 1)
+        here = charAt t j
+    in if not (C.isAlphaNum before) and C.code before < 128
+      then atWordStart
+      else if C.isLower before and C.isUpper here then atCamel else 0
+
+-- One word of a query in a text. A table, a row a letter of the word and a
+-- column a character of the text: the best score of the word up to that
+-- letter with the letter at that character, and whether it got there from
+-- the character before or from further back. The last row's best is the
+-- answer, and the way back up from it is where the letters are.
+--
+-- The table is kept a row at a time: `best` the scores, `never` where the
+-- letter cannot be; `from` where the letter before was, `-1` for the first
+-- letter (and where the letter cannot be).
+foundWord : Array Char -> Array Char -> Maybe Found
+foundWord q t
+  | m == 0 = Just (Found 0 V.empty)
+  | not (within q t 0 0) = Nothing
+  | otherwise =
+    case fillRows q t m n 0 V.empty V.empty of
+      (best, from) ->
+        let lastRow = V.getOr V.empty best (m - 1)
+            last = bestIn lastRow n 0 (0 - 1) never
+        in if last < 0
+          then Nothing
+          else Just (Found (V.getOr never lastRow last) (wayBack from (m - 1) last V.empty))
+  where
+    m = arrayLen q
+    n = arrayLen t
+
+-- The rows from `i` on, each made from the one before it.
+@terminating
+fillRows
+   : Array Char
+  -> Array Char
+  -> Int
+  -> Int
+  -> Int
+  -> Vector (Vector Int)
+  -> Vector (Vector Int)
+  -> (Vector (Vector Int), Vector (Vector Int))
+fillRows q t m n i best from
+  | i >= m = (best, from)
+  | otherwise =
+    let prev = V.getOr V.empty best (i - 1)
+    in case fillRow q t n prev i 0 never (0 - 1) V.empty V.empty of
+      (row, rowFrom) -> fillRows q t m n (i + 1) (V.pushBack best row) (V.pushBack from rowFrom)
+
+-- Row `i`, from column `j` on, the row before it `prev`. `gapped` is the
+-- best the letter before can do from a character at least two back, what is
+-- skipped since paid for, and `gappedAt` where that was. `prior`, the letter
+-- before at the character just before this one, is one step from being a
+-- gap for the next column.
+@terminating
+fillRow
+   : Array Char
+  -> Array Char
+  -> Int
+  -> Vector Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector Int
+  -> Vector Int
+  -> (Vector Int, Vector Int)
+fillRow q t n prev i j gapped gappedAt row rowFrom
+  | j >= n = (row, rowFrom)
+  | otherwise =
+    let prior = if i > 0 and j > 0 then V.getOr never prev (j - 1) else never
+        cell = cellAt q t i j prior gapped gappedAt
+        -- For the next column: every way so far is one more character apart,
+        -- and the one just before this column opens a gap.
+        older = if gapped > never then gapped - gapGoesOn else never
+        opened = if prior > never then prior - gapOpens else never
+        nextRow = V.pushBack row (fst cell)
+        nextFrom = V.pushBack rowFrom (snd cell)
+    in if opened > older
+      then fillRow q t n prev i (j + 1) opened (j - 1) nextRow nextFrom
+      else fillRow q t n prev i (j + 1) older gappedAt nextRow nextFrom
+
+-- The cell at row `i`, column `j`: its best score, and where the letter
+-- before was.
+cellAt : Array Char -> Array Char -> Int -> Int -> Int -> Int -> Int -> (Int, Int)
+cellAt q t i j prior gapped gappedAt
+  | not (same (charAt q i) (charAt t j)) = (never, 0 - 1)
+  | i == 0 = (matched + bonus t j, 0 - 1)
+  | otherwise =
+    let next = if prior > never then prior + adjacent else never
+        apart = if gapped > never then gapped else never
+    in if next <= never and apart <= never
+      then (never, 0 - 1)
+      else if next >= apart
+        then (next + matched + bonus t j, j - 1)
+        else (apart + matched + bonus t j, gappedAt)
+
+-- The column of the best score in a row.
+@terminating
+bestIn : Vector Int -> Int -> Int -> Int -> Int -> Int
+bestIn row n j at top
+  | j >= n = at
+  | otherwise =
+    let s = V.getOr never row j
+    in if s > top then bestIn row n (j + 1) j s else bestIn row n (j + 1) at top
+
+@terminating
+wayBack : Vector (Vector Int) -> Int -> Int -> Vector Int -> Vector Int
+wayBack from i j out
+  | i < 0 or j < 0 = out
+  | otherwise =
+    wayBack from (i - 1) (V.getOr (0 - 1) (V.getOr V.empty from i) j) (V.pushFront out j)
+
+-- An item `query` was found in: the item, how, its text's length in
+-- characters, and where it came in the list.
+hit : {a : Type} -> String -> (a -> String) -> Vector a -> Int -> Vector (a, Found, Int, Int)
+hit query text items i =
+  case V.get items i of
+    Just x ->
+      let t = text x
+      in case found query t of
+        Just f -> V.singleton (x, f, S.charLength t, i)
+        Nothing -> V.empty
+    Nothing -> V.empty
+
+-- Best first: the higher score, then the shorter text, then the earlier.
+order : {a : Type} -> (a, Found, Int, Int) -> (a, Found, Int, Int) -> Ordering
+order (_, f, la, ia) (_, g, lb, ib)
+  | score f != score g = compare (score g) (score f)
+  | la != lb = compare la lb
+  | otherwise = compare ia ib
+
+dropRest : {a : Type} -> (a, Found, Int, Int) -> (a, Found)
+dropRest (x, f, _, _) = (x, f)
+
+-- The items `query` is found in, by `text` of each, best first: of two found
+-- as well, the shorter text, and then the one that came first.
+@pub
+rank : {a : Type} -> String -> (a -> String) -> Vector a -> Vector (a, Found)
+rank query text items =
+  let hits = V.concatMap (\i -> hit query text items i) (V.range 0 (V.len items))
+  in V.map dropRest (sortVectorBy order hits)

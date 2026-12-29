@@ -1,0 +1,267 @@
+-- Lingua.Internal.Decl: a declaration read as token trees, as a stream to parse.
+--
+-- A declaration reaches Lingua as the tokens of a macro's call, which
+-- `Lingua.Internal.Emit` turns into these, or as text: a test's, or a file's
+-- that `scripts/generate.sh` is given. This module is the token trees, a
+-- reader that makes them of text, and the stream the parser combinators of
+-- `Std.String.Parse` read them as; `Lingua.Internal.Pipe` has the parsers of
+-- tokens. So each macro has one parser, whichever way its declaration came.
+--
+-- The reader's tokens are those of Idyll source: a word (`[A-Za-z_]`, then
+-- letters, digits, `_` and `'`), a number, a string (`"…"`, escapes kept as
+-- written) or a character (`'x'`), brackets as groups, `,` and `;` each a
+-- punctuation of its own, and any other run of operator characters one
+-- punctuation (`*?` is one, as a macro saw it); `--` starts a comment to the
+-- end of the line. Every token keeps the bytes it was read from, so an error
+-- is said where it was written.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+
+-- Which bracket a group is in.
+@pub
+@derive(Debug, PartialEq)
+data Delim = Paren | Bracket | Brace
+
+use Delim.*
+
+-- The bytes a token was read from: from one up to, not including, another.
+@pub
+@derive(Debug, PartialEq)
+data Loc = At Int Int | Nowhere
+
+use Loc.*
+
+-- A token, or a group of them in brackets.
+@pub
+@derive(Debug, PartialEq)
+data TokenTree
+  = Word String Loc
+  | Punct String Loc
+  | Str String Loc
+  | Chr String Loc
+  | Num Int Loc
+  | Real String Loc
+  | Group Delim (Vector TokenTree) Loc
+
+use TokenTree.*
+
+instance Display TokenTree where
+  display t = text t
+
+-- Where a token was written.
+@pub
+spanOf : TokenTree -> Loc
+spanOf (Word _ s) = s
+spanOf (Punct _ s) = s
+spanOf (Str _ s) = s
+spanOf (Chr _ s) = s
+spanOf (Num _ s) = s
+spanOf (Real _ s) = s
+spanOf (Group _ _ s) = s
+
+@pub
+startOf : Loc -> Int
+startOf (At a _) = a
+startOf Nowhere = 0
+
+@pub
+endOf : Loc -> Int
+endOf (At _ b) = b
+endOf Nowhere = 0
+
+@pub
+opening : Delim -> String
+opening Paren = "("
+opening Bracket = "["
+opening Brace = "{"
+
+@pub
+closing : Delim -> String
+closing Paren = ")"
+closing Bracket = "]"
+closing Brace = "}"
+
+-- A token as it is written.
+@pub
+@terminating
+text : TokenTree -> String
+text (Word w _) = w
+text (Punct p _) = p
+text (Str s _) = "\"${s}\""
+text (Chr c _) = "'${c}'"
+text (Num n _) = "${n}"
+text (Real r _) = r
+text (Group d ts _) = "${opening d}${spaced ts}${closing d}"
+
+-- Tokens as they are written, a space between each two.
+@pub
+@terminating
+spaced : Vector TokenTree -> String
+spaced ts = ts |> V.map (\(t : TokenTree) -> text t) |> V.toList |> S.join " "
+
+@pub
+isWord : String -> TokenTree -> Bool
+isWord w (Word x _) = x == w
+isWord _ _ = False
+
+@pub
+isPunct : String -> TokenTree -> Bool
+isPunct p (Punct x _) = x == p
+isPunct _ _ = False
+
+-- --- reading -----------------------------------------------------------------
+
+byteAt : String -> Int -> Int
+byteAt s i =
+  case S.byteAt s i of
+    Just b -> b
+    Nothing -> 0 - 1
+
+isWordStart : Int -> Bool
+isWordStart b = (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95
+
+isWordByte : Int -> Bool
+isWordByte b = isWordStart b or (b >= 48 and b <= 57) or b == 39 or b >= 128
+
+isDigit : Int -> Bool
+isDigit b = b >= 48 and b <= 57
+
+isSpace : Int -> Bool
+isSpace b = b == 32 or b == 9 or b == 10 or b == 13
+
+-- The characters a run of punctuation is made of.
+isOperator : Int -> Bool
+isOperator b =
+  b == 33 or b == 35 or b == 36 or b == 37 or b == 38 or b == 42 or b == 43 or b == 45 or b == 46 or b == 47 or b == 58 or b == 60 or b == 61 or b == 62 or b == 63 or b == 64 or b == 92 or b == 94 or b == 124 or b == 126
+
+-- The token trees of `source`, or the byte where one could not be read and
+-- why.
+@pub
+readTokens : String -> Result (Int, String) (Vector TokenTree)
+readTokens source =
+  case readRun source 0 V.empty of
+    Err e -> Err e
+    Ok (ts, i, closer) ->
+      if closer < 0 then Ok ts else Err (i - 1, "`${S.slice source (i - 1) i}` closes nothing")
+
+-- Trees from `i` until the end, or a closing bracket: the trees, the byte
+-- after where it stopped, and the closing bracket's byte (-1 at the end).
+@terminating
+readRun : String -> Int -> Vector TokenTree -> Result (Int, String) (Vector TokenTree, Int, Int)
+readRun s i acc
+  | b < 0 = Ok (acc, i, 0 - 1)
+  | isSpace b = readRun s (i + 1) acc
+  | b == 45 and byteAt s (i + 1) == 45 and not (isOperator (byteAt s (i + 2))) =
+    readRun s (lineEnd s i) acc
+  | b == 41 or b == 93 or b == 125 = Ok (acc, i + 1, b)
+  | b == 40 or b == 91 or b == 123 = readGroup s i b acc
+  | otherwise =
+    case readOne s i of
+      Err e -> Err e
+      Ok (t, j) -> readRun s j (V.pushBack acc t)
+  where
+    b = byteAt s i
+
+@terminating
+readGroup
+   : String
+  -> Int
+  -> Int
+  -> Vector TokenTree
+  -> Result (Int, String) (Vector TokenTree, Int, Int)
+readGroup s i b acc =
+  let want = if b == 40 then 41 else if b == 91 then 93 else 125
+      d = if b == 40 then Paren else if b == 91 then Bracket else Brace
+  in case readRun s (i + 1) V.empty of
+    Err e -> Err e
+    Ok (inner, j, closer)
+      | closer == want -> readRun s j (V.pushBack acc (Group d inner (At i j)))
+      | closer < 0 -> Err (i, "`${S.slice s i (i + 1)}` is never closed")
+      | otherwise -> Err (j - 1, "`${S.slice s (j - 1) j}` closes `${S.slice s i (i + 1)}`")
+
+@terminating
+lineEnd : String -> Int -> Int
+lineEnd s i
+  | byteAt s i < 0 or byteAt s i == 10 = i
+  | otherwise = lineEnd s (i + 1)
+
+@terminating
+whileFrom : (Int -> Bool) -> String -> Int -> Int
+whileFrom f s i
+  | f (byteAt s i) = whileFrom f s (i + 1)
+  | otherwise = i
+
+-- One token that is not a bracket, and the byte after it.
+readOne : String -> Int -> Result (Int, String) (TokenTree, Int)
+readOne s i
+  | isWordStart b = let j = whileFrom isWordByte s (i + 1) in Ok (Word (S.slice s i j) (At i j), j)
+  | isDigit b = readNumber s i
+  | b == 34 = quoted s i 34 (\(x : String) (l : Loc) -> Str x l)
+  | b == 39 = quoted s i 39 (\(x : String) (l : Loc) -> Chr x l)
+  | b == 44 or b == 59 = Ok (Punct (S.slice s i (i + 1)) (At i (i + 1)), i + 1)
+  | isOperator b = let j = whileFrom isOperator s (i + 1) in Ok (Punct (S.slice s i j) (At i j), j)
+  | otherwise = Err (i, "`${S.slice s i (i + 1)}` cannot be read here")
+  where
+    b = byteAt s i
+
+readNumber : String -> Int -> Result (Int, String) (TokenTree, Int)
+readNumber s i =
+  let j = whileFrom isDigit s i
+  in if byteAt s j == 46 and isDigit (byteAt s (j + 1))
+    then (let k = whileFrom isDigit s (j + 1) in Ok (Real (S.slice s i k) (At i k), k))
+    else Ok (Num (Std.Maybe.withDefault 0 (S.toInt (S.slice s i j))) (At i j), j)
+
+-- A string or a character from its opening quote: its text as written
+-- between the quotes, escapes and all.
+quoted
+   : String
+  -> Int
+  -> Int
+  -> (String -> Loc -> TokenTree)
+  -> Result (Int, String) (TokenTree, Int)
+quoted s i q make =
+  case quoteEnd s (i + 1) q of
+    Just j -> Ok (make (S.slice s (i + 1) j) (At i (j + 1)), j + 1)
+    Nothing ->
+      Err (i, if q == 34
+        then "a string with no closing `\"`"
+        else "a character with no closing `'`")
+
+@terminating
+quoteEnd : String -> Int -> Int -> Maybe Int
+quoteEnd s i q
+  | b < 0 or (b == 10 and q == 39) = Nothing
+  | b == 92 = quoteEnd s (i + 2) q
+  | b == q = Just i
+  | otherwise = quoteEnd s (i + 1) q
+  where
+    b = byteAt s i
+
+-- --- parsing -----------------------------------------------------------------
+
+-- Token trees laid flat, as a parser reads them: every group opened into its
+-- brackets and what is inside, each bracket a `Punct` where it was written.
+-- (A parser reads them as a `Vector TokenTree`, `Std.String.Parse`'s own
+-- stream of tokens, each shown as it is written.)
+@pub
+@terminating
+flatten : Vector TokenTree -> Vector TokenTree
+flatten ts = V.concatMap (\(t : TokenTree) -> flat t) ts
+
+@terminating
+flat : TokenTree -> Vector TokenTree
+flat (Group d inner at) =
+  V.pushBack (V.pushFront (flatten inner) (Punct (opening d) (openAt at))) (Punct (closing d) (closeAt at))
+flat other = V.singleton other
+
+openAt : Loc -> Loc
+openAt (At a b) = At a (a + 1)
+openAt Nowhere = Nowhere
+
+closeAt : Loc -> Loc
+closeAt (At a b) = At (b - 1) b
+closeAt Nowhere = Nowhere

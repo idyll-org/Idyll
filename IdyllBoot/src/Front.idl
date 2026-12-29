@@ -60,32 +60,48 @@ parsedWith cfg table src = parsedWithin cfg table "" src
 
 -- `parsedWith`, of text that is not a module's file but what a derive
 -- wrote into it: the names made from where something is written have
--- `within` before the place (`parse_derived`).
+-- `within` before the place (`parse_derived`). Each token is where `src`
+-- has it (`inText`).
 @pub
 parsedWithin : Cfg -> Maybe (List (String, Fixity)) -> String -> String -> Parsed ! Div
 parsedWithin cfg table within src =
   let lx = lexed src
       laid = laidOut src (Lexed.toks lx)
+      written = V.filter (\(t : Tok) -> t.kind != Newline) laid.out
   in if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) ->
     if literalOk src t then False else True) (Lexed.toks lx)
     then Refused
-    else parsedLaidWithin cfg table within src (V.filter (\(t : Tok) -> t.kind != Newline) laid.out)
+    else parsedLaidWithin cfg table within inText src written
+
+-- Where a token is, for a text read as it is written: where it starts in
+-- the text.
+inText : Int -> Int
+inText at = at
 
 -- Tokens laid out, their newlines left out, parsed: each token's text is
 -- `src`'s where it says it is (what macros wrote, put in place, is read
--- so: `Macros.readable`).
+-- so: `Macros.readable`), and `place` says where in the module's file a
+-- token starting at a byte of `src` is, for the names made from where
+-- something is written (`Parse.Env`).
 @pub
-parsedLaid : Cfg -> Maybe (List (String, Fixity)) -> String -> Vector Tok -> Parsed ! Div
-parsedLaid cfg table src written = parsedLaidWithin cfg table "" src written
+parsedLaid
+   : Cfg
+  -> Maybe (List (String, Fixity))
+  -> (Int -> Int)
+  -> String
+  -> Vector Tok
+  -> Parsed ! Div
+parsedLaid cfg table place src written = parsedLaidWithin cfg table "" place src written
 
 parsedLaidWithin
    : Cfg
   -> Maybe (List (String, Fixity))
   -> String
+  -> (Int -> Int)
   -> String
   -> Vector Tok
   -> Parsed ! Div
-parsedLaidWithin cfg table within src written =
+parsedLaidWithin cfg table within place src written =
   let fixities = (case table of { Just t -> t; Nothing -> declared src written })
       env =
         Env {
@@ -93,7 +109,8 @@ parsedLaidWithin cfg table within src written =
           toks = negatives src written,
           fixities = fixities,
           cfg = cfg,
-          within = within
+          within = within,
+          place = place
         }
   -- what would nest the parser deeper than the passes after it can go is
   -- refused, and not parsed; and so is what, parsed, nests deeper than that

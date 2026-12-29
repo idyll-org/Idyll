@@ -1,0 +1,421 @@
+-- The port against the crate: every report in `Cases.idl`, built by the same
+-- steps as the crate built it and drawn as the crate drew it; the colours of
+-- colour generators; and texts split into lines. Plus a few examples.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Tuple (fst, snd, mapFst)
+use Std.Num.Bits (bit)
+use Nettle.Cases (reports, colors, lines)
+use Nettle.Color (Color, colorGeneratorFrom, nextColors)
+use Nettle.Color.Color.*
+use Nettle.Source
+use Nettle.Report
+use Nettle.Report.ReportKind.*
+use Nettle.Write (render)
+
+-- --- reading ------------------------------------------------------------------------------
+
+byte : String -> Int -> Int
+byte s i = Std.Maybe.withDefault 0 (S.byteAt s i)
+
+@terminating
+numFrom : String -> Int -> Int -> Int -> Int -> Int
+numFrom s i n k acc
+  | k >= n = acc
+  | otherwise = numFrom s i n (k + 1) (acc * 64 + (byte s (i + k) - 48))
+
+-- A base-64 number of `n` digits at `i`, and where the next field starts.
+num : String -> Int -> Int -> (Int, Int)
+num s i n = (numFrom s i n 0 0, i + n)
+
+signedNum : String -> Int -> Int -> (Int, Int)
+signedNum s i n = case num s i n of (v, next) -> (v - bit (6 * n - 1), next)
+
+-- A string, its length first, and where the next field starts.
+str : String -> Int -> (String, Int)
+str s i = let len = fst (num s i 3) in (S.slice s (i + 3) (i + 3 + len), i + 3 + len)
+
+flag : String -> Int -> (Bool, Int)
+flag s i = case num s i 1 of (n, next) -> (n == 1, next)
+
+-- Runs `f` `n` times from `i`, threading `acc` through.
+@terminating
+timesFrom : {a : Type} -> Int -> Int -> Int -> a -> (Int -> a -> (a, Int)) -> (a, Int)
+timesFrom n k at acc f
+  | k >= n = (acc, at)
+  | otherwise = case f at acc of (a2, next) -> timesFrom n (k + 1) next a2 f
+
+times : {a : Type} -> Int -> Int -> a -> (Int -> a -> (a, Int)) -> (a, Int)
+times n i acc f = timesFrom n 0 i acc f
+
+namedColors : Vector Color
+namedColors =
+  V.fromList #[
+    Primary,
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite
+  ]
+
+readColor : String -> Int -> (Color, Int)
+readColor s i =
+  case num s i 1 of
+    (k, next)
+      | k == 17 -> let v = num s next 2 in (Fixed (fst v), snd v)
+      | k == 18 ->
+        let r = num s next 2
+            g = num s (snd r) 2
+            b = num s (snd g) 2
+        in (Rgb (fst r) (fst g) (fst b), snd b)
+      | otherwise -> (V.getOr Primary namedColors k, next)
+
+attaches : Vector LabelAttach
+attaches = V.fromList #[LabelAttach.Start, LabelAttach.Middle, LabelAttach.End]
+
+readConfig : String -> Int -> (Config, Int)
+readConfig s i =
+  let crossGap = flag s i
+      compact = flag s (snd crossGap)
+      underlines = flag s (snd compact)
+      arrows = flag s (snd underlines)
+      color = flag s (snd arrows)
+      ascii = flag s (snd color)
+      bytes = flag s (snd ascii)
+      attach = num s (snd bytes) 1
+      tabs = num s (snd attach) 1
+      c =
+        withIndexType (if fst bytes
+          then IndexType.Byte
+          else IndexType.Char) (withCharSet (if fst ascii
+          then CharSet.Ascii
+          else CharSet.Unicode) (withTabWidth (fst tabs) (withColor (fst color) (withMultilineArrows (fst arrows) (withUnderlines (fst underlines) (withCompact (fst compact) (withLabelAttach (V.getOr LabelAttach.Middle attaches (fst attach)) (withCrossGap (fst crossGap) config))))))))
+  in (c, snd tabs)
+
+justFirst : {a : Type} -> (a, Int) -> (Maybe a, Int)
+justFirst p = (Just (fst p), snd p)
+
+readMaybeStr : String -> Int -> (Maybe String, Int)
+readMaybeStr s i =
+  case flag s i of (b, next) -> if b then justFirst (str s next) else (Nothing, next)
+
+readMaybeColor : String -> Int -> (Maybe Color, Int)
+readMaybeColor s i =
+  case flag s i of (b, next) -> if b then justFirst (readColor s next) else (Nothing, next)
+
+readLabel : {id : Type} -> String -> Int -> (Int -> id) -> (Label id, Int)
+readLabel s i mkId =
+  let src = num s i 1
+      start = num s (snd src) 2
+      stop = num s (snd start) 2
+      msg = readMaybeStr s (snd stop)
+      color = readMaybeColor s (snd msg)
+      order = signedNum s (snd color) 1
+      priority = signedNum s (snd order) 1
+      l0 = label (spanIn (mkId (fst src)) (fst start) (fst stop))
+      l1 =
+        case fst msg of
+          Just m -> labelMessage m l0
+          Nothing -> l0
+      l2 =
+        case fst color of
+          Just c -> labelColor c l1
+          Nothing -> l1
+  in (labelPriority (fst priority) (labelOrder (fst order) l2), snd priority)
+
+readStrings : String -> Int -> (List String, Int)
+readStrings s i =
+  let n = num s i 1
+      r =
+        times (fst n) (snd n) V.empty (\at acc ->
+          case str s at of { (m, next) -> (V.pushBack acc m, next) })
+  in (V.toList (fst r), snd r)
+
+readLabels : {id : Type} -> String -> Int -> (Int -> id) -> (List (Label id), Int)
+readLabels s i mkId =
+  let n = num s i 1
+      r =
+        times (fst n) (snd n) V.empty (\at acc ->
+          case readLabel s at mkId of { (l, next) -> (V.pushBack acc l, next) })
+  in (V.toList (fst r), snd r)
+
+-- One building step, applied to `r`.
+readStep : {id : Type} -> String -> Int -> (Int -> id) -> Report id -> (Report id, Int)
+readStep s i mkId r
+  | t == 0 = mapFst (\c -> withCode c r) (str s at)
+  | t == 1 = mapFst (\n -> withNumericCode n r) (signedNum s at 2)
+  | t == 2 = mapFst (\m -> withMessage m r) (str s at)
+  | t == 3 = mapFst (\m -> withNote m r) (str s at)
+  | t == 4 = mapFst (\m -> withHelp m r) (str s at)
+  | t == 5 = mapFst (\m -> setNote m r) (str s at)
+  | t == 6 = mapFst (\m -> setHelp m r) (str s at)
+  | t == 7 = mapFst (\c -> withConfig c r) (readConfig s at)
+  | t == 8 = mapFst (\ms -> withNotes ms r) (readStrings s at)
+  | t == 9 = mapFst (\ms -> withHelps ms r) (readStrings s at)
+  | t == 10 = mapFst (\l -> withLabel l r) (readLabel s at mkId)
+  | otherwise = mapFst (\ls -> withLabels ls r) (readLabels s at mkId)
+  where
+    tag = num s i 1
+    at = snd tag
+    t = fst tag
+
+readKind : String -> Int -> (ReportKind, Int)
+readKind s i
+  | k == 0 = (Error, snd kindTag)
+  | k == 1 = (Warning, snd kindTag)
+  | k == 2 = (Advice, snd kindTag)
+  | otherwise =
+    let name = str s (snd kindTag)
+        color = readColor s (snd name)
+    in (Custom (fst name) (fst color), snd color)
+  where
+    kindTag = num s i 1
+    k = fst kindTag
+
+-- The report's kind and span, and the steps that build it.
+readReport : {id : Type} -> String -> Int -> (Int -> id) -> (Report id, Int)
+readReport s i mkId =
+  let kind = readKind s i
+      src = num s (snd kind) 1
+      start = num s (snd src) 2
+      stop = num s (snd start) 2
+      steps = num s (snd stop) 1
+      r0 = build (fst kind) (spanIn (mkId (fst src)) (fst start) (fst stop))
+  in times (fst steps) (snd steps) r0 (\at r -> readStep s at mkId r)
+
+-- --- checking -----------------------------------------------------------------------------
+
+readSource : String -> Int -> ((String, Source), Int)
+readSource s i =
+  let name = str s i
+      body = str s (snd name)
+      offset = num s (snd body) 2
+  in ((fst name, withDisplayLineOffset (fst offset) (source (fst body))), snd offset)
+
+noSource : (String, Source)
+noSource = ("", source "")
+
+findSource : Vector (String, Source) -> String -> Result String Source
+findSource srcs id =
+  case V.find (\p -> fst p == id) srcs of
+    Just p -> Ok (snd p)
+    Nothing -> Err "missing"
+
+-- A report of `reports` at `i`: what the crate drew, what the port draws, and
+-- where the next report starts.
+runReport : String -> Int -> (String, String, Int)
+runReport s i =
+  let withIds = flag s i
+      count = num s (snd withIds) 1
+      read =
+        times (fst count) (snd count) V.empty (\at acc ->
+          case readSource s at of { (p, next) -> (V.pushBack acc p, next) })
+      srcs = fst read
+  in if fst withIds
+    then let mkId = \k -> if k < V.len srcs then fst (V.getOr noSource srcs k) else "missing.rs"
+             cache = Cache { fetch = \id -> findSource srcs id, display = \id -> Just id }
+             built = readReport s (snd read) mkId
+             want = str s (snd built)
+         in (fst want, render (fst built) cache, snd want)
+    else let cache = sourceCache (snd (V.getOr noSource srcs 0))
+             built = readReport s (snd read) (\k -> ())
+             want = str s (snd built)
+         in (fst want, render (fst built) cache, snd want)
+
+@terminating
+checkReports
+   : String
+  -> Int
+  -> Int
+  -> List (Int, String, String)
+  -> (Int, List (Int, String, String))
+checkReports s i n bad
+  | i >= S.byteLength s = (n, L.reverse bad)
+  | otherwise =
+    case runReport s i of
+      (want, got, next) ->
+        checkReports s next (n + 1) (if want == got then bad else (n, want, got) :: bad)
+
+-- The number of reports, and the first few the port draws differently.
+@test
+reportsMatchTheCrate : () -> () ! Test
+reportsMatchTheCrate u =
+  case checkReports reports 0 0 #[] of
+    (n, bad) ->
+      assertEq (n, L.take 2 bad) (1200, #[]) "reports the port and ariadne draw differently"
+
+brightnessOf : Int -> Int -> Float32
+brightnessOf kind m
+  | kind == 0 = toFloat32 magnitude
+  | kind == 1 = toFloat32 0.0 / toFloat32 0.0
+  | otherwise = toFloat32 (0.0 - magnitude)
+  where
+    magnitude = toFloat m / 65536.0
+
+fixedValue : Color -> Int
+fixedValue color =
+  case color of
+    Fixed v -> v
+    _ -> 0 - 1
+
+runColors : String -> Int -> (List Int, List Int, Int)
+runColors s i =
+  let a = num s i 3
+      b = num s (snd a) 3
+      c = num s (snd b) 3
+      kind = num s (snd c) 1
+      m = num s (snd kind) 3
+      n = num s (snd m) 1
+      want =
+        times (fst n) (snd n) V.empty (\at acc ->
+          case num s at 2 of { (v, next) -> (V.pushBack acc v, next) })
+      g = colorGeneratorFrom (fst a, fst b, fst c) (brightnessOf (fst kind) (fst m))
+      got = V.map fixedValue (fst (nextColors (fst n) g))
+  in (V.toList (fst want), V.toList got, snd want)
+
+@terminating
+checkColors
+   : String
+  -> Int
+  -> Int
+  -> List (Int, List Int, List Int)
+  -> (Int, List (Int, List Int, List Int))
+checkColors s i n bad
+  | i >= S.byteLength s = (n, L.reverse bad)
+  | otherwise =
+    case runColors s i of
+      (want, got, next) ->
+        checkColors s next (n + 1) (if want == got then bad else (n, want, got) :: bad)
+
+@test
+colorsMatchTheCrate : () -> () ! Test
+colorsMatchTheCrate u =
+  case checkColors colors 0 0 #[] of
+    (n, bad) ->
+      assertEq (n, L.take 2 bad) (200, #[]) "colour generators the port and ariadne differ on"
+
+showFound : Maybe (Line, Int, Int) -> String
+showFound found =
+  case found of
+    Just (l, idx, col) -> "${lineOffset l}/${idx}/${col}"
+    Nothing -> "none"
+
+readQuery : String -> Int -> ((Int, String), Int)
+readQuery s i =
+  let offset = num s i 2
+      found = flag s (snd offset)
+  in if fst found
+    then let lo = num s (snd found) 2
+             idx = num s (snd lo) 2
+             col = num s (snd idx) 2
+         in ((fst offset, "${fst lo}/${fst idx}/${fst col}"), snd col)
+    else ((fst offset, "none"), snd found)
+
+queryResult : Source -> (Int, (Int, String)) -> String
+queryResult src qp =
+  case qp of
+    (q, (offset, s)) ->
+      showFound (if q % 2 == 1 then byteLine offset src else offsetLine offset src)
+
+runLines
+   : String
+  -> Int
+  -> ((List String, Int, List String, List Int), (List String, Int, List String, List Int), Int)
+runLines s i =
+  let body = str s i
+      src = source (fst body)
+      count = num s (snd body) 2
+      wantLines =
+        times (fst count) (snd count) V.empty (\at acc ->
+          let offset = num s at 2
+              len = num s (snd offset) 2
+              text = str s (snd len)
+          in (V.pushBack acc "${fst offset}/${fst len}/${fst text}", snd text))
+  in let len = num s (snd wantLines) 2
+         queries =
+           times 6 (snd len) V.empty (\at acc ->
+             case readQuery s at of { (q, next) -> (V.pushBack acc q, next) })
+         range =
+           times 4 (snd queries) V.empty (\at acc ->
+             case num s at 2 of { (v, next) -> (V.pushBack acc v, next) })
+         r = fst range
+         want =
+           (V.toList (fst wantLines), fst len, V.toList (V.map snd (fst queries)), V.toList (V.drop r 2))
+         gotLines = V.map (\l -> "${lineOffset l}/${lineLen l}/${lineText l src}") (sourceLines src)
+         gotQueries = V.map (\qp -> queryResult src qp) (V.zip (V.range 0 6) (fst queries))
+         lr = lineRange (span (V.getOr 0 r 0) (V.getOr 0 r 1)) src
+         got = (V.toList gotLines, sourceLen src, V.toList gotQueries, #[fst lr, snd lr])
+  in (want, got, snd range)
+
+@terminating
+checkLines : String -> Int -> Int -> List Int -> (Int, List Int)
+checkLines s i n bad
+  | i >= S.byteLength s = (n, L.reverse bad)
+  | otherwise =
+    case runLines s i of
+      (want, got, next) -> checkLines s next (n + 1) (if want == got then bad else n :: bad)
+
+@test
+linesMatchTheCrate : () -> () ! Test
+linesMatchTheCrate u =
+  case checkLines lines 0 0 #[] of
+    (n, bad) -> assertEq (n, L.take 2 bad) (300, #[]) "texts the port and ariadne split differently"
+
+-- --- examples -----------------------------------------------------------------------------
+
+@test
+examples : () -> () ! Test
+examples u =
+  let r =
+        withLabel (labelMessage "not in scope" (label (spanIn "a.idl" 8 11))) (withConfig (withColor False config) (withMessage "unknown name" (build Error (spanIn "a.idl" 8 11))))
+      out = render r (sources #[("a.idl", "def x = foo\n")])
+  in assertEq (S.split "\n" out) #[
+    "Error: unknown name",
+    "   ╭─[ a.idl:1:9 ]",
+    "   │",
+    " 1 │ def x = foo",
+    "   │         ─┬─  ",
+    "   │          ╰─── not in scope",
+    "───╯",
+    ""
+  ] "a report with one label"
+
+-- The README's example, as the crate draws it.
+@test
+readmeExample : () -> () ! Test
+readmeExample u =
+  let text = "fun add x y = x + y\n\ndef main = add 1 \"two\"\n"
+      report =
+        withNote "convert it with `toInt`" (withLabel (labelMessage "this is a `String`" (label (spanIn "main.idl" 38 43))) (withLabel (labelMessage "`add` takes `Int`s" (label (spanIn "main.idl" 4 7))) (withMessage "mismatched types" (withNumericCode 3 (withConfig (withColor False config) (build Error (spanIn "main.idl" 38 43)))))))
+  in assertEq (S.split "\n" (render report (namedSource "main.idl" (source text)))) #[
+    "[03] Error: mismatched types",
+    "   ╭─[ main.idl:3:18 ]",
+    "   │",
+    " 1 │ fun add x y = x + y",
+    "   │     ─┬─  ",
+    "   │      ╰─── `add` takes `Int`s",
+    "   │ ",
+    " 3 │ def main = add 1 \"two\"",
+    "   │                  ──┬──  ",
+    "   │                    ╰──── this is a `String`",
+    "   │ ",
+    "   │ Note: convert it with `toInt`",
+    "───╯",
+    ""
+  ] "the README's report"

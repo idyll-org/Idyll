@@ -1,0 +1,126 @@
+-- A style: colours for the text, its background and its underline, and
+-- effects. The crate's `src/style.rs` and `src/reset.rs`.
+--
+-- Copyright the anstyle contributors, and the Idyll port's authors.
+-- Dual-licensed under Apache-2.0 or MIT: see COPYRIGHT.
+
+use Bloom.Color.*
+use Bloom.Effects.*
+
+-- How text looks. `Nothing` in a colour leaves the terminal's own.
+@pub
+record Style = { fg : Maybe Color, bg : Maybe Color, underline : Maybe Color, effects : Effects }
+
+-- The plain style: no colours, no effects.
+@pub
+style : Style
+style = Style { fg = Nothing, bg = Nothing, underline = Nothing, effects = plain }
+
+-- The sequence that turns every style off.
+@pub
+reset : String
+reset = "\U0000001B[0m"
+
+@pub
+withFg : Maybe Color -> Style -> Style
+withFg c s = { s | fg = c }
+
+@pub
+withBg : Maybe Color -> Style -> Style
+withBg c s = { s | bg = c }
+
+@pub
+withUnderlineColor : Maybe Color -> Style -> Style
+withUnderlineColor c s = { s | underline = c }
+
+-- `s` with exactly the effects `es`.
+@pub
+withEffects : Effects -> Style -> Style
+withEffects es s = { s | effects = es }
+
+-- `s` with the effects `es` added: the crate's `style | effects`.
+@pub
+addEffects : Effects -> Style -> Style
+addEffects es s = { s | effects = insertEffects s.effects es }
+
+-- `s` with the effects `es` taken out: the crate's `style - effects`.
+@pub
+subEffects : Effects -> Style -> Style
+subEffects es s = { s | effects = removeEffects s.effects es }
+
+@pub
+bold : Style -> Style
+bold s = addEffects (effectSet Effect.Bold) s
+
+@pub
+dimmed : Style -> Style
+dimmed s = addEffects (effectSet Effect.Dimmed) s
+
+@pub
+italic : Style -> Style
+italic s = addEffects (effectSet Effect.Italic) s
+
+-- The crate's `underline`, renamed so as not to be confused with the field.
+@pub
+underlined : Style -> Style
+underlined s = addEffects (effectSet Effect.Underline) s
+
+@pub
+blink : Style -> Style
+blink s = addEffects (effectSet Effect.Blink) s
+
+@pub
+invert : Style -> Style
+invert s = addEffects (effectSet Effect.Invert) s
+
+@pub
+hidden : Style -> Style
+hidden s = addEffects (effectSet Effect.Hidden) s
+
+@pub
+strikethrough : Style -> Style
+strikethrough s = addEffects (effectSet Effect.Strikethrough) s
+
+-- The style with just the effects `es`.
+@pub
+styleOfEffects : Effects -> Style
+styleOfEffects es = withEffects es style
+
+-- `fg` on `bg`.
+@pub
+on : Color -> Color -> Style
+on fg bg = withBg (Just bg) (withFg (Just fg) style)
+
+-- `fg` on the terminal's own background.
+@pub
+onDefault : Color -> Style
+onDefault fg = withFg (Just fg) style
+
+-- Whether `s` has no colours and no effects.
+@pub
+isPlain : Style -> Bool
+isPlain s =
+  s.fg == Nothing and s.bg == Nothing and s.underline == Nothing and isPlainEffects s.effects
+
+colour : (Color -> String) -> Maybe Color -> String
+colour f m = case m of { Just c -> f c; Nothing -> "" }
+
+-- The sequences that turn `s` on: effects, then the text, background and
+-- underline colours.
+@pub
+render : Style -> String
+render s =
+  renderEffects s.effects ++ colour renderFg s.fg ++ colour renderBg s.bg ++ colour renderUnderline s.underline
+
+-- The sequence that turns `s` off again: `reset`, or nothing for the plain
+-- style, which turned nothing on.
+@pub
+renderReset : Style -> String
+renderReset s
+  | isPlain s = ""
+  | otherwise = reset
+
+-- `text` in the style `s`, with the style turned off after it.
+@pub
+paint : Style -> String -> String
+paint s text = render s ++ text ++ renderReset s

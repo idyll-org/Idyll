@@ -1,0 +1,70 @@
+-- The original's tests of `Lingua.Internal.Ast` and `Lingua.Table`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Lingua.Internal.Green (node, token)
+use Lingua.Internal.Red (Syntax, root, text, kindOf)
+use Lingua.Internal.Ast (nthChild, childrenOf, tokenOf, nthTokenOf, tokensOfFrom, childrenOfFrom)
+use Lingua.Table (Table, enter, entry, amend, tabled)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+sample : Syntax String
+sample =
+  root (node "Sum" (vec #[
+    node "Num" (vec #[token "digit" "1"]),
+    token "+" "+",
+    node "Num" (vec #[token "digit" "2"])
+  ]))
+
+num : Syntax String -> Maybe String
+num s
+  | kindOf s == "Num" = Just (text s)
+  | otherwise = Nothing
+
+textOf : Syntax String -> String
+textOf s = text s
+
+@test
+theNthChildCountsOnlyWhatCasts : () -> () ! Test
+theNthChildCountsOnlyWhatCasts u =
+  let _ = assertEq (nthChild num 1 sample) (Just "2") "the second number"
+  in assertEq (childrenOf num sample) (vec #["1", "2"]) "both, in order"
+
+@test
+aTokenIsFoundByKind : () -> () ! Test
+aTokenIsFoundByKind u =
+  assertEq (M.map textOf (tokenOf (vec #["+", "-"]) sample)) (Just "+") "the operator"
+
+pair : Syntax String
+pair =
+  root (node "Pair" (vec #[token "name" "a", token "=" "=", token "name" "b", token "name" "c"]))
+
+@test
+aSlotAfterOthersOfItsKindSkipsThem : () -> () ! Test
+aSlotAfterOthersOfItsKindSkipsThem u =
+  let _ = assertEq (M.map textOf (nthTokenOf (vec #["name"]) 1 pair)) (Just "b") "the second name"
+      _ =
+        assertEq (V.map textOf (tokensOfFrom (vec #["name"]) 1 pair)) (vec #[
+          "b",
+          "c"
+        ]) "the names after the first"
+  in assertEq (childrenOfFrom num 1 sample) (vec #["2"]) "the numbers after the first"
+
+entering : () -> (Int, Int, Maybe String, Maybe String) ! Table String
+entering u =
+  let a = enter "a"
+      b = enter "b"
+      _ = amend a (\(s : String) -> s ++ "!")
+  in (a, b, entry {String} b, entry {String} 7)
+
+@test
+anIdIsItsPlaceInTheTable : () -> () ! Test
+anIdIsItsPlaceInTheTable u =
+  assertEq (tabled entering) ((0, 1, Just "b", Nothing), vec #[
+    "a!",
+    "b"
+  ]) "entered in order, and one of them amended"

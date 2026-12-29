@@ -1,0 +1,64 @@
+-- Tests of the mistakes `make!` says, and where: each run here on a call's
+-- text as the compiler runs it, in the original's words. (What it writes is
+-- built and run by `examples/Build`.)
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Macro as M
+use Std.String as S
+use Lingua.Internal.Decl (readTokens)
+use Lingua.Internal.Decl.TokenTree.*
+use Lingua.Internal.Emit (toMacro, expandedText)
+use Lingua.Internal.MakeMacro (make)
+
+expanded : String -> Result (Int, String) String
+expanded text =
+  case readTokens text of
+    Err e -> Err e
+    Ok ts ->
+      case V.toList ts of
+        _ :: Punct "!" _ :: Group _ inner _ :: Nil ->
+          case expandedText make (toMacro inner) of
+            Ok _ -> Ok "written"
+            Err e -> Err e
+        _ -> Err (0, "not a call")
+
+@test
+aSettingABuildDoesNotHaveIsSaidWhereItIs : () -> () ! Test
+aSettingABuildDoesNotHaveIsSaidWhereItIs u =
+  assertEq
+    (expanded "make! { B \"toy\" | sources = \".t\" | manifest = \"U\" | compile = c | speed = fast }")
+    (Err (66, "a build has no setting `speed`: they are `sources`, `manifest`, `compile`, `dependencies`, `files`, `parallel`, `link`, `overrides`, `pinned`, `parts`, `compilePart`, `assemble`, `lock`, `cache`, `cacheEnv`, `salt`, and `options { … }` and `profile name { … }`"))
+    "at the setting"
+
+@test
+aBuildInPartsNeedsWhatCompilesAPartAndWhatAssemblesThem : () -> () ! Test
+aBuildInPartsNeedsWhatCompilesAPartAndWhatAssemblesThem u =
+  assertEq
+    (expanded "make! { B \"toy\" | sources = \".t\" | manifest = \"U\" | parts = p | compilePart = c }")
+    (Err (8, "a build whose units are compiled in parts needs `compilePart`, which compiles a part, and `assemble`, which makes a unit's interface of its parts'"))
+    "at the build's name"
+
+@test
+aProfileSetsOnlyTheOptionsTheBuildHas : () -> () ! Test
+aProfileSetsOnlyTheOptionsTheBuildHas u =
+  assertEq
+    (expanded "make! { B \"toy\" | sources = \".t\" | manifest = \"U\" | compile = c | options { opt : O0 | O1 = O0 \"how hard\" } | profile fast { speed = O1 } }")
+    (Err (125, "toy has no option `speed`: a profile sets the options the build has"))
+    "at the field"
+
+@test
+anOptionNeedsWhatItIsByDefault : () -> () ! Test
+anOptionNeedsWhatItIsByDefault u =
+  assertEq
+    (expanded "make! { B \"toy\" | sources = \".t\" | manifest = \"U\" | compile = c | options { opt : O0 | O1 \"how hard\" } }")
+    (Err (76, "an option is `name : Type = default \"what it is\"`, and may end `for link` or `for nothing`; a type is `Bool`, `Int`, `String`, `Maybe Int`, `Maybe String`, `[String]` or names with `|` between"))
+    "at the option"
+
+@test
+parallelIsTrueOrFalse : () -> () ! Test
+parallelIsTrueOrFalse u =
+  assertEq
+    (expanded "make! { B \"toy\" | sources = \".t\" | manifest = \"U\" | compile = c | parallel = maybe }")
+    (Err (66, "`parallel` is `true` or `false`: whether units that do not depend on each other are compiled at once, which they are unless it says `false`"))
+    "at the setting"

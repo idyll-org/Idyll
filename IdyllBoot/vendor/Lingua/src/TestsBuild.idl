@@ -1,0 +1,108 @@
+-- The original's tests of `Lingua.Internal.Build`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.State (State)
+use Std.Tuple (snd)
+use Lingua.Internal.Green (Green, text, dump, fromAt, toAt)
+use Lingua.Internal.Parser (Parser, Events, parser, parsing, open, close, advance, error)
+use Lingua.Internal.Build (Lexemes, lexemesOf, tokenLexemes, build)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+-- `let x` with a space before, between and after.
+sample : Lexemes String
+sample =
+  lexemesOf "ws" " let x\n" #["ws"; "let"; "ws"; "ident"; "ws"] #[1; 4; 5; 6; 7] #[
+    True;
+    False;
+    True;
+    False;
+    True
+  ]
+
+-- What a parse says, from a script: 0 opens, 1 takes a token, 2 says what is
+-- wrong, and 3 closes the innermost node -- the last one as the file.
+said : Vector Int -> Events String
+said script =
+  snd (parsing (parser #["let"; "ident"] "eof" "error" (\(k : String) -> k)) (\(u : ()) ->
+    run script 0 V.empty))
+
+@terminating
+run : Vector Int -> Int -> Vector Int -> () ! State (Parser String)
+run script i marks
+  | i >= V.len script = ()
+  | otherwise =
+    let s = V.getOr 0 script i
+    in if s == 0
+      then (let m = open {String} () in run script (i + 1) (V.pushBack marks m))
+      else if s == 1
+        then (let _ = advance {String} () in run script (i + 1) marks)
+        else if s == 2
+          then (let _ = error {String} "expected `=`" in run script (i + 1) marks)
+          else let _ =
+                     close (V.getOr 0 marks (V.len marks - 1)) (if V.len marks == 1
+                       then "File"
+                       else "Let")
+               in run script (i + 1) (V.popBack marks)
+
+dumped : Green String -> String
+dumped g = dump (\(k : String) -> k) g
+
+@test
+everyByteIsInTheTree : () -> () ! Test
+everyByteIsInTheTree u =
+  case build "File" (said (vec #[0, 0, 1, 1, 3, 3])) sample of
+    (g, errs) ->
+      let _ = assertEq (text g) " let x\n" "the file, back"
+      in assertEq
+        (dumped g)
+        "File\n  ws \" \"\n  Let\n    let \"let\"\n    ws \" \"\n    ident \"x\"\n  ws \"\\n\""
+        "leading trivia outside the node, trailing trivia at the root"
+
+@test
+anErrorIsAtTheByteItWasSaid : () -> () ! Test
+anErrorIsAtTheByteItWasSaid u =
+  case build "File" (said (vec #[0, 1, 2, 3])) sample of
+    (g, errs) -> assertEq errs (vec #[(5, "expected `=`")]) "where the `x` starts, past the space"
+
+@test
+tokensNeverTakenStillBelong : () -> () ! Test
+tokensNeverTakenStillBelong u =
+  case build "File" (said (vec #[0, 1, 3])) sample of
+    (g, errs) -> assertEq (text g) " let x\n" "the `x` the parser never read is there too"
+
+given : Lexemes String
+given =
+  tokenLexemes "ws" (\(k : String) -> k == "ws") (vec #["let", "ident"]) (vec #[
+    (100, 103, "let"),
+    (7, 8, "x")
+  ])
+
+@test
+givenTokensStandWhereTheyCameFrom : () -> () ! Test
+givenTokensStandWhereTheyCameFrom u =
+  case build "File" (said (vec #[0, 0, 1, 1, 3, 3])) given of
+    (g, errs) ->
+      let _ = assertEq (text g) "let x" "their texts, a space apart"
+          _ = assertEq (fromAt g 4, toAt g 4) (7, 8) "the `x` where it came from"
+          _ = assertEq (fromAt g 3, toAt g 3) (3, 4) "the space where it is"
+      in assertEq (fromAt g 1, toAt g 1) (100, 8) "and the node from the first's start to the last's end"
+
+@test
+anErrorInGivenTokensIsWhereTheyStand : () -> () ! Test
+anErrorInGivenTokensIsWhereTheyStand u =
+  case build "File" (said (vec #[0, 1, 2, 3])) given of
+    (g, errs) -> assertEq errs (vec #[(7, "expected `=`")]) "where the `x` stands"
+
+@test
+aParseThatSaidNothingIsOneRoot : () -> () ! Test
+aParseThatSaidNothingIsOneRoot u =
+  case build "File" (said V.empty) sample of
+    (g, errs) ->
+      assertEq
+        (dumped g)
+        "File\n  ws \" \"\n  let \"let\"\n  ws \" \"\n  ident \"x\"\n  ws \"\\n\""
+        "every token in it"

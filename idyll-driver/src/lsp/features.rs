@@ -325,9 +325,10 @@ fn equation(text: &str, span: (usize, usize), name: &str) -> Option<(usize, usiz
 }
 
 /// Where `name` is first written, as a whole name, in the bytes `span` of
-/// `text`.
+/// `text`. (No name, which is what is left of `..` once what is before its
+/// last dot is gone, is nowhere.)
 fn name_in(text: &str, (s, e): (usize, usize), name: &str) -> Option<(usize, usize)> {
-    let part = text.get(s..e)?;
+    let part = text.get(s..e).filter(|_| !name.is_empty())?;
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
     let mut from = 0;
     while let Some(i) = part[from..].find(name) {
@@ -1187,7 +1188,8 @@ pub fn document_symbols(text: &str, encoding: Encoding) -> Value {
     let symbol = |id: &str| -> Value {
         let d = first[id];
         let span = whole[id];
-        let short = d.name.rsplit('.').next().unwrap_or(&d.name);
+        // (an operator's own dots, `(<.>)`'s, part nothing)
+        let short = d.name.find('(').map_or_else(|| d.name.rsplit('.').next().unwrap_or(&d.name), |i| &d.name[i..]);
         let bare = short.trim_start_matches('(').trim_end_matches(')');
         let selection = name_in(text, d.span, bare).unwrap_or((d.span.0, d.span.0));
         json!({
@@ -1623,6 +1625,19 @@ pub fn named_in(text: &str, word: &str) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is half written has names with dots in them, and nothing after
+    /// the last: `f .. x`, one `.` too many, was looked for for ever.
+    #[test]
+    fn an_outline_has_what_is_named_by_dots() {
+        let outline = |text: &str| -> Vec<(String, u64, u64)> {
+            let at = |s: &Value, end: &str| s["selectionRange"][end]["character"].as_u64().unwrap();
+            let symbols = document_symbols(text, Encoding::Utf8);
+            symbols.as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap().to_string(), at(s, "start"), at(s, "end"))).collect()
+        };
+        assert_eq!(outline("f .. x = x\n").len(), 1);
+        assert_eq!(outline("a <.> b = a\n"), [("(<.>)".to_string(), 2, 5)]);
+    }
 
     #[test]
     fn a_test_lens_is_on_the_line_after_the_attribute() {

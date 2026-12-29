@@ -1,0 +1,588 @@
+-- LineEditor: reading an entry from someone typing it.
+--
+--   use LineEditor (editor, readEntry, Outcome)
+--
+--   repl : Vector String -> () ! {Terminal, Console}
+--   repl history = case readEntry (withPrompt "> " editor) history of
+--     Outcome.Entered text -> let u = putStrLn (eval text) in repl (V.pushBack history text)
+--     Outcome.Interrupted -> repl history
+--     Outcome.Ended -> ()
+--
+-- What a prompt is, where `readLine` is not enough: the cursor moved about
+-- in what has been typed, an entry of several lines, the entries before it
+-- brought back, and what the program reading it has to say about the text
+-- -- its colours, what would complete it, whether it is finished, how far in
+-- its next line starts. Those are functions an `Editor` holds:
+--
+--   prompt, continued   what the first line starts with, and each after it
+--   highlight           the text as it is to be shown: the same characters,
+--                       with styles among them
+--   complete            the text and where the cursor is -> where what is
+--                       being completed starts, and what it could be
+--   finished            whether Enter enters the text, or goes on to a new
+--                       line of it
+--   indent              what a new line after the text so far opens with
+--   bindings            keys of the program's own, each a function of the
+--                       text and the cursor that may do anything -- show a
+--                       picker, say -- and answers what becomes of them
+--
+-- Each is set with its `with` function (`withPrompt`, `withHighlight`, ...)
+-- and read with its `Of` one (`promptOf`, ...), from `editor` on.
+--
+-- Any of them may do more than answer: an `Editor e`'s functions perform
+-- `e` -- asking a compiler's database what completes a name, say -- and
+-- reading an entry with it performs that too.
+--
+-- **Keys.** Left, Right, Home, End, and Ctrl-A, Ctrl-E, Ctrl-B; Ctrl-Left and
+-- Ctrl-Right, or Alt-B and Alt-F, by words. Backspace, Delete; Ctrl-W the
+-- word before, Ctrl-K the rest of the line, Ctrl-U its start. Up and Down
+-- move between the lines of an entry, and past its first or last to the
+-- entry before or after in the history, as do Ctrl-P and Ctrl-N. Tab
+-- completes: all of it when there is one way, as far as every way agrees
+-- when there are several. Enter enters a finished text and otherwise starts
+-- a new line, indented; Alt-Enter and Ctrl-J start one whatever the text.
+-- Ctrl-C gives the entry up (`Interrupted`); Ctrl-D on an empty one, or the
+-- input closing, is `Ended`. Text pasted goes in as it is, its lines lines.
+--
+-- **Without a terminal** -- input from a file or a pipe -- there is nothing
+-- to edit: lines are read as they come, as many as it takes for `finished`
+-- to say so, and nothing is drawn.
+--
+-- The editor is a state and a function of a key -- `press`, which a test
+-- drives -- and `readEntry` is the loop that gives it a terminal
+-- (`Std.Terminal`): it draws the entry after each key, the lines above it
+-- untouched.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Char as C
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Num.Int (max, min)
+use Std.Maybe (withDefault)
+use Std.Terminal as T
+use Std.Terminal (Key, Code, Event, keyCode, keyCtrl, keyAlt)
+use UnicodeWidth as W
+
+-- What a key of the program's own makes of the text and the cursor: nothing;
+-- other text, the cursor at a character of it; or the entry, entered.
+@pub
+data Bound = Kept | Edited String Int | Entering
+
+-- How an entry is read: see above. `e` is what its functions may do besides
+-- answer -- ask a compiler's database, say -- and reading an entry with it
+-- does that too.
+@pub
+record Editor (e : Effect) = {
+  prompt : String,
+  continued : String,
+  highlight : String -> String ! e,
+  complete : String -> Int -> (Int, Vector String) ! e,
+  finished : String -> Bool ! e,
+  indent : String -> String ! e,
+  bindings : Vector (Key, String -> Int -> Bound ! e)
+}
+
+-- An editor that asks nothing of the text: every Enter enters it.
+@pub
+editor : {e : Effect} -> Editor e
+editor =
+  Editor {
+    prompt = "> ",
+    continued = "  ",
+    highlight = \t -> t,
+    complete = \t at -> (at, V.empty),
+    finished = \t -> True,
+    indent = \t -> "",
+    bindings = V.empty
+  }
+
+-- --- an editor's parts, read and set -------------------------------------------
+
+-- What the first line starts with.
+@pub
+promptOf : {e : Effect} -> Editor e -> String
+promptOf ed = ed.prompt
+
+-- What each line after the first starts with.
+@pub
+continuedOf : {e : Effect} -> Editor e -> String
+continuedOf ed = ed.continued
+
+-- The text as it is to be shown.
+@pub
+highlightOf : {e : Effect} -> Editor e -> (String -> String ! e)
+highlightOf ed = ed.highlight
+
+-- Where what is being completed starts, and what it could be.
+@pub
+completeOf : {e : Effect} -> Editor e -> (String -> Int -> (Int, Vector String) ! e)
+completeOf ed = ed.complete
+
+-- Whether Enter enters the text.
+@pub
+finishedOf : {e : Effect} -> Editor e -> (String -> Bool ! e)
+finishedOf ed = ed.finished
+
+-- What a new line after the text so far opens with.
+@pub
+indentOf : {e : Effect} -> Editor e -> (String -> String ! e)
+indentOf ed = ed.indent
+
+-- The program's own keys.
+@pub
+bindingsOf : {e : Effect} -> Editor e -> Vector (Key, String -> Int -> Bound ! e)
+bindingsOf ed = ed.bindings
+
+-- Each part replaced, the rest kept: `withPrompt "$ " editor`. A program
+-- builds its editor with these, from `editor` on.
+@pub
+withPrompt : {e : Effect} -> String -> Editor e -> Editor e
+withPrompt p ed = { ed | prompt = p }
+
+@pub
+withContinued : {e : Effect} -> String -> Editor e -> Editor e
+withContinued c ed = { ed | continued = c }
+
+@pub
+withHighlight : {e : Effect} -> (String -> String ! e) -> Editor e -> Editor e
+withHighlight f ed = { ed | highlight = f }
+
+@pub
+withComplete : {e : Effect} -> (String -> Int -> (Int, Vector String) ! e) -> Editor e -> Editor e
+withComplete f ed = { ed | complete = f }
+
+@pub
+withFinished : {e : Effect} -> (String -> Bool ! e) -> Editor e -> Editor e
+withFinished f ed = { ed | finished = f }
+
+@pub
+withIndent : {e : Effect} -> (String -> String ! e) -> Editor e -> Editor e
+withIndent f ed = { ed | indent = f }
+
+@pub
+withBindings : {e : Effect} -> Vector (Key, String -> Int -> Bound ! e) -> Editor e -> Editor e
+withBindings bs ed = { ed | bindings = bs }
+
+-- How reading an entry ended: with the entry; given up, with Ctrl-C; or with
+-- no more to read.
+@pub
+@derive(Debug, PartialEq)
+data Outcome = Entered String | Interrupted | Ended
+
+-- --- the state ---------------------------------------------------------------
+
+-- What has been typed, where the cursor is in it -- before which character
+-- -- the entries before, which of them is shown -- none, when it is past the
+-- last -- and what was being typed when the first of them was gone back to.
+@pub
+data State = State (Vector Char) Int (Vector String) Int String
+
+-- Nothing typed yet, after `history`.
+@pub
+start : Vector String -> State
+start history = State.State V.empty 0 history (V.len history) ""
+
+@pub
+textOf : State -> String
+textOf (State.State cs at h i stash) = S.fromChars (V.toList cs)
+
+@pub
+cursorOf : State -> Int
+cursorOf (State.State cs at h i stash) = at
+
+charsOf : State -> Vector Char
+charsOf (State.State cs at h i stash) = cs
+
+-- A string's characters.
+charsIn : String -> Vector Char
+charsIn s = V.fromList (S.chars s)
+
+stringOf : Vector Char -> String
+stringOf cs = S.fromChars (V.toList cs)
+
+edited : State -> Vector Char -> Int -> State
+edited (State.State old was h i stash) cs at = State.State cs (max 0 (min (V.len cs) at)) h i stash
+
+-- What a key did: the entry goes on, is entered, is given up, or there is
+-- no more; or the screen is to be cleared.
+@pub
+@derive(Debug, PartialEq)
+data Signal = GoOn | Submit | GiveUp | NoMore | Clear
+
+newline : Char
+newline = C.fromCode 10
+
+isNewline : Char -> Bool
+isNewline c = C.code c == 10
+
+-- Where the line the cursor is on starts, and ends.
+@terminating
+lineStart : Vector Char -> Int -> Int
+lineStart cs at
+  | at <= 0 = 0
+  | isNewline (V.getOr newline cs (at - 1)) = at
+  | otherwise = lineStart cs (at - 1)
+
+@terminating
+lineEnd : Vector Char -> Int -> Int
+lineEnd cs at
+  | at >= V.len cs = V.len cs
+  | isNewline (V.getOr newline cs at) = at
+  | otherwise = lineEnd cs (at + 1)
+
+isWordChar : Char -> Bool
+isWordChar c = C.isAlphaNum c or C.code c == 95 or C.code c >= 128
+
+-- Back over what is not a word, then over the word.
+@terminating
+skipLeft : Vector Char -> Int -> Int
+skipLeft cs i
+  | i > 0 and not (isWordChar (V.getOr newline cs (i - 1))) = skipLeft cs (i - 1)
+  | otherwise = i
+
+@terminating
+wordBackFrom : Vector Char -> Int -> Int
+wordBackFrom cs i
+  | i > 0 and isWordChar (V.getOr newline cs (i - 1)) = wordBackFrom cs (i - 1)
+  | otherwise = i
+
+@terminating
+skipRight : Vector Char -> Int -> Int
+skipRight cs i
+  | i < V.len cs and not (isWordChar (V.getOr newline cs i)) = skipRight cs (i + 1)
+  | otherwise = i
+
+@terminating
+wordOnFrom : Vector Char -> Int -> Int
+wordOnFrom cs i
+  | i < V.len cs and isWordChar (V.getOr newline cs i) = wordOnFrom cs (i + 1)
+  | otherwise = i
+
+-- Where the word before the cursor starts.
+wordLeft : Vector Char -> Int -> Int
+wordLeft cs at = wordBackFrom cs (skipLeft cs at)
+
+-- Where the word after the cursor ends.
+wordRight : Vector Char -> Int -> Int
+wordRight cs at = wordOnFrom cs (skipRight cs at)
+
+inserted : State -> String -> State
+inserted st text =
+  let cs = charsOf st
+      at = cursorOf st
+      new = charsIn text
+  in edited st (V.append (V.append (V.take cs at) new) (V.drop cs at)) (at + V.len new)
+
+removed : State -> Int -> Int -> State
+removed st from to =
+  let cs = charsOf st
+  in if from >= to then st else edited st (V.append (V.take cs from) (V.drop cs to)) from
+
+moved : State -> Int -> State
+moved st at = edited st (charsOf st) at
+
+-- A new line after the cursor's place, opening with what `indent` says of
+-- the text before it.
+broken : {r : Effect} -> Editor r -> State -> State ! r
+broken ed st =
+  let before = stringOf (V.take (charsOf st) (cursorOf st))
+  in inserted st ("\n" ++ ed.indent before)
+
+-- The entry `by` before or after the one shown, if there is one: what was
+-- being typed is kept for coming back to.
+recalled : State -> Int -> State
+recalled (State.State cs at h i stash) by =
+  let j = i + by
+  in if j < 0 or j > V.len h
+    then State.State cs at h i stash
+    else let kept = if i == V.len h then stringOf cs else stash
+             shown = charsIn (if j == V.len h then kept else V.getOr "" h j)
+         in State.State shown (V.len shown) h j kept
+
+-- The cursor a line up or down, in the column it is in or the line's end.
+vertical : State -> Int -> Maybe State
+vertical st by =
+  let cs = charsOf st
+      at = cursorOf st
+      from = lineStart cs at
+      col = at - from
+  in if by < 0
+    then (if from == 0
+      then Nothing
+      else let prev = lineStart cs (from - 1) in Just (moved st (min (prev + col) (from - 1))))
+    else let stop = lineEnd cs at
+         in if stop >= V.len cs
+           then Nothing
+           else let next = stop + 1 in Just (moved st (min (next + col) (lineEnd cs next)))
+
+-- Whether every candidate starts with the first `n` of `cs`.
+agrees : Vector Char -> Vector String -> Int -> Bool
+agrees cs xs n = V.all (\x -> V.take (charsIn x) n == V.take cs n) xs
+
+@terminating
+longest : Vector Char -> Vector String -> Int -> Int
+longest cs xs n
+  | n < V.len cs and agrees cs xs (n + 1) = longest cs xs (n + 1)
+  | otherwise = n
+
+-- What the candidates all start with.
+commonPrefix : Vector String -> String
+commonPrefix xs =
+  case V.get xs 0 of
+    Nothing -> ""
+    Just first -> let cs = charsIn first in stringOf (V.take cs (longest cs xs 0))
+
+completed : {r : Effect} -> Editor r -> State -> State ! r
+completed ed st =
+  let at = cursorOf st
+  in case ed.complete (textOf st) at of
+    (from, ways) ->
+      let filled = commonPrefix ways
+      in if V.isEmpty ways or from > at or S.charLength filled <= at - from
+        then st
+        else inserted (removed st from at) filled
+
+-- --- a key -------------------------------------------------------------------
+
+goOn : State -> (State, Signal)
+goOn s = (s, Signal.GoOn)
+
+-- What Ctrl with the letter `c` makes of the entry.
+withCtrl : {r : Effect} -> Editor r -> State -> String -> (State, Signal) ! r
+withCtrl ed st c
+  | c == "a" = goOn (moved st (lineStart cs at))
+  | c == "e" = goOn (moved st (lineEnd cs at))
+  | c == "b" = goOn (moved st (at - 1))
+  | c == "k" = goOn (removed st at (lineEnd cs at))
+  | c == "u" = goOn (removed st (lineStart cs at) at)
+  | c == "w" = goOn (removed st (wordLeft cs at) at)
+  | c == "p" = goOn (recalled st (0 - 1))
+  | c == "n" = goOn (recalled st 1)
+  | c == "j" = goOn (broken ed st)
+  | c == "l" = (st, Signal.Clear)
+  | c == "c" = (st, Signal.GiveUp)
+  | c == "d" = if V.isEmpty cs then (st, Signal.NoMore) else goOn (removed st at (at + 1))
+  | otherwise = goOn st
+  where
+    cs = charsOf st
+    at = cursorOf st
+
+-- What `key` makes of the entry.
+@pub
+press : {r : Effect} -> Editor r -> State -> Key -> (State, Signal) ! r
+press ed st key =
+  let cs = charsOf st
+      at = cursorOf st
+  in case keyCode key of
+    Code.Character c
+      | keyCtrl key -> withCtrl ed st c
+      | keyAlt key ->
+        if c == "b"
+          then goOn (moved st (wordLeft cs at))
+          else if c == "f" then goOn (moved st (wordRight cs at)) else goOn st
+      | otherwise -> goOn (inserted st c)
+    Code.Enter
+      | keyAlt key -> goOn (broken ed st)
+      | not (ed.finished (textOf st)) -> goOn (broken ed st)
+      | otherwise -> (moved st (V.len cs), Signal.Submit)
+    Code.Tab -> goOn (completed ed st)
+    Code.Backspace -> goOn (removed st (at - 1) at)
+    Code.Delete -> goOn (removed st at (at + 1))
+    Code.Left -> goOn (moved st (if keyCtrl key then wordLeft cs at else at - 1))
+    Code.Right -> goOn (moved st (if keyCtrl key then wordRight cs at else at + 1))
+    Code.Home -> goOn (moved st (lineStart cs at))
+    Code.End -> goOn (moved st (lineEnd cs at))
+    Code.Up -> goOn (withDefault (recalled st (0 - 1)) (vertical st (0 - 1)))
+    Code.Down -> goOn (withDefault (recalled st 1) (vertical st 1))
+    other -> goOn st
+
+-- --- drawing -----------------------------------------------------------------
+
+escape : String
+escape = C.toString (C.fromCode 27)
+
+-- What line `i` starts with.
+lead : {r : Effect} -> Editor r -> Int -> String
+lead ed i
+  | i == 0 = ed.prompt
+  | otherwise = ed.continued
+
+-- How many rows of the terminal line `i` takes, `wide` columns wide: one
+-- more for each time it runs past the edge.
+rowsOf : {r : Effect} -> Editor r -> Vector String -> Int -> Int -> Int
+rowsOf ed plain wide i = max 0 (W.width (lead ed i) + W.width (V.getOr "" plain i) - 1) / wide + 1
+
+-- The rows the lines before line `hi` take.
+rowsBetween : {r : Effect} -> Editor r -> Vector String -> Int -> Int -> Int
+rowsBetween ed plain wide hi = V.foldl (\acc i -> acc + rowsOf ed plain wide i) 0 (V.range 0 hi)
+
+-- The cursor `n` rows up, or nothing for none.
+upBy : Int -> String
+upBy n
+  | n > 0 = escape ++ "[" ++ S.fromInt n ++ "A"
+  | otherwise = ""
+
+-- The entry as the terminal is to show it, `cols` wide, when the cursor was
+-- `above` rows below the entry's first: what to write, and how many rows
+-- below the first the cursor is now. Everything from the entry's first row
+-- down is written again; the lines above it are not touched.
+@pub
+drawn : {r : Effect} -> Editor r -> State -> Int -> Int -> (String, Int) ! r
+drawn ed st cols above =
+  let cs = charsOf st
+      at = cursorOf st
+      wide = max 1 cols
+      shown = V.fromList (S.split "\n" (ed.highlight (textOf st)))
+      plain = st |> textOf |> S.split "\n" |> V.fromList
+      body =
+        V.range 0 (V.len shown)
+          |> V.map (\i -> lead ed i ++ V.getOr "" shown i)
+          |> V.toList
+          |> S.join "\n\r"
+      line = V.len (V.filter isNewline (V.take cs at))
+      before = stringOf (V.drop (V.take cs at) (lineStart cs at))
+      col = W.width (lead ed line) + W.width before
+      row = rowsBetween ed plain wide line + col / wide
+      total = rowsBetween ed plain wide (V.len plain)
+      back = upBy above ++ "\r" ++ escape ++ "[J"
+      c = col - (col / wide) * wide
+      place =
+        upBy (total - 1 - row) ++ "\r" ++ (if c > 0
+          then escape ++ "[" ++ S.fromInt c ++ "C"
+          else "")
+  in (back ++ body ++ place, row)
+
+-- --- reading -----------------------------------------------------------------
+
+-- An entry, read after `history`: typed and edited at a terminal, or read a
+-- line at a time where there is none.
+@pub
+readEntry : {r : Effect} -> Editor r -> Vector String -> Outcome ! {Terminal, Console | r}
+readEntry ed history
+  | T.enterRaw () =
+    let out = editing ed (start history) 0
+        u = T.leaveRaw ()
+    in out
+  | otherwise = plainly ed ""
+
+-- An entry read as `readEntry` reads one, begun with `text` already typed
+-- and the cursor after it: what a program puts on the line for its user to
+-- go on with. Where there is no terminal, `text` is entered if it is
+-- finished, and lines are added to it if it is not.
+@pub
+readEntryFrom
+   : {r : Effect}
+  -> Editor r
+  -> Vector String
+  -> String
+  -> Outcome ! {Terminal, Console | r}
+readEntryFrom ed history text
+  | T.enterRaw () =
+    let out =
+          editing ed (State.State (charsIn text) (S.charLength text) history (V.len history) "") 0
+        u = T.leaveRaw ()
+    in out
+  | not (S.isEmpty text) and ed.finished text = Outcome.Entered text
+  | otherwise = plainly ed text
+
+-- The terminal's width, or 80 where it says none.
+columns : () -> Int ! {Terminal | r}
+columns u = let cols = fst (T.size ()) in if cols > 0 then cols else 80
+
+-- The program's own binding for `key`, if it has one.
+bindingFor : {r : Effect} -> Editor r -> Key -> Maybe (String -> Int -> Bound ! r)
+bindingFor ed key =
+  case V.find (\b -> fst b == key) ed.bindings of
+    Nothing -> Nothing
+    Just b -> Just (snd b)
+
+@terminating
+editing : {r : Effect} -> Editor r -> State -> Int -> Outcome ! {Terminal, Console | r}
+editing ed st above =
+  case drawn ed st (columns ()) above of
+    (text, row) ->
+      let u = putStr text
+      in case T.nextEvent () of
+        Event.Closed -> let w = finish ed st row in Outcome.Ended
+        Event.Resized -> editing ed st row
+        Event.Pasted text2 -> editing ed (inserted st text2) row
+        Event.Pressed key ->
+          case bindingFor ed key of
+            Just act ->
+              case act (textOf st) (cursorOf st) of
+                Bound.Kept -> editing ed st row
+                Bound.Edited text2 at -> editing ed (edited st (charsIn text2) at) row
+                Bound.Entering -> let w = finish ed st row in Outcome.Entered (textOf st)
+            Nothing -> case press ed st key of (st2, sig) -> pressed ed st2 sig row
+
+-- Where a key the editor took leaves the entry.
+@terminating
+pressed : {r : Effect} -> Editor r -> State -> Signal -> Int -> Outcome ! {Terminal, Console | r}
+pressed ed st2 sig row =
+  case sig of
+    Signal.GoOn -> editing ed st2 row
+    Signal.Clear -> let w = putStr (escape ++ "[2J" ++ escape ++ "[H") in editing ed st2 0
+    Signal.Submit -> let w = finish ed st2 row in Outcome.Entered (textOf st2)
+    Signal.GiveUp -> let w = finish ed st2 row in Outcome.Interrupted
+    Signal.NoMore -> let w = finish ed st2 row in Outcome.Ended
+
+-- The entry left as it stands, the cursor on a new line under it.
+finish : {r : Effect} -> Editor r -> State -> Int -> () ! {Terminal, Console | r}
+finish ed st above =
+  let done = moved st (V.len (charsOf st))
+  in putStr (fst (drawn ed done (columns ()) above) ++ "\n\r")
+
+-- With no terminal: lines as they come, until the text is finished.
+@terminating
+plainly : {r : Effect} -> Editor r -> String -> Outcome ! {Console | r}
+plainly ed so =
+  case readLine () of
+    Nothing -> if S.isEmpty so then Outcome.Ended else Outcome.Entered so
+    Just line ->
+      let text = if S.isEmpty so then line else so ++ "\n" ++ line
+      in if ed.finished text then Outcome.Entered text else plainly ed text
+
+-- --- history, kept in a file ---------------------------------------------------
+
+-- The entries a file holds, oldest first: a line each, a line's end inside
+-- an entry written `\n` and a backslash `\\`. None, if there is no such file.
+@pub
+loadHistory : String -> Vector String ! {Fs | r}
+loadHistory path
+  | not (exists path) = V.empty
+  | otherwise =
+    case readToString path of
+      Ok text ->
+        text |> S.split "\n" |> V.fromList |> V.filter (\l -> not (S.isEmpty l)) |> V.map unescaped
+      Err why -> V.empty
+
+-- `entry` added to the file's end.
+@pub
+saveEntry : String -> String -> () ! {Fs | r}
+saveEntry path entry
+  | S.isEmpty (S.trim entry) = ()
+  | otherwise = let u = appendString path (escaped entry ++ "\n") in ()
+
+escapedChar : Char -> String
+escapedChar c
+  | C.code c == 10 = "\\n"
+  | C.code c == 92 = "\\\\"
+  | otherwise = C.toString c
+
+@pub(pkg)
+escaped : String -> String
+escaped s = s |> charsIn |> V.map escapedChar |> V.toList |> S.join ""
+
+-- One character more of an escaped line: what is out so far, and whether a
+-- backslash waits for what it escapes.
+unescapeStep : (Vector Char, Bool) -> Char -> (Vector Char, Bool)
+unescapeStep (out, pending) c
+  | pending = (V.pushBack out (if C.code c == 110 then newline else c), False)
+  | C.code c == 92 = (out, True)
+  | otherwise = (V.pushBack out c, False)
+
+@pub(pkg)
+unescaped : String -> String
+unescaped s = stringOf (fst (V.foldl unescapeStep (V.empty, False) (charsIn s)))

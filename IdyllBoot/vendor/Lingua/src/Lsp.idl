@@ -1,0 +1,20 @@
+-- Lingua.Lsp: what an `lsp!`'s server gives the functions a language writes
+-- for it, and what they answer with.
+
+-- What a request or a notification of the language's own asked.
+@pub use Lingua.Internal.Lsp (Asked, askedMethod, askedFile, askedText, askedOffset, askedParams, askedDocs)
+
+-- The documents open.
+@pub use Lingua.Internal.Lsp (Docs, uriOf, textOf, fileOf, openFiles, isOpen)
+
+-- Places, in the protocol's terms and out of them.
+@pub use Lingua.Internal.Lsp (rangeIn, positionIn, locationIn, byteIn, pathOf, newName)
+
+-- What a request may be refused with.
+@pub use Lingua.Internal.Lsp (requestFailed, invalidParams, methodNotFound, invalidRequest, serverNotInitialized)
+
+-- What a kind of token is coloured as, by the protocol's name for it.
+@pub use Lingua.Internal.Lsp (classOf)
+
+-- A server told messages, for a test of it.
+@pub use Lingua.Internal.Lsp (Wire, told, toldAsSent, request)
