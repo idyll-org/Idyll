@@ -4540,8 +4540,11 @@ The path is taken **beside the file that wrote it**, as an editor would
 read it: `src/Main.idl` saying `"note.txt"` means `src/note.txt`, whatever
 directory the build was started in (an entry of the REPL's, which has no
 file, means the directory the REPL was started in). It has to be a file of
-the module's git repository, or, outside one, of its package: a package you
-depend on can't read your other files.
+the module's own package (the folder with its `Idyll.toml`), or, for a file
+of no package, of that file's folder, once every link is followed: a package
+you build, or depend on, can't read the files around it, even in the same
+git repository. Std's own sources are the one exception, as every build has
+them anyway.
 
 It is read before the program exists, so the path has to be written out:
 a name, however constant it looks, is a value the program computes, and
