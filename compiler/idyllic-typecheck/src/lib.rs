@@ -377,6 +377,9 @@ pub enum TypeErrorKind {
     NotAFunction(Rc<Core>),
     BinderMismatch { expected: Rc<Core>, given: Rc<Core> },
     RecursiveBindingNeedsSignature(String),
+    /// a top-level definition whose checking unfolded definitions more than
+    /// [`STEPS`] times
+    TooMuchWork(String),
     /// should not happen if the renamer ran; defensive
     UnknownVariable(String),
     /// a metavariable that unification never pinned down
@@ -795,6 +798,9 @@ impl TypeError {
                     .label(here, "its type cannot be inferred from a recursive definition")
                     .help(format!("give it a signature, as in {name} : .. = .."))
             }
+            TypeErrorKind::TooMuchWork(name) => Diagnostic::error(format!("checking {name} took too much work"))
+                .label(here, format!("working out its types unfolded definitions more than {STEPS} times"))
+                .help("a type that computes is worked out while the program is checked, and this one takes too long: write the value it comes to, or prove it another way"),
             TypeErrorKind::UnknownVariable(name) => {
                 // (the renamer found it, so it is declared, but not yet where
                 // this is checked)
@@ -1586,6 +1592,12 @@ impl Ctx {
 // The checker
 // ---------------------------------------------------------------------------
 
+/// How many times checking a top-level group (a definition, or definitions
+/// that call each other) may unfold a recursive definition, in its types
+/// and in what they compute: a type may name `fib 90`, which ends, after
+/// 2^62 calls. The standard library's takes at most a few thousand.
+pub const STEPS: u64 = 1_000_000;
+
 /// All of the checker's mutable state.  The metacontext is the important
 /// one: solving a meta must be visible immediately to every value that
 /// already mentions it, which `&mut self` gives us for free.  It is cloned
@@ -1610,6 +1622,9 @@ pub struct Checker {
     definitions: std::cell::RefCell<HashMap<usize, Rc<judging::Definition>>>,
     /// whether a group's calls are being looked for now
     judged: std::cell::Cell<bool>,
+    /// how many times a definition has been unfolded while the top-level
+    /// group now checked was (see [`STEPS`])
+    steps: std::cell::Cell<u64>,
     /// the recursive definitions inside others, this package's and those it
     /// depends on, with something around them: how much a reference to each
     /// is applied to first (see [`around`])
@@ -2189,6 +2204,7 @@ fn check_module_as(
         recursions: Default::default(),
         definitions: Default::default(),
         judged: Default::default(),
+        steps: Default::default(),
         around: HashMap::new().into(),
         families: HashMap::new().into(),
         inner: persistent::PMap::new(),

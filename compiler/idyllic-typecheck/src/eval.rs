@@ -22,6 +22,10 @@ fn waits(f: &Value, v: &Value, n: usize) -> bool {
     matches!((f, v), (Value::Opaque(u, _, before), Value::Opaque(w, _, after)) if u == w && after.len() == before.len() + n)
 }
 
+/// The longest string, in bytes, that appending two while checking makes: a
+/// string appended to itself forty times is 2^41 bytes long.
+const STRING: usize = 1 << 20;
+
 impl Checker {
     /// `force`, but a definition that would unfold stays by its name: what
     /// a solution is read off (`Checker::solve`).
@@ -143,9 +147,12 @@ impl Checker {
         }
         let args: Vec<&Value> = forced.iter().map(|a| &**a).collect();
         match (p, args.as_slice()) {
-            (Prim::StrAppend, [Value::Lit(Lit::Str(a)), Value::Lit(Lit::Str(b))]) => {
+            // (one longer than a checker should hold is left to run time,
+            // where something may ask for it)
+            (Prim::StrAppend, [Value::Lit(Lit::Str(a)), Value::Lit(Lit::Str(b))]) if a.len() + b.len() <= STRING => {
                 Some(Rc::new(Value::Lit(Lit::Str(format!("{a}{b}")))))
             }
+            (Prim::StrAppend, _) => None,
             // (by zero it is stuck: an error at run time, not a value)
             (p, [Value::Lit(Lit::Int(a)), Value::Lit(Lit::Int(b))]) => Some(Rc::new(Value::Lit(match p.on_ints(*a, *b)? {
                 IntResult::Int(n) => Lit::Int(n),

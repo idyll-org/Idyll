@@ -1708,7 +1708,17 @@ impl Checker {
         let printing = crate::core::print_linear(linear);
         // (a top-level one checked again if a term was put off in it)
         let result = match self.lets {
-            0 => self.checked_again(|c| c.check_group_in(ctx, group)),
+            // (with the unfoldings a top-level group may make, said to have
+            // been too many at its first definition)
+            0 => {
+                self.steps.set(0);
+                let checked = self.checked_again(|c| c.check_group_in(ctx, group));
+                match group.binds().first() {
+                    Some(b) if self.steps.get() > crate::STEPS => self.error(b.id, TypeErrorKind::TooMuchWork(b.name.text.clone())),
+                    _ => {}
+                }
+                checked
+            }
             _ => self.check_group_in(ctx, group),
         };
         crate::core::print_linear(printing);

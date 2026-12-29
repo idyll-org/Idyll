@@ -349,3 +349,63 @@ fn a_package_may_take_and_write_so_many_tokens() {
     let out = said("tokens", src, &[("IDYLL_MACRO_TOKENS", "200")]);
     assert!(out.contains("Error: expanding grow! was given and wrote more than 200 tokens"), "{out}");
 }
+
+/// The same macro with no budget set: it is stopped in a few seconds, not
+/// after a minute and more, as each doubling compiled and ran a program of
+/// all the tokens so far before the budget was looked at (DRV2-02).
+#[test]
+fn a_macro_that_doubles_what_it_is_given_is_stopped_soon() {
+    let src = "macro grow where\n  ($($x:tt)*) => grow!($($x)* $($x)*)\n\nx : Int\nx = grow!(1)\n\nmain : () -> () ! Eff\nmain () = printInt x\n";
+    let started = std::time::Instant::now();
+    let out = said("grow", src, &[]);
+    let took = started.elapsed();
+    assert!(out.contains("Error: expanding grow! was given and wrote more than"), "{out}");
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+}
+
+/// The steps a package's macros take are counted against one budget, so
+/// that a call that runs away spends it and no call after it runs: each
+/// of a thousand calls could otherwise take its own steps.
+#[test]
+fn a_package_may_take_so_many_steps_in_all() {
+    let src = "macro m where\n  ($($x:tt)*) => 1\n\na : Int\na = m!(1 2 3 4 5 6 7 8)\n\nb : Int\nb = m!(1 2 3 4 5 6 7 8)\n\na + b\n";
+    let out = said("steps", src, &[("IDYLL_MACRO_STEPS", "1000")]);
+    assert!(out.contains("Error: expanding m! took more than 1000 steps in all"), "{out}");
+    assert_eq!(out.matches("took more than").count(), 1, "{out}");
+}
+
+/// And so long: past it, what is still to expand is not run.
+#[test]
+fn a_packages_macros_may_run_so_long() {
+    let src = "macro grow where\n  ($($x:tt)*) => grow!($($x)* $($x)*)\n\ngrow!(1)\n";
+    let started = std::time::Instant::now();
+    let out = said("seconds", src, &[("IDYLL_MACRO_SECONDS", "1"), ("IDYLL_MACRO_TOKENS", "100000000")]);
+    let took = started.elapsed();
+    assert!(out.contains("ran for more than 1 seconds"), "{out}");
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+}
+
+/// A pattern macro's rules match in time in step with the tokens it is
+/// given: 8 calls of 1,500 tokens each took 41 s, as each repetition
+/// counted every token left to see whether it had taken any (FZ-3).
+#[test]
+fn a_pattern_macro_given_many_tokens_expands_soon() {
+    let ones = vec!["1"; 1_500].join(" ");
+    let mut src = String::from("macro m where\n  ($($x:tt)*) => 1\n\n");
+    for i in 0..8 {
+        src.push_str(&format!("x{i} : Int\nx{i} = m!({ones})\n\n"));
+    }
+    src.push_str("x0 + x7\n");
+    let started = std::time::Instant::now();
+    assert_eq!(errors(&src), Vec::<String>::new());
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(15), "took {took:?}");
+}
+
+/// A repetition still writes what each time took, in order, with its
+/// separator between: matched a time at a time, not by number.
+#[test]
+fn a_pattern_macro_repeats_what_it_matched_in_order() {
+    let root = "macro pairs where\n  ($($a:tt $b:tt),*) => #[$(($a, $b)),*]\n\npairs!(1 2, 3 4, 5 6)\n";
+    assert_eq!(value(root), "(1, 2) :: (3, 4) :: (5, 6) :: Nil");
+}

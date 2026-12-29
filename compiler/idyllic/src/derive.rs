@@ -92,7 +92,8 @@ pub(crate) fn expand(
         return;
     }
     let (written, before) = (sources.files().len(), diagnostics.len());
-    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0, foreign: Vec::new() };
+    let deadline = crate::macros::Deadline::start();
+    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0, foreign: Vec::new(), deadline, out_of_time: false };
     for (m, program) in package.modules.iter().zip(programs.iter_mut()) {
         run.module(&mut m.path.clone(), program);
     }
@@ -124,6 +125,10 @@ struct Runner<'a, 'd> {
     /// which of `diagnostics` the lexer and the parser said of what a
     /// derive wrote (for [`recording`])
     foreign: Vec<usize>,
+    /// when the package's derives have run as long as they may, and whether
+    /// they have (and that has been said)
+    deadline: crate::macros::Deadline,
+    out_of_time: bool,
 }
 
 /// The package the program that runs a derive finds its function in, which
@@ -185,6 +190,16 @@ impl Runner<'_, '_> {
     fn derive(&mut self, module: &[String], data: &LData, name: &Ident, i: usize) -> Option<Program> {
         let (unique, function) = self.function(module, name)?;
         let at = name.span;
+        // (once the package's derives have run as long as they may, the
+        // rest are not run, said once)
+        if self.out_of_time {
+            return None;
+        }
+        if self.deadline.passed() {
+            self.out_of_time = true;
+            self.diagnostics.push(Diagnostic::error(format!("@derive({}) was not run: the package's derives {}", name.node, self.deadline.why())).label(at, "this derive"));
+            return None;
+        }
         let reflected = match reflect_data(&data.node, self.sources) {
             Ok(r) => r,
             Err((span, why)) => {
@@ -210,7 +225,10 @@ impl Runner<'_, '_> {
         }
         let checked = checked.checked?;
         let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut crate::macros::watch()) {
+        let stopped = std::cell::Cell::new(false);
+        let ran = idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut crate::macros::watch(self.deadline, &stopped));
+        self.out_of_time = stopped.get() && self.deadline.passed();
+        let outcome = match ran {
             Some(Ok(outcome)) => outcome,
             Some(Err(e)) => {
                 let why = match e {

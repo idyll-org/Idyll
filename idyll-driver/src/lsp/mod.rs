@@ -56,7 +56,9 @@ pub fn serve() -> Result<(), String> {
     // after it is, rather than taken for a broken handshake)
     let _ = connection.sender.send(Message::Response(Response::new_ok(id, result)));
     let mut server = Server { state: State::default(), encoding, connection: &connection, backlog: VecDeque::new(), changed: HashMap::new() };
-    let outcome = server.run();
+    // (what a package runs while it is compiled, its macros and derives,
+    // given the editor's time: nothing is answered while it runs)
+    let outcome = idyllic::macros::editing(|| server.run());
     drop(server);
     drop(connection);
     let _ = io.join();

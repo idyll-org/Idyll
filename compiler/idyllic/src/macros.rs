@@ -26,7 +26,9 @@ use idyllic_diagnostics::Diagnostic;
 use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
 use idyllic_span::{SourceMap, Span, Spanned};
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The steps one call may take: what runs at compile time runs in every
 /// build and in the editor, so one that runs away is stopped, and said to
@@ -43,9 +45,64 @@ const FUEL: u64 = 200_000_000;
 const CALLS: usize = 1_000;
 const TOKENS: usize = 200_000;
 
+/// The steps a package's macro calls may take in all, so that a call that
+/// runs away spends what the package has, and no call after it runs: a
+/// thousand calls could otherwise take [`FUEL`] steps each. (A call of
+/// Lingua's `syntax!` takes about 1.2 · 10^7.) `IDYLL_MACRO_STEPS` says
+/// otherwise.
+const STEPS: u64 = FUEL;
+
+/// How long, in seconds, a package's macros, or its derives, may run in
+/// all: what they are given is compiled as a program, each time, and run,
+/// and the steps are not all there is to that. The editor runs them again
+/// as the package is edited, and answers nothing meanwhile, so it gives
+/// them less ([`editing`]). `IDYLL_MACRO_SECONDS` says otherwise, in both.
+const SECONDS: u64 = 60;
+pub const EDITOR_SECONDS: u64 = 10;
+
 /// What the environment variable `name` says a budget is, or `default`.
-fn budget(name: &str, default: usize) -> usize {
+fn budget<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
+}
+
+thread_local! {
+    /// Whether the compiler is run for an editor on this thread ([`editing`]).
+    static EDITING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `f`, with what runs while a package is compiled (its macros, its
+/// derives) given the editor's time, [`EDITOR_SECONDS`], rather than a
+/// build's: as the language server runs it.
+pub fn editing<R>(f: impl FnOnce() -> R) -> R {
+    let outer = EDITING.with(|e| e.replace(true));
+    let out = f();
+    EDITING.with(|e| e.set(outer));
+    out
+}
+
+/// When a package's macros, or its derives, have run as long as they may.
+#[derive(Clone, Copy)]
+pub(crate) struct Deadline {
+    at: Instant,
+    seconds: u64,
+}
+
+impl Deadline {
+    /// From now.
+    pub(crate) fn start() -> Deadline {
+        let default = if EDITING.with(Cell::get) { EDITOR_SECONDS } else { SECONDS };
+        let seconds = budget("IDYLL_MACRO_SECONDS", default);
+        Deadline { at: Instant::now() + Duration::from_secs(seconds), seconds }
+    }
+
+    pub(crate) fn passed(&self) -> bool {
+        Instant::now() >= self.at
+    }
+
+    /// What is said of a run stopped by it.
+    pub(crate) fn why(&self) -> String {
+        format!("ran for more than {} seconds", self.seconds)
+    }
 }
 
 /// How much more memory a macro's or a derive's run may take than the
@@ -55,12 +112,18 @@ const MEMORY: u64 = 2 << 30;
 
 /// What watches a compile-time run (see `idyll_eval::evaluate_watched`):
 /// it is stopped once it has taken [`MEMORY`] more than there was when it
-/// started.
-pub(crate) fn watch() -> impl FnMut(u64) -> Option<String> {
+/// started, or `deadline` has passed; and `stopped` is set if it was.
+pub(crate) fn watch<'s>(deadline: Deadline, stopped: &'s Cell<bool>) -> impl FnMut(u64) -> Option<String> + 's {
     let start = resident();
     move |_| {
-        let (Some(start), Some(now)) = (start, resident()) else { return None };
-        (now > start + MEMORY).then(|| format!("it took more than {} MiB of memory", MEMORY >> 20))
+        let why = if deadline.passed() {
+            Some(format!("it {}", deadline.why()))
+        } else {
+            let (Some(start), Some(now)) = (start, resident()) else { return None };
+            (now > start + MEMORY).then(|| format!("it took more than {} MiB of memory", MEMORY >> 20))
+        };
+        stopped.set(why.is_some());
+        why
     }
 }
 
@@ -151,6 +214,8 @@ fn expand_noting(
         patterns: Vec::new(),
         calls: 0,
         tokens: 0,
+        steps: 0,
+        deadline: Deadline::start(),
         spent: None,
     };
     // the package's pattern macros, each taken out of its module: a call to
@@ -184,10 +249,13 @@ fn expand_noting(
                     Diagnostic::error(format!("expanding {name}! {why}"))
                         .label(at, "this call")
                         .help(format!(
-                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all: \
-                             one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)",
+                            "a package's macros may make {} calls, those their answers make included, be given and write {} tokens, \
+                             and take {} steps and {} seconds in all: one whose answer calls it again more than once, or doubles what it is given, \
+                             never stops (docs/MACROS.md)",
                             budget("IDYLL_MACRO_CALLS", CALLS),
-                            budget("IDYLL_MACRO_TOKENS", TOKENS)
+                            budget("IDYLL_MACRO_TOKENS", TOKENS),
+                            budget("IDYLL_MACRO_STEPS", STEPS),
+                            run.deadline.seconds
                         )),
                 );
             }
@@ -352,10 +420,13 @@ struct Expander<'a, 'd> {
     /// the package's pattern macros: each name, and the Idyll that builds
     /// its rules as tokens
     patterns: Vec<(String, String)>,
-    /// how many calls have been run, and how many tokens they were given
-    /// and wrote
+    /// how many calls have been run, how many tokens they were given and
+    /// wrote, and how many steps they took
     calls: usize,
     tokens: usize,
+    steps: u64,
+    /// when the package's macros have run as long as they may
+    deadline: Deadline,
     /// once one of those is more than a package may spend, why (until it
     /// is said)
     spent: Option<Option<String>>,
@@ -487,6 +558,10 @@ impl Expander<'_, '_> {
         if self.spent.is_some() {
             return Ran::Failed;
         }
+        if self.deadline.passed() {
+            self.spent = Some(Some(self.deadline.why()));
+            return Ran::Failed;
+        }
         self.calls += 1;
         if self.calls > budget("IDYLL_MACRO_CALLS", CALLS) {
             self.spent = Some(Some(format!("made more than {} macro calls", budget("IDYLL_MACRO_CALLS", CALLS))));
@@ -543,14 +618,33 @@ impl Expander<'_, '_> {
         }
         let Some(checked) = checked.checked else { return Ran::Failed };
         let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut watch()) {
+        // what the package has left, if that is less than a call may take
+        let steps = budget("IDYLL_MACRO_STEPS", STEPS);
+        let fuel = FUEL.min(steps.saturating_sub(self.steps));
+        let stopped = Cell::new(false);
+        let ran = idyll_eval::evaluate_watched(&checked, fuel, &mut world, &mut watch(self.deadline, &stopped));
+        self.steps += match &ran {
+            Some(Ok(outcome)) => outcome.steps,
+            _ => fuel,
+        };
+        let outcome = match ran {
             Some(Ok(outcome)) => outcome,
+            Some(Err(idyll_eval::EvalError::OutOfFuel)) if fuel < FUEL => {
+                self.spent = Some(Some(format!("took more than {steps} steps in all")));
+                return Ran::Failed;
+            }
             Some(Err(e)) => {
+                let ran_away = stopped.get() || e == idyll_eval::EvalError::OutOfFuel;
                 let why = match e {
                     idyll_eval::EvalError::OutOfFuel => format!("it took more than {FUEL} steps"),
                     e => e.to_string(),
                 };
                 self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {why}", call.name)).label(call.at, "this call"));
+                // (one that ran away has spent what the package had: no
+                // call after it runs, each to run away in turn)
+                if ran_away {
+                    self.spent = Some(None);
+                }
                 return Ran::Failed;
             }
             None => return Ran::Failed,

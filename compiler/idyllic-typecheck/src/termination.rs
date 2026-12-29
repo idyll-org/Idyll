@@ -359,11 +359,23 @@ impl Checker {
         }
     }
 
+    /// One more unfolding, if the top-level group being checked may make
+    /// it (see [`crate::STEPS`]); past that, what would unfold is left as it
+    /// is, and the group is said to have taken too much work.
+    fn step(&self) -> bool {
+        let steps = self.steps.get() + 1;
+        self.steps.set(steps);
+        steps <= crate::STEPS
+    }
+
     /// A transparent definition applied to `sp`, if its case tree can choose
     /// a right-hand side.
     pub(super) fn unfold(&self, u: usize, sp: &Spine) -> Option<Rc<Value>> {
         let f = self.transparent.get(&u)?;
         if sp.len() < f.arity || (f.on_case && !matches!(sp.get(f.arity), Some(Elim::Case(..)))) {
+            return None;
+        }
+        if !self.step() {
             return None;
         }
         let mut env = f.env.clone();
@@ -441,6 +453,9 @@ impl Checker {
     pub(super) fn unfold_stuck(&self, u: usize, sp: &Spine) -> Option<Rc<Value>> {
         let f = self.transparent.get(&u)?;
         if sp.len() < f.arity {
+            return None;
+        }
+        if !self.step() {
             return None;
         }
         let mut env = f.env.clone();

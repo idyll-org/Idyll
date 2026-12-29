@@ -71,6 +71,17 @@ impl Server {
     /// The same, with more files in `src/`, each opened too: a name and
     /// what it says.
     fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
+        Server::start_in(who, env, more, true)
+    }
+
+    /// [`Server::start_files`], but on the stack an editor starts it with:
+    /// not the one `cargo test` asks every thread for (`RUST_MIN_STACK` in
+    /// .cargo/config.toml), which hides a thread that is given too little.
+    fn start_plain(who: &str, more: &[(&str, &str)]) -> Server {
+        Server::start_in(who, &[], more, false)
+    }
+
+    fn start_in(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)], test_stack: bool) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
@@ -80,16 +91,12 @@ impl Server {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
-            .args(["lsp", "--stdio"])
-            .current_dir(&dir)
-            .env("IDYLL_HOME", dir.join("home"))
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("idyll lsp starts");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_idyll"));
+        command.args(["lsp", "--stdio"]).current_dir(&dir).env("IDYLL_HOME", dir.join("home")).envs(env.iter().copied());
+        if !test_stack {
+            command.env_remove("RUST_MIN_STACK");
+        }
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("idyll lsp starts");
         let stdin = child.stdin.take().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let (to, from) = channel();
@@ -119,7 +126,9 @@ impl Server {
         let mut s = Server { child, stdin, from, kept: Vec::new(), next: 1, dir };
         s.ask("initialize", json!({ "capabilities": {} }));
         s.tell("initialized", json!({}));
-        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)].iter().chain(more) {
+        // (a file outside `src/`, `../Idyll.toml` or a dependency's, is
+        // written, not opened)
+        for (name, text) in [("Main", MAIN), ("Geometry", GEOMETRY)].iter().chain(more).filter(|(name, _)| !name.starts_with("../")) {
             let uri = s.uri(name);
             s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "idyll", "version": 1, "text": text } }));
         }
@@ -903,6 +912,59 @@ fn a_grade_that_says_nothing_is_a_lint() {
     assert_eq!(found.len(), 1, "{found:?}");
     let line = MAIN.matches('\n').count() as u32 + 1;
     assert_eq!(found[0]["range"], range(line, 14, 16));
+    s.stop();
+}
+
+/// A file nested 4,000 deep (8 KB) is read as the command reads it, on a
+/// thread with the stack the compiler needs, and not the end of the server:
+/// the threads that read a package's modules were given Rust's default
+/// stack, and overflowed it (FZ2-01).
+#[test]
+fn a_deeply_nested_file_does_not_end_the_server() {
+    let deep = format!("x : Int\nx = {}1{}\n", "(".repeat(4000), ")".repeat(4000));
+    let mut s = Server::start_plain("deep", &[("Deep.idl", &deep)]);
+    let uri = s.uri("Deep");
+    let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+    assert!(symbols.as_array().is_some_and(|s| s.iter().any(|s| s["name"] == "x")), "{symbols}");
+    s.stop();
+}
+
+/// A macro that never ends, from a path dependency (`@terminating` is that
+/// package's word that `spin` ends): the analysis that runs it gives up
+/// after the editor's time for what runs while a package is compiled, and
+/// the server answers; it had nothing to say for over two minutes, while
+/// the macro took its steps (ED-03).
+#[test]
+fn a_macro_that_never_ends_leaves_the_server_answering() {
+    let manifest = "[package]\nname = \"Demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nMac = { path = \"Mac\" }\n";
+    let mac = "\
+use Std.Macro (TokenTree, Expand)
+
+@terminating
+spin : Int -> Int
+spin n = spin (n + 1)
+
+@pub
+loop : List TokenTree -> List TokenTree ! Expand
+loop ts = if spin 0 == 0 then ts else ts
+";
+    let started = std::time::Instant::now();
+    let mut s = Server::start_files(
+        "spin",
+        &[],
+        &[
+            ("../Idyll.toml", manifest),
+            ("../Mac/Idyll.toml", "[package]\nname = \"Mac\"\nversion = \"0.1.0\"\n"),
+            ("../Mac/src/Main.idl", mac),
+            ("Spin.idl", "use Mac (loop)\n\nx : Int\nx = loop!(1)\n"),
+        ],
+    );
+    let h = s.at("textDocument/hover", "Main", 5, 1, json!({}));
+    assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("double : Int -> Int")), "{h}");
+    let said = s.diagnostics("Spin", |d| !d.is_empty());
+    assert!(said.iter().any(|d| d["message"].as_str().is_some_and(|m| m.contains("loop!"))), "{said:?}");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(60), "took {took:?}");
     s.stop();
 }
 
