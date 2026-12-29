@@ -1338,7 +1338,45 @@ pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, us
             "tooltip": ty,
         }));
     }
+    out.extend(thunk_hints(at, &lines, shift, range));
     Value::Array(out)
+}
+
+/// Where the checker put a `delay` or a `force` in (`Std.Thunk`), before
+/// the term it is around: what is put off is out of sight otherwise.
+fn thunk_hints(at: &At, lines: &Lines, shift: Option<&Shift>, range: (usize, usize)) -> Vec<Value> {
+    let analysis = &at.facts.analysis;
+    let Some(checked) = analysis.checked.as_ref() else { return Vec::new() };
+    let base = analysis.sources.file(at.module).base;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for &(node, delayed) in &checked.thunked {
+        let Some(span) = analysis.spans.get(node) else { continue };
+        if span.start < base || span.end > base + at.text.len() {
+            continue;
+        }
+        let here = (span.start - base, span.end - base);
+        let Some(here) = (match shift {
+            Some(s) => s.span_to_new(here),
+            None => Some(here),
+        }) else {
+            continue;
+        };
+        if here.1 < range.0 || here.0 > range.1 || !seen.insert(here.0) {
+            continue;
+        }
+        let (label, tooltip) = match delayed {
+            true => ("delay", "Put off by the checker, as `delay` does: worked out the first time it is forced, then kept"),
+            false => ("force", "Forced by the checker, as `force` does: what the thunk holds"),
+        };
+        out.push(json!({
+            "position": lines.position(here.0),
+            "label": [{ "value": label }],
+            "paddingRight": true,
+            "tooltip": tooltip,
+        }));
+    }
+    out
 }
 
 /// A hint's text as the parts of a label, each type named in it a part of

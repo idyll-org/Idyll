@@ -2750,7 +2750,10 @@ impl Checker {
         // (a thunk of a function, forced to be applied)
         let (f_c, f_ty) = match self.thunk_of(&f_ty) {
             Some(inner) => match self.forced(ctx, f_c.clone(), &inner) {
-                Some(forced) => (forced, self.force(inner)),
+                Some(forced) => {
+                    self.thunked.insert(node, false);
+                    (forced, self.force(inner))
+                }
                 None => (f_c, f_ty),
             },
             None => (f_c, f_ty),
@@ -3135,7 +3138,7 @@ impl Checker {
                     _ => self.insert(ctx, nid, core, actual, &mut usage),
                 };
                 // (put off, or forced, where the two differ by a thunk)
-                let (core, actual, usage) = self.thunked(ctx, core, actual, &expected, usage);
+                let (core, actual, usage) = self.thunked(ctx, nid, core, actual, &expected, usage);
                 if self.subtype(ctx.lvl, actual.clone(), expected.clone())
                     || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
                 {

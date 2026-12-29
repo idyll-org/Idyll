@@ -14,6 +14,7 @@
 use super::core::{CaseAlt, CoMethod, Core, Note, OpClause};
 use super::value::{Elim, VTy, Value};
 use super::{Checker, Ctx, Usage};
+use idyllic_hir::NodeId;
 use crate::grade::Grade;
 use crate::Poly;
 use idyllic_builtins::{Builtin, Native};
@@ -34,7 +35,7 @@ impl Checker {
     /// `c`, of type `actual`, put off or forced where `expected` differs
     /// from it by a thunk; with the type it then has, and what it uses.
     /// Anything else as it is.
-    pub(super) fn thunked(&mut self, ctx: &Ctx, c: Rc<Core>, actual: VTy, expected: &VTy, usage: Usage) -> (Rc<Core>, VTy, Usage) {
+    pub(super) fn thunked(&mut self, ctx: &Ctx, nid: NodeId, c: Rc<Core>, actual: VTy, expected: &VTy, usage: Usage) -> (Rc<Core>, VTy, Usage) {
         let known = |this: &mut Self, ty: &VTy| !matches!(&*this.force(ty.clone()), Value::Flex(..) | Value::Error);
         if !known(self, &actual) || !known(self, expected) {
             return (c, actual, usage);
@@ -48,6 +49,7 @@ impl Checker {
                 let (u, name) = (*u, name.clone());
                 match self.delayed(ctx, c.clone(), &actual) {
                     Some(d) => {
+                        self.thunked.insert(nid, true);
                         let mut usage = usage.scale(&Poly::constant(Grade::ANY));
                         usage.take_effects();
                         (d, Rc::new(Value::Opaque(u, name, vec![Elim::App(actual)].into())), usage)
@@ -56,7 +58,10 @@ impl Checker {
                 }
             }
             (None, Some(a)) => match self.forced(ctx, c.clone(), &a) {
-                Some(f) => (f, a, usage),
+                Some(f) => {
+                    self.thunked.insert(nid, false);
+                    (f, a, usage)
+                }
                 None => (c, actual, usage),
             },
             _ => (c, actual, usage),

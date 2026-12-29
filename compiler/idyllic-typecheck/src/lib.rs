@@ -1759,6 +1759,9 @@ pub struct Checker {
     /// The record chosen for each update of one of several records, by
     /// the update's node (see [`hir::TermKind::Update`]).
     update_choice: HashMap<NodeId, usize>,
+    /// Where a `delay` (true) or a `force` (false) was put in, by the node
+    /// of the term it was put around (see `thunks`).
+    thunked: HashMap<NodeId, bool>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -2070,6 +2073,10 @@ pub struct TypeCheckResult {
     /// not: where it was made, and the hint. ([`Self::ahead`] says a hint is
     /// needed by every definition checked together with the one it is in.)
     pub hints_taken: Vec<(NodeId, usize)>,
+    /// Where the checker put a `delay` (true) or a `force` (false) in, by
+    /// the node of the term it is around: what an editor shows, so that
+    /// what is put off stays in sight.
+    pub thunked: Vec<(NodeId, bool)>,
     /// The grades `[]` that need not have been written, each by the node of
     /// the grade, with whether it is so: the binder has the grade without
     /// it, and every type stays as it is. Empty unless
@@ -2228,6 +2235,7 @@ fn check_module_as(
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
+        thunked: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         settled_overloads: 0,
@@ -2622,6 +2630,8 @@ fn check_module_as(
         false => Vec::new(),
     };
     let hints_taken = tc.ahead_uses.iter().map(|u| (u.node, u.hint)).collect();
+    let mut thunked: Vec<(NodeId, bool)> = tc.thunked.iter().map(|(&n, &d)| (n, d)).collect();
+    thunked.sort_unstable_by_key(|(n, _)| n.0);
     TypeCheckResult {
         body_type,
         compiled,
@@ -2648,6 +2658,7 @@ fn check_module_as(
         catalog,
         ahead,
         hints_taken,
+        thunked,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }
