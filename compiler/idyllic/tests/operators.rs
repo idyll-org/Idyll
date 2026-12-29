@@ -175,3 +175,28 @@ fn a_name_in_backticks_is_an_operator() {
                (1 `plus` 2 `times` 3, 2 `times` 3 + 1, (`plus` 10) 5, (10 `plus`) 1)\n";
     assert_eq!(result(src), "(9, 7, 15, 11) : (Int, Int, Int, Int)");
 }
+
+/// What each diagnostic says to do, after its headline.
+fn helps(out: &pipeline::Output) -> Vec<String> {
+    out.diagnostics.iter().flat_map(|d| d.help.iter().map(move |h| format!("{}: {h}", d.message))).collect()
+}
+
+const JOIN_LISTS: &str = "type mismatch: `++` joins strings: join two lists with `append` from `Std.Collections.List` \
+                          (`use Std.Collections.List as L`, then `L.append xs ys`), or a list of lists with `L.concat`";
+
+#[test]
+fn plus_plus_on_lists_points_to_append() {
+    // what the Mira games met: `++` is the strings' alone
+    let out = run("both : List Int -> List Int -> List Int\nboth xs ys = xs ++ ys\n\nboth (1 :: Nil) (2 :: Nil)\n");
+    assert_eq!(diags(&out)[0], "type mismatch: expected String, but this has type List Int");
+    assert_eq!(helps(&out), [JOIN_LISTS], "said once, on the first mismatch");
+    let out = run("(1 :: Nil) ++ (2 :: Nil)\n");
+    assert_eq!(helps(&out), [JOIN_LISTS]);
+}
+
+#[test]
+fn plus_plus_on_what_is_not_a_list_says_nothing_of_lists() {
+    let out = run("1 ++ \"a\"\n");
+    assert!(!diags(&out).is_empty());
+    assert_eq!(helps(&out), Vec::<String>::new());
+}

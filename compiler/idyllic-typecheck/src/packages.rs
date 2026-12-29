@@ -87,6 +87,11 @@ pub struct CompiledPackage {
     /// whether that expression is `main ()`, the package having none of
     /// its own
     pub main: bool,
+    /// whether that expression is `idyll test`'s program of its tests,
+    /// which is run, and so exports nothing to C, whatever the packages it is
+    /// linked with do
+    #[serde(default)]
+    pub testing: bool,
     /// its names, by unique, with its package's name and their paths in it,
     /// for the symbols a back end names things by
     pub symbols: Vec<(usize, String, String)>,
@@ -315,6 +320,7 @@ impl Checker {
                 .collect(),
             body: body.map(|(core, ty)| (self.without_around(&core), self.without_around(&ty))),
             main: false,
+            testing: false,
             symbols: Vec::new(),
             meta_solutions: meta_solutions.iter().map(|c| c.as_ref().map(|c| self.without_around(c))).collect(),
             around: {
@@ -480,7 +486,11 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     // what C may call: the root's own, and every package's it is linked
     // with, as a program checked whole has them, kept whether it uses them
     // or not
-    root.exports = own.exports.iter().chain(deps.iter().flat_map(|p| p.exports.iter())).cloned().collect();
+    // or (`idyll test`'s, run, not built as a library) none
+    root.exports = match own.testing {
+        true => Vec::new(),
+        false => own.exports.iter().chain(deps.iter().flat_map(|p| p.exports.iter())).cloned().collect(),
+    };
     root.roots.extend(root.exports.iter().map(|(u, _, _)| *u));
 }
 
@@ -543,6 +553,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             ops,
             natives,
             main,
+            testing,
             symbols,
             hints,
             traits,
@@ -581,6 +592,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.rec_defs.extend(rec_defs);
         out.body = body;
         out.main = *main;
+        out.testing = *testing;
         out.symbols.extend(symbols.iter().cloned());
         out.hints.extend(hints.iter().copied());
         out.traits.extend(traits.iter().copied());

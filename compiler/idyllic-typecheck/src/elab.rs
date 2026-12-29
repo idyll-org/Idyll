@@ -2307,6 +2307,8 @@ impl Checker {
     pub(super) fn infer(&mut self, ctx: &Ctx, t: &hir::Term) -> (Rc<Core>, VTy, Usage) {
         // (the function of an application is no call of its own)
         let head = std::mem::take(&mut self.in_head);
+        // `a ++ b`: what is said of it from here, for a hint if it joins lists
+        let joining = joins_strings(t).then(|| self.errors.len());
         // headed by a name with several meanings: the one that fits
         if let Some(elaborated) = self.overloaded(ctx, t, None) {
             return self.placed_call(ctx, t, head, elaborated);
@@ -2688,8 +2690,26 @@ impl Checker {
                 (c, ty, Usage::none())
             }
         };
+        if let Some(said) = joining {
+            self.hint_join_lists(said);
+        }
         let result = self.placed_call(ctx, t, head, result);
         self.recorded(ctx, nid, result)
+    }
+
+    /// `++` is the strings' alone: where one of the mismatches said since
+    /// `said` is a list given it, say how lists are joined, once.
+    fn hint_join_lists(&mut self, said: usize) {
+        let Some(&list) = self.prelude.get("List") else { return };
+        let of_list = |ty: &Rc<Core>| matches!(&**head_of(ty), Core::Opaque(d, _) if *d == list);
+        let first = self.errors[said..].iter_mut().find(|e| matches!(&e.kind, TypeErrorKind::Mismatch { actual, .. } if of_list(actual)));
+        if let Some(e) = first {
+            e.notes.push(
+                "`++` joins strings: join two lists with `append` from `Std.Collections.List` \
+                 (`use Std.Collections.List as L`, then `L.append xs ys`), or a list of lists with `L.concat`"
+                    .into(),
+            );
+        }
     }
 
     /// An application elaborated, at where it was written if it is a call
@@ -3890,6 +3910,13 @@ fn emptied_under(c: &Rc<Core>, lambdas: usize) -> Rc<Core> {
         Core::Lam(x, body) if lambdas > 0 => Rc::new(Core::Lam(x.clone(), emptied_under(body, lambdas - 1))),
         _ => Rc::new(Core::Lit(Lit::Unit)),
     }
+}
+
+/// Whether a term is `a ++ b`, of the primitive that joins strings.
+fn joins_strings(t: &hir::Term) -> bool {
+    let TermKind::App(f, _) = &t.kind else { return false };
+    let TermKind::App(op, _) = &f.kind else { return false };
+    matches!(&op.kind, TermKind::Var(x) if x.unique == Some(Prim::StrAppend.unique()))
 }
 
 /// What an application is of.

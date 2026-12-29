@@ -464,3 +464,19 @@ Error: cannot embed /dev/null: it is outside <repo>
    |
    | Help: includeStr reads the files of the repository the module is in (or, outside one, of its package)
 ---'
+
+| pick : Bool -> Int -> Int
+| pick otherwise n
+|   | n < 0 = 0
+|   | otherwise = n
+| pick _ n = 7
+
+Warning: `otherwise` here hides the prelude's
+   ,-[ Main.idl:2:6 ]
+   |
+ 2 | pick otherwise n
+   |      ^^^^|^^^^
+   |          `------ a guard `| otherwise` in its scope tests this one
+   |
+   | Help: give it another name
+---'
