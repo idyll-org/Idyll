@@ -66,7 +66,17 @@
 //!
 //! It is never written. A function that would give one back, so that its
 //! signature would have to say so, takes what it would be called with
-//! instead, as `Std.State`'s `threaded` takes the first state.
+//! instead, as `Std.State`'s `threaded` takes the first state, and applies
+//! the function where it is made, ascribed: `((handle ..) : s -> a) first`
+//! is checked as one to be called once, and is one only if it holds such a
+//! thing. A local function with a signature that holds one is one too, as
+//! its uses show.
+//!
+//! Not yet: what resuming gives back is the handle's own value to be called
+//! once only when a clause is a lambda; and a function to be called once,
+//! held where an `@many` operation may resume the rest twice, is not said
+//! to be held, what it holds being said to be where it holds it (unless
+//! that is a continuation).
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;

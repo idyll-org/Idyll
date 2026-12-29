@@ -215,7 +215,10 @@ impl Checker {
                     self.check_left(w.node, part, effects, *outer);
                 }
                 Wanted::Held { name, ty, effects } => {
-                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
+                    // (a function to be called once is so for what it holds,
+                    // which is held where it is, and said to be there)
+                    let once = matches!(&*self.force(ty.clone()), Value::Once(_));
+                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) && !once {
                         let ty = self.quote(w.ctx.lvl, ty.clone());
                         self.error(w.node, TypeErrorKind::LinearAcrossMany { name: name.clone(), ty });
                     }
