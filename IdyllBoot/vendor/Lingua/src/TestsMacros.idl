@@ -1,0 +1,153 @@
+-- Tests of the mistakes `syntax!`, `cli!`, `mcp!`, `format!`, `repl!`, `lsp!` and `dap!` say, and where: each
+-- run here on a call's text as the compiler runs it. (What each writes is
+-- built and run by `examples/Tool`, `examples/Session` and `examples/Format`.)
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Macro as M
+use Lingua.Internal.Decl (readTokens)
+use Lingua.Internal.Decl.TokenTree.*
+use Lingua.Internal.Emit (toMacro, expandedText)
+use Lingua.Internal.CliMacro (cli)
+use Lingua.Internal.McpMacro (mcp)
+use Lingua.Internal.FormatMacro (format)
+use Lingua.Internal.ReplMacro (repl)
+use Lingua.Internal.LspMacro (lsp)
+use Lingua.Internal.DapMacro (dap)
+use Lingua.Internal.Emit (expandedWith)
+use Std.String as S
+use Std.Collections.List as L
+use Std.Bool (not)
+use Lingua.Internal.Pass (langMacro)
+use Lingua.Internal.Macros (syntax)
+
+-- `name! { … }`'s text, expanded by `run`: what it wrote, or where it gave up
+-- and why.
+expanded
+   : (List M.TokenTree -> List M.TokenTree ! M.Expand)
+  -> String
+  -> Result (Int, String) String
+expanded run text =
+  case readTokens text of
+    Err e -> Err e
+    Ok ts ->
+      case V.toList ts of
+        _ :: Punct "!" _ :: Group _ inner _ :: Nil -> expandedText run (toMacro inner)
+        _ -> Err (0, "not a call")
+
+failure : Result (Int, String) String -> Result (Int, String) String
+failure r =
+  case r of
+    Ok _ -> Ok "written"
+    Err e -> Err e
+
+@test
+aCommandDeclaredTwiceIsSaidAtTheSecond : () -> () ! Test
+aCommandDeclaredTwiceIsSaidAtTheSecond u =
+  assertEq (failure (expanded cli "cli! { T \"t\" \"a tool\" | go \"go\" {} | go \"again\" {} }")) (Err (37, "`go` is declared twice")) "at the second `go`"
+
+@test
+aFlagOnlyEveryCommandTakesIsAFlag : () -> () ! Test
+aFlagOnlyEveryCommandTakesIsAFlag u =
+  assertEq (failure (expanded cli "cli! { T \"t\" \"a tool\" options { file : String \"a file\" } | go \"go\" {} }")) (Err (32, "`file` is not a flag: what every command takes is a `Flag` or an `Option`")) "where the field is"
+
+@test
+twoToolsOfOneNameAreAMistake : () -> () ! Test
+twoToolsOfOneNameAreAMistake u =
+  assertEq (failure (expanded mcp "mcp! { A \"lang\" for Db | tool t \"one\" = f | tool t \"two\" = g }")) (Err (49, "two tools are called `t`")) "at the second"
+
+@test
+aParameterIsOfATypeASchemaHas : () -> () ! Test
+aParameterIsOfATypeASchemaHas u =
+  assertEq (failure (expanded mcp "mcp! { A \"lang\" for Db | tool t \"one\" (x : Float) = f }")) (Err (43, "a tool's parameter is a `String`, an `Int` or a `Bool`, or `Maybe` one of them -- not `Float`")) "where the type is"
+
+@test
+aFormatterOfNoGrammarIsAMistake : () -> () ! Test
+aFormatterOfNoGrammarIsAMistake u =
+  assertEq (failure (expanded format "format! { S for Mini | Let = \"let\" }")) (Err (16, "no grammar is called Mini: `format!` is of a grammar `syntax!` declared")) "where the grammar is named"
+
+@test
+aRuleIsNotNamedAsTheTreeIs : () -> () ! Test
+aRuleIsNotNamedAsTheTreeIs u =
+  assertEq (failure (expanded syntax "syntax! { C lexer T trivia {} tokens { \"a\" = A } grammar { Tree = \"a\" } }")) (Err (59, "a rule cannot be called `Tree`: `CTree` is a whole file of `C`")) "at the rule"
+
+-- `repl!`'s mistakes: in the original's words, each where it was written.
+
+@test
+aPromptHasOnlyTheFeaturesItHas : () -> () ! Test
+aPromptHasOnlyTheFeaturesItHas u =
+  assertEq (failure (expanded repl "repl! { P \"l\" for Db | text = t | colour = c }")) (Err (34, "a prompt has no `colour`: it has `text`, `eval`, `answer`, `speak`, `tree`, `errors`, `completion`, `declarations`, `search`, `panes`, `indent`, `commands`, `unknown`, `modes`, `status`, `start`, `prompt`, `history`, `theme`, `own`, `remember`, `interrupt`")) "at the feature"
+
+@test
+aPromptsTextIsWrittenInQuotes : () -> () ! Test
+aPromptsTextIsWrittenInQuotes u =
+  let a =
+        assertEq (failure (expanded repl "repl! { P \"l\" for Db | text = t | eval = e | prompt = p }")) (Err (45, "`prompt` is text, in quotes")) "a word where text goes"
+  in assertEq (failure (expanded repl "repl! { P \"l\" for Db | text = t | eval = e | own = \"help edit\" }")) (Err (45, "the prompt has no command `:edit` of its own: they are `:help`, `:quit` and `:theme`")) "and what it says is checked"
+
+@test
+aPromptNeedsTextAndOneWayToAnswer : () -> () ! Test
+aPromptNeedsTextAndOneWayToAnswer u =
+  let a =
+        assertEq (failure (expanded repl "repl! { P \"l\" for Db | eval = e }")) (Err (0, "a prompt needs `text`: how what is typed is given to the compiler")) "no text"
+      b =
+        assertEq (failure (expanded repl "repl! { P \"l\" for Db | text = t }")) (Err (0, "a prompt needs `eval`, what entering it prints -- or `answer`, the same a part at a time, to standard output and standard error, or `speak`, each part as it comes")) "nothing to answer with"
+  in assertEq (failure (expanded repl "repl! { P \"l\" for Db | text = t | eval = e | answer = a }")) (Err (0, "a prompt has one of `eval`, `answer` and `speak`: they say the same")) "two ways"
+
+-- A database with a language server that has its tree is coloured by the
+-- server's tokens; one with none, by nothing.
+@test
+aPromptIsColouredByItsDatabasesServer : () -> () ! Test
+aPromptIsColouredByItsDatabasesServer u =
+  let call = "repl! { P \"l\" for Db | text = t | eval = e }"
+      served =
+        case readTokens call of
+          Ok ts ->
+            case V.toList ts of
+              _ :: Punct "!" _ :: Group _ inner _ :: Nil ->
+                expandedWith (("LinguaLspForDb", M.Datum.Str "Server") :: Nil) repl (toMacro inner)
+              _ -> Err (0, "not a call")
+          Err e -> Err e
+      colours =
+        \(r : Result (Int, String) String) ->
+          case r of
+            Ok text -> S.contains "tokensServer" text
+            Err _ -> False
+  in assertEq (colours served, colours (expanded repl call)) (True, False) "by the server's tokens, and with none, not at all"
+
+-- `lsp!`'s mistakes.
+
+@test
+aServerHasOnlyTheFeaturesItHas : () -> () ! Test
+aServerHasOnlyTheFeaturesItHas u =
+  assertEq (failure (expanded lsp "lsp! { S \"l\" for Db | text = t | hover = h | paint = p }")) (Err (45, "a server has no feature `paint`: the features are `text`, `diagnostics`, `tree`, `hover`, `definition`, `references`, `completion`, `symbols`, `format`, `resolved`, `requests`, `capabilities`, `opened`, `closed`, `refuse`, `notifications`")) "at the feature"
+
+@test
+aServerNeedsTextAndResolvedNeedsATree : () -> () ! Test
+aServerNeedsTextAndResolvedNeedsATree u =
+  let a =
+        assertEq (failure (expanded lsp "lsp! { S \"l\" for Db | hover = h }")) (Err (0, "a server needs `text`: how the editor's text is given to the compiler")) "no text"
+  in assertEq (failure (expanded lsp "lsp! { S \"l\" for Db | text = t | resolved = r }")) (Err (0, "`resolved` says what the tree's tokens are: a server that has it needs `tree`")) "resolved without a tree"
+
+-- `dap!`'s mistakes.
+
+@test
+aDebuggerHasOnlyTheFeaturesItHasAndNeedsItsMachine : () -> () ! Test
+aDebuggerHasOnlyTheFeaturesItHasAndNeedsItsMachine u =
+  let a =
+        assertEq (failure (expanded dap "dap! { D \"l\" | launch = l | watch = w }")) (Err (28, "a debugger has no feature `watch`: the features are `launch`, `resume`, `run`, `breakpoints`, `frames`, `scopes`, `variables`, `evaluate`, `output`")) "at the feature"
+  in assertEq (failure (expanded dap "dap! { D \"l\" | launch = l | resume = r }")) (Err (0, "a debugger needs `run`: see `Lingua.Dap`")) "the first it needs that it was not given"
+
+-- What `lang!` writes calls what it needs by whole names or by names of
+-- Lingua's own: the module it is called in gains none it did not ask for,
+-- and has to bring none in.
+@test
+whatLangWritesBringsNoNamesIn : () -> () ! Test
+whatLangWritesBringsNoNamesIn u =
+  case langMacro "lang { Probe Item + Item { name : String } }" V.empty of
+    Ok (code, _) ->
+      let bringing l = S.startsWith "use " l and not (S.contains " as Lingua" l)
+          _ =
+            assertEq (S.contains "(Std.Tuple.snd lingua_done)" code) True "`snd`, by its whole name"
+      in assertEq (code |> S.split "\n" |> L.filter bringing) Nil "and every `use` under a name of Lingua's"
+    Err (at, why) -> assertEq why "" "written"

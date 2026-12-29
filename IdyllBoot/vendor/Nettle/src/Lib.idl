@@ -1,0 +1,31 @@
+-- Nettle: fancy diagnostics for compilers and other tools that point into
+-- text. A port of Rust's `ariadne` crate, version 0.6.0, measuring text with
+-- this ecosystem's `UnicodeWidth`.
+--
+--   use Nettle
+--
+--   report : Report String
+--   report =
+--     withLabel (labelMessage "not in scope" (label (spanIn "a.idl" 8 11)))
+--       (withMessage "unknown name" (build Error (spanIn "a.idl" 8 11)))
+--
+--   render report (sources #[("a.idl", "def x = foo\n")])
+--     -- Error: unknown name
+--     --    ╭─[ a.idl:1:9 ]
+--     --    │
+--     --  1 │ def x = foo
+--     --    │         ─┬─
+--     --    │          ╰─── not in scope
+--     -- ───╯
+--
+-- (with colour escapes, unless the configuration turns colour off).
+
+@pub use Nettle.Color
+@pub use Nettle.Color.Color.*
+@pub use Nettle.Source
+@pub use Nettle.Report
+@pub use Nettle.Report.LabelAttach.*
+@pub use Nettle.Report.CharSet.*
+@pub use Nettle.Report.IndexType
+@pub use Nettle.Report.ReportKind.*
+@pub use Nettle.Write (Characters, unicodeCharacters, asciiCharacters, render, print)

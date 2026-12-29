@@ -1,0 +1,327 @@
+-- Lingua.Internal.Mcp: a language's tools, served to agents over the Model Context
+-- Protocol, on standard input and output, one JSON value a line.
+--
+-- A tool has a name, what it does -- which an agent reads to choose it -- and
+-- its parameters, each a `String`, an `Int` or a `Bool`, or `Maybe` one of
+-- those for one an agent may leave out. The schema an agent is shown is made
+-- of them. Its handler is given the database and the call's arguments, and
+-- answers the call's result, or why the arguments are not what the tool
+-- takes. Anything else a server answers on its own: what it is, `ping`, and
+-- that a method it does not know is not one.
+--
+-- `told messages server` is what a server writes when sent `messages`: its
+-- replies, for a test.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Maybe as M
+use Std.Json as J
+use Std.Json (Json)
+use Std.Tuple (fst, snd)
+use Std.Console (withInput, withOutput)
+use Std.Exn (Exn, toResult)
+use Lingua.Internal.Query (QueryError)
+use Lingua.Internal.Query.QueryError.*
+
+-- --- tools -------------------------------------------------------------------
+
+-- A tool's parameter: its name, its type as a schema says it -- `string`,
+-- `integer` or `boolean` -- and whether an agent must give it.
+@pub
+data Param = Param String String Bool
+
+use Param.*
+
+@pub
+param : String -> String -> Bool -> Param
+param name ty required = Param name ty required
+
+-- A tool: its name, what it does, its parameters, and what answers a call of
+-- it -- the database and the call's arguments, to why they are not what the
+-- tool takes, or the call's result.
+@pub
+data Tool (d : Type) (e : Effect)
+  = Tool String String (Vector Param) (d -> Json -> Result String Json ! e)
+
+use Tool.*
+
+@pub
+tool
+   : {d : Type}
+  -> String
+  -> String
+  -> Vector Param
+  -> (d -> Json -> Result String Json ! e)
+  -> Tool d e
+tool name about params run = Tool name about params run
+
+toolName : {d : Type} -> Tool d e -> String
+toolName (Tool n _ _ _) = n
+
+-- What `tools/list` says of a tool.
+toolJson : {d : Type} -> Tool d e -> Json
+toolJson (Tool name about params _) =
+  J.jObject (V.fromList #[
+    ("name", J.jString name),
+    ("description", J.jString about),
+    ("inputSchema", J.jObject (V.fromList #[
+      ("type", J.jString "object"),
+      ("properties", J.jObject (V.map (\(p : Param) -> propertyOf p) params)),
+      ("required", J.jArray (V.concatMap (\(p : Param) -> requiredOf p) params))
+    ]))
+  ])
+
+propertyOf : Param -> (String, Json)
+propertyOf (Param n ty _) = (n, J.jObject (V.singleton ("type", J.jString ty)))
+
+requiredOf : Param -> Vector Json
+requiredOf (Param n _ r)
+  | r = V.singleton (J.jString n)
+  | otherwise = V.empty
+
+-- --- what a handler answers ----------------------------------------------------
+
+-- What a tool answers, as an agent reads it: its content, and -- for a value
+-- an agent can read as data -- that value.
+@pub
+trait Answer (a : Type) where
+  answerContent : a -> (Vector Json, Maybe Json)
+
+instance Answer String where
+  answerContent s = (V.singleton (textContent s), Nothing)
+
+-- A value is given as its text too, for an agent that reads only text; and as
+-- data when it is an object, which is what the protocol takes as that.
+instance Answer Json where
+  answerContent j = (j |> J.render |> textContent |> V.singleton, jsonValue j)
+
+jsonValue : Json -> Maybe Json
+jsonValue j =
+  case J.asObject j of
+    Just _ -> Just j
+    Nothing -> Nothing
+
+textContent : String -> Json
+textContent s = J.jObject (V.fromList #[("type", J.jString "text"), ("text", J.jString s)])
+
+-- A call's result: what the handler answered, or why it failed, which an
+-- agent is told as an error of the tool's -- one it can act on, not one of
+-- the protocol's.
+@pub
+callResult : {a : Type} -> {auto r : Answer a} -> Result String a -> Json
+callResult (Ok x) = contentResult (answerContent x)
+callResult (Err why) = failed why
+
+contentResult : (Vector Json, Maybe Json) -> Json
+contentResult (content, value) =
+  J.jObject (V.append (V.fromList #[
+    ("content", J.jArray content),
+    ("isError", J.jBool False)
+  ]) (case value of
+    Just d -> V.singleton ("structuredContent", d)
+    Nothing -> V.empty))
+
+failed : String -> Json
+failed why =
+  J.jObject (V.fromList #[
+    ("content", why |> textContent |> V.singleton |> J.jArray),
+    ("isError", J.jBool True)
+  ])
+
+-- A handler's answer, as a call's result.
+@pub
+done : {a : Type} -> {auto r : Answer a} -> Result String a -> Result String Json
+done r = Ok (callResult r)
+
+-- What a handler answers when it is run, as a call's result -- and, where it
+-- raised what the database raises instead -- asked for an input nobody set,
+-- say -- that, as an error of the tool's: so a handler need not catch it.
+@pub
+doneBy
+   : {k a : Type}
+  -> {auto r : Answer a}
+  -> (() -> Result String a ! {Exn (QueryError k) | e})
+  -> Result String Json ! e
+doneBy act =
+  case toResult act of
+    Ok r -> done r
+    Err e -> Ok (failed "the tool could not finish: ${raisedText e}")
+
+raisedText : {k : Type} -> QueryError k -> String
+raisedText (Unset _) =
+  "it asked for something nobody has given yet -- a file not opened or checked, say"
+raisedText (Cycle _) = "what it asked for depends on itself"
+raisedText Interrupted = "it was stopped before it finished"
+
+-- An argument read, and what follows from it -- or why it could not be.
+@pub
+andArg : {a b : Type} -> Result String a -> (a -> Result String b ! e) -> Result String b ! e
+andArg (Ok x) k = k x
+andArg (Err why) k = Err why
+
+argOf : {a : Type} -> (Json -> Maybe a) -> String -> Json -> String -> Result String (Maybe a)
+argOf read what args name =
+  case J.get name args of
+    Nothing -> Ok Nothing
+    Just v ->
+      if J.isNull v
+        then Ok Nothing
+        else case read v of
+          Just x -> Ok (Just x)
+          Nothing -> Err "`${name}` is ${what}"
+
+required : {a : Type} -> Result String (Maybe a) -> String -> Result String a
+required (Err why) name = Err why
+required (Ok (Just x)) name = Ok x
+required (Ok Nothing) name = Err "`${name}` is missing: the tool needs it"
+
+@pub
+stringArg : Json -> String -> Result String String
+stringArg args name = required (argOf J.asString "a string" args name) name
+
+@pub
+intArg : Json -> String -> Result String Int
+intArg args name = required (argOf J.asInt "an integer" args name) name
+
+@pub
+boolArg : Json -> String -> Result String Bool
+boolArg args name = required (argOf J.asBool "true or false" args name) name
+
+@pub
+maybeStringArg : Json -> String -> Result String (Maybe String)
+maybeStringArg args name = argOf J.asString "a string" args name
+
+@pub
+maybeIntArg : Json -> String -> Result String (Maybe Int)
+maybeIntArg args name = argOf J.asInt "an integer" args name
+
+@pub
+maybeBoolArg : Json -> String -> Result String (Maybe Bool)
+maybeBoolArg args name = argOf J.asBool "true or false" args name
+
+-- --- answering -------------------------------------------------------------------
+
+-- The protocol's version a server speaks when a client does not say which.
+protocolVersion : String
+protocolVersion = "2025-06-18"
+
+result : Json -> Json -> Json
+result id r = J.jObject (V.fromList #[("jsonrpc", J.jString "2.0"), ("id", id), ("result", r)])
+
+failure : Json -> Int -> String -> Json
+failure id code message =
+  J.jObject (V.fromList #[
+    ("jsonrpc", J.jString "2.0"),
+    ("id", id),
+    ("error", J.jObject (V.fromList #[("code", J.jInt code), ("message", J.jString message)]))
+  ])
+
+-- The reply to one message from an agent: what the server is, the tools, a
+-- call's result, `ping`'s nothing -- or, to a method it does not know, that
+-- it is not one. A notification has no reply.
+@pub
+answer
+   : {d : Type}
+  -> String
+  -> String
+  -> String
+  -> Vector (Tool d e)
+  -> d
+  -> Json
+  -> Maybe Json ! e
+answer name version instructions tools db msg =
+  let method = msg |> J.get "method" |> M.andThen J.asString |> M.withDefault ""
+      params = M.withDefault (J.jObject V.empty) (J.get "params" msg)
+  in case J.get "id" msg of
+    Nothing -> Nothing
+    Just id -> Just (answerTo name version instructions tools db method params id)
+
+answerTo
+   : {d : Type}
+  -> String
+  -> String
+  -> String
+  -> Vector (Tool d e)
+  -> d
+  -> String
+  -> Json
+  -> Json
+  -> Json ! e
+answerTo name version instructions tools db method params id
+  | method == "initialize" =
+    result id (J.jObject (V.append
+      (V.fromList #[
+        ("protocolVersion", J.jString (M.withDefault protocolVersion (M.andThen J.asString (J.get "protocolVersion" params)))),
+        ("capabilities", J.jObject (V.singleton ("tools", J.jObject (V.singleton ("listChanged", J.jBool False))))),
+        ("serverInfo", J.jObject (V.fromList #[
+          ("name", J.jString name),
+          ("version", J.jString version)
+        ]))
+      ])
+      (if S.isEmpty instructions
+        then V.empty
+        else V.singleton ("instructions", J.jString instructions))))
+  | method == "ping" = result id (J.jObject V.empty)
+  | method == "tools/list" =
+    result id (J.jObject (V.singleton ("tools", J.jArray (V.map (\(t : Tool d e) ->
+      toolJson t) tools))))
+  | method == "tools/call" = called tools db params id
+  | otherwise = failure id (0 - 32601) "no method is called `${method}`"
+
+called : {d : Type} -> Vector (Tool d e) -> d -> Json -> Json -> Json ! e
+called tools db params id =
+  let name = params |> J.get "name" |> M.andThen J.asString |> M.withDefault ""
+      args = M.withDefault (J.jObject V.empty) (J.get "arguments" params)
+  in case V.find (\(t : Tool d e) -> toolName t == name) tools of
+    Nothing ->
+      failure id (0 - 32602) "no tool is called `${name}`: the tools are ${S.join ", " (V.toList (V.map (\(t : Tool d e) -> "`${toolName t}`") tools))}"
+    Just (Tool _ _ _ run) ->
+      case run db args of
+        Ok r -> result id r
+        Err why -> failure id (0 - 32602) "`${name}`: ${why}"
+
+-- --- serving ---------------------------------------------------------------------
+
+-- A message, written: one JSON value, and a line break -- the protocol's stdio
+-- transport. Writing nothing to standard error sends what standard output
+-- holds, so an agent has each reply as it is written.
+write : Json -> () ! Console
+write j = let _ = putStr "${J.render j}\n" in putErr ""
+
+-- A server, until its input ends: each line a message, each reply a line.
+@pub
+@terminating
+serve : {d : Type} -> String -> String -> String -> Vector (Tool d e) -> d -> () ! {Console | e}
+serve name version instructions tools db =
+  case readLine () of
+    Nothing -> ()
+    Just line ->
+      let _ =
+            if S.isEmpty (S.trim line)
+              then ()
+              else case J.parse line of
+                Err why -> write (failure (J.jNull ()) (0 - 32700) "not JSON: ${why}")
+                Ok msg ->
+                  case answer name version instructions tools db msg of
+                    Just reply -> write reply
+                    Nothing -> ()
+      in serve name version instructions tools db
+
+-- What `server` writes when it is sent `messages` and then no more: each of
+-- its replies, in order.
+@pub
+told : {a : Type} -> Vector Json -> (() -> a ! {Console | e}) -> Vector Json ! {Console | e}
+told messages server =
+  let out =
+        snd (withInput (V.map (\(m : Json) -> J.render m) messages) (\(u : ()) ->
+          withOutput server))
+  in out |> S.lines |> V.fromList |> V.concatMap (\(l : String) -> lineJson l)
+
+lineJson : String -> Vector Json
+lineJson l
+  | S.isEmpty (S.trim l) = V.empty
+  | otherwise =
+    case J.parse l of
+      Ok j -> V.singleton j
+      Err _ -> V.empty

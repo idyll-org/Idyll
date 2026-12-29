@@ -1,0 +1,1289 @@
+-- Lingua.Internal.Query: a compiler as queries, each remembered and re-run only when
+-- something it read has changed -- in the style of salsa -- kept between
+-- runs, and, when it is asked to be, run on as many threads as there are keys
+-- to work on. And the same queries with nothing remembered about them but
+-- their answers: a **batch**, for a compiler that reads its sources once.
+--
+-- A database holds **inputs**, set from outside -- a file's text, by its id --
+-- and **derived queries**, functions of a key that read other queries through
+-- `fetch`. Setting an input starts a new revision. A derived query asked for
+-- again:
+--
+-- - answers what it answered before if it was checked in this revision;
+-- - otherwise checks what it read last time, bringing each of those up to date
+--   first: if none of them has changed since it was last checked, it is still
+--   right, and is not run;
+-- - otherwise runs again, and if it answers what it answered before, it has
+--   not changed -- **early cutoff** -- so the queries that read it are still
+--   right too, and an edit inside one function stops at that function.
+--
+-- **In turn, or in parallel.** `fetchAll` asks for several keys at once, and
+-- `getAll` does the same from outside: one after another, unless the database
+-- is `parallel`, and then each on a thread of its own. What threads share is
+-- the database, and everything in it is a `TVar` -- each derived key's slot
+-- one of its own. Two threads asking for one key compute it once, the second
+-- waiting for the first. Each piece of work is a *chain* -- the keys it is
+-- computing, outermost first -- and a thread that waits for a key another
+-- chain is computing says so, in a graph of who waits for whom. A wait that
+-- would close a loop in it is a `Cycle`, not a deadlock; so is a key a chain
+-- is already computing.
+--
+-- **Interrupting.** After `interrupt db`, every read of the database answers
+-- `Interrupted`, so each query under way ends at the next thing it reads and
+-- gives its key back. `allow db` lets the database be asked again.
+--
+-- **Between runs.** `snapshot` writes what a database has worked out, and
+-- `restore` reads it back into a new one. A result is kept with the inputs it
+-- read -- all of them, through every query in between -- and a fingerprint of
+-- each: the `hash` of its value. Read back, it stands for as long as every
+-- input it read is set to something with that fingerprint, without running
+-- anything. Only what a `Codec` can write is kept.
+--
+-- **A batch.** `newBatch` is a database for one run: a key is worked out the
+-- first time it is asked for and its answer kept, and that is all. It is asked
+-- exactly as the other is. In `parallel`, each key of a `fetchAll` is worked
+-- out on a thread with answers of its own and a copy of the inputs.
+--
+-- Keys are `Hash` (and so `PartialEq`); answers are `PartialEq`, for early
+-- cutoff, and `Hash`, for an input's fingerprint.
+
+use Std.Collections.HashMap as HashMap
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Exn (Exn, throw)
+use Std.Hash (Hash, hash)
+use Std.Stm as T
+
+use Std.Thread as Thread
+use Std.Maybe as M
+use Std.String as S
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Num.Int (max)
+use Std.Json as Json
+use Std.Json (Json)
+use Lingua.Data (Datum, Reflect, toDatum, fromDatum)
+
+-- What a query reads another with -- one key, or several at once. The handler
+-- that runs a query answers both, and notes what was read.
+@pub
+effect Fetch (k : Type) (v : Type) where
+  fetch : k -> v
+  fetchAll : Vector k -> Vector v
+
+-- What asking a database can go wrong with: an input that was never set;
+-- queries that read each other in a circle -- the keys around it, in order;
+-- or the database told to stop what it was working out (`interrupt`).
+@pub
+@derive(Debug, PartialEq)
+data QueryError k = Unset k | Cycle (Vector k) | Interrupted
+
+use QueryError.*
+
+-- A map keyed by `k`, hashed by the `Hash k` each operation is given: buckets
+-- of the keys that share a hash, so that a type of its own -- a database --
+-- can hold one without carrying the instance in its type.
+data KeyMap k x = KeyMap (HashMap Int (Vector (k, x)))
+
+kmEmpty : {k x : Type} -> KeyMap k x
+kmEmpty = KeyMap HashMap.empty
+
+kmLookup : {k x : Type} -> {auto hk : Hash k} -> k -> KeyMap k x -> Maybe x
+kmLookup key (KeyMap m) =
+  case HashMap.lookup (hash key) m of
+    Just b -> M.map (\(p : (k, x)) -> snd p) (V.find (\(p : (k, x)) -> fst p == key) b)
+    Nothing -> Nothing
+
+kmMember : {k x : Type} -> {auto hk : Hash k} -> k -> KeyMap k x -> Bool
+kmMember key m =
+  case kmLookup key m of
+    Just _ -> True
+    Nothing -> False
+
+kmGetOr : {k x : Type} -> {auto hk : Hash k} -> x -> k -> KeyMap k x -> x
+kmGetOr d key m = M.withDefault d (kmLookup key m)
+
+kmInsert : {k x : Type} -> {auto hk : Hash k} -> k -> x -> KeyMap k x -> KeyMap k x
+kmInsert key v (KeyMap m) =
+  let h = hash key
+      b = V.filter (\(p : (k, x)) -> not (fst p == key)) (HashMap.getOr V.empty h m)
+  in KeyMap (HashMap.insert h (V.pushBack b (key, v)) m)
+
+kmDelete : {k x : Type} -> {auto hk : Hash k} -> k -> KeyMap k x -> KeyMap k x
+kmDelete key (KeyMap m) =
+  let h = hash key
+  in KeyMap (HashMap.insert h (V.filter (\(p : (k, x)) ->
+    not (fst p == key)) (HashMap.getOr V.empty h m)) m)
+
+kmFold : {k x b : Type} -> (b -> k -> x -> b ! e) -> b -> KeyMap k x -> b ! e
+kmFold f z (KeyMap m) =
+  HashMap.foldl (\(acc : b) (h : Int) (bucket : Vector (k, x)) ->
+    V.foldl (\(a : b) (p : (k, x)) -> f a (fst p) (snd p)) acc bucket) z m
+
+-- What a derived query answered, the revision that answer last changed at,
+-- the revision it was last checked at, and the keys it read to make it.
+data Memo k v = Memo v Int Int (Vector k)
+
+use Memo.*
+
+-- A derived key's place in the database.
+data Entry k v = Computed (Memo k v) | Running Int (Maybe (v, Int)) | Stored v (Vector (k, Int))
+
+use Entry.*
+
+-- A piece of work: its number, and the keys it is computing, outermost first.
+data Chain k = Chain Int (Vector k)
+
+use Chain.*
+
+-- The revision; the inputs, each with the revision it was set at; the derived
+-- keys' slots; which chains wait for which; the last chain's number; the keys
+-- computed since the log was last taken; the queries themselves; how several
+-- keys asked at once are worked out; and whether it has been told to stop.
+record Live k v = {
+  lRevision : TVar Int,
+  lInputs : TVar (KeyMap k (v, Int)),
+  lSlots : TVar (KeyMap k (TVar (Entry k v))),
+  lWaits : TVar (HashMap Int (Vector Int)),
+  lChains : TVar Int,
+  lLog : TVar (Vector k),
+  lCompute : k -> Maybe v ! Fetch k v,
+  lParallel : Bool,
+  lHalted : TVar Bool
+}
+
+-- A batch: the inputs, the answers so far, the keys computed since the log
+-- was last taken, the queries, and whether several keys asked at once are
+-- worked out on threads.
+record Once k v = {
+  bInputs : Ref (KeyMap k v),
+  bMemo : Ref (KeyMap k v),
+  bLog : Ref (Vector k),
+  bCompute : k -> Maybe v ! Fetch k v,
+  bParallel : Bool
+}
+
+-- A database: one that remembers what each answer read, and brings it up to
+-- date when an input changes; or a batch, which works each key out once.
+@pub
+data Db k v = Incremental (Live k v) | Batch (Once k v)
+
+use Db.*
+
+-- A database whose derived queries are `compute`: `Just` the answer for a
+-- derived key, `Nothing` for an input's.
+@pub
+newDb : {k v : Type} -> {auto hk : Hash k} -> (k -> Maybe v ! Fetch k v) -> Db k v ! Thread
+newDb compute =
+  Incremental (Live {
+    lRevision = T.newTVarIO 0,
+    lInputs = T.newTVarIO kmEmpty,
+    lSlots = T.newTVarIO kmEmpty,
+    lWaits = T.newTVarIO HashMap.empty,
+    lChains = T.newTVarIO 0,
+    lLog = T.newTVarIO V.empty,
+    lCompute = compute,
+    lParallel = False,
+    lHalted = T.newTVarIO False
+  })
+
+-- A batch whose queries are `compute`: each key worked out once, and nothing
+-- else remembered.
+@pub
+newBatch : {k v : Type} -> {auto hk : Hash k} -> (k -> Maybe v ! Fetch k v) -> Db k v ! Mut
+newBatch compute =
+  Batch (Once {
+    bInputs = newRef kmEmpty,
+    bMemo = newRef kmEmpty,
+    bLog = newRef V.empty,
+    bCompute = compute,
+    bParallel = False
+  })
+
+-- `db`, with several keys asked at once each worked out on a thread of its
+-- own -- in a batch, each with a copy of the inputs.
+@pub
+parallel : {k v : Type} -> Db k v -> Db k v
+parallel (Incremental l) = Incremental { l | lParallel = True }
+parallel (Batch o) = Batch { o | bParallel = True }
+
+-- `parallel db`. (In the original a batch's threads could share their inputs
+-- in one compact region; Idyll has no compact regions yet, so each thread has
+-- a copy, which answers the same.)
+@pub
+shared : {k v : Type} -> Db k v -> Db k v
+shared db = parallel db
+
+-- What is in `key`'s slot, if it has one yet.
+slot : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Maybe (Entry k v) ! Stm
+slot db key =
+  case kmLookup key (T.readTVar db.lSlots) of
+    Just tv -> Just (T.readTVar tv)
+    Nothing -> Nothing
+
+-- Put `entry` in `key`'s slot, making the slot the first time.
+put : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Entry k v -> () ! Stm
+put db key entry =
+  case kmLookup key (T.readTVar db.lSlots) of
+    Just tv -> T.writeTVar tv entry
+    Nothing ->
+      let tv = T.newTVar entry
+      in T.modifyTVar db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmInsert key tv m)
+
+-- The current revision: how many times an input has changed. A batch has
+-- none: 0.
+@pub
+revision : {k v : Type} -> Db k v -> Int ! {Thread, Div}
+revision (Incremental live) = T.readTVarIO live.lRevision
+revision (Batch _) = 0
+
+-- Set input `key` to `value`. Setting it to what it already holds changes
+-- nothing, and starts no revision. A batch setting one to something new
+-- forgets what it has answered.
+@pub
+set
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> Db k v
+  -> k
+  -> v
+  -> () ! {Thread, Mut, Div}
+set (Incremental live) key value = setLive live key value
+set (Batch o) key value =
+  let held = getRef o.bInputs
+  in if (case kmLookup key held of
+    Just h -> h == value
+    Nothing -> False)
+    then ()
+    else let _ = setRef o.bInputs (kmInsert key value held) in setRef o.bMemo kmEmpty
+
+setLive
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> Live k v
+  -> k
+  -> v
+  -> () ! {Thread, Div}
+setLive db key value =
+  T.atomically (\(u : ()) ->
+    let held = kmLookup key (T.readTVar db.lInputs)
+    in if (case held of
+      Just h -> fst h == value
+      Nothing -> False)
+      then ()
+      else let now = T.readTVar db.lRevision + 1
+               _ = T.writeTVar db.lRevision now
+           in T.modifyTVar db.lInputs (\(m : KeyMap k (v, Int)) -> kmInsert key (value, now) m))
+
+-- What `key` answers now: an input as it was set, a derived query brought up
+-- to date. For asking from outside a query; a query asks with `fetch`.
+@pub
+get
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Db k v
+  -> k
+  -> v ! {Thread, Mut, Div, Exn (QueryError k)}
+get (Incremental live) key =
+  case refresh live (newChain live V.empty) key of
+    Ok got -> fst got
+    Err e -> throw e
+get (Batch o) key =
+  case onceGet o V.empty key of
+    Ok x -> x
+    Err e -> throw e
+
+-- What each of `keys` answers now: worked out one after another, or each on
+-- a thread of its own when the database is `parallel`.
+@pub
+getAll
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Db k v
+  -> Vector k
+  -> Vector v ! {Thread, Mut, Div, Exn (QueryError k)}
+getAll (Incremental live) keys =
+  case several live (newChain live V.empty) keys of
+    Ok got -> V.map (\(p : (v, Int)) -> fst p) got
+    Err e -> throw e
+getAll (Batch o) keys =
+  case onceSeveral o V.empty keys of
+    Ok xs -> xs
+    Err e -> throw e
+
+-- The keys computed since this was last asked, in the order they finished.
+@pub
+takeLog : {k v : Type} -> Db k v -> Vector k ! {Thread, Mut, Div}
+takeLog (Batch o) =
+  let ran = getRef o.bLog
+      _ = setRef o.bLog V.empty
+  in ran
+takeLog (Incremental live) =
+  T.atomically (\(u : ()) ->
+    let ran = T.readTVar live.lLog
+        _ = T.writeTVar live.lLog V.empty
+    in ran)
+
+-- Let go of everything `db` holds: its inputs, its answers. The database is
+-- as it was made, and may be set and asked again.
+@pub
+close : {k v : Type} -> {auto hk : Hash k} -> Db k v -> () ! {Thread, Mut, Div}
+close (Batch o) = emptied o
+close (Incremental live) =
+  T.atomically (\(u : ()) ->
+    let _ = T.writeTVar live.lInputs kmEmpty
+        _ = T.writeTVar live.lSlots kmEmpty
+        _ = T.writeTVar live.lWaits HashMap.empty
+    in T.writeTVar live.lLog V.empty)
+
+-- Tell `db` to stop what it is working out. A batch is not interrupted.
+@pub
+interrupt : {k v : Type} -> Db k v -> () ! {Thread, Div}
+interrupt (Incremental live) = T.atomically (\(u : ()) -> T.writeTVar live.lHalted True)
+interrupt (Batch _) = ()
+
+-- Let `db` be asked again, after `interrupt db`.
+@pub
+allow : {k v : Type} -> Db k v -> () ! {Thread, Div}
+allow (Incremental live) = T.atomically (\(u : ()) -> T.writeTVar live.lHalted False)
+allow (Batch _) = ()
+
+-- --- a batch -----------------------------------------------------------------
+
+-- `key`'s answer: an input as it was set, a derived key's as it was worked
+-- out the first time -- `stack` the keys being computed, outermost first, so
+-- that one which reads its way back to itself is a `Cycle`.
+@terminating
+onceGet
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> k
+  -> Result (QueryError k) v ! {Thread, Mut, Div}
+onceGet o stack key =
+  case kmLookup key (getRef o.bInputs) of
+    Just x -> Ok x
+    Nothing ->
+      case kmLookup key (getRef o.bMemo) of
+        Just x -> Ok x
+        Nothing ->
+          if V.any (\(a : k) -> a == key) stack
+            then Err (Cycle (V.pushBack stack key))
+            else onceRun o (V.pushBack stack key) key
+
+@terminating
+onceRun
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> k
+  -> Result (QueryError k) v ! {Thread, Mut, Div}
+onceRun o inner key =
+  case onceAttempt o inner key of
+    Err e -> Err e
+    Ok Nothing -> Err (Unset key)
+    Ok (Just x) -> let _ = keep o key x in Ok x
+
+@terminating
+onceAttempt
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> k
+  -> Result (QueryError k) (Maybe v) ! {Thread, Mut, Div}
+onceAttempt o inner key =
+  handle o.bCompute key with
+    return x -> Ok x
+    fetch k2 resume ->
+      case onceGet o inner k2 of
+        Err e -> Err e
+        Ok x -> resume x
+    fetchAll ks resume ->
+      case onceSeveral o inner ks of
+        Err e -> Err e
+        Ok xs -> resume xs
+
+keep : {k v : Type} -> {auto hk : Hash k} -> Once k v -> k -> v -> () ! Mut
+keep o key x =
+  let _ = setRef o.bMemo (kmInsert key x (getRef o.bMemo))
+  in setRef o.bLog (V.pushBack (getRef o.bLog) key)
+
+@terminating
+onceSeveral
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> Vector k
+  -> Result (QueryError k) (Vector v) ! {Thread, Mut, Div}
+onceSeveral o stack keys
+  | o.bParallel = onceOnThreads o stack keys
+  | otherwise = onceInTurn o stack keys
+
+-- Each of `keys`, one after another.
+@terminating
+onceInTurn
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> Vector k
+  -> Result (QueryError k) (Vector v) ! {Thread, Mut, Div}
+onceInTurn o stack keys =
+  V.foldl (\(acc : Result (QueryError k) (Vector v)) (kk : k) ->
+    case acc of
+      Err e -> Err e
+      Ok xs ->
+        case onceGet o stack kk of
+          Ok x -> Ok (V.pushBack xs x)
+          Err e -> Err e) (Ok V.empty) keys
+
+-- Each of `keys` not answered yet on a thread of its own: a batch each, with
+-- a copy of these inputs -- the thread's own -- and no answers. What each was
+-- asked for comes back and is kept; what it worked out on the way does not.
+@terminating
+onceOnThreads
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Vector k
+  -> Vector k
+  -> Result (QueryError k) (Vector v) ! {Thread, Mut, Div}
+onceOnThreads o stack keys =
+  let ins = getRef o.bInputs
+      memo = getRef o.bMemo
+      compute = o.bCompute
+      todo = V.filter (\(kk : k) -> not (kmMember kk ins or kmMember kk memo)) (noting V.empty keys)
+      tasks = V.map (\(kk : k) -> Thread.spawn (\(u : ()) -> onThread ins compute stack kk)) todo
+      results = tasks |> V.toList |> Thread.awaitAll |> V.fromList
+      failed =
+        V.foldl (\(acc : Maybe (QueryError k)) (i : Int) ->
+          keptOrFailed o acc (V.get todo i) (V.get results i)) Nothing (V.range 0 (V.len todo))
+  in case failed of
+    Just e -> Err e
+    Nothing -> onceInTurn o stack keys
+
+@terminating
+onThread
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> KeyMap k v
+  -> (k -> Maybe v ! Fetch k v)
+  -> Vector k
+  -> k
+  -> Result (QueryError k) v ! {Thread, Mut, Div}
+onThread ins compute stack kk =
+  let mine =
+        Once {
+          bInputs = newRef ins,
+          bMemo = newRef kmEmpty,
+          bLog = newRef V.empty,
+          bCompute = compute,
+          bParallel = True
+        }
+      answer = onceGet mine stack kk
+      _ = emptied mine
+  in answer
+
+keptOrFailed
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Once k v
+  -> Maybe (QueryError k)
+  -> Maybe k
+  -> Maybe (Result (QueryError k) v)
+  -> Maybe (QueryError k) ! Mut
+keptOrFailed o acc (Just kk) (Just (Ok x)) = let _ = keep o kk x in acc
+keptOrFailed o acc _ (Just (Err e)) =
+  case acc of
+    Nothing -> Just e
+    _ -> acc
+keptOrFailed o acc _ _ = acc
+
+-- A batch with nothing in it.
+emptied : {k v : Type} -> {auto hk : Hash k} -> Once k v -> () ! Mut
+emptied o =
+  let _ = setRef o.bInputs kmEmpty
+      _ = setRef o.bMemo kmEmpty
+  in setRef o.bLog V.empty
+
+-- --- asking ------------------------------------------------------------------
+
+newChain : {k v : Type} -> Live k v -> Vector k -> Chain k ! {Thread, Div}
+newChain db stack =
+  Chain
+    (T.atomically (\(u : ()) ->
+      let n = T.readTVar db.lChains + 1
+          _ = T.writeTVar db.lChains n
+      in n))
+    stack
+
+chainId : {k : Type} -> Chain k -> Int
+chainId (Chain n _) = n
+
+chainStack : {k : Type} -> Chain k -> Vector k
+chainStack (Chain _ s) = s
+
+-- What a look at a key found, in one transaction.
+data Look k v
+  = Input (Pair v Int)
+  | Fresh v Int
+  | Stale (Memo k v)
+  | Unchecked v (Vector (k, Int))
+  | Absent
+  | Busy Int
+  | Halted
+
+use Look.*
+
+look : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Look k v ! Stm
+look db key
+  | T.readTVar db.lHalted = Halted
+  | otherwise =
+    case kmLookup key (T.readTVar db.lInputs) of
+      Just held -> Input held
+      Nothing -> lookDerived db key
+
+lookDerived : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Look k v ! Stm
+lookDerived db key =
+  case slot db key of
+    Nothing -> Absent
+    Just (Running owner _) -> Busy owner
+    Just (Stored x ins) -> Unchecked x ins
+    Just (Computed (Memo x changed checked deps)) ->
+      if checked == T.readTVar db.lRevision
+        then Fresh x changed
+        else Stale (Memo x changed checked deps)
+
+-- `key`'s answer, up to date, and the revision it last changed at.
+@terminating
+refresh
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
+refresh db ch key =
+  case T.atomically (\(u : ()) -> look db key) of
+    Halted -> Err Interrupted
+    Input held -> Ok held
+    Fresh x changed -> Ok (x, changed)
+    Busy owner -> waitFor db ch key owner
+    Absent -> claim db ch key Nothing
+    Stale (Memo x changed checked deps) ->
+      case unchangedSince db ch checked deps of
+        Err e -> Err e
+        Ok True ->
+          let _ =
+                T.atomically (\(u : ()) ->
+                  put db key (Computed (Memo x changed (T.readTVar db.lRevision) deps)))
+          in Ok (x, changed)
+        Ok False -> claim db ch key (Just (x, changed))
+    Unchecked x ins -> fromSnapshot db ch key x ins
+
+-- Read back from a snapshot: it stands if every input it read has the
+-- fingerprint it had, and has changed as recently as the latest of them.
+@terminating
+fromSnapshot
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> v
+  -> Vector (k, Int)
+  -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
+fromSnapshot db ch key x ins =
+  let now = T.atomically (\(u : ()) -> T.readTVar db.lInputs)
+      found = V.map (\(i : (k, Int)) -> (snd i, kmLookup (fst i) now)) ins
+  in if V.all (\(f : (Int, Maybe (v, Int))) -> fingerprintHolds f) found
+    then let changed = V.foldl (\(acc : Int) (f : (Int, Maybe (v, Int))) -> latest acc f) 0 found
+             _ =
+               T.atomically (\(u : ()) ->
+                 put db key (Computed (Memo x changed (T.readTVar db.lRevision) (V.map (\(i
+                    : (k, Int)) ->
+                   fst i) ins))))
+         in Ok (x, changed)
+    else claim db ch key (Just (x, 0))
+
+fingerprintHolds : {v : Type} -> {auto hv : Hash v} -> (Int, Maybe (v, Int)) -> Bool
+fingerprintHolds (h, Just held) = hash (fst held) == h
+fingerprintHolds (_, Nothing) = False
+
+latest : {v : Type} -> Int -> (Int, Maybe (v, Int)) -> Int
+latest acc (_, Just held) = max acc (snd held)
+latest acc _ = acc
+
+-- Whether none of `deps` has changed since revision `since`, bringing each up
+-- to date in turn -- and stopping at the first that has.
+@terminating
+unchangedSince
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> Int
+  -> Vector k
+  -> Result (QueryError k) Bool ! {Thread, Mut, Div}
+unchangedSince db ch since deps =
+  case V.get deps 0 of
+    Nothing -> Ok True
+    Just d ->
+      case refresh db ch d of
+        Err e -> Err e
+        Ok got -> if snd got > since then Ok False else unchangedSince db ch since (V.drop deps 1)
+
+-- What a chain found when it went to take a key.
+data Claim = Took | Waits Int | Settled
+
+use Claim.*
+
+-- Take `key` to work out, unless another chain has meanwhile; `old` is what it
+-- answered before, for early cutoff.
+@terminating
+claim
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> Maybe (v, Int)
+  -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
+claim db ch key old
+  | V.any (\(a : k) -> a == key) (chainStack ch) = Err (Cycle (V.pushBack (chainStack ch) key))
+  | otherwise =
+    case T.atomically (\(u : ()) -> taking db ch key old) of
+      Waits owner -> waitFor db ch key owner
+      Settled -> refresh db ch key
+      Took -> run db ch key old
+
+taking
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> Maybe (v, Int)
+  -> Claim ! Stm
+taking db ch key old =
+  case slot db key of
+    Just (Running owner _) -> Waits owner
+    Just (Computed (Memo _ _ checked _)) ->
+      if checked == T.readTVar db.lRevision
+        then Settled
+        else (let _ = put db key (Running (chainId ch) old) in Took)
+    _ -> let _ = put db key (Running (chainId ch) old) in Took
+
+-- Wait for another chain to finish `key` -- unless the wait would close a
+-- loop of chains waiting for one another, which no amount of waiting ends.
+@terminating
+waitFor
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> Int
+  -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
+waitFor db ch key owner =
+  let me = chainId ch
+      loops =
+        T.atomically (\(u : ()) ->
+          if reaches (T.readTVar db.lWaits) owner me
+            then True
+            else let _ =
+                       T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+                         HashMap.insert me (V.pushBack (HashMap.getOr V.empty me w) owner) w)
+                 in False)
+  in if loops
+    then Err (Cycle (V.pushBack (chainStack ch) key))
+    else let _ = T.atomically (\(u : ()) -> stillRunning db key)
+             _ = unwait db me owner
+         in refresh db ch key
+
+stillRunning : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> () ! Stm
+stillRunning db key =
+  case slot db key of
+    Just (Running _ _) -> T.retry ()
+    _ -> ()
+
+unwait : {k v : Type} -> Live k v -> Int -> Int -> () ! {Thread, Div}
+unwait db me other =
+  T.atomically (\(u : ()) ->
+    T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+      HashMap.insert me (dropOne other (HashMap.getOr V.empty me w)) w))
+
+dropOne : Int -> Vector Int -> Vector Int
+dropOne x xs =
+  fst (V.foldl (\(acc : (Vector Int, Bool)) (y : Int) -> dropStep x acc y) (V.empty, False) xs)
+
+dropStep : Int -> (Vector Int, Bool) -> Int -> (Vector Int, Bool)
+dropStep x (out, True) y = (V.pushBack out y, True)
+dropStep x (out, False) y
+  | y == x = (out, True)
+  | otherwise = (V.pushBack out y, False)
+
+-- Whether chain `from` waits, through any number of others, for `to`.
+reaches : HashMap Int (Vector Int) -> Int -> Int -> Bool
+reaches waits from to = search waits (V.singleton from) V.empty to
+
+@terminating
+search : HashMap Int (Vector Int) -> Vector Int -> Vector Int -> Int -> Bool
+search waits frontier seen to =
+  case V.get frontier 0 of
+    Nothing -> False
+    Just c
+      | c == to -> True
+      | V.elem c seen -> search waits (V.drop frontier 1) seen to
+      | otherwise ->
+        search waits (V.append (V.drop frontier 1) (HashMap.getOr V.empty c waits)) (V.pushBack seen c) to
+
+-- Run `key`'s query, noting what it reads. It has changed only if it answers
+-- something other than it did before, `old`. A read that fails ends the
+-- query there, and the key is given back.
+@terminating
+run
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> k
+  -> Maybe (v, Int)
+  -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
+run db ch key old =
+  let inner = Chain (chainId ch) (V.pushBack (chainStack ch) key)
+      reads = newRef V.empty
+      attempt = runAttempt db inner reads key
+  in case attempt of
+    Err e -> failedRun db key e
+    Ok Nothing -> failedRun db key (Unset key)
+    Ok (Just x) ->
+      let deps = getRef reads in Ok (T.atomically (\(u : ()) -> finishRun db key old x deps))
+
+@terminating
+runAttempt
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> Ref (Vector k)
+  -> k
+  -> Result (QueryError k) (Maybe v) ! {Thread, Mut, Div}
+runAttempt db inner reads key =
+  handle db.lCompute key with
+    return x -> Ok x
+    fetch k2 resume ->
+      case refresh db inner k2 of
+        Err e -> Err e
+        Ok got -> let _ = setRef reads (noting (getRef reads) (V.singleton k2)) in resume (fst got)
+    fetchAll ks resume ->
+      case several db inner ks of
+        Err e -> Err e
+        Ok got ->
+          let _ = setRef reads (noting (getRef reads) ks)
+          in resume (V.map (\(p : (v, Int)) -> fst p) got)
+
+failedRun
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Live k v
+  -> k
+  -> QueryError k
+  -> Result (QueryError k) (v, Int) ! {Thread, Div}
+failedRun db key e =
+  let _ =
+        T.atomically (\(u : ()) ->
+          T.modifyTVar db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmDelete key m))
+  in Err e
+
+finishRun
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> Live k v
+  -> k
+  -> Maybe (v, Int)
+  -> v
+  -> Vector k
+  -> (v, Int) ! Stm
+finishRun db key old x deps =
+  let now = T.readTVar db.lRevision
+      changed =
+        case old of
+          Just (y, c) -> if y == x then c else now
+          Nothing -> now
+      _ = put db key (Computed (Memo x changed now deps))
+      _ = T.modifyTVar db.lLog (\(l : Vector k) -> V.pushBack l key)
+  in (x, changed)
+
+noting : {k : Type} -> {auto e : PartialEq k} -> Vector k -> Vector k -> Vector k
+noting read ks =
+  V.foldl (\(acc : Vector k) (kk : k) ->
+    if V.any (\(d : k) -> d == kk) acc then acc else V.pushBack acc kk) read ks
+
+@terminating
+several
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> Vector k
+  -> Result (QueryError k) (Vector (v, Int)) ! {Thread, Mut, Div}
+several db ch keys
+  | db.lParallel = inParallel db ch keys
+  | otherwise = inTurn db ch keys
+
+-- Each of `keys`, one after another, in `ch`'s own chain.
+@terminating
+inTurn
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> Vector k
+  -> Result (QueryError k) (Vector (v, Int)) ! {Thread, Mut, Div}
+inTurn db ch keys =
+  V.foldl (\(acc : Result (QueryError k) (Vector (v, Int))) (kk : k) ->
+    case acc of
+      Err e -> Err e
+      Ok xs ->
+        case refresh db ch kk of
+          Ok x -> Ok (V.pushBack xs x)
+          Err e -> Err e) (Ok V.empty) keys
+
+-- Each of `keys` on a thread of its own: a chain each, with the keys `ch` is
+-- computing, so a key that reads its way back to one of them is a cycle; and
+-- `ch` waiting for all of them, so one that waits for a key `ch` is waiting
+-- on is too.
+@terminating
+inParallel
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto ev : PartialEq v}
+  -> {auto hv : Hash v}
+  -> Live k v
+  -> Chain k
+  -> Vector k
+  -> Result (QueryError k) (Vector (v, Int)) ! {Thread, Mut, Div}
+inParallel db ch keys =
+  let kids = V.map (\(kk : k) -> (kk, newChain db (chainStack ch))) keys
+      me = chainId ch
+      _ =
+        T.atomically (\(u : ()) ->
+          T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+            HashMap.insert me (V.append (HashMap.getOr V.empty me w) (V.map (\(p : (k, Chain k)) ->
+              chainId (snd p)) kids)) w))
+      tasks =
+        V.map (\(p : (k, Chain k)) -> Thread.spawn (\(u : ()) -> refresh db (snd p) (fst p))) kids
+      results = tasks |> V.toList |> Thread.awaitAll |> V.fromList
+      _ = V.forEach (\(p : (k, Chain k)) -> p |> snd |> chainId |> unwait db me) kids
+  in V.foldl (\(acc : Result (QueryError k) (Vector (v, Int))) (r
+     : Result (QueryError k) (v, Int)) ->
+    gather acc r) (Ok V.empty) results
+
+gather
+   : {k v : Type}
+  -> Result (QueryError k) (Vector (v, Int))
+  -> Result (QueryError k) (v, Int)
+  -> Result (QueryError k) (Vector (v, Int))
+gather (Ok xs) (Ok x) = Ok (V.pushBack xs x)
+gather (Err e) _ = Err e
+gather _ (Err e) = Err e
+
+-- --- between runs ------------------------------------------------------------
+
+-- How a database's keys and answers are written down and read back: a key
+-- as a `Datum` -- `Nothing` for one not kept -- an answer likewise, and back.
+@pub
+data Codec k v
+  = Codec (k -> Maybe Datum) (v -> Maybe Datum) (Datum -> Maybe k) (k -> Datum -> Maybe v)
+
+use Codec.*
+
+-- What `db` has worked out, as text for `restore`: every answer checked this
+-- revision that `codec` can write, with the inputs it read and their
+-- fingerprints -- and every answer read back from a snapshot and not yet
+-- needed, as it was. A batch has nothing to keep.
+@pub
+snapshot
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto hv : Hash v}
+  -> Codec k v
+  -> Db k v
+  -> String ! {Thread, Div}
+snapshot codec (Incremental live) = snapshotLive codec live
+snapshot codec (Batch _) =
+  Json.render (Json.jObject (V.fromList #[
+    ("lingua", Json.jInt 1),
+    ("entries", Json.jArray V.empty)
+  ]))
+
+snapshotLive
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto hv : Hash v}
+  -> Codec k v
+  -> Live k v
+  -> String ! {Thread, Div}
+snapshotLive codec db =
+  let state = T.atomically (\(u : ()) -> stateOf db)
+      rev = fst state
+      inputs = fst (snd state)
+      slots = snd (snd state)
+      entries =
+        kmFold (\(acc : Vector Json) (key : k) (s : Entry k v) ->
+          V.append acc (slotEntry codec rev inputs slots key s)) V.empty slots
+  in Json.render (Json.jObject (V.fromList #[
+    ("lingua", Json.jInt 1),
+    ("entries", Json.jArray entries)
+  ]))
+
+-- The revision, the inputs and every slot's entry, in one transaction.
+stateOf
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Live k v
+  -> (Int, (KeyMap k (v, Int), KeyMap k (Entry k v))) ! Stm
+stateOf db =
+  (T.readTVar db.lRevision, (T.readTVar db.lInputs, kmFold (\(m : KeyMap k (Entry k v)) (kk : k) (tv
+     : TVar (Entry k v)) ->
+    kmInsert kk (T.readTVar tv) m) kmEmpty (T.readTVar db.lSlots)))
+
+slotEntry
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto hv : Hash v}
+  -> Codec k v
+  -> Int
+  -> KeyMap k (v, Int)
+  -> KeyMap k (Entry k v)
+  -> k
+  -> Entry k v
+  -> Vector Json
+slotEntry codec rev inputs slots key (Computed (Memo x _ checked deps))
+  | checked == rev =
+    entryOf codec key x (V.map (\(i : k) ->
+      (i, fingerprintOf inputs i)) (inputsRead inputs slots deps))
+  | otherwise = V.empty
+slotEntry codec rev inputs slots key (Stored x ins) = entryOf codec key x ins
+slotEntry codec rev inputs slots key (Running _ _) = V.empty
+
+fingerprintOf
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto hv : Hash v}
+  -> KeyMap k (v, Int)
+  -> k
+  -> Int
+fingerprintOf inputs i =
+  case kmLookup i inputs of
+    Just held -> hash (fst held)
+    Nothing -> 0
+
+entryOf : {k v : Type} -> Codec k v -> k -> v -> Vector (k, Int) -> Vector Json
+entryOf (Codec encodeKey encodeValue _ _) key x ins =
+  case (encodeKey key, encodeValue x) of
+    (Just kd, Just vd) ->
+      let written =
+            V.concatMap (\(i : (k, Int)) ->
+              case encodeKey (fst i) of
+                Just d -> V.singleton (d, snd i)
+                Nothing -> V.empty) ins
+      in if V.len written == V.len ins then V.singleton (entryJson kd vd written) else V.empty
+    _ -> V.empty
+
+-- Every input `deps` read, through every query in between.
+inputsRead
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> KeyMap k (v, Int)
+  -> KeyMap k (Entry k v)
+  -> Vector k
+  -> Vector k
+inputsRead inputs slots deps = walkReads inputs slots deps V.empty V.empty
+
+@terminating
+walkReads
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> KeyMap k (v, Int)
+  -> KeyMap k (Entry k v)
+  -> Vector k
+  -> Vector k
+  -> Vector k
+  -> Vector k
+walkReads inputs slots todo seen out =
+  case V.get todo 0 of
+    Nothing -> out
+    Just kk ->
+      let rest = V.drop todo 1
+      in if V.any (\(s : k) -> s == kk) seen
+        then walkReads inputs slots rest seen out
+        else if kmMember kk inputs
+          then walkReads inputs slots rest (V.pushBack seen kk) (V.pushBack out kk)
+          else case kmLookup kk slots of
+            Just (Computed (Memo _ _ _ deps)) ->
+              walkReads inputs slots (V.append rest deps) (V.pushBack seen kk) out
+            Just (Stored _ ins) ->
+              walkReads inputs slots (V.append rest (V.map (\(i : (k, Int)) ->
+                fst i) ins)) (V.pushBack seen kk) out
+            _ -> walkReads inputs slots rest (V.pushBack seen kk) out
+
+entryJson : Datum -> Datum -> Vector (Datum, Int) -> Json
+entryJson kd vd ins =
+  Json.jObject (V.fromList #[
+    ("key", datumJson kd),
+    ("value", datumJson vd),
+    ("inputs", Json.jArray (V.map (\(i : (Datum, Int)) ->
+      Json.jArray (V.fromList #[datumJson (fst i), Json.jInt (snd i)])) ins))
+  ])
+
+-- Read back into `db` what `snapshot` wrote: how many answers it kept. Each
+-- stands, unchecked, until it is asked for; one already worked out in `db`
+-- is left as it is. A batch reads none of it.
+@pub
+restore
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Codec k v
+  -> Db k v
+  -> String
+  -> Result String Int ! {Thread, Div}
+restore codec (Incremental live) text = restoreLive codec live text
+restore codec (Batch _) text = Ok 0
+
+restoreLive
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Codec k v
+  -> Live k v
+  -> String
+  -> Result String Int ! {Thread, Div}
+restoreLive (Codec ek ev decodeKey decodeValue) db text =
+  case Json.parse text of
+    Err e -> Err e
+    Ok doc ->
+      case Json.get "entries" doc of
+        Just (Std.Json.Json.Array es) ->
+          let read =
+                V.concatMap (\(e : Json) ->
+                  case storedOf decodeKey decodeValue e of
+                    Just s -> V.singleton s
+                    Nothing -> V.empty) es
+          in T.atomically (\(u : ()) ->
+            let _ = V.forEach (\(s : (k, v, Vector (k, Int))) -> storeOne db s) read
+            in Ok (V.len read))
+        _ -> Err "not a snapshot: it has no entries"
+
+storeOne : {k v : Type} -> {auto hk : Hash k} -> Live k v -> (k, v, Vector (k, Int)) -> () ! Stm
+storeOne db (kk, x, ins)
+  | kmMember kk (T.readTVar db.lSlots) = ()
+  | otherwise = put db kk (Stored x ins)
+
+storedOf
+   : {k v : Type}
+  -> (Datum -> Maybe k)
+  -> (k -> Datum -> Maybe v)
+  -> Json
+  -> Maybe (k, v, Vector (k, Int))
+storedOf decodeKey decodeValue e =
+  case (Json.get "key" e, Json.get "value" e, Json.get "inputs" e) of
+    (Just kj, Just vj, Just (Std.Json.Json.Array is)) ->
+      case M.andThen decodeKey (jsonDatum kj) of
+        Just kk ->
+          case (jsonDatum vj, allOf (V.map (\(j : Json) -> inputOf decodeKey j) is)) of
+            (Just vd, Just ins) -> M.map (\(x : v) -> (kk, x, ins)) (decodeValue kk vd)
+            _ -> Nothing
+        Nothing -> Nothing
+    _ -> Nothing
+
+inputOf : {k : Type} -> (Datum -> Maybe k) -> Json -> Maybe (k, Int)
+inputOf decodeKey j =
+  case (Json.index 0 j, Json.index 1 j) of
+    (Just kj, Just (Std.Json.Json.Int h)) ->
+      kj |> jsonDatum |> M.andThen decodeKey |> M.map (\(kk : k) -> (kk, h))
+    _ -> Nothing
+
+allOf : {a : Type} -> Vector (Maybe a) -> Maybe (Vector a)
+allOf xs = V.foldl (\(acc : Maybe (Vector a)) (x : Maybe a) -> bothOf acc x) (Just V.empty) xs
+
+bothOf : {a : Type} -> Maybe (Vector a) -> Maybe a -> Maybe (Vector a)
+bothOf (Just ys) (Just y) = Just (V.pushBack ys y)
+bothOf _ _ = Nothing
+
+-- A `Datum` as JSON, and back: a string, number or boolean as itself, a list
+-- as an array, and the rest as an object saying which it is.
+@pub
+@terminating
+datumJson : Datum -> Json
+datumJson (Datum.Str s) = Json.jString s
+datumJson (Datum.Int n) = Json.jInt n
+datumJson (Datum.Float f) = Json.jObject (V.singleton ("float", Std.Json.Json.Float f))
+datumJson (Datum.Bool b) = Json.jBool b
+datumJson (Datum.List xs) = Json.jArray (V.map (\(x : Datum) -> datumJson x) xs)
+datumJson (Datum.Sym s) = Json.jObject (V.singleton ("sym", Json.jString s))
+datumJson (Datum.Rec fs) =
+  Json.jObject (V.singleton ("rec", Json.jArray (V.map (\(f : (String, Datum)) ->
+    Json.jArray (V.fromList #[Json.jString (fst f), datumJson (snd f)])) fs)))
+datumJson (Datum.Tag t xs) =
+  Json.jObject (V.fromList #[
+    ("tag", Json.jString t),
+    ("args", Json.jArray (V.map (\(x : Datum) -> datumJson x) xs))
+  ])
+
+@pub
+@terminating
+jsonDatum : Json -> Maybe Datum
+jsonDatum (Std.Json.Json.String s) = Just (Datum.Str s)
+jsonDatum (Std.Json.Json.Int n) = Just (Datum.Int n)
+jsonDatum (Std.Json.Json.Bool b) = Just (Datum.Bool b)
+jsonDatum (Std.Json.Json.Array xs) =
+  xs |> V.map (\(x : Json) -> jsonDatum x) |> allOf |> M.map (\(ys : Vector Datum) -> Datum.List ys)
+jsonDatum (Std.Json.Json.Object fs) = objectDatum (Std.Json.Json.Object fs)
+jsonDatum _ = Nothing
+
+@terminating
+objectDatum : Json -> Maybe Datum
+objectDatum j =
+  case (Json.get "tag" j, Json.get "args" j) of
+    (Just (Std.Json.Json.String t), Just (Std.Json.Json.Array xs)) ->
+      xs
+        |> V.map (\(x : Json) -> jsonDatum x)
+        |> allOf
+        |> M.map (\(ys : Vector Datum) -> Datum.Tag t ys)
+    _ ->
+      case Json.get "sym" j of
+        Just (Std.Json.Json.String s) -> Just (Datum.Sym s)
+        _ ->
+          case Json.get "rec" j of
+            Just (Std.Json.Json.Array ps) ->
+              ps
+                |> V.map (\(p : Json) -> fieldOf p)
+                |> allOf
+                |> M.map (\(fs : Vector (String, Datum)) -> Datum.Rec fs)
+            _ ->
+              case Json.get "float" j of
+                Just f -> M.map (\(x : Float) -> Datum.Float x) (Json.asFloat f)
+                Nothing -> Nothing
+
+@terminating
+fieldOf : Json -> Maybe (String, Datum)
+fieldOf j =
+  case (Json.index 0 j, Json.index 1 j) of
+    (Just (Std.Json.Json.String n), Just v) -> M.map (\(d : Datum) -> (n, d)) (jsonDatum v)
+    _ -> Nothing
+
+-- --- what generated code writes with -----------------------------------------
+
+-- `fetch`, and `fetchAll`, as functions.
+@pub
+ask : {k v : Type} -> k -> v ! Fetch k v
+ask key = fetch key
+
+@pub
+askAll : {k v : Type} -> Vector k -> Vector v ! Fetch k v
+askAll keys = fetchAll keys
+
+-- A derived query's answer, made a value of the database's value type.
+@pub
+computedAs : {a b : Type} -> (a -> b) -> a -> Maybe b
+computedAs wrap x = Just (wrap x)
+
+-- An input's: never computed.
+@pub
+notComputed : {a : Type} -> () -> Maybe a
+notComputed u = Nothing
+
+-- A key or answer written down: which query, and its `Datum`.
+@pub
+tagged : {a : Type} -> {auto r : Reflect a} -> String -> a -> Maybe Datum
+tagged query x = Just (Datum.Tag query (V.singleton (toDatum x)))
+
+-- One not kept.
+@pub
+untagged : () -> Maybe Datum
+untagged u = Nothing
+
+-- A written key or answer, taken apart: which query, and its `Datum`.
+@pub
+data Untag = Tagged String Datum | Untagged
+
+use Untag.*
+
+@pub
+untag : Datum -> Untag
+untag (Datum.Tag q xs)
+  | V.len xs == 1 =
+    case V.get xs 0 of
+      Just x -> Tagged q x
+      Nothing -> Untagged
+  | otherwise = Untagged
+untag _ = Untagged
+
+-- A `Datum` read back as `wrap` of the value it is.
+@pub
+readAs : {a b : Type} -> {auto r : Reflect a} -> (a -> b) -> Datum -> Maybe b
+readAs wrap d =
+  case fromDatum d of
+    Ok x -> Just (wrap x)
+    Err _ -> Nothing
+
+-- Write a snapshot of `db` to `path`. A batch writes nothing.
+@pub
+saveTo
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> {auto hv : Hash v}
+  -> Codec k v
+  -> Db k v
+  -> String
+  -> Result String () ! {Thread, Div, Fs}
+saveTo codec (Incremental l) path = writeString path (snapshot codec (Incremental l))
+saveTo codec (Batch _) path = Ok ()
+
+-- Read a snapshot from `path` into `db`, if there is one: how many answers it
+-- kept -- none, when there is no file yet.
+@pub
+loadFrom
+   : {k v : Type}
+  -> {auto hk : Hash k}
+  -> Codec k v
+  -> Db k v
+  -> String
+  -> Result String Int ! {Thread, Div, Fs}
+loadFrom codec db path
+  | not (exists path) = Ok 0
+  | otherwise =
+    case readToString path of
+      Ok text -> restore codec db text
+      Err e -> Err e

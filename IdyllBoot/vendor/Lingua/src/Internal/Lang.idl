@@ -1,0 +1,591 @@
+-- Languages: what an intermediate language is, as `lang` and `pass`
+-- declarations read it.
+--
+-- A language is a set of sorts -- `Expr`, `Stmt` -- each a choice of
+-- productions -- `Bin`, `Literal` -- each a record of fields. A grammar
+-- implies a language, a `lang` declaration makes new ones from it or from each
+-- other, and a `pass` reads the two it goes between.
+--
+-- Every node of a language's programs also has a `Span` its declaration does
+-- not mention: where it came from.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.State (State)
+use Std.State as State
+use Lingua.Internal.Red (Syntax, range)
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+use Lingua.Data (Datum, Reflect, toDatum, fromDatum, ctor, fieldsOf, fieldAt)
+use Lingua.Span (Span)
+use Lingua.Span.Span.*
+
+-- What a field holds: a node of a sort of the same language, several, maybe
+-- one, or an ordinary Idyll type, by name.
+@pub
+@derive(Debug, PartialEq)
+data Ty = Sort String | Many Ty | Opt Ty | Prim String
+
+-- A field: its name, what it holds, and -- in a language read off a grammar --
+-- the typed-AST accessor that reads it and whether that answers a token.
+@pub
+@derive(Debug, PartialEq)
+data Field = Field String Ty String Bool
+
+use Field.*
+
+-- A production: its name and its fields.
+@pub
+@derive(Debug, PartialEq)
+data Prod = Prod String (Vector Field)
+
+use Prod.*
+
+-- A sort: its name and its productions.
+@pub
+@derive(Debug, PartialEq)
+data Sort = Sort String (Vector Prod)
+
+use Sort.*
+
+-- A token field of a tree's node: its production, its name, and the kinds of
+-- token it holds -- any token, when there are none.
+@pub
+@derive(Debug, PartialEq)
+data TokenField = TokenField String String (Vector String)
+
+-- How a language's programs are kept: as tables -- a node a row -- or as
+-- trees, a node a node of a lossless tree whose kinds are the language's own.
+@pub
+@derive(Debug, PartialEq)
+data Keeping = AsTables | AsTrees (Vector String) (Vector String) (Vector TokenField)
+
+use Keeping.*
+
+-- A language: its name, the sort a whole program is, its sorts, -- when it
+-- was read off a grammar -- which grammar, the type parameters its types take,
+-- how its programs are kept, and what it asked for besides.
+@pub
+@derive(Debug, PartialEq)
+data Lang = Lang String String (Vector Sort) String (Vector String) Keeping (Vector String)
+
+use Lang.*
+
+-- What no sort may be called.
+@pub
+reservedSorts : Vector String
+reservedSorts = V.fromList #["Program", "Arena", "Builder"]
+
+@pub
+langName : Lang -> String
+langName (Lang n _ _ _ _ _ _) = n
+
+@pub
+langRoot : Lang -> String
+langRoot (Lang _ r _ _ _ _ _) = r
+
+@pub
+langSorts : Lang -> Vector Sort
+langSorts (Lang _ _ ss _ _ _ _) = ss
+
+@pub
+langGrammar : Lang -> String
+langGrammar (Lang _ _ _ g _ _ _) = g
+
+@pub
+langParams : Lang -> Vector String
+langParams (Lang _ _ _ _ ps _ _) = ps
+
+@pub
+langKeeping : Lang -> Keeping
+langKeeping (Lang _ _ _ _ _ k _) = k
+
+@pub
+langWith : Lang -> Vector String
+langWith (Lang _ _ _ _ _ _ w) = w
+
+@pub
+isTreeLang : Lang -> Bool
+isTreeLang l =
+  case langKeeping l of
+    AsTrees _ _ _ -> True
+    AsTables -> False
+
+@pub
+treeTokens : Lang -> Vector String
+treeTokens l =
+  case langKeeping l of
+    AsTrees ts _ _ -> ts
+    AsTables -> V.empty
+
+@pub
+treeTrivia : Lang -> Vector String
+treeTrivia l =
+  case langKeeping l of
+    AsTrees _ tv _ -> tv
+    AsTables -> V.empty
+
+@pub
+tokenFields : Lang -> Vector TokenField
+tokenFields l =
+  case langKeeping l of
+    AsTrees _ _ fs -> fs
+    AsTables -> V.empty
+
+@pub
+sortName : Sort -> String
+sortName (Sort n _) = n
+
+@pub
+sortProds : Sort -> Vector Prod
+sortProds (Sort _ ps) = ps
+
+@pub
+prodName : Prod -> String
+prodName (Prod n _) = n
+
+@pub
+prodFields : Prod -> Vector Field
+prodFields (Prod _ fs) = fs
+
+@pub
+fieldName : Field -> String
+fieldName (Field n _ _ _) = n
+
+@pub
+fieldTy : Field -> Ty
+fieldTy (Field _ t _ _) = t
+
+@pub
+fieldAccessor : Field -> String
+fieldAccessor (Field _ _ a _) = a
+
+@pub
+fieldIsToken : Field -> Bool
+fieldIsToken (Field _ _ _ t) = t
+
+-- The sort a production belongs to.
+@pub
+sortOfProd : Lang -> String -> Maybe Sort
+sortOfProd l p =
+  V.find (\(s : Sort) -> V.any (\(q : Prod) -> prodName q == p) (sortProds s)) (langSorts l)
+
+@pub
+findSort : Lang -> String -> Maybe Sort
+findSort l n = V.find (\(s : Sort) -> sortName s == n) (langSorts l)
+
+-- --- a language as a datum -------------------------------------------------
+--
+-- What one declaration leaves for the declarations after it (a grammar's
+-- language, read by a `lang`, `pass` or `format` declaration) is a `Datum`:
+-- each constructor a `Tag` of its name and its fields, as a derived `Reflect`
+-- wrote it.
+
+instance Reflect Ty where
+  toDatum t = tyDatum t
+  fromDatum d = tyOf d
+
+@terminating
+tyDatum : Ty -> Datum
+tyDatum (Ty.Sort s) = ctor "Sort" (V.singleton (toDatum s))
+tyDatum (Ty.Many t) = ctor "Many" (V.singleton (tyDatum t))
+tyDatum (Ty.Opt t) = ctor "Opt" (V.singleton (tyDatum t))
+tyDatum (Ty.Prim s) = ctor "Prim" (V.singleton (toDatum s))
+
+@terminating
+tyOf : Datum -> Result String Ty
+tyOf (Datum.Tag "Sort" ds) = map (\(s : String) -> Ty.Sort s) (fieldAt ds 0)
+tyOf (Datum.Tag "Many" ds) = tyIn ds (\(t : Ty) -> Ty.Many t)
+tyOf (Datum.Tag "Opt" ds) = tyIn ds (\(t : Ty) -> Ty.Opt t)
+tyOf (Datum.Tag "Prim" ds) = map (\(s : String) -> Ty.Prim s) (fieldAt ds 0)
+tyOf _ = Err "not a `Ty`"
+
+@terminating
+tyIn : Vector Datum -> (Ty -> Ty) -> Result String Ty
+tyIn ds f =
+  case V.get ds 0 of
+    Just d -> map f (tyOf d)
+    Nothing -> Err "not a `Ty`"
+
+instance Reflect Field where
+  toDatum f = fieldDatum f
+  fromDatum d = fieldOf d
+
+fieldDatum : Field -> Datum
+fieldDatum (Field n t a k) = ctor "Field" (V.fromList #[toDatum n, tyDatum t, toDatum a, toDatum k])
+
+fieldOf : Datum -> Result String Field
+fieldOf d =
+  case fieldsOf "Field" 4 d of
+    Err e -> Err e
+    Ok ds ->
+      case (fieldAt ds 0, tyOf (V.getOr d ds 1), fieldAt ds 2, fieldAt ds 3) of
+        (Ok n, Ok t, Ok a, Ok k) -> Ok (Field n t a k)
+        _ -> Err "not a `Field`"
+
+instance Reflect Prod where
+  toDatum p = prodDatum p
+  fromDatum d = prodOf d
+
+prodDatum : Prod -> Datum
+prodDatum (Prod n fs) = ctor "Prod" (V.fromList #[toDatum n, toDatum fs])
+
+prodOf : Datum -> Result String Prod
+prodOf d =
+  case fieldsOf "Prod" 2 d of
+    Err e -> Err e
+    Ok ds ->
+      case (fieldAt ds 0, fieldAt ds 1) of
+        (Ok n, Ok fs) -> Ok (Prod n fs)
+        _ -> Err "not a `Prod`"
+
+instance Reflect Sort where
+  toDatum s = sortDatum s
+  fromDatum d = sortOf d
+
+sortDatum : Sort -> Datum
+sortDatum (Sort n ps) = ctor "Sort" (V.fromList #[toDatum n, toDatum ps])
+
+sortOf : Datum -> Result String Sort
+sortOf d =
+  case fieldsOf "Sort" 2 d of
+    Err e -> Err e
+    Ok ds ->
+      case (fieldAt ds 0, fieldAt ds 1) of
+        (Ok n, Ok ps) -> Ok (Sort n ps)
+        _ -> Err "not a `Sort`"
+
+instance Reflect TokenField where
+  toDatum f = tokenFieldDatum f
+  fromDatum d = tokenFieldOf d
+
+tokenFieldDatum : TokenField -> Datum
+tokenFieldDatum (TokenField.TokenField p n ks) =
+  ctor "TokenField" (V.fromList #[toDatum p, toDatum n, toDatum ks])
+
+tokenFieldOf : Datum -> Result String TokenField
+tokenFieldOf d =
+  case fieldsOf "TokenField" 3 d of
+    Err e -> Err e
+    Ok ds ->
+      case (fieldAt ds 0, fieldAt ds 1, fieldAt ds 2) of
+        (Ok p, Ok n, Ok ks) -> Ok (TokenField.TokenField p n ks)
+        _ -> Err "not a `TokenField`"
+
+instance Reflect Keeping where
+  toDatum k = keepingDatum k
+  fromDatum d = keepingOf d
+
+keepingDatum : Keeping -> Datum
+keepingDatum AsTables = ctor "AsTables" V.empty
+keepingDatum (AsTrees ts tv fs) = ctor "AsTrees" (V.fromList #[toDatum ts, toDatum tv, toDatum fs])
+
+keepingOf : Datum -> Result String Keeping
+keepingOf (Datum.Tag "AsTables" ds) = Ok AsTables
+keepingOf d =
+  case fieldsOf "AsTrees" 3 d of
+    Err e -> Err "not a `Keeping`"
+    Ok ds ->
+      case (fieldAt ds 0, fieldAt ds 1, fieldAt ds 2) of
+        (Ok ts, Ok tv, Ok fs) -> Ok (AsTrees ts tv fs)
+        _ -> Err "not a `Keeping`"
+
+instance Reflect Lang where
+  toDatum l = langDatum l
+  fromDatum d = langOf d
+
+langDatum : Lang -> Datum
+langDatum (Lang n r ss g ps k w) =
+  ctor "Lang" (V.fromList #[
+    toDatum n,
+    toDatum r,
+    toDatum ss,
+    toDatum g,
+    toDatum ps,
+    keepingDatum k,
+    toDatum w
+  ])
+
+langOf : Datum -> Result String Lang
+langOf d =
+  case fieldsOf "Lang" 7 d of
+    Err e -> Err e
+    Ok ds ->
+      case (fieldAt ds 0, fieldAt ds 1, fieldAt ds 2, fieldAt ds 3) of
+        (Ok n, Ok r, Ok ss, Ok g) ->
+          case (fieldAt ds 4, keepingOf (V.getOr d ds 5), fieldAt ds 6) of
+            (Ok ps, Ok k, Ok w) -> Ok (Lang n r ss g ps k w)
+            _ -> Err "not a `Lang`"
+        _ -> Err "not a `Lang`"
+
+-- --- what every node carries -------------------------------------------------
+
+-- Where a syntax node is.
+@pub
+spanOfNode : {k : Type} -> Syntax k -> Span
+spanOfNode s = case range s of (a, b) -> Span a b
+
+-- The bytes from `a` up to `b`.
+@pub
+spanned : Int -> Int -> Span
+spanned a b = Span a b
+
+-- --- what a language's tables stand on ---------------------------------------
+--
+-- Every language keeps its programs the same way, so what reads and writes
+-- them is written once, here. A node is a row: its production's tag, the
+-- bytes it came from, and where its fields start in the slots. A field is one
+-- slot: a node's row, a number or a truth itself; for a list or a `Maybe`,
+-- where its elements start in the slots, how many first; for anything else,
+-- where it is in a column of its own type, which the language keeps beside
+-- these.
+
+-- A program's rows: each node's tag, where it starts and ends, and where its
+-- fields start; and the slots.
+@pub
+@derive(Debug, PartialEq)
+data LangTables = LangTables (Vector Int) (Vector Int) (Vector Int) (Vector Int) (Vector Int)
+
+use LangTables.*
+
+-- The same, being written: the effect `State LangWriting` is a program being
+-- written, run by `writingWith`.
+@pub
+data LangWriting = LangWriting (Buf Int) (Buf Int) (Buf Int) (Buf Int) (Buf Int)
+
+use LangWriting.*
+use Std.Result (map)
+
+-- Empty rows, to write a program into.
+@pub
+writing : LangWriting
+writing = writingFor 0
+
+-- The same, for a program of about `rows` nodes.
+@pub
+writingFor : Int -> LangWriting
+writingFor rows =
+  LangWriting
+    (B.bufferFor rows)
+    (B.bufferFor rows)
+    (B.bufferFor rows)
+    (B.bufferFor rows)
+    (B.bufferFor (2 * rows))
+
+-- `body`, writing into `w`: what it gave, and the rows it wrote.
+@pub
+writingWith
+   : {a : Type}
+  -> LangWriting
+  -> (() -> a ! {State LangWriting | e})
+  -> (a, LangWriting) ! e
+writingWith w body = State.runState w body
+
+-- How many nodes a program has.
+@pub
+rowCount : LangTables -> Int
+rowCount (LangTables ks _ _ _ _) = V.len ks
+
+-- What has been written, as a program's.
+@pub
+frozen : LangWriting -> LangTables
+frozen (LangWriting ks ss es fs xs) =
+  LangTables
+    (V.fromArray (B.freeze ks))
+    (V.fromArray (B.freeze ss))
+    (V.fromArray (B.freeze es))
+    (V.fromArray (B.freeze fs))
+    (V.fromArray (B.freeze xs))
+
+vi : Vector Int -> Int -> Int
+vi xs i = V.getOr 0 xs i
+
+-- Reading a program.
+
+@pub
+tag : LangTables -> Int -> Int
+tag (LangTables ks _ _ _ _) e = vi ks e
+
+@pub
+startOf : LangTables -> Int -> Int
+startOf (LangTables _ ss _ _ _) e = vi ss e
+
+@pub
+endOf : LangTables -> Int -> Int
+endOf (LangTables _ _ es _ _) e = vi es e
+
+@pub
+spanAt : LangTables -> Int -> Span
+spanAt (LangTables _ ss es _ _) e = Span (vi ss e) (vi es e)
+
+-- Field `i` of node `e`: its slot.
+@pub
+slot : LangTables -> Int -> Int -> Int
+slot (LangTables _ _ _ fs xs) e i = vi xs (vi fs e + i)
+
+-- The slots of the list that starts at slot `at`.
+@pub
+listFrom : LangTables -> Int -> Vector Int
+listFrom (LangTables _ _ _ _ xs) at =
+  V.map (\(i : Int) -> vi xs (at + 1 + i)) (V.range 0 (vi xs at))
+
+-- The slot of the `Maybe` that starts at slot `at`, if it has one.
+@pub
+maybeFrom : LangTables -> Int -> Maybe Int
+maybeFrom (LangTables _ _ _ _ xs) at
+  | vi xs at == 0 = Nothing
+  | otherwise = Just (vi xs (at + 1))
+
+-- Reading a program being written.
+
+-- The tag of a node written so far.
+@pub
+tagOf : LangWriting -> Int -> Int
+tagOf (LangWriting ks _ _ _ _) e = bi ks e
+
+cur : () -> LangWriting ! State LangWriting
+cur u = State.get ()
+
+bi : Buf Int -> Int -> Int
+bi b i = B.at 0 b i
+
+@pub
+tagIn : Int -> Int ! State LangWriting
+tagIn e = case cur () of LangWriting ks _ _ _ _ -> bi ks e
+
+@pub
+startIn : Int -> Int ! State LangWriting
+startIn e = case cur () of LangWriting _ ss _ _ _ -> bi ss e
+
+@pub
+endIn : Int -> Int ! State LangWriting
+endIn e = case cur () of LangWriting _ _ es _ _ -> bi es e
+
+@pub
+spanIn : Int -> Span ! State LangWriting
+spanIn e = case cur () of LangWriting _ ss es _ _ -> Span (bi ss e) (bi es e)
+
+@pub
+slotIn : Int -> Int -> Int ! State LangWriting
+slotIn e i = case cur () of LangWriting _ _ _ fs xs -> bi xs (bi fs e + i)
+
+@pub
+listFromIn : Int -> Vector Int ! State LangWriting
+listFromIn at =
+  case cur () of
+    LangWriting _ _ _ _ xs -> V.map (\(i : Int) -> bi xs (at + 1 + i)) (V.range 0 (bi xs at))
+
+@pub
+maybeFromIn : Int -> Maybe Int ! State LangWriting
+maybeFromIn at =
+  case cur () of LangWriting _ _ _ _ xs -> if bi xs at == 0 then Nothing else Just (bi xs (at + 1))
+
+-- Writing one.
+
+pushSlot : Int -> Int ! State LangWriting
+pushSlot v =
+  case cur () of
+    LangWriting ks ss es fs xs ->
+      let _ = State.put (LangWriting ks ss es fs (B.push xs v)) in B.len xs
+
+-- `xs` written into the slots, how many first: where they start. What a list
+-- field -- or a `Maybe` one, a list of none or one -- holds.
+@pub
+list : Vector Int -> Int ! State LangWriting
+list xs =
+  let at = pushSlot (V.len xs)
+      _ = V.forEach (\(x : Int) -> let _ = pushSlot x in ()) xs
+  in at
+
+-- Where the next node's fields will start.
+@pub
+mark : () -> Int ! State LangWriting
+mark u = case cur () of LangWriting _ _ _ _ xs -> B.len xs
+
+-- The next field of the node being written.
+@pub
+field : Int -> () ! State LangWriting
+field v = let _ = pushSlot v in ()
+
+-- A node of production `k`, from byte `from` to `to`, whose fields start at
+-- `first`: its row.
+@pub
+node : Int -> Int -> Int -> Int -> Int ! State LangWriting
+node k from to first =
+  case cur () of
+    LangWriting ks ss es fs xs ->
+      let _ =
+            State.put (LangWriting (B.push ks k) (B.push ss from) (B.push es to) (B.push fs first) xs)
+      in B.len ks
+
+-- A node and its fields at once, for the productions that have few.
+@pub
+node0 : Int -> Int -> Int -> Int ! State LangWriting
+node0 k from to = node k from to (mark ())
+
+@pub
+node1 : Int -> Int -> Int -> Int -> Int ! State LangWriting
+node1 k from to a = let first = pushSlot a in node k from to first
+
+@pub
+node2 : Int -> Int -> Int -> Int -> Int -> Int ! State LangWriting
+node2 k from to a b =
+  let first = pushSlot a
+      _ = pushSlot b
+  in node k from to first
+
+@pub
+node3 : Int -> Int -> Int -> Int -> Int -> Int -> Int ! State LangWriting
+node3 k from to a b c =
+  let first = pushSlot a
+      _ = pushSlot b
+      _ = pushSlot c
+  in node k from to first
+
+@pub
+node4 : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int ! State LangWriting
+node4 k from to a b c d =
+  let first = pushSlot a
+      _ = pushSlot b
+      _ = pushSlot c
+      _ = pushSlot d
+  in node k from to first
+
+-- `w` with field `i` of node `e` written again.
+@pub
+withSlot : LangWriting -> Int -> Int -> Int -> LangWriting
+withSlot (LangWriting ks ss es fs xs) e i v = LangWriting ks ss es fs (B.put xs (bi fs e + i) v)
+
+-- --- what a conversion from the typed AST stands on --------------------------
+
+-- Every element converted, or `Nothing` if any could not be.
+@pub
+allOf : {a : Type} -> Vector (Maybe a) -> Maybe (Vector a)
+allOf xs = V.foldl (\(acc : Maybe (Vector a)) (x : Maybe a) -> both acc x) (Just V.empty) xs
+
+both : {a : Type} -> Maybe (Vector a) -> Maybe a -> Maybe (Vector a)
+both (Just ys) (Just y) = Just (V.pushBack ys y)
+both _ _ = Nothing
+
+-- An optional child converted: `Just Nothing` when it is not there, `Nothing`
+-- when it is and could not be.
+@pub
+optOf : {a b : Type} -> (a -> Maybe b) -> Maybe a -> Maybe (Maybe b)
+optOf f Nothing = Just Nothing
+optOf f (Just y) =
+  case f y of
+    Just z -> Just (Just z)
+    Nothing -> Nothing
+
+-- A program's rows as lists of numbers, and back: what `with reflect` writes
+-- a program's tables as.
+@pub
+tableRows : LangTables -> Vector (Vector Int)
+tableRows (LangTables a b c d e) = V.fromList #[a, b, c, d, e]
+
+@pub
+tablesOfRows : Vector (Vector Int) -> Maybe LangTables
+tablesOfRows rs
+  | V.len rs == 5 =
+    Just (LangTables (V.getOr V.empty rs 0) (V.getOr V.empty rs 1) (V.getOr V.empty rs 2) (V.getOr V.empty rs 3) (V.getOr V.empty rs 4))
+  | otherwise = Nothing

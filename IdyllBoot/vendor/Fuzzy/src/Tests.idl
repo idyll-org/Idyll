@@ -1,0 +1,117 @@
+-- The library's tests: where a query's letters are found in a text, and in
+-- what order `rank` puts the texts.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Tuple (fst)
+use Fuzzy.Fuzzy.*
+
+placed : String -> String -> Maybe (Vector Int)
+placed q t = M.map places (found q t)
+
+first : String -> Vector String -> Vector String
+first q ts = V.map fst (rank q (\t -> t) ts)
+
+@test
+lettersAreFoundInOrderWithAnythingBetween : () -> () ! Test
+lettersAreFoundInOrderWithAnythingBetween u =
+  let _ =
+        assertEq (placed "vlen" "Vector.length") (Just (V.fromList #[
+          0,
+          7,
+          8,
+          9
+        ])) "the V, and `len` after the dot"
+      _ = assertEq (placed "abc" "a-b-c") (Just (V.fromList #[0, 2, 4])) "each where it is"
+      _ = assertEq (placed "ba" "abc") Nothing "not out of order"
+  in assertEq (placed "x" "abc") Nothing "and not when a letter is missing"
+
+@test
+anEmptyQueryIsFoundInAnything : () -> () ! Test
+anEmptyQueryIsFoundInAnything u =
+  let _ = assertEq (found "" "anything") (Just (Found 0 V.empty)) "for nothing"
+  in assertEq (found "   " "") (Just (Found 0 V.empty)) "spaces are no words"
+
+@test
+theStartOfAWordIsWorthMoreThanItsMiddle : () -> () ! Test
+theStartOfAWordIsWorthMoreThanItsMiddle u =
+  -- `len` is in both; in the second it starts a word.
+  let _ =
+        assertEq (first "len" (V.fromList #["silently", "Vector.length"])) (V.fromList #[
+          "Vector.length",
+          "silently"
+        ]) "after the dot first"
+      -- A capital after a small letter starts a word too.
+      _ =
+        assertEq (placed "gt" "getText") (Just (V.fromList #[
+          0,
+          3
+        ])) "the T of Text, not the t of get"
+  in assertEq (first "fb" (V.fromList #["affable", "fooBar"])) (V.fromList #[
+    "fooBar",
+    "affable"
+  ]) "the B that starts a word, before the b in one"
+
+@test
+lettersTogetherAreWorthMoreThanLettersApart : () -> () ! Test
+lettersTogetherAreWorthMoreThanLettersApart u =
+  let _ =
+        assertEq (first "map" (V.fromList #["xmxaxp", "amap", "mapping"])) (V.fromList #[
+          "mapping",
+          "amap",
+          "xmxaxp"
+        ]) "whole at the start; whole; apart"
+  in assertEq (placed "ab" "xaxbab") (Just (V.fromList #[4, 5])) "the two that are side by side"
+
+@test
+aCapitalAsksForACapital : () -> () ! Test
+aCapitalAsksForACapital u =
+  let _ =
+        assertEq (placed "v" "aVector") (Just (V.fromList #[
+          1
+        ])) "a small letter finds a capital at a word's start"
+      _ =
+        assertEq (placed "V" "valueVector") (Just (V.fromList #[
+          5
+        ])) "a capital finds only a capital"
+  in assertEq (placed "V" "value") Nothing "and none is no match"
+
+@test
+everyWordOfAQueryHasToBeThere : () -> () ! Test
+everyWordOfAQueryHasToBeThere u =
+  let _ =
+        assertEq (first "vec len" (V.fromList #[
+          "String.length",
+          "Std.Collections.Vector.length",
+          "Vector.map"
+        ])) (V.fromList #["Std.Collections.Vector.length"]) "both words"
+      _ =
+        assertEq (M.map places (found "len vec" "Vector.length")) (Just (V.fromList #[
+          0,
+          1,
+          2,
+          7,
+          8,
+          9
+        ])) "in either order, the places in the text's"
+  in assertEq (M.isJust (found "vec zzz" "Vector.length")) False "one word missing is no match"
+
+@test
+ofTwoFoundAsWellTheShorterIsFirstThenTheEarlier : () -> () ! Test
+ofTwoFoundAsWellTheShorterIsFirstThenTheEarlier u =
+  let _ =
+        assertEq (first "ab" (V.fromList #["abcd", "ab", "abc"])) (V.fromList #[
+          "ab",
+          "abc",
+          "abcd"
+        ]) "shorter first"
+  in assertEq (first "a" (V.fromList #["ax", "ay"])) (V.fromList #["ax", "ay"]) "then as they came"
+
+@test
+lettersAreCharactersNotBytes : () -> () ! Test
+lettersAreCharactersNotBytes u =
+  assertEq (placed "é" "caf\u00e9") (Just (V.fromList #[
+    3
+  ])) "the fourth character, though it starts at the fourth byte and is two"

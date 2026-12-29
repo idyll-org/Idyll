@@ -1,0 +1,56 @@
+-- Lingua.Table: a side table a pass fills as it goes -- what is known about
+-- each id it hands out, kept beside the tree rather than in it.
+--
+-- A pass that resolves names gives each binder an id and says what it knows
+-- about it -- its name, where it is -- here, with `enter`. A tree then holds
+-- only ids, and every pass after it keys what it keeps by them. Nothing
+-- carries the table from case to case: `enter` is an effect, like
+-- `Lingua.Diagnostic`'s `report`, and whoever runs the pass gathers the table
+-- once, with `tabled`. What flows *down* the tree -- which names are in scope
+-- -- is the pass's context; what builds up *across* it is a table.
+--
+-- An id is the entry's place in the table, from 0, in the order the pass
+-- entered them.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+
+@pub
+effect Table (v : Type) where
+  enter : v -> Int
+  entry : Int -> Maybe v
+  revise : (Int, v) -> ()
+
+-- What entry `id` holds, rewritten by `f` -- as more is learned about it.
+-- Nothing, for an id the table has no entry for.
+@pub
+amend : {v : Type} -> Int -> (v -> v) -> () ! Table v
+amend id f =
+  case entry {v} id of
+    Just x -> revise (id, f x)
+    Nothing -> ()
+
+-- Run `act`, keeping the table it fills: a buffer (`Lingua.Internal.Buf`), each entry
+-- written where it is and each revision written over it.
+@pub
+tabled : {v a : Type} -> (() -> a ! {Table v | e}) -> (a, Vector v) ! e
+tabled act = done (filling act B.buffer)
+
+done : {v a : Type} -> (a, Buf v) -> (a, Vector v)
+done (x, t) = (x, V.fromArray (B.freeze t))
+
+-- `act`, its entries written into the buffer it is given.
+filling : {v a : Type} -> (() -> a ! {Table v | e}) -> (Buf v -> (a, Buf v) ! e) ! e
+filling body =
+  handle body () with
+    return x -> \(t : Buf v) -> (x, t)
+    enter x k -> \(t : Buf v) -> k (B.len t) (B.push t x)
+    entry i k -> \(t : Buf v) -> k (B.get t i) t
+    revise p k -> \(t : Buf v) -> k () (revised t p)
+
+revised : {v : Type} -> Buf v -> (Int, v) -> Buf v
+revised t (i, y)
+  | i >= 0 and i < B.len t = B.put t i y
+  | otherwise = t

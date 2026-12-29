@@ -1,0 +1,322 @@
+-- The original's tests of `Lingua.Internal.Lsp`'s server, on one thread.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.String as S
+use Std.Json as J
+use Std.Json (Json)
+use Lingua.Span (Span)
+use Lingua.Span.Span.*
+use Lingua.Diagnostic (Diagnostic, Severity)
+use Lingua.Diagnostic.Diagnostic.*
+use Lingua.Internal.Lsp (Wire, Asked, Docs, serve, told, toldAsSent, request, answerOr, answered, heard, asked, askedText, askedFile, methodsOf, pathOf, invalidParams, methodNotFound, serverNotInitialized, invalidRequest)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+opening : String -> String -> Json
+opening uri text =
+  J.jObject (vec #[
+    ("jsonrpc", J.jString "2.0"),
+    ("method", J.jString "textDocument/didOpen"),
+    ("params", J.jObject (vec #[
+      ("textDocument", J.jObject (vec #[("uri", J.jString uri), ("text", J.jString text)]))
+    ]))
+  ])
+
+about : String -> Json
+about uri = J.jObject (vec #[("textDocument", J.jObject (vec #[("uri", J.jString uri)]))])
+
+notice : String -> Json -> Json
+notice method params =
+  J.jObject (vec #[("jsonrpc", J.jString "2.0"), ("method", J.jString method), ("params", params)])
+
+resultOf : Json -> Maybe Json
+resultOf j = J.get "result" j
+
+path : List String -> Json -> Maybe Json
+path ks j = J.path (V.fromList ks) j
+
+lengthsOwn : Vector (String, () -> Asked -> Json)
+lengthsOwn =
+  vec #[
+    ("test/length", \(db : ()) (a : Asked) -> a |> askedText |> S.byteLength |> J.jInt),
+    ("workspace/symbol", \(db : ()) (a : Asked) -> J.jInt (askedFile a))
+  ]
+
+-- A server with little but a language's own requests: how long the file
+-- asked about is -- refused, of a file not open -- and one that is about no
+-- file. It formats too, though as nothing.
+lengths : () -> () ! Wire
+lengths u =
+  serve "test" (vec #["text", "format"]) (methodsOf lengthsOwn) V.empty (vec #[
+    ("experimental", J.jBool True)
+  ])
+    (\(file : Int) (uri : String) -> ())
+    Nothing
+    (\(file : Int) (t : String) -> ())
+    (\(file : Int) -> V.empty)
+    (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
+      answerOr (if method == "test/length" and file < 0
+        then Just (invalidParams, "no file is open")
+        else Nothing) (\(v : ()) ->
+        answered lengthsOwn () (asked docs method file t offset params)))
+    (\(a : Asked) -> False)
+
+@test
+aLanguagesOwnRequestIsAnsweredOfTheFileAskedAbout : () -> () ! Test
+aLanguagesOwnRequestIsAnsweredOfTheFileAskedAbout u =
+  let said =
+        told (vec #[
+          opening "file:///a" "let x = 1",
+          request 1 "test/length" (about "file:///a"),
+          request 2 "test/other" (about "file:///a")
+        ]) lengths
+      _ =
+        assertEq (M.andThen resultOf (V.get said 1)) (Just (J.jInt 9)) "after the file's diagnostics, the language's answer: the text is what was opened"
+  in assertEq (M.andThen (path #[
+    "error",
+    "code"
+  ]) (V.get said 2)) (Just (J.jInt (0 - 32601))) "and a method nobody answers is said not to be one"
+
+@test
+aRequestAboutNoFileIsAskedOfTheLanguageOnlyIfItIsItsOwn : () -> () ! Test
+aRequestAboutNoFileIsAskedOfTheLanguageOnlyIfItIsItsOwn u =
+  let said =
+        told (vec #[
+          request 1 "workspace/symbol" (J.jObject (vec #[("query", J.jString "x")])),
+          request 2 "textDocument/formatting" (about "file:///nowhere")
+        ]) lengths
+      _ =
+        assertEq (M.andThen resultOf (V.get said 0)) (Just (J.jInt (0 - 1))) "its own, with file -1"
+  in assertEq (M.andThen resultOf (V.get said 1)) (Just (J.jNull ())) "and one of Lingua's, nothing"
+
+errorOf : Vector Json -> Int -> Maybe Json
+errorOf said i = M.andThen (J.get "error") (V.get said i)
+
+can : Vector Json -> String -> Maybe Json
+can said k = M.andThen (path #["result", "capabilities", k]) (V.get said 0)
+
+unhandled : String -> Maybe Json
+unhandled m =
+  Just (J.jObject (vec #[
+    ("code", J.jInt methodNotFound),
+    ("message", J.jString "unhandled request: ${m}")
+  ]))
+
+@test
+aRequestNobodyAnswersIsUnhandledWhateverItIsAbout : () -> () ! Test
+aRequestNobodyAnswersIsUnhandledWhateverItIsAbout u =
+  let said =
+        told (vec #[
+          request 1 "test/other" (about "file:///nowhere"),
+          request 2 "textDocument/hover" (about "file:///nowhere"),
+          opening "file:///a" "x",
+          request 3 "test/other" (about "file:///a")
+        ]) lengths
+      _ = assertEq (errorOf said 0) (unhandled "test/other") "of a file not open"
+      _ =
+        assertEq (errorOf said 1) (unhandled "textDocument/hover") "one of the protocol's this server lacks"
+  in assertEq (errorOf said 3) (unhandled "test/other") "and of a file that is"
+
+@test
+aRequestRefusedIsAnErrorWithTheLanguagesReason : () -> () ! Test
+aRequestRefusedIsAnErrorWithTheLanguagesReason u =
+  let said =
+        told (vec #[
+          request 1 "test/length" (about "file:///nowhere"),
+          opening "file:///a" "abc",
+          request 2 "test/length" (about "file:///a")
+        ]) lengths
+      _ =
+        assertEq (M.andThen (J.get "error") (V.get said 0)) (Just (J.jObject (vec #[
+          ("code", J.jInt invalidParams),
+          ("message", J.jString "no file is open")
+        ]))) "the code and the message the language gave"
+  in assertEq (M.andThen resultOf (V.get said 2)) (Just (J.jInt 3)) "and what it does not refuse, answered"
+
+@test
+aServerSaysItCanDoWhatTheLanguageAnswers : () -> () ! Test
+aServerSaysItCanDoWhatTheLanguageAnswers u =
+  let said = told (vec #[request 1 "initialize" (J.jObject V.empty)]) lengths
+      _ =
+        assertEq (can said "workspaceSymbolProvider") (Just (J.jBool True)) "a method of the protocol's"
+      _ = assertEq (can said "experimental") (Just (J.jBool True)) "what else it says"
+      _ = assertEq (can said "hoverProvider") Nothing "and nothing it was not given"
+      _ =
+        assertEq (can said "positionEncoding") Nothing "nor the encoding every server has unless it says"
+  in assertEq (M.andThen (path #["result", "serverInfo"]) (V.get said 0)) Nothing "nor a name"
+
+codeOf : Json -> Json
+codeOf j =
+  case path #["error", "code"] j of
+    Just c -> c
+    Nothing -> J.jString "answered"
+
+@test
+aRequestIsAnsweredOnlyWhileTheServerIsServing : () -> () ! Test
+aRequestIsAnsweredOnlyWhileTheServerIsServing u =
+  let note = J.jObject (vec #[("jsonrpc", J.jString "2.0"), ("method", J.jString "initialized")])
+      said =
+        toldAsSent (vec #[
+          request 1 "workspace/symbol" (J.jObject V.empty),
+          request 2 "initialize" (J.jObject V.empty),
+          request 3 "workspace/symbol" (J.jObject V.empty),
+          note,
+          request 4 "workspace/symbol" (J.jObject V.empty),
+          request 5 "shutdown" (J.jNull ()),
+          request 6 "workspace/symbol" (J.jObject V.empty)
+        ]) lengths
+      _ =
+        assertEq (V.map codeOf said) (vec #[
+          J.jInt serverNotInitialized,
+          J.jString "answered",
+          J.jInt serverNotInitialized,
+          J.jString "answered",
+          J.jString "answered",
+          J.jInt invalidRequest
+        ]) "before `initialized` only `initialize`; after `shutdown` nothing"
+  in assertEq (M.andThen (path #[
+    "error",
+    "message"
+  ]) (V.last said)) (Just (J.jString "the server is shutting down")) "and why"
+
+-- What is said of a file in what a server wrote: each time, how many things
+-- are wrong in it.
+publishedOf : String -> Vector Json -> Vector Int
+publishedOf uri said =
+  V.concatMap (\(j : Json) ->
+    if path #["params", "uri"] j == Just (J.jString uri)
+      then V.singleton (V.len (M.withDefault V.empty (M.andThen J.asArray (path #[
+        "params",
+        "diagnostics"
+      ] j))))
+      else V.empty) said
+
+pokes : Vector (String, () -> Asked -> Bool)
+pokes = vec #[("test/poke", \(db : ()) (a : Asked) -> True)]
+
+-- A server that finds one thing wrong in every file, and is told of a
+-- notification of its own: `test/poke`, after which it says what is wrong
+-- may have changed.
+poked : () -> () ! Wire
+poked u =
+  serve "test" (vec #["text", "diagnostics"]) V.empty (methodsOf pokes) V.empty
+    (\(file : Int) (uri : String) -> ())
+    Nothing
+    (\(file : Int) (t : String) -> ())
+    (\(file : Int) -> vec #[Diagnostic Severity.Error "wrong" (Span 0 1) V.empty V.empty])
+    (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
+      answerOr Nothing (\(v : ()) -> Nothing))
+    (\(a : Asked) -> heard pokes () a)
+
+@test
+aClosedFileIsForgotten : () -> () ! Test
+aClosedFileIsForgotten u =
+  let said =
+        told (vec #[
+          opening "file:///a" "x",
+          opening "file:///b" "y",
+          notice "textDocument/didClose" (about "file:///a"),
+          opening "file:///b" "z",
+          request 1 "test/length" (about "file:///a")
+        ]) lengths
+      looked =
+        told (vec #[
+          opening "file:///a" "x",
+          notice "textDocument/didClose" (about "file:///a"),
+          notice "test/poke" (J.jObject V.empty),
+          opening "file:///a" "y"
+        ]) poked
+      _ =
+        assertEq (M.andThen (path #[
+          "error",
+          "code"
+        ]) (V.last said)) (Just (J.jInt invalidParams)) "asked about as a file not open"
+  in assertEq (publishedOf "file:///a" looked) (vec #[
+    1,
+    0,
+    1
+  ]) "what is wrong in it said, cleared when it is closed, not looked at until it is opened again"
+
+-- A server that keeps which files it has the text of, and forgets one when
+-- it is closed: what is wrong in a file is one thing for each file it keeps.
+keeping : Ref (Vector Int) -> () -> () ! {Wire, Mut}
+keeping kept u =
+  serve "test" (vec #["text", "diagnostics", "closed"]) V.empty V.empty V.empty
+    (\(file : Int) (uri : String) -> ())
+    (Just (\(file : Int) -> setRef kept (V.filter (\(f : Int) -> f != file) (getRef kept))))
+    (\(file : Int) (t : String) ->
+      if V.elem file (getRef kept) then () else setRef kept (V.pushBack (getRef kept) file))
+    (\(file : Int) ->
+      V.map (\(f : Int) ->
+        Diagnostic Severity.Error "kept" (Span 0 1) V.empty V.empty) (getRef kept))
+    (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
+      answerOr Nothing (\(v : ()) -> Nothing))
+    (\(a : Asked) -> False)
+
+@test
+aClosedFileTheLanguageForgetsHasTheRestLookedAtAgain : () -> () ! {Test, Mut}
+aClosedFileTheLanguageForgetsHasTheRestLookedAtAgain u =
+  let said =
+        told (vec #[
+          opening "file:///a" "x",
+          opening "file:///b" "y",
+          notice "textDocument/didClose" (about "file:///a")
+        ]) (keeping (newRef V.empty))
+      _ = assertEq (publishedOf "file:///a" said) (vec #[1, 2, 0]) "the closed file, cleared"
+  in assertEq (publishedOf "file:///b" said) (vec #[2, 1]) "and the other, looked at without it"
+
+@test
+aNotificationTheLanguageHearsHasEveryOpenFileLookedAtAgain : () -> () ! Test
+aNotificationTheLanguageHearsHasEveryOpenFileLookedAtAgain u =
+  let said =
+        told (vec #[
+          opening "file:///a" "x",
+          opening "file:///b" "y",
+          notice "test/poke" (J.jObject V.empty),
+          notice "test/unheard" (J.jObject V.empty)
+        ]) poked
+      _ = assertEq (publishedOf "file:///a" said) (vec #[1, 1, 1]) "at each opening, and when poked"
+  in assertEq (publishedOf "file:///b" said) (vec #[1, 1]) "and the other, once it is open"
+
+seenOwn : Ref (Vector String) -> Vector (String, () -> Asked -> Json ! Mut)
+seenOwn seen =
+  vec #[("test/seen", \(db : ()) (a : Asked) -> J.jString (S.join ", " (V.toList (getRef seen))))]
+
+-- A server told where each file is when it is opened: it answers what it was
+-- told, in order, with each text it was given after.
+located : Ref (Vector String) -> () -> () ! {Wire, Mut}
+located seen u =
+  serve "test" (vec #["text", "opened"]) (methodsOf (seenOwn seen)) V.empty V.empty
+    (\(file : Int) (uri : String) ->
+      setRef seen (V.pushBack (getRef seen) "${file} at ${pathOf uri}"))
+    Nothing
+    (\(file : Int) (t : String) -> setRef seen (V.pushBack (getRef seen) "${file} is ${t}"))
+    (\(file : Int) -> V.empty)
+    (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
+      answerOr Nothing (\(v : ()) ->
+        answered (seenOwn seen) () (asked docs method file t offset params)))
+    (\(a : Asked) -> False)
+
+@test
+aServerIsToldWhereAFileIsBeforeItsText : () -> () ! {Test, Mut}
+aServerIsToldWhereAFileIsBeforeItsText u =
+  let change =
+        J.jObject (vec #[
+          ("jsonrpc", J.jString "2.0"),
+          ("method", J.jString "textDocument/didChange"),
+          ("params", J.jObject (vec #[
+            ("textDocument", J.jObject (vec #[("uri", J.jString "file:///w/a.idl")])),
+            ("contentChanges", J.jArray (vec #[J.jObject (vec #[("text", J.jString "two")])]))
+          ]))
+        ])
+      said =
+        told (vec #[
+          opening "file:///w/a.idl" "one",
+          change,
+          request 1 "test/seen" (about "file:///w/a.idl")
+        ]) (located (newRef V.empty))
+  in assertEq (M.andThen resultOf (V.last said)) (Just (J.jString "1 at /w/a.idl, 1 is one, 1 is two")) "where, once, when it is opened; its text then, and at each edit"

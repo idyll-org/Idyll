@@ -1,0 +1,7 @@
+-- Lingua.Dap: what a `dap!`'s machine says of itself -- where it is, why it
+-- stopped, what it holds -- and a machine told an editor's requests, for a
+-- test of it.
+
+@pub use Lingua.Internal.Dap (Mode, Stop, Frame, Scope, Variable)
+
+@pub use Lingua.Internal.Dap (Machine, machine, noEvaluate, noOutput, debugged)

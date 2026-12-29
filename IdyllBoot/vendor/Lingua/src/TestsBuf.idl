@@ -1,0 +1,130 @@
+-- The original's tests of `Lingua.Internal.Buf` and `Lingua.Internal.Green`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+use Lingua.Internal.Green (Green, node, token, tokenFrom, slotsWhere, countWhere, width, text, dump, fromAt, toAt, subtree, fromTablesAt, isPlacedAt, slots, children)
+use Lingua.Internal.Green.Green.*
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+@terminating
+fill : Buf Int -> Int -> Buf Int
+fill b i
+  | i >= 200 = b
+  | otherwise = fill (B.push b (i * 2)) (i + 1)
+
+@test
+aBufferGrowsPastItsFirstArray : () -> () ! Test
+aBufferGrowsPastItsFirstArray u =
+  let b = B.put (fill B.buffer 0) 3 7
+      xs = B.freeze b
+  in assertEq
+    (B.len b, B.at 0 b 199, arrayLen xs, arrayGetOr 0 xs 3, arrayGetOr 0 xs 4)
+    (200, 398, 200, 7, 8)
+    "every push kept, in order"
+
+@test
+anEmptyBufferFreezesEmpty : () -> () ! Test
+anEmptyBufferFreezesEmpty u =
+  assertEq (arrayLen (B.freeze (B.buffer : Buf Int))) 0 "nothing pushed, nothing there"
+
+@test
+theSlotsUnderANodeAreFoundByKind : () -> () ! Test
+theSlotsUnderANodeAreFoundByKind u =
+  let inner = node "Paren" (vec #[token "(" "(", token "Num" "2", token ")" ")"])
+      tree = node "Chain" (vec #[token "Num" "1", token "Op" "+", inner, token "Num" "3"])
+      _ =
+        assertEq (slotsWhere (\(k : String) -> k == "Num") tree 0) (vec #[
+          1,
+          5,
+          7
+        ]) "at any depth, in order"
+      _ =
+        assertEq (slotsWhere (\(k : String) -> k == "Num") tree 3) (vec #[
+          5
+        ]) "and only under the node asked of"
+      _ =
+        assertEq (slotsWhere (\(k : String) ->
+          k == "Chain") tree 0) V.empty "which is not itself one of them"
+  in assertEq (countWhere (\(k : String) -> k == "Num") tree 0) 3 "counted, the same"
+
+@test
+aNodeIsAsWideAsItsChildren : () -> () ! Test
+aNodeIsAsWideAsItsChildren u =
+  let g = node "Sum" (vec #[token "Num" "12", token "Space" " ", token "Plus" "+"])
+      _ = assertEq (width g) 4 "two, one and one"
+  in assertEq (text g) "12 +" "its text is its tokens'"
+
+@test
+aTreeIsDrawnByDepth : () -> () ! Test
+aTreeIsDrawnByDepth u =
+  let g = node "Sum" (vec #[token "Num" "1", node "Rest" (vec #[token "Plus" "+"])])
+  in assertEq (dump (\(k : String) ->
+    k) g) "Sum\n  Num \"1\"\n  Rest\n    Plus \"+\"" "one line each"
+
+@test
+aPlacedNodeStandsWhereItsTokensDo : () -> () ! Test
+aPlacedNodeStandsWhereItsTokensDo u =
+  let g =
+        node "Sum" (vec #[
+          tokenFrom "Num" "1" 40 41,
+          token "Space" " ",
+          tokenFrom "Plus" "+" 10 20,
+          token "Space" " ",
+          tokenFrom "Num" "2" 12 13
+        ])
+      _ = assertEq (text g) "1 + 2" "its text is its tokens'"
+      _ = assertEq (fromAt g 0, toAt g 0) (40, 13) "from its first token's start to its last's end"
+      _ = assertEq (fromAt g 2, toAt g 2) (1, 2) "trivia is where it is"
+  in assertEq (fromAt (subtree g 3) 0, toAt (subtree g 3) 0) (10, 20) "and a token stands where it did, copied out"
+
+onlyTokens : Array Int -> Array Int -> Array Int
+onlyTokens zs xs =
+  V.toArray (V.map (\(j : Int) ->
+    if arrayGetOr 0 zs j == 0 then arrayGetOr 0 xs j else 0 - 1) (V.range 0 (arrayLen xs)))
+
+@test
+everyNodesOriginIsSettledFromItsTokens : () -> () ! Test
+everyNodesOriginIsSettledFromItsTokens u =
+  let g =
+        node "File" (vec #[
+          token "Space" " ",
+          node "Sum" (vec #[
+            tokenFrom "Num" "1" 40 41,
+            token "Space" " ",
+            node "Paren" (vec #[token "(" "(", tokenFrom "Num" "2" 12 13, tokenFrom ")" ")" 30 31])
+          ]),
+          node "Blank" (vec #[token "Space" " "]),
+          tokenFrom "End" ";" 50 51
+        ])
+  in settledAgain g
+
+settledAgain : Green String -> () ! Test
+settledAgain (Green r t ks ss es zs ps os oe) =
+  let again = fromTablesAt r t ks ss es zs ps (onlyTokens zs os) (onlyTokens zs oe)
+      _ = assertEq again (Green r t ks ss es zs ps os oe) "slot for slot"
+      _ = assertEq (fromAt again 0, toAt again 0) (40, 51) "the file, first token to last"
+      _ = assertEq (fromAt again 2, toAt again 2) (40, 31) "the sum, through the node inside it"
+  in assertEq (isPlacedAt again 9) False "and a node of trivia alone stands where it is"
+
+@test
+aTreeOfTextStandsWhereItIs : () -> () ! Test
+aTreeOfTextStandsWhereItIs u =
+  let g = node "Sum" (vec #[token "Num" "12", token "Plus" "+"])
+  in assertEq
+    (V.map (\(i : Int) -> (fromAt g i, toAt g i, isPlacedAt g i)) (V.range 0 (slots g)))
+    (vec #[(0, 3, False), (0, 2, False), (2, 3, False)])
+    "its origins are its places"
+
+@test
+aSubtreeIsTheSameWhereverItWas : () -> () ! Test
+aSubtreeIsTheSameWhereverItWas u =
+  let rest = node "Rest" (vec #[token "Plus" "+", token "Num" "2"])
+      near = node "Sum" (vec #[token "Num" "1", rest])
+      far = node "Sum" (vec #[token "Num" "100", token "Space" "  ", rest])
+      _ = assertEq (V.getOr near (children near) 1) rest "copied out of one"
+  in assertEq (V.getOr far (children far) 2) (V.getOr near (children near) 1) "and equal to the one further along"

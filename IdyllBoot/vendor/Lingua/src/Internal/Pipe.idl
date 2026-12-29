@@ -1,0 +1,319 @@
+-- Lingua.Internal.Pipe: what Lingua's generators read a declaration with -- the
+-- token parsers a macro had in `Std.Macro.Parse`, over the token trees of
+-- `Lingua.Internal.Decl`.
+--
+-- (`Std.String.Parse` reads any stream, but a parser of tokens cannot yet be
+-- written with it: the type of a stream's token does not reduce to
+-- `TokenTree` where a parser takes one. So the few combinators a declaration
+-- needs are here, with the same names and the same rule: an alternative is
+-- tried only when the one before it failed without reading anything.)
+--
+-- A parser is written as what it reads, in order, with `keep` and `skip`:
+--
+--   setting : Parser ((String, Loc), String)
+--   setting = skip (punct "|") (keep named (skip (punct "=") (keep stringLit (pure (\k v -> (k, v))))))
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Lingua.Internal.Decl (TokenTree, Loc, Delim, flatten, isWord, isPunct, spanOf, startOf, endOf, opening, closing, text)
+use Lingua.Internal.Decl.TokenTree.*
+
+-- What a parser answers: what it read and the token after it, or the token
+-- it gave up at, what it wanted there, and whether it read anything first.
+@pub
+data Reply a = Read a Int Bool | Failed Int String Bool
+
+use Reply.*
+
+-- A parser of token trees laid flat.
+@pub
+data Parser a = Parser (Vector TokenTree -> Int -> Reply a)
+
+use Parser.*
+
+runAt : {a : Type} -> Parser a -> Vector TokenTree -> Int -> Reply a
+runAt (Parser f) ts i = f ts i
+
+@pub
+pure : {a : Type} -> a -> Parser a
+pure x = Parser (\(ts : Vector TokenTree) (i : Int) -> Read x i False)
+
+@pub
+failWith : {a : Type} -> String -> Parser a
+failWith why = Parser (\(ts : Vector TokenTree) (i : Int) -> Failed i why False)
+
+@pub
+map : {a b : Type} -> (a -> b) -> Parser a -> Parser b
+map f p = Parser (\(ts : Vector TokenTree) (i : Int) -> mapped f (runAt p ts i))
+
+mapped : {a b : Type} -> (a -> b) -> Reply a -> Reply b
+mapped f (Read x j c) = Read (f x) j c
+mapped f (Failed j why c) = Failed j why c
+
+@pub
+bind : {a b : Type} -> Parser a -> (a -> Parser b) -> Parser b
+bind p f = Parser (\(ts : Vector TokenTree) (i : Int) -> bound f ts (runAt p ts i))
+
+bound : {a b : Type} -> (a -> Parser b) -> Vector TokenTree -> Reply a -> Reply b
+bound f ts (Read x j c) = consumed c (runAt (f x) ts j)
+bound f ts (Failed j why c) = Failed j why c
+
+consumed : {a : Type} -> Bool -> Reply a -> Reply a
+consumed c (Read x j c2) = Read x j (c or c2)
+consumed c (Failed j why c2) = Failed j why (c or c2)
+
+-- `p`'s answer given to the function `pf` reads.
+@pub
+keep : {a b : Type} -> Parser a -> Parser (a -> b) -> Parser b
+keep p pf = bind pf (\(f : a -> b) -> map f p)
+
+-- `p` read, and nothing made of it.
+@pub
+skip : {a b : Type} -> Parser a -> Parser b -> Parser b
+skip p pf = bind pf (\(x : b) -> map (\(u : a) -> x) p)
+
+@pub
+thenSkip : {a b : Type} -> Parser a -> Parser b -> Parser a
+thenSkip p q = bind p (\(x : a) -> map (\(u : b) -> x) q)
+
+@pub
+skipThen : {a b : Type} -> Parser a -> Parser b -> Parser b
+skipThen p q = bind p (\(u : a) -> q)
+
+-- `p`, or `q` if `p` failed having read nothing.
+@pub
+alt : {a : Type} -> Parser a -> Parser a -> Parser a
+alt p q = Parser (\(ts : Vector TokenTree) (i : Int) -> orElse q ts i (runAt p ts i))
+
+orElse : {a : Type} -> Parser a -> Vector TokenTree -> Int -> Reply a -> Reply a
+orElse q ts i (Failed j why False) = joinFail j why (runAt q ts i)
+orElse q ts i r = r
+
+joinFail : {a : Type} -> Int -> String -> Reply a -> Reply a
+joinFail j why (Failed k why2 False)
+  | j == k = Failed j "${why} or ${why2}" False
+  | otherwise = Failed k why2 False
+joinFail j why r = r
+
+-- `p`, reading nothing if it fails.
+@pub
+try : {a : Type} -> Parser a -> Parser a
+try p = Parser (\(ts : Vector TokenTree) (i : Int) -> backed i (runAt p ts i))
+
+backed : {a : Type} -> Int -> Reply a -> Reply a
+backed i (Failed j why c) = Failed j why False
+backed i r = r
+
+@pub
+optional : {a : Type} -> Parser a -> Parser (Maybe a)
+optional p = alt (map (\(x : a) -> Just x) p) (pure Nothing)
+
+-- `p` as many times as it reads, none included.
+@pub
+many : {a : Type} -> Parser a -> Parser (Vector a)
+many p = Parser (\(ts : Vector TokenTree) (i : Int) -> manyFrom p ts i V.empty False)
+
+@terminating
+manyFrom : {a : Type} -> Parser a -> Vector TokenTree -> Int -> Vector a -> Bool -> Reply (Vector a)
+manyFrom p ts i acc c =
+  case runAt p ts i of
+    Read x j c2 ->
+      if j == i then Read (V.pushBack acc x) j c else manyFrom p ts j (V.pushBack acc x) True
+    Failed j why True -> Failed j why True
+    Failed _ _ False -> Read acc i c
+
+@pub
+some : {a : Type} -> Parser a -> Parser (Vector a)
+some p = bind p (\(x : a) -> map (\(xs : Vector a) -> V.pushFront xs x) (many p))
+
+@pub
+sepBy : {a b : Type} -> Parser a -> Parser b -> Parser (Vector a)
+sepBy p sep = alt (sepBy1 p sep) (pure V.empty)
+
+@pub
+sepBy1 : {a b : Type} -> Parser a -> Parser b -> Parser (Vector a)
+sepBy1 p sep =
+  bind p (\(x : a) -> p |> skipThen sep |> many |> map (\(xs : Vector a) -> V.pushFront xs x))
+
+-- `p`, said to want `what` where it fails having read nothing.
+@pub
+label : {a : Type} -> String -> Parser a -> Parser a
+label what p = Parser (\(ts : Vector TokenTree) (i : Int) -> relabel what (runAt p ts i))
+
+relabel : {a : Type} -> String -> Reply a -> Reply a
+relabel what (Failed j _ False) = Failed j "expected ${what}" False
+relabel what r = r
+
+-- One token, as `f` takes it.
+@pub
+token : {a : Type} -> String -> (TokenTree -> Maybe a) -> Parser a
+token what f = Parser (\(ts : Vector TokenTree) (i : Int) -> tokenAt what f ts i)
+
+tokenAt : {a : Type} -> String -> (TokenTree -> Maybe a) -> Vector TokenTree -> Int -> Reply a
+tokenAt what f ts i =
+  case V.get ts i of
+    Just t ->
+      case f t of
+        Just x -> Read x (i + 1) True
+        Nothing -> Failed i "expected ${what}, not `${text t}`" False
+    Nothing -> Failed i "expected ${what}, not the end" False
+
+-- The end of what is read.
+@pub
+eof : Parser ()
+eof =
+  Parser (\(ts : Vector TokenTree) (i : Int) ->
+    case V.get ts i of
+      Just t -> Failed i "expected nothing more, not `${text t}`" False
+      Nothing -> Read () i False)
+
+-- Run `p` over all of `ts`: what it read, or the byte it gave up at and why.
+@pub
+parseTokens : {a : Type} -> Parser a -> Vector TokenTree -> Result (Int, String) a
+parseTokens p ts =
+  let flat = flatten ts
+  in case runAt (thenSkip p eof) flat 0 of
+    Read x _ _ -> Ok x
+    Failed i why _ -> Err (byteOf flat i, why)
+
+-- Where the `i`th token laid flat was written: the end of the last, past it.
+byteOf : Vector TokenTree -> Int -> Int
+byteOf flat i =
+  case V.get flat i of
+    Just t -> startOf (spanOf t)
+    Nothing ->
+      case V.get flat (V.len flat - 1) of
+        Just t -> endOf (spanOf t)
+        Nothing -> 0
+
+-- A word, and where it was.
+@pub
+ident : Parser (String, Loc)
+ident = token "a name" wordOf
+
+wordOf : TokenTree -> Maybe (String, Loc)
+wordOf (Word w at) = Just (w, at)
+wordOf _ = Nothing
+
+-- The word `w`.
+@pub
+keyword : String -> Parser Loc
+keyword w = token "`${w}`" (\(t : TokenTree) -> if isWord w t then Just (spanOf t) else Nothing)
+
+-- The punctuation `p`.
+@pub
+punct : String -> Parser Loc
+punct p = token "`${p}`" (\(t : TokenTree) -> if isPunct p t then Just (spanOf t) else Nothing)
+
+-- A string, its text as written between the quotes, and where it was.
+@pub
+stringLit : Parser (String, Loc)
+stringLit = token "a string" stringOf
+
+stringOf : TokenTree -> Maybe (String, Loc)
+stringOf (Str s at) = Just (s, at)
+stringOf _ = Nothing
+
+-- A whole number, and where it was.
+@pub
+number : Parser (Int, Loc)
+number = token "a number" numberOf
+
+numberOf : TokenTree -> Maybe (Int, Loc)
+numberOf (Num n at) = Just (n, at)
+numberOf _ = Nothing
+
+-- `p` inside brackets of the kind `d`.
+@pub
+group : {a : Type} -> Delim -> Parser a -> Parser a
+group d p = skipThen (punct (opening d)) (thenSkip p (punct (closing d)))
+
+-- The name of something a declaration declares, and where it was written:
+-- what an error about it points at.
+@pub
+named : Parser (String, Loc)
+named = label "a name" ident
+
+-- A run of tokens, taken as written, up to (not including) the first one at
+-- its own depth that `stop` holds of -- or the end, or a closing bracket of a
+-- group it did not open: the bytes it covers, `(from, to)`, or `(at, at)` for
+-- none. What a declaration passes through untouched -- a type, a query's body
+-- -- is the source between those bytes, so that it reaches what is written
+-- byte for byte. (The original's `treesUntil`.)
+@pub
+runUntil : (TokenTree -> Bool) -> Parser (Int, Int)
+runUntil stop = Parser (\(ts : Vector TokenTree) (i : Int) -> runFrom stop ts i i 0)
+
+@terminating
+runFrom : (TokenTree -> Bool) -> Vector TokenTree -> Int -> Int -> Int -> Reply (Int, Int)
+runFrom stop ts start i depth =
+  case V.get ts i of
+    Nothing -> ranRead ts start i
+    Just t ->
+      if depth == 0 and (stop t or isCloser t)
+        then ranRead ts start i
+        else runFrom stop ts start (i + 1) (if isOpener t
+          then depth + 1
+          else if isCloser t then depth - 1 else depth)
+
+ranRead : Vector TokenTree -> Int -> Int -> Reply (Int, Int)
+ranRead ts start i
+  | i == start = Read (byteOf ts i, byteOf ts i) i False
+  | otherwise =
+    Read
+      (startOf (spanOf (V.getOr (Punct "" Loc.Nowhere) ts start)), endOf (spanOf (V.getOr (Punct "" Loc.Nowhere) ts (i - 1))))
+      i
+      True
+
+isOpener : TokenTree -> Bool
+isOpener t = isPunct "(" t or isPunct "[" t or isPunct "{" t
+
+isCloser : TokenTree -> Bool
+isCloser t = isPunct ")" t or isPunct "]" t or isPunct "}" t
+
+-- `p ()`, made only when it is run: a parser that reads itself, as a kind
+-- that holds a kind does.
+@pub
+defer : {a : Type} -> (() -> Parser a) -> Parser a
+defer f = Parser (\(ts : Vector TokenTree) (i : Int) -> runAt (f ()) ts i)
+
+-- The first of `ps` that reads, as `alt` takes them.
+@pub
+@terminating
+choice : {a : Type} -> List (Parser a) -> Parser a
+choice Nil = failWith "nothing to read"
+choice (p :: Nil) = p
+choice (p :: rest) = alt p (choice rest)
+
+-- One term, taken as written: a bracketed group, or a word with the `.word`s
+-- after it (`V.empty`), or any other one token -- the bytes it covers.
+@pub
+term : Parser (Int, Int)
+term = Parser (\(ts : Vector TokenTree) (i : Int) -> termAt ts i)
+
+termAt : Vector TokenTree -> Int -> Reply (Int, Int)
+termAt ts i =
+  case V.get ts i of
+    Nothing -> Failed i "expected a term, not the end" False
+    Just t
+      | isOpener t -> ranRead ts i (groupEnd ts (i + 1) 1)
+      | isCloser t -> Failed i "expected a term" False
+      | otherwise -> ranRead ts i (dottedEnd ts (i + 1))
+
+@terminating
+groupEnd : Vector TokenTree -> Int -> Int -> Int
+groupEnd ts i depth =
+  case V.get ts i of
+    Nothing -> i
+    Just t
+      | isOpener t -> groupEnd ts (i + 1) (depth + 1)
+      | isCloser t -> if depth == 1 then i + 1 else groupEnd ts (i + 1) (depth - 1)
+      | otherwise -> groupEnd ts (i + 1) depth
+
+@terminating
+dottedEnd : Vector TokenTree -> Int -> Int
+dottedEnd ts i =
+  case (V.get ts i, V.get ts (i + 1)) of
+    (Just (Punct "." _), Just (Word _ _)) -> dottedEnd ts (i + 2)
+    _ -> i

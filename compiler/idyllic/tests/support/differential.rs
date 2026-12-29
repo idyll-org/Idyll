@@ -76,7 +76,9 @@ pub fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in entries.flatten() {
         let path = e.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|n| n != "target" && n != "build") {
+            // (not what is built, nor `IdyllBoot/vendor/`, packages of their
+            // own that are not IdyllBoot/'s modules: IdyllBoot/vendor/README.md)
+            if path.file_name().is_some_and(|n| n != "target" && n != "build" && n != "vendor") {
                 idl_files(&path, out);
             }
         } else if path.extension().is_some_and(|x| x == "idl") {

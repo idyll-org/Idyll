@@ -1,0 +1,63 @@
+-- Lingua.Internal.Buf: an array written a slot at a time, growing as it goes -- what
+-- the parser, the tree builder and every language's tables are written into.
+--
+-- A table of numbers, or of kinds -- which are constructors with no fields --
+-- is one block however long it is. So what a parse or a pass makes by the
+-- node, it keeps here, and a tree is a handful of these.
+--
+-- A buffer is a value: each write answers the buffer written. An array that
+-- nothing else holds is changed in place (`arrayPush`, `arraySet`), so a
+-- buffer passed along from write to write is written where it is, and a push
+-- is constant time on average. `bufferFor` takes how many slots the buffer
+-- will come to hold; it is only a hint.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+@pub
+data Buf a = Buf (Array a)
+
+-- An empty buffer.
+@pub
+buffer : {a : Type} -> Buf a
+buffer = Buf #[;]
+
+-- An empty buffer that will come to hold about `slots`.
+@pub
+bufferFor : {a : Type} -> Int -> Buf a
+bufferFor slots = Buf #[;]
+
+-- How many slots have been pushed.
+@pub
+len : {a : Type} -> Buf a -> Int
+len (Buf xs) = arrayLen xs
+
+-- Slot `i`, which must have been pushed (`d` where it was not).
+@pub
+at : {a : Type} -> a -> Buf a -> Int -> a
+at d (Buf xs) i = arrayGetOr d xs i
+
+-- Write slot `i`, which must have been pushed.
+@pub
+put : {a : Type} -> Buf a -> Int -> a -> Buf a
+put (Buf xs) i x
+  | i < arrayLen xs = Buf (arraySet xs i x)
+  | otherwise = Buf xs
+
+-- `x` in the next slot. Its index is `len` before the push.
+@pub
+push : {a : Type} -> Buf a -> a -> Buf a
+push (Buf xs) x = Buf (arrayPush xs x)
+
+-- What has been pushed, as an `Array`.
+@pub
+freeze : {a : Type} -> Buf a -> Array a
+freeze (Buf xs) = xs
+
+-- Slot `i`, if it has been pushed.
+@pub
+get : {a : Type} -> Buf a -> Int -> Maybe a
+get (Buf xs) i =
+  case arrayIndex xs i of
+    Just ok -> Just (arrayAt xs i ok)
+    Nothing -> Nothing

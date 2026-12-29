@@ -1,0 +1,97 @@
+-- The original's tests of `Lingua.Internal.Rewrite`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.State (State)
+use Std.State as State
+use Lingua.Internal.Green (Green, token, startAt, endAt)
+use Lingua.Internal.Green as G
+use Lingua.Internal.Red as R
+use Lingua.Internal.Red (Syntax)
+use Lingua.Internal.Rewrite (Part, Origin, source, sourceFor, node, green, written, grafted, rebuild, kept, from, cover)
+use Lingua.Internal.Rewrite.Part.*
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+-- `1 + 2 * 3`, flat, as a parser that knows no fixities reads it.
+flat : Green String
+flat =
+  G.node "Chain" (vec #[
+    token "Num" "1",
+    token "Space" " ",
+    token "Op" "+",
+    token "Space" " ",
+    token "Num" "2",
+    token "Space" " ",
+    token "Op" "*",
+    token "Space" " ",
+    token "Num" "3"
+  ])
+
+at : Int -> Part String
+at i = Kept i (startAt flat i) (endAt flat i)
+
+@test
+aBuiltNodeKeepsWhatWasBetweenItsPieces : () -> () ! Test
+aBuiltNodeKeepsWhatWasBetweenItsPieces u =
+  let src = source flat
+      times = node src "Bin" (vec #[at 5, at 7, at 9])
+      plus = node src "Bin" (vec #[at 1, at 3, times])
+      g = green src plus
+      _ = assertEq (G.text g) "1 + 2 * 3" "every byte, in order"
+  in assertEq
+    (G.dump (\(k : String) -> k) g)
+    "Bin\n  Num \"1\"\n  Space \" \"\n  Op \"+\"\n  Space \" \"\n  Bin\n    Num \"2\"\n    Space \" \"\n    Op \"*\"\n    Space \" \"\n    Num \"3\""
+    "the product inside the sum"
+
+@test
+aTreeWrittenOnceIsTheTreeGraftedTogether : () -> () ! Test
+aTreeWrittenOnceIsTheTreeGraftedTogether u =
+  let src = source flat
+      times = node src "Bin" (vec #[at 5, at 7, at 9])
+      plus = node src "Bin" (vec #[at 1, at 3, times])
+      _ = assertEq (written src plus) (Just (grafted src plus)) "the whole of it"
+  in assertEq (written src times) (Just (grafted src times)) "and a part of it"
+
+@test
+piecesOutOfTheSourcesOrderAreGraftedTogether : () -> () ! Test
+piecesOutOfTheSourcesOrderAreGraftedTogether u =
+  let src = source flat
+      turned = Made "Chain" (vec #[at 5, at 7, at 9, at 1]) 0 9
+      _ = assertEq (written src turned) Nothing "not written in one go"
+  in assertEq (G.text (green src turned)) "2*31" "but a tree all the same"
+
+-- Every node child a rebuild asks about, counted.
+counting : Origin String String -> Green String -> Int
+counting src tree =
+  Std.Tuple.snd (State.runState 0 (\(v : ()) ->
+    rebuild src (\(c : Syntax String) ->
+      let _ = State.put (State.get {Int} () + 1) in kept c) (R.root tree)))
+
+@test
+aSubtreeWithNothingThePassHasACaseForIsNotWalked : () -> () ! Test
+aSubtreeWithNothingThePassHasACaseForIsNotWalked u =
+  let inner = G.node "Paren" (vec #[token "(" "(", token "Num" "2", token ")" ")"])
+      tree = G.node "Chain" (vec #[token "Num" "1", token "Op" "+", inner])
+      _ =
+        assertEq (counting (source tree) tree) 1 "its one node child is asked about, by a pass that said nothing"
+  in assertEq (counting (sourceFor (\(k : String) -> k) (\(k : String) ->
+    k == "Bin") tree) tree) 0 "and not by a pass with a case for `Bin` alone, which is nowhere in it"
+
+@test
+aNodeNothingChangedUnderIsKept : () -> () ! Test
+aNodeNothingChangedUnderIsKept u =
+  case rebuild (source flat) (\(c : Syntax String) -> kept c) (R.root flat) of
+    Kept i _ _ -> assertEq i 0 "the root itself"
+    Made _ _ _ _ -> assertEq True False "nothing was made"
+
+@test
+aNodeOfNothingCoversTheNodeItStandsFor : () -> () ! Test
+aNodeOfNothingCoversTheNodeItStandsFor u =
+  let unit = G.node "Unit" (vec #[token "(" "(", token ")" ")"])
+      src = source (G.node "Params" (vec #[token "Name" "f", token "Space" " ", unit]))
+      empty = node src "Unit" V.empty
+      _ = assertEq (from empty) (0 - 1) "nowhere, until it is given a place"
+  in assertEq (G.text (green src (cover src 2 4 empty))) "()" "the brackets it was written with, and nothing before"

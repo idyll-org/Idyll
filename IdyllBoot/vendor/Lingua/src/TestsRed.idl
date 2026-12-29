@@ -1,0 +1,68 @@
+-- The original's tests of `Lingua.Internal.Red`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Lingua.Internal.Green (Green, node, token)
+use Lingua.Internal.Red (Syntax, root, range, nodes, tokens, tokenAt, nodeAt, text, kindOf, parent, ancestors)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+-- `(1 + 2)`, with its spaces.
+sample : Green String
+sample =
+  node "Paren" (vec #[
+    token "(" "(",
+    node "Sum" (vec #[
+      token "Num" "1",
+      token "Space" " ",
+      token "+" "+",
+      token "Space" " ",
+      token "Num" "2"
+    ]),
+    token ")" ")"
+  ])
+
+@test
+aChildIsWhereItsElderSiblingsEnd : () -> () ! Test
+aChildIsWhereItsElderSiblingsEnd u =
+  let sum = V.getOr (root sample) (nodes (root sample)) 0
+      _ = assertEq (range sum) (1, 6) "after the `(`"
+  in assertEq (V.map (\(s : Syntax String) -> range s) (tokens sum)) (vec #[
+    (1, 2),
+    (2, 3),
+    (3, 4),
+    (4, 5),
+    (5, 6)
+  ]) "each token after the last"
+
+@test
+theTokenAtAnOffsetIsFoundFromTheRoot : () -> () ! Test
+theTokenAtAnOffsetIsFoundFromTheRoot u =
+  case tokenAt 5 (root sample) of
+    Just t ->
+      assertEq (text t, M.map (\(p : Syntax String) ->
+        kindOf p) (parent t)) ("2", Just "Sum") "the `2`, inside the sum"
+    Nothing -> assertEq 0 1 "a token covers byte 5"
+
+@test
+theInnermostNodeAtAnOffset : () -> () ! Test
+theInnermostNodeAtAnOffset u =
+  let _ =
+        assertEq (M.map (\(p : Syntax String) ->
+          kindOf p) (nodeAt 3 (root sample))) (Just "Sum") "inside the sum"
+  in assertEq (M.map (\(p : Syntax String) ->
+    kindOf p) (nodeAt 0 (root sample))) (Just "Paren") "the bracket is the paren's"
+
+@test
+aTokensAncestorsGoUpToTheRoot : () -> () ! Test
+aTokensAncestorsGoUpToTheRoot u =
+  case tokenAt 5 (root sample) of
+    Just t ->
+      assertEq (V.map (\(p : Syntax String) -> kindOf p) (ancestors t)) (vec #[
+        "Sum",
+        "Paren"
+      ]) "the sum, then the bracket"
+    Nothing -> assertEq 0 1 "a token covers byte 5"

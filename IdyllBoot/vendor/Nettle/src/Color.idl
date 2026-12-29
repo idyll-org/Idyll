@@ -1,0 +1,135 @@
+-- Colours: the terminal colours a report is drawn in, how text is painted
+-- with them, and the crate's generator of distinct label colours. The crate
+-- paints with `yansi`; this module writes the same escape sequences.
+--
+-- Copyright Joshua Barretto and the ariadne contributors, and the Idyll
+-- port's authors. Licensed under MIT: see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+-- A terminal colour: the terminal's own default, one of the sixteen named
+-- colours, one of the 256 numbered ones, or an RGB triple.
+@pub
+@derive(Debug, PartialEq)
+data Color
+  = Primary
+  | Fixed Int
+  | Rgb Int Int Int
+  | Black
+  | Red
+  | Green
+  | Yellow
+  | Blue
+  | Magenta
+  | Cyan
+  | White
+  | BrightBlack
+  | BrightRed
+  | BrightGreen
+  | BrightYellow
+  | BrightBlue
+  | BrightMagenta
+  | BrightCyan
+  | BrightWhite
+
+-- The SGR parameters that set `c` as the foreground (`base` 30) or the
+-- background (`base` 40).
+sgr : Int -> Color -> String
+sgr base c =
+  case c of
+    Color.Primary -> "${base + 9}"
+    Color.Fixed n -> "${base + 8};5;${n}"
+    Color.Rgb r g b -> "${base + 8};2;${r};${g};${b}"
+    Color.Black -> "${base}"
+    Color.Red -> "${base + 1}"
+    Color.Green -> "${base + 2}"
+    Color.Yellow -> "${base + 3}"
+    Color.Blue -> "${base + 4}"
+    Color.Magenta -> "${base + 5}"
+    Color.Cyan -> "${base + 6}"
+    Color.White -> "${base + 7}"
+    Color.BrightBlack -> "${base + 60}"
+    Color.BrightRed -> "${base + 61}"
+    Color.BrightGreen -> "${base + 62}"
+    Color.BrightYellow -> "${base + 63}"
+    Color.BrightBlue -> "${base + 64}"
+    Color.BrightMagenta -> "${base + 65}"
+    Color.BrightCyan -> "${base + 66}"
+    Color.BrightWhite -> "${base + 67}"
+
+-- `text` in the foreground colour `color`, or plain when there is none: the
+-- crate's `Fmt::fg`.
+@pub
+fg : Maybe Color -> String -> String
+fg color text =
+  case color of
+    Just c -> "\U0000001B[${sgr 30 c}m${text}\U0000001B[0m"
+    Nothing -> text
+
+-- `text` on the background colour `color`, or plain when there is none: the
+-- crate's `Fmt::bg`.
+@pub
+bg : Maybe Color -> String -> String
+bg color text =
+  case color of
+    Just c -> "\U0000001B[${sgr 40 c}m${text}\U0000001B[0m"
+    Nothing -> text
+
+-- A source of colours for labels, each unlike the last: the crate's
+-- `ColorGenerator`. Its colours are among the 256 numbered ones.
+@pub
+record ColorGenerator = { genState : (Int, Int, Int), genMinBrightness : Float32 }
+
+-- A generator from a state of three 16-bit numbers, making colours no darker
+-- than `minBrightness`, which is clamped to `[0, 1]` (a NaN as 0). The
+-- comparisons are written with `<` and `==`, which are false for a NaN as
+-- IEEE 754 says; Idyll's `>=` and `<=` on floats are true for one.
+@pub
+colorGeneratorFrom : (Int, Int, Int) -> Float32 -> ColorGenerator
+colorGeneratorFrom (a, b, c) minBrightness =
+  let zero = toFloat32 0.0
+      one = toFloat32 1.0
+      atLeastZero = if zero < minBrightness or minBrightness == zero then minBrightness else zero
+      clamped = if atLeastZero < one or atLeastZero == one then atLeastZero else one
+  in ColorGenerator { genState = (a % 65536, b % 65536, c % 65536), genMinBrightness = clamped }
+
+-- The generator the crate starts from by default.
+@pub
+colorGenerator : ColorGenerator
+colorGenerator = colorGeneratorFrom (30000, 15000, 35000) (toFloat32 0.5)
+
+-- One step of one of the three 16-bit states.
+stepState : Int -> Int -> Int
+stepState s i = (s + 40503 * (i * 4 + 1130)) % 65536
+
+-- A state as a brightness in `[minBrightness, 1]`, in 32-bit arithmetic.
+brightness : Int -> Float32 -> Float32
+brightness s m = toFloat32 (toFloat s) / toFloat32 65535.0 * (toFloat32 1.0 - m) + m
+
+-- The next colour, and the generator to take the one after it from.
+@pub
+nextColor : ColorGenerator -> (Color, ColorGenerator)
+nextColor g =
+  case g.genState of
+    (a, b, c) ->
+      let s0 = stepState a 0
+          s1 = stepState b 1
+          s2 = stepState c 2
+          m = g.genMinBrightness
+          sum =
+            brightness s2 m * toFloat32 5.0 + brightness s1 m * toFloat32 30.0 + brightness s0 m * toFloat32 180.0
+          index = 16 + floor (toFloat64 sum)
+      in (Color.Fixed (if index > 255 then 255 else index), { g | genState = (s0, s1, s2) })
+
+@terminating
+nextColorsFrom : Int -> Int -> Vector Color -> ColorGenerator -> (Vector Color, ColorGenerator)
+nextColorsFrom n k acc gen
+  | k >= n = (acc, gen)
+  | otherwise =
+    case nextColor gen of (c, after) -> nextColorsFrom n (k + 1) (V.pushBack acc c) after
+
+-- The next `n` colours, and the generator after them.
+@pub
+nextColors : Int -> ColorGenerator -> (Vector Color, ColorGenerator)
+nextColors n g = nextColorsFrom n 0 V.empty g

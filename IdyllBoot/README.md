@@ -1200,6 +1200,31 @@ What is next (step 3): `@export` and C exports, a build to be debugged
 (its Cut's positions and names), then `idyll dap`; and the incremental
 cache, git dependencies and `update`.
 
+## Lingua, vendored
+
+`vendor/` holds [Lingua](https://github.com/idyll-org/lingua), Idyll's
+framework for language tooling (`syntax!`, `lang!`, `pass!`,
+`database!`, `lsp!`, ...), and the eight packages it depends on: each a
+package of its own, its git dependencies made path dependencies on the
+package beside it, its source and its licence and notice files as its
+repository has them at the commit `scripts/vendor.sh` pins
+(`scripts/vendor.sh --check` says whether the tree is what the pins
+make). `vendor/README.md` says, for each, where it is from, the commit,
+its licence and what was left out.
+
+They are there for IdyllBoot to be written with Lingua's macros, and
+nothing here uses them yet: `Idyll.toml` names none of them, `idyllic
+IdyllBoot` reads `src/` alone, and `src/Scythe/` stays IdyllBoot's own
+copy of the pieces of Scythe its lexer calls, until IdyllBoot depends on
+the vendored Scythe (whose `Scythe.Scan` a module `Scythe.Scan` of its
+own would hide). `tests/boot.rs`'s
+`boot_builds_with_lingua_as_the_driver_does` builds a program that calls
+`syntax!` (`compiler/idyllic/tests/lingua/TinySyntax/`, kept as text)
+with them, by IdyllBoot's driver and by the Rust one, and holds what its
+macros expand to, its Cut and what it prints run on Glade to the
+driver's. The tests' passes over every file leave `vendor/` out: its
+packages are not IdyllBoot's modules.
+
 ## front/'s features, to port
 
 front/, the earlier compiler, was the `idyll` that shipped, and

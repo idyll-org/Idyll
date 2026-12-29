@@ -1,0 +1,181 @@
+-- Walking an input with a machine, for a `Dfa` built at run time.
+--
+-- This is the scanner for the machinery used directly -- `compile` a list of
+-- patterns, then `scan` with what it answers -- and it walks the tables. A
+-- lexer made from a token declaration (`Lexer.idl`) walks them the same way;
+-- one written out by the generator (`Gen.idl`) is code of its own, a function
+-- per state.
+--
+-- Two things logos does are done here as well:
+--
+-- * **the input is read where it is.** logos scans a `&[u8]` and indexes it;
+--   an Idyll string is bytes already, and `stringByteAt` is one load, so the
+--   string is never taken apart into an array at all.
+-- * **the text is cut only when somebody wants it.** logos's `Lexer::slice`
+--   is called from a token's callback, so a token nobody asks about never
+--   pays for its text. A skipped token -- whitespace, a comment -- is the
+--   common case, and it costs nothing but the bytes it steps over.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Yield (Yield, yield)
+use Scythe.Automaton (Dfa, matchFrom, matchId, matchEnd)
+
+-- A token and where it was found, in bytes.
+@pub
+@derive(PartialEq, Debug)
+data Lexed a = Lexed a Int Int
+
+@pub
+token : {a : Type} -> Lexed a -> a
+token (Lexed t _ _) = t
+
+@pub
+start : {a : Type} -> Lexed a -> Int
+start (Lexed _ s _) = s
+
+@pub
+stop : {a : Type} -> Lexed a -> Int
+stop (Lexed _ _ e) = e
+
+-- Where a scan gave up, and on what.
+@pub
+@derive(PartialEq, Debug)
+data Error = Unexpected Int
+
+use Error.*
+
+@pub
+errorAt : Error -> Int
+errorAt (Unexpected at) = at
+
+-- `input` as tokens, or where it stopped making sense.
+--
+-- `skip` is the token numbers to drop -- whitespace, comments -- and `make`
+-- builds a token from its number and the text that matched it.
+@pub
+scan
+   : {a : Type}
+  -> Dfa
+  -> Array Int
+  -> (Int -> String -> a)
+  -> String
+  -> Result Error (Vector (Lexed a))
+scan d skip make input = scanFrom d skip make input (stringByteLength input) 0 V.empty
+
+@terminating
+scanFrom
+   : {a : Type}
+  -> Dfa
+  -> Array Int
+  -> (Int -> String -> a)
+  -> String
+  -> Int
+  -> Int
+  -> Vector (Lexed a)
+  -> Result Error (Vector (Lexed a))
+scanFrom d skip make input n at sofar
+  | at >= n = Ok sofar
+  | otherwise =
+    let r = matchFrom d input at
+        id = matchId r
+        upto = matchEnd r
+    -- A pattern that matches nothing at all would leave the scan where it is,
+    -- so it counts as no match: better an error than a loop.
+    in if id < 0 or upto <= at
+      then Err (Unexpected at)
+      else if skipped skip id 0
+        then scanFrom d skip make input n upto sofar
+        -- The only place the text is cut, and only for a token that is kept.
+        else scanFrom d skip make input n upto (V.pushBack sofar (Lexed (make id (stringSlice input at upto)) at upto))
+
+-- The tokens of `input` one at a time, into `f acc token start stop`, without
+-- keeping them: logos's `Lexer`, which is an iterator, rather than a list
+-- made of it. Where nothing needs every token at once -- counting, checking,
+-- a parser that reads as it goes -- this is the scan without the collection.
+@pub
+foldScan
+   : {a b : Type}
+  -> Dfa
+  -> Array Int
+  -> (Int -> String -> a)
+  -> (b -> a -> Int -> Int -> b)
+  -> b
+  -> String
+  -> Result Error b
+foldScan d skip make f acc input = foldFrom d skip make f (stringByteLength input) input 0 acc
+
+@terminating
+foldFrom
+   : {a b : Type}
+  -> Dfa
+  -> Array Int
+  -> (Int -> String -> a)
+  -> (b -> a -> Int -> Int -> b)
+  -> Int
+  -> String
+  -> Int
+  -> b
+  -> Result Error b
+foldFrom d skip make f n input at acc
+  | at >= n = Ok acc
+  | otherwise =
+    let r = matchFrom d input at
+        id = matchId r
+        upto = matchEnd r
+    in if id < 0 or upto <= at
+      then Err (Unexpected at)
+      else if skipped skip id 0
+        then foldFrom d skip make f n input upto acc
+        else foldFrom d skip make f n input upto (f acc (make id (stringSlice input at upto)) at upto)
+
+-- Whether `id` is one of the numbers to drop. There are a handful of these at
+-- most -- one per skipped pattern -- so a walk over them beats anything cleverer.
+@terminating
+skipped : Array Int -> Int -> Int -> Bool
+skipped skip id i
+  | i >= arrayLen skip = False
+  | arrayGetOr (0 - 1) skip i == id = True
+  | otherwise = skipped skip id (i + 1)
+
+-- --- what a generated lexer calls ----------------------------------------------
+--
+-- The generator writes its scanner out in full, into the user's module, where
+-- neither `Ok` nor `Lexed` need be in scope under those names. These are the
+-- few pieces it cannot write for itself.
+
+@pub
+noTokens : {a : Type} -> Vector (Lexed a)
+noTokens = V.empty
+
+@pub
+pushToken : {a : Type} -> Vector (Lexed a) -> a -> Int -> Int -> Vector (Lexed a)
+pushToken sofar t at upto = V.pushBack sofar (Lexed t at upto)
+
+@pub
+scanned : {a : Type} -> a -> Result Error a
+scanned x = Ok x
+
+@pub
+stuckAt : {a : Type} -> Int -> Result Error a
+stuckAt at = Err (Unexpected at)
+
+-- What `next…` answers: the token found, and where; or that there is none
+-- left.
+@pub
+found : {a : Type} -> a -> Int -> Int -> Result Error (Maybe (Lexed a))
+found t at upto = Ok (Just (Lexed t at upto))
+
+@pub
+ended : {a : Type} -> () -> Result Error (Maybe (Lexed a))
+ended u = Ok Nothing
+
+-- What `lex…` yields: a token and where it was; or where the input stopped
+-- making sense, which is the last thing yielded.
+@pub
+yieldFound : {a : Type} -> a -> Int -> Int -> () ! Yield (Result Error (Lexed a))
+yieldFound t at upto = yield (Ok (Lexed t at upto))
+
+@pub
+yieldStuck : {a : Type} -> Int -> () ! Yield (Result Error (Lexed a))
+yieldStuck at = yield (Err (Unexpected at))

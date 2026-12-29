@@ -1,0 +1,357 @@
+-- Sources and caches: the text a report points into, split into lines, and
+-- how a report finds the text for each span. The crate's `src/source.rs`.
+--
+-- Copyright Joshua Barretto and the ariadne contributors, and the Idyll
+-- port's authors. Licensed under MIT: see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Char as C
+use Std.Tuple (fst, snd)
+
+-- A place in a source: the source's id, and a range of offsets in it, from
+-- `start` up to but not including `stop`. Offsets count characters or bytes,
+-- as the report's `Config` says.
+@pub
+record Span id = { spSource : id, spStart : Int, spStop : Int }
+
+-- A span of the one source a report without ids points into.
+@pub
+span : Int -> Int -> Span ()
+span start stop = Span { spSource = (), spStart = start, spStop = stop }
+
+-- A span of the source `id`.
+@pub
+spanIn : {id : Type} -> id -> Int -> Int -> Span id
+spanIn id start stop = Span { spSource = id, spStart = start, spStop = stop }
+
+-- The source the span is in.
+@pub
+spanSource : {id : Type} -> Span id -> id
+spanSource s = s.spSource
+
+-- Where the span starts.
+@pub
+spanStart : {id : Type} -> Span id -> Int
+spanStart s = s.spStart
+
+-- Where the span stops.
+@pub
+spanStop : {id : Type} -> Span id -> Int
+spanStop s = s.spStop
+
+-- The span's length, or 0 if it ends before it starts.
+@pub
+spanLen : {id : Type} -> Span id -> Int
+spanLen s
+  | s.spStop > s.spStart = s.spStop - s.spStart
+  | otherwise = 0
+
+-- One line of a source, with its terminator: where it starts and how long it
+-- is, in characters and in bytes.
+@pub
+record Line = { lnOffset : Int, lnCharLen : Int, lnByteOffset : Int, lnByteLen : Int }
+
+-- The character offset the line starts at.
+@pub
+lineOffset : Line -> Int
+lineOffset l = l.lnOffset
+
+-- The line's length in characters, terminator included.
+@pub
+lineLen : Line -> Int
+lineLen l = l.lnCharLen
+
+-- The byte offset the line starts at.
+@pub
+lineByteOffset : Line -> Int
+lineByteOffset l = l.lnByteOffset
+
+-- The character offsets the line covers, as `(start, stop)`.
+@pub
+lineSpan : Line -> (Int, Int)
+lineSpan l = (l.lnOffset, l.lnOffset + l.lnCharLen)
+
+-- A source text, split into lines.
+@pub
+record Source = {
+  srcText : String,
+  srcLines : Vector Line,
+  srcLen : Int,
+  srcByteLen : Int,
+  srcDisplayLineOffset : Int
+}
+
+-- The number of bytes UTF-8 takes for the character with code `n`.
+utf8Len : Int -> Int
+utf8Len n
+  | n < 128 = 1
+  | n < 2048 = 2
+  | n < 65536 = 3
+  | otherwise = 4
+
+-- The characters a line may end with: carriage return, line feed, vertical
+-- tab, form feed, next line, line separator and paragraph separator.
+isSeparator : Int -> Bool
+isSeparator n = (n >= 10 and n <= 13) or n == 133 or n == 8232 or n == 8233
+
+codeAt : Array Char -> Int -> Int
+codeAt cs i = C.code (arrayGetOr ' ' cs i)
+
+-- The lines from character `i` on, and the source's lengths.
+@terminating
+splitFrom
+   : Array Char
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Vector Line
+  -> (Vector Line, Int, Int)
+splitFrom cs n i charOffset byteOffset lineChars lineBytes acc
+  | i >= n =
+    let last =
+          if lineChars > 0
+            then V.pushBack acc (Line {
+              lnOffset = charOffset,
+              lnCharLen = lineChars,
+              lnByteOffset = byteOffset,
+              lnByteLen = lineBytes
+            })
+            else acc
+    in (last, charOffset + lineChars, byteOffset + lineBytes)
+  | otherwise =
+    let code = codeAt cs i
+        chars = lineChars + 1
+        bytes = lineBytes + utf8Len code
+    in if isSeparator code
+      then let crlf = code == 13 and i + 1 < n and codeAt cs (i + 1) == 10
+               total = if crlf then chars + 1 else chars
+               totalBytes = if crlf then bytes + 1 else bytes
+               skip = if crlf then 2 else 1
+               l =
+                 Line {
+                   lnOffset = charOffset,
+                   lnCharLen = total,
+                   lnByteOffset = byteOffset,
+                   lnByteLen = totalBytes
+                 }
+           in splitFrom cs n (i + skip) (charOffset + total) (byteOffset + totalBytes) 0 0 (V.pushBack acc l)
+      else splitFrom cs n (i + 1) charOffset byteOffset chars bytes acc
+
+-- `text` as a source. Each line ends after a separator, except that a
+-- carriage return and a line feed end one line together; an empty text is one
+-- empty line.
+@pub
+source : String -> Source
+source text =
+  let cs = stringToChars text
+      n = arrayLen cs
+  in if n == 0
+    then Source {
+      srcText = text,
+      srcLines = V.singleton (Line {
+        lnOffset = 0,
+        lnCharLen = 0,
+        lnByteOffset = 0,
+        lnByteLen = 0
+      }),
+      srcLen = 0,
+      srcByteLen = 0,
+      srcDisplayLineOffset = 0
+    }
+    else case splitFrom cs n 0 0 0 0 0 V.empty of
+      (lines, len, byteLen) ->
+        Source {
+          srcText = text,
+          srcLines = lines,
+          srcLen = len,
+          srcByteLen = byteLen,
+          srcDisplayLineOffset = 0
+        }
+
+-- The source, with its line numbers shown `offset` higher than they are.
+@pub
+withDisplayLineOffset : Int -> Source -> Source
+withDisplayLineOffset offset s = { s | srcDisplayLineOffset = offset }
+
+-- How much higher than they are the source's line numbers are shown.
+@pub
+displayLineOffset : Source -> Int
+displayLineOffset s = s.srcDisplayLineOffset
+
+-- The source's text.
+@pub
+sourceText : Source -> String
+sourceText s = s.srcText
+
+-- The source's length in characters.
+@pub
+sourceLen : Source -> Int
+sourceLen s = s.srcLen
+
+-- The line at `idx`, counting from 0.
+@pub
+line : Int -> Source -> Maybe Line
+line idx s
+  | idx >= 0 = V.get s.srcLines idx
+  | otherwise = Nothing
+
+-- The source's lines.
+@pub
+sourceLines : Source -> Vector Line
+sourceLines s = s.srcLines
+
+@terminating
+searchLines : (Line -> Int) -> Int -> Vector Line -> Int -> Int -> Int
+searchLines key offset lines lo hi
+  | lo >= hi = lo
+  | otherwise =
+    let mid = (lo + hi) / 2
+    in case V.get lines mid of
+      Just l ->
+        if key l <= offset
+          then searchLines key offset lines (mid + 1) hi
+          else searchLines key offset lines lo mid
+      Nothing -> searchLines key offset lines lo mid
+
+-- The index of the last line whose start `key` gives as no later than
+-- `offset`: the crate's binary search.
+lineAt : (Line -> Int) -> Int -> Source -> Int
+lineAt key offset s =
+  let after = searchLines key offset s.srcLines 0 (V.len s.srcLines)
+  in if after > 0 then after - 1 else 0
+
+-- The line holding the character at `offset`, its index, and the offset's
+-- column in it; `Nothing` past the end of the source. The end itself is on the
+-- last line.
+@pub
+offsetLine : Int -> Source -> Maybe (Line, Int, Int)
+offsetLine offset s
+  | offset < 0 or offset > s.srcLen = Nothing
+  | otherwise =
+    let idx = lineAt lineOffset offset s
+    in case line idx s of
+      Just l -> Just (l, idx, offset - l.lnOffset)
+      Nothing -> Nothing
+
+-- The same, for the byte at `byteOffset`.
+@pub
+byteLine : Int -> Source -> Maybe (Line, Int, Int)
+byteLine byteOffset s
+  | byteOffset < 0 or byteOffset > s.srcByteLen = Nothing
+  | otherwise =
+    let idx = lineAt lineByteOffset byteOffset s
+    in case line idx s of
+      Just l -> Just (l, idx, byteOffset - l.lnByteOffset)
+      Nothing -> Nothing
+
+-- The indices of the lines `sp` covers, as `(first, stop)`.
+@pub
+lineRange : {id : Type} -> Span id -> Source -> (Int, Int)
+lineRange sp s =
+  let first =
+        case offsetLine sp.spStart s of
+          Just (l, idx, col) -> idx
+          Nothing -> 0
+      lastOffset = if sp.spStop - 1 > sp.spStart then sp.spStop - 1 else sp.spStart
+      stop =
+        case offsetLine lastOffset s of
+          Just (l, idx, col) -> idx + 1
+          Nothing -> V.len s.srcLines
+  in (first, stop)
+
+-- The text of `l`, terminator included.
+@pub
+lineText : Line -> Source -> String
+lineText l s = S.slice s.srcText l.lnByteOffset (l.lnByteOffset + l.lnByteLen)
+
+-- How a report gets the source for an id, and what it calls the source. The
+-- crate's `Cache` trait. `fetch` gives the reason when there is no source.
+@pub
+record Cache id = { fetch : id -> Result String Source, display : id -> Maybe String }
+
+-- The source for `id`, or the reason there is none.
+@pub
+cacheFetch : {id : Type} -> Cache id -> id -> Result String Source
+cacheFetch c id = Cache.fetch c id
+
+-- What the cache calls the source `id`.
+@pub
+cacheDisplay : {id : Type} -> Cache id -> id -> Maybe String
+cacheDisplay c id = Cache.display c id
+
+-- The source a report without ids points into, which has no name.
+@pub
+sourceCache : Source -> Cache ()
+sourceCache s = Cache { fetch = \u -> Ok s, display = \u -> Nothing }
+
+missing : String -> Result String Source
+missing name = Err "Failed to fetch source '${name}'"
+
+-- The one source `name`.
+@pub
+namedSource : String -> Source -> Cache String
+namedSource name s =
+  Cache { fetch = \id -> if id == name then Ok s else missing id, display = \id -> Just id }
+
+findNamed : {a : Type} -> String -> List (String, a) -> Maybe a
+findNamed id table =
+  case L.find (\p -> fst p == id) table of
+    Just p -> Just (snd p)
+    Nothing -> Nothing
+
+-- Sources by name, from pairs of a name and its text: the crate's `sources`.
+@pub
+sources : List (String, String) -> Cache String
+sources pairs =
+  let table = L.map (\p -> (fst p, source (snd p))) pairs
+  in Cache {
+    fetch = \id ->
+      case findNamed id table of
+        Just s -> Ok s
+        Nothing -> missing id,
+    display = \id -> Just id
+  }
+
+-- Sources got from `get`, named by their ids: the crate's `FnCache`, but
+-- without the cache, since `get` is pure.
+@pub
+fnCache : (String -> Result String String) -> Cache String
+fnCache get =
+  Cache {
+    fetch = \id ->
+      case get id of
+        Ok text -> Ok (source text)
+        Err e -> Err e,
+    display = \id -> Just id
+  }
+
+readSource : String -> Maybe Source ! Fs
+readSource p =
+  case readToString p of
+    Ok text -> Just (source text)
+    Err e -> Nothing
+
+readAll : List String -> List (String, Maybe Source) ! Fs
+readAll Nil = Nil
+readAll (p :: rest) = let r = readSource p in (p, r) :: readAll rest
+
+-- The files at `paths`, read now and named by their paths: the crate's
+-- `FileCache`, which reads them when they are first wanted. A file that could
+-- not be read is missing from the cache.
+@pub
+fileCache : List String -> Cache String ! Fs
+fileCache paths =
+  let files = readAll paths
+  in Cache {
+    fetch = \id ->
+      case findNamed id files of
+        Just (Just s) -> Ok s
+        _ -> Err "could not read ${id}",
+    display = \id -> Just id
+  }

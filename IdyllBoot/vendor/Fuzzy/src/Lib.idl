@@ -1,0 +1,9 @@
+-- Fuzzy: finding the texts a few typed letters mean, the likeliest first,
+-- and where in each the letters fell.
+--
+--   use Fuzzy (rank, found, score, places)
+--
+--   rank "vlen" (\d -> d) (V.fromList #["Vector.flatten", "valueOf", "Vector.length"])
+--   -- best first; "valueOf" has no `n`, and is not there
+
+@pub use Fuzzy.Fuzzy.*

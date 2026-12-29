@@ -1,0 +1,248 @@
+-- The example's tests again, through a lexer made at run time from the same
+-- declaration written as data (`Lexer.idl`): it answers what the generated
+-- one does.
+
+use Std.Test (assertEq, assertTrue)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.Stream as Stream
+use Scythe.Scan (Lexed, Error, token, start, stop, errorAt)
+use Scythe.Lexer (Rule, Lexer, lexer, lexerUtf8, literal, regex, regexText, skip, skipping, lex, lexAll, fold, nextAt, nextBefore, reach, reachBefore)
+
+@derive(PartialEq, Debug)
+data Token
+  = Whitespace
+  | Comment
+  | Plus
+  | Minus
+  | Star
+  | Slash
+  | Equals
+  | LParen
+  | RParen
+  | Let
+  | Number String
+  | Ident String
+  | Infinity
+
+-- The declaration of `Example/Calc.scythe`, as data.
+calc : Vector (Rule Token)
+calc =
+  V.fromList #[
+    skip (regex "[ \t\r\n]+" Token.Whitespace),
+    skip (regex "--[^\n]*" Token.Comment),
+    literal "+" Token.Plus,
+    literal "-" Token.Minus,
+    literal "*" Token.Star,
+    literal "/" Token.Slash,
+    literal "=" Token.Equals,
+    literal "(" Token.LParen,
+    literal ")" Token.RParen,
+    literal "let" Token.Let,
+    regexText "[0-9]+(\\.[0-9]+)?" Token.Number,
+    regexText "[a-zA-Z_][a-zA-Z0-9_]*" Token.Ident,
+    literal "\u221e" Token.Infinity
+  ]
+
+-- The tests run with the lexer `calc` makes; one that cannot be built fails.
+withCalc : (Lexer Token -> () ! Test) -> () ! Test
+withCalc f =
+  case lexer calc of
+    Ok lx -> f lx
+    Err why -> assertTrue False why
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+plain : Result Error (Lexed Token) -> Result Int Token
+plain (Ok l) = Ok (token l)
+plain (Err e) = Err (errorAt e)
+
+streamed : Lexer Token -> String -> Vector (Result Int Token)
+streamed lx input = input |> lex lx |> Stream.toVec |> V.map plain
+
+@test
+theTokensComeAsAStreamAndThenWhereTheyStopped : () -> () ! Test
+theTokensComeAsAStreamAndThenWhereTheyStopped u =
+  withCalc (\lx ->
+    let _ =
+          assertEq (streamed lx "x + 1") (vec #[
+            Ok (Token.Ident "x"),
+            Ok Token.Plus,
+            Ok (Token.Number "1")
+          ]) "each token in turn"
+    in assertEq (streamed lx "x ? 1") (vec #[
+      Ok (Token.Ident "x"),
+      Err 2
+    ]) "where it stopped, and nothing after")
+
+kept : Result Error (Lexed Token) -> Maybe Token
+kept (Ok l) = Just (token l)
+kept (Err _) = Nothing
+
+@test
+aStreamIsReadOnlyAsFarAsItIsAsked : () -> () ! Test
+aStreamIsReadOnlyAsFarAsItIsAsked u =
+  withCalc (\lx ->
+    assertEq (V.map kept (Stream.take 2 (lex lx "1 2 ?"))) (vec #[
+      Just (Token.Number "1"),
+      Just (Token.Number "2")
+    ]) "two tokens, and no error")
+
+placed : Lexed Token -> (Token, Int, Int)
+placed l = (token l, start l, stop l)
+
+-- `token` at this one type. Handed to `map` as it is, a polymorphic function
+-- is taken to have the effects of the test it is called in (Idyll at
+-- idyll-org/Idyll@1e374ca), which a test's `! Test` then refuses.
+tokenOf : Lexed Token -> Token
+tokenOf l = token l
+
+placedOr : Result Error (Lexed Token) -> (Token, Int, Int)
+placedOr (Ok l) = placed l
+placedOr (Err _) = (Token.Minus, 0, 0)
+
+allPlaced : Result Error (Vector (Lexed Token)) -> Vector (Token, Int, Int)
+allPlaced (Ok ts) = V.map placed ts
+allPlaced (Err _) = V.empty
+
+@test
+theStreamIsWhatIsLexedAllAtOnce : () -> () ! Test
+theStreamIsWhatIsLexedAllAtOnce u =
+  withCalc (\lx ->
+    let input = "let rate = 2.5 * (x + 40) -- how much\n"
+    in assertEq (V.map placedOr (Stream.toVec (lex lx input))) (allPlaced (lexAll lx input)) "the same, in the same places")
+
+unwrap : Result Error (Maybe (Lexed Token)) -> Maybe (Lexed Token)
+unwrap (Ok x) = x
+unwrap (Err _) = Nothing
+
+@test
+theNextTokenIsReadFromAnyOffset : () -> () ! Test
+theNextTokenIsReadFromAnyOffset u =
+  withCalc (\lx ->
+    let input = "let x = 4 -- four\n  + y"
+        _ = assertEq (M.map tokenOf (unwrap (nextAt lx input 0))) (Just Token.Let) "the first"
+        _ =
+          assertEq (M.map placed (unwrap (nextAt lx input 8))) (Just (Token.Number "4", 8, 9)) "from the middle"
+        _ =
+          assertEq (M.map tokenOf (unwrap (nextAt lx input 9))) (Just Token.Plus) "past a comment and a line"
+    in assertEq (M.map tokenOf (unwrap (nextAt lx input 23))) Nothing "nothing at the end")
+
+@test
+theMachineReachesTheEndOfTheLongestMatch : () -> () ! Test
+theMachineReachesTheEndOfTheLongestMatch u =
+  withCalc (\lx ->
+    let _ = assertEq (reach lx "letter = 1" 0) 6 "a name, not `let`"
+        _ = assertEq (reach lx "2.5x" 0) 3 "a number with its fraction"
+        _ = assertEq (reach lx "2.x" 0) 1 "the fraction it could not finish is given back"
+    in assertEq (reach lx "?" 0) 0 "nothing at all")
+
+-- `nextBefore` and `reachBefore` read the input as if it stopped at `end`: a
+-- part of a text -- the code in a `${…}` hole, say -- lexed where it is.
+@test
+aPartOfTheInputIsLexedWhereItIs : () -> () ! Test
+aPartOfTheInputIsLexedWhereItIs u =
+  withCalc (\lx ->
+    let input = "let x = 42 + y"
+        _ =
+          assertEq (M.map placed (unwrap (nextBefore lx input 8 9))) (Just (Token.Number "4", 8, 9)) "a number cut short at the end"
+        _ =
+          assertEq (M.map placed (unwrap (nextBefore lx input 0 99))) (Just (Token.Let, 0, 3)) "an end past the input is its end"
+        _ =
+          assertEq (M.map tokenOf (unwrap (nextBefore lx input 3 5))) (Just (Token.Ident "x")) "past what is skipped"
+        _ =
+          assertEq (M.map tokenOf (unwrap (nextBefore lx input 5 6))) Nothing "only skipped before the end"
+        _ = assertEq (M.map tokenOf (unwrap (nextBefore lx input 8 8))) Nothing "nothing at the end"
+        _ = assertEq (reachBefore lx "letter" 0 3) 3 "`let`, the name cut short"
+        _ = assertEq (reachBefore lx "2.5" 0 2) 1 "the fraction past the end is given back"
+    in assertEq (reachBefore lx "letter" 0 99) 6 "the whole name")
+
+tokensOf : Result Error (Vector (Lexed Token)) -> Vector Token
+tokensOf (Ok ts) = V.map token ts
+tokensOf (Err _) = V.empty
+
+@test
+aTokenOfAWideCharacterIsRead : () -> () ! Test
+aTokenOfAWideCharacterIsRead u =
+  withCalc (\lx ->
+    assertEq (tokensOf (lexAll lx "1 \u221e")) (vec #[
+      Token.Number "1",
+      Token.Infinity
+    ]) "the number, and the infinity sign")
+
+-- `Bare.scythe` as data.
+@derive(PartialEq, Debug)
+data Word = Space | Num
+
+kinds : String -> Result Int (Vector Word)
+kinds input =
+  case lexer (V.fromList #[regex " \n\t\r*" Word.Space, regex "[0-9]+" Word.Num]) of
+    Err _ -> Err (0 - 1)
+    Ok lx ->
+      case lexAll lx input of
+        Ok ts -> Ok (V.map token ts)
+        Err e -> Err (errorAt e)
+
+@test
+aSmallDeclarationLexes : () -> () ! Test
+aSmallDeclarationLexes u =
+  assertEq (kinds " \n\t\r\r12") (Ok (vec #[Word.Space, Word.Num])) "the space, then the number"
+
+@test
+aPatternIsASequenceUnlessItIsAClass : () -> () ! Test
+aPatternIsASequenceUnlessItIsAClass u =
+  assertEq (kinds "1 2") (Err 1) "a lone space is not the whitespace pattern"
+
+-- --- what the port adds -----------------------------------------------------------
+
+counted : Int -> Token -> Int -> Int -> Int
+counted n t s e = n + 1
+
+-- A type-level skip is numbered after every variant, so a token beats it.
+@test
+aTypeLevelSkipLosesToAToken : () -> () ! Test
+aTypeLevelSkipLosesToAToken u =
+  case lexer (V.fromList #[skipping "[a-z]+", literal "let" Token.Let]) of
+    Err why -> assertTrue False why
+    Ok lx ->
+      let _ = assertEq (tokensOf (lexAll lx "let lets")) V.empty "a space matches nothing"
+      in assertEq (tokensOf (lexAll lx "letlets")) V.empty "the longer skip wins; nothing kept"
+
+@test
+aFoldCountsWithoutKeeping : () -> () ! Test
+aFoldCountsWithoutKeeping u =
+  withCalc (\lx -> assertEq (fold lx counted 0 "let x = (1 + 2.5) -- note") (Ok 8) "eight tokens")
+
+@test
+aBadPatternIsSaid : () -> () ! Test
+aBadPatternIsSaid u =
+  let _ = assertTrue (regex "[a" Token.Plus |> V.singleton |> lexer |> isErr) "an unclosed class"
+  in assertTrue (badSkip |> V.singleton |> lexer |> isErr) "an unclosed group"
+
+-- `lexerUtf8` reads the patterns over characters: a character literal is one
+-- character, however many bytes it takes.
+@test
+aLexerOverCharactersTakesACharacterWhole : () -> () ! Test
+aLexerOverCharactersTakesACharacterWhole u =
+  let rules = V.fromList #[skip (regex " +" Token.Whitespace), regexText "'[^'\\n]'" Token.Ident]
+      _ =
+        case lexerUtf8 rules of
+          Err why -> assertTrue False why
+          Ok lx ->
+            assertEq (tokensOf (lexAll lx "'\u{e9}' '\u{221e}' 'a'")) (vec #[
+              Token.Ident "'\u{e9}'",
+              Token.Ident "'\u{221e}'",
+              Token.Ident "'a'"
+            ]) "each character literal, whole"
+  in case lexer rules of
+    Err why -> assertTrue False why
+    Ok lx -> assertTrue (isErr (lexAll lx "'\u{e9}'")) "where over bytes it is two"
+
+badSkip : Rule Token
+badSkip = skipping "("
+
+isErr : {a b : Type} -> Result a b -> Bool
+isErr (Err _) = True
+isErr (Ok _) = False
