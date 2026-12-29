@@ -1,6 +1,5 @@
 -- spec: §3.4 Lay-RBrace [D-3.1]
 -- expect: reject layout
--- divergence: D-3.1
 -- A `}` closes no block opened inside its braces, though `,` does.
 record P = { x : Int, y : Int }
 

@@ -1,6 +1,5 @@
 -- spec: §11.8.5
 -- expect: value "int" : String
--- divergence: D-11.2
 module Traits where
   @pub
   trait Describe (a : Type) where

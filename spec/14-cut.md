@@ -7,11 +7,9 @@ must do with every primitive, every operation of the world and every way a
 program can end. Chapters 15 and 16 say what is particular to each of
 Idyll's two runtimes, Glade and Silo.
 
-What a Cut *program computes*, step by step, is not given here: it is the
-dynamic semantics of chapter 12, whose style is still to be decided
-([semantics-choice.md](semantics-choice.md)). §14.17 describes it informally,
-and says how it is to be stated once chapter 12 is written. Everything else in
-this chapter is independent of that choice and is normative.
+What a Cut *program computes*, step by step, is not given here: it is fixed
+by the small-step dynamic semantics of chapter 12 on Core, through the
+agreement requirement of §14.16.1. §14.17 relates the two.
 
 ## 14.1 Overview
 
@@ -565,26 +563,26 @@ mistake, and not the program's". §14.6.4 is a check the back end makes;
 
 A runtime's reader must refuse, with a message:
 
-1. **R-Version.** A first line that is not `cut` and a version the reader
+1. **C-Read-Version.** A first line that is not `cut` and a version the reader
    reads (§14.18). The message says which version it found.
-2. **R-Source.** A position naming a file no `source` declares, or a
+2. **C-Read-Source.** A position naming a file no `source` declares, or a
    `source` declared twice with two paths.
-3. **R-Applied.** A symbol applied to arguments as a producer that no `data`
+3. **C-Read-Applied.** A symbol applied to arguments as a producer that no `data`
    declares as a constructor.
-4. **R-Row.** A row that names an effect no `effect` declares (an effect with
+4. **C-Read-Row.** A row that names an effect no `effect` declares (an effect with
    no operations has no declaration, and must be left out of rows), or a
    variable that is not an effect variable of the definition the row is in
    (a method's variables are those of the definition it is written in).
-5. **R-Prim.** A `prim` whose name is not a primitive of the runtime
+5. **C-Read-Prim.** A `prim` whose name is not a primitive of the runtime
    (§14.9). (A new primitive does not change Cut's version, since an old
    reader refuses its name.)
-6. **R-Arity.** A `perform` with other than one continuation; a clause with
+6. **C-Read-Arity.** A `perform` with other than one continuation; a clause with
    other than two continuations; a `return` clause with other than one value
    parameter and one continuation.
-7. **R-Whole.** A program with neither an `entry` nor an `export`.
-8. **R-Any.** A program in which a word is seen to be given to `any` (§14.6.4).
+7. **C-Read-Whole.** A program with neither an `entry` nor an `export`.
+8. **C-Read-Any.** A program in which a word is seen to be given to `any` (§14.6.4).
 
-9. **R-Mu.** A `μ k. s` where a value is wanted, other than directly in a cut
+9. **C-Read-Mu.** A `μ k. s` where a value is wanted, other than directly in a cut
    or as the argument of a definition whose parameter says how it is
    represented: the back end's lowering does not take one, and refuses the
    program saying so. (An Idyll front end writes `μ` only directly in a cut.)
@@ -1712,9 +1710,11 @@ optimisation level, with or without a profile, §16.5), running the Cut that
 P lowers to on R must have the **same observable outcome** (§14.1.3) as P has
 by the specification of chapter 12.
 
-Until chapter 12 is written, the specification is the reference interpreter
-`idyll-eval` (a CEK machine for elaborated Core, `idyll-eval/src/lib.rs`),
-with its world (`compiler/idyllic-world`); see §14.17. Agreement is checked by
+The reduction relation of §12.4 is the specification. The reference
+interpreter `idyll-eval` (a CEK machine for elaborated Core,
+`idyll-eval/src/lib.rs`), with its world (`compiler/idyllic-world`), is the
+machine §12.7–§12.8 show implements it, and the tests compare against it.
+Agreement is checked by
 `idyll-eval/tests/spec.rs` (Glade, and Glade and Silo for programs that stop
 or exit), by the Cut corpus (`cut-corpus/`, run on both by
 `scripts/cut-corpus.py`, and by each runtime's own `tests/corpus`), and by
@@ -1746,16 +1746,15 @@ Two outcomes are the same when all of these agree, with these exceptions:
 7. **What standard error says** other than the program's own writes (a
    runtime's account of a build, a profile, a log line's time stamp).
 
-## 14.17 Evaluation (pending §12)
+## 14.17 Evaluation
 
 **This section is informative.** The normative dynamic semantics is chapter
-12, whose style (small-step operational, as recommended, or denotational) is
-waiting on a decision ([semantics-choice.md](semantics-choice.md)). Chapter 12
-will define the meaning of Core; the meaning of Cut is then fixed by
-§14.16.1: a runtime's run of P's Cut must agree with chapter 12's meaning of
-P's Core. If chapter 12 is small-step operational, this section is to be
-replaced by rules `R-Cut-*` for Cut's own steps, and a statement that the
-lowering of §14.8 preserves meaning.
+12 ([12-dynamic.md](12-dynamic.md)), a small-step operational
+semantics on Core (decided by Chris on 2026-12-29). Chapter 12 defines the
+meaning of Core; the meaning of Cut is then fixed by §14.16.1 and §12.8.3:
+a runtime's run of P's Cut must agree with chapter 12's meaning of P's
+Core, and the lowering of §14.8 must preserve it. Rules `R-Cut-*` for
+Cut's own steps are not written; the description below is how Cut runs.
 
 **Informally**, Cut runs by cut elimination, as the back end's reference
 interpreter (`cut::interp` in Glade's repository) does:
@@ -1783,7 +1782,7 @@ there is no question of order inside a statement.
 The first line of a program is `cut` and a version. This chapter specifies
 **version 0**. A reader must refuse a version it does not know, saying which
 it found, rather than guess. Adding a primitive or a runtime operation does
-not change the version (an older reader refuses the unknown name, R-Prim).
+not change the version (an older reader refuses the unknown name, C-Read-Prim).
 Changing a statement, a representation, or what a table means does. A
 runtime of version 0 must accept every well-formed program of version 0.
 
@@ -1791,14 +1790,14 @@ runtime of version 0 must accept every well-formed program of version 0.
 names the runtimes it needs (`release/requires`: a channel and a day, such as
 `glade nightly 2026-12-21`), and idyllup installs them beside it. A Cut text
 written by a newer Idyll may use a primitive or an operation an older runtime
-does not know, which it refuses by R-Prim (the driver then suggests updating
+does not know, which it refuses by C-Read-Prim (the driver then suggests updating
 the runtime).
 
 ## 14.19 Sources
 
 - Glade's repository (`/home/claude/idyll-org/glade`): `docs/CUT.md`;
-  `crates/cut/src/parse.rs` (the reader: tokens, grammar, R-Version,
-  R-Source, R-Applied, R-Row), `crates/cut/src/lib.rs` (`Rep::named`,
+  `crates/cut/src/parse.rs` (the reader: tokens, grammar, C-Read-Version,
+  C-Read-Source, C-Read-Applied, C-Read-Row), `crates/cut/src/lib.rs` (`Rep::named`,
   `VERSION`), `crates/cut/src/any.rs` (§14.6.4), `crates/cut/src/interp.rs`
   (the Cut reference interpreter), `crates/cut/src/lower.rs` (`prim_named`);
   `crates/cut-rt/src/lib.rs` (`Prim`, names and arities), `num.rs`, `text.rs`,

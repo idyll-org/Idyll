@@ -1,6 +1,5 @@
 -- spec: §4.5.1
 -- expect: reject
--- divergence: D-4.2
 f : (_ : [1] Int) -> Int
 f x = x
 

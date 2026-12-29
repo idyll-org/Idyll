@@ -1,8 +1,7 @@
 # 9. Effects, rows, handlers, `Div`
 
-**Status: draft.** The dynamic meaning of handlers is chapter 12, which
-waits on a decision ([semantics-choice.md](semantics-choice.md)); §9.15
-describes it informally and is **informative until §12**.
+**Status: draft.** The dynamic meaning of handlers is defined by §12.4.6;
+§9.15 is an informative summary of it.
 
 What a function does besides give its result is in its type: `A -> B ! ε`
 is a function from `A` to `B` that may have the effects in the **row** `ε`.
@@ -681,9 +680,9 @@ transactions. As far as typing goes:
   taken at ω, so an operation that takes its argument at `[1]` (as
   `putStr` does) cannot be forwarded.
 
-## 9.15 Dynamic meaning of handlers (informative until §12)
+## 9.15 Dynamic meaning of handlers (informative)
 
-This section explains; §12 will define.
+This section explains; §12.4.6 defines.
 
 - Performing an operation `op v̄` finds the **nearest enclosing** handler
   with a clause for `op` (handlers answer by name). The computation from the

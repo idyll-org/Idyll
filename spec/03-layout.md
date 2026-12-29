@@ -238,7 +238,7 @@ L([\,],\ \mathsf{Exp}(k,\kappa) : ms) = L([\,],\ ms) \quad \text{if } k \in \{\m
 $$
 
 $$
-L([\,],\ \mathsf{Exp}(k,\kappa) : ms) = \text{⚠E-End} \quad \text{if } k \in \{\mathsf{brace}, \mathsf{seq}\}
+L([\,],\ \mathsf{Exp}(k,\kappa) : ms) = \text{⚠Lay-Err-End} \quad \text{if } k \in \{\mathsf{brace}, \mathsf{seq}\}
 \;\textsf{(Lay-3, Lay-End-Error)}
 $$
 
@@ -299,7 +299,7 @@ L(\{n\}^{-} : ts,\ c : ms) = \langle\{\rangle : \langle\}\rangle : L(\langle n\r
 $$
 
 $$
-L(\{n\}^{\mathsf{let}} : ts,\ c : ms) = \text{⚠E-Nested} : L(ts,\ ms) \quad \text{if } n \le \mathrm{col}(c)
+L(\{n\}^{\mathsf{let}} : ts,\ c : ms) = \text{⚠Lay-Err-Nested} : L(ts,\ ms) \quad \text{if } n \le \mathrm{col}(c)
 \;\textsf{(Lay-12, Lay-Open-Let)}
 $$
 
@@ -342,7 +342,7 @@ L(\texttt{\}} : ts,\ \mathsf{Exp}(k,\kappa) : ms) = \texttt{\}} : L(ts,\ \mathsf
 $$
 
 $$
-L(\texttt{\}} : ts,\ ms) = \text{⚠E-Brace} : L(ts,\ ms) \quad \text{otherwise}
+L(\texttt{\}} : ts,\ ms) = \text{⚠Lay-Err-Brace} : L(ts,\ ms) \quad \text{otherwise}
 \;\textsf{(Lay-18, Lay-RBrace-Error)}
 $$
 
@@ -470,7 +470,7 @@ block, Lay-Close-Group) or put the `in` on a line of its own (§3.5.2).
 ```
 (case 3 of n -> n, 2)            ( case 3 of «{» n -> n «}» , 2 )
 P { x = case 3 of n -> n, y = 2 }   P { x = case 3 of «{» n -> n «}» , y = 2 }
-P { y = case 3 of n -> n }       ⚠E-Brace at the }                       [D-3.1]
+P { y = case 3 of n -> n }       ⚠Lay-Err-Brace at the }                       [D-3.1]
 ```
 
 **3.5.5** An empty block and a view:
@@ -535,9 +535,9 @@ later errors are found too); that recovery is not normative.
 
 | Error | Equation | Where | Message (Rust) |
 | --- | --- | --- | --- |
-| E-Nested: a `let` block no further right than the context it is in, or a `let` at the end of input | Lay-Open-Let | the `let` | "nested layout context: expected indentation greater than *m*, but got *n*" |
-| E-Brace: a `}` that closes nothing, that follows `let { … }` with no `in`, or that comes while a laid-out block inside its braces is open | Lay-RBrace-Error | the `}` | "unexpected closing brace" |
-| E-End: a `{` or `#[` still open at the end of input | Lay-End-Error | the last token | "not inside a layout context at end of input" |
+| Lay-Err-Nested: a `let` block no further right than the context it is in, or a `let` at the end of input | Lay-Open-Let | the `let` | "nested layout context: expected indentation greater than *m*, but got *n*" |
+| Lay-Err-Brace: a `}` that closes nothing, that follows `let { … }` with no `in`, or that comes while a laid-out block inside its braces is open | Lay-RBrace-Error | the `}` | "unexpected closing brace" |
+| Lay-Err-End: a `{` or `#[` still open at the end of input | Lay-End-Error | the last token | "not inside a layout context at end of input" |
 
 Everything else that is wrong with the shape of a program (an item split
 in two by a line in column 1, a `then` at the column of a block, an `in`

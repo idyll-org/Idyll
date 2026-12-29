@@ -1,5 +1,6 @@
 -- spec: §10.3 El-ForceApp; El-ForceCase
 -- expect: value 12
+-- divergence: D-10.2 (IdyllBoot)
 use Std.Thunk (Thunk)
 
 twice : Thunk (Int -> Int) -> Int

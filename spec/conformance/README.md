@@ -42,7 +42,7 @@ expectation   ::= 'value' SP TEXT
 stage         ::= 'lex' | 'layout' | 'parse' | 'rename' | 'type' | 'grade'
                 | 'effect' | 'termination' | 'coverage' | 'macro'
 output-line   ::= '-- |' ( SP TEXT )?
-divergence-line ::= '-- divergence:' SP tag ( ( ',' | SP ) SP* tag )*
+divergence-line ::= '-- divergence:' SP tag ( ( ',' | SP ) SP* tag )* ( SP '(IdyllBoot)' )?
 tag           ::= 'D-' DIGIT+ '.' DIGIT+
 comment-line  ::= '--' TEXT        (any other comment: let be)
 ```
@@ -125,6 +125,9 @@ header:
   passes, but the divergence may be closed, or the tag is on a test that
   does not show it (some divergences are between the docs and both
   compilers, and a test of what the compilers do passes);
+* a tag line ending ` (IdyllBoot)` names a divergence of IdyllBoot's
+  alone: the Rust runner holds the program to its header as if it named
+  none, and only the IdyllBoot comparison counts it an expected failure;
 * in the IdyllBoot comparison, a program that names a divergence may
   differ between the two compilers without failing CI, and is listed as
   an expected failure there too.

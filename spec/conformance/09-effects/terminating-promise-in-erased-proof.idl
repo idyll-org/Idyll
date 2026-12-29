@@ -1,6 +1,5 @@
 -- spec: §9.11.1; §9.11.3 E-PureArg
--- expect: reject
--- divergence: D-7.3
+-- expect: accept
 data Void
 
 @terminating

@@ -1,8 +1,7 @@
 # 10. `Thunk`, delay and force
 
-**Status: draft.** What forcing a thunk computes, and when, is chapter 12
-(pending, [semantics-choice.md](semantics-choice.md)); §10.5 describes it
-informally and is **informative until §12**.
+**Status: draft.** What forcing a thunk computes, and when, is defined by
+§12.4.5; §10.5 is an informative summary of it.
 
 Idyll evaluates an argument before the call it is given to (§12). A
 **thunk** puts a value off until it is first asked for, then keeps it.
@@ -171,7 +170,9 @@ fibs : () -> Stream Int ! Div
 fibs u = force (fix knot)
 ```
 
-## 10.5 Dynamic meaning (informative until §12)
+## 10.5 Dynamic meaning (informative; §12.4.5 defines it)
+
+IdyllBoot's evaluator does not implement these natives yet [D-10.2].
 
 - `delay f` makes a thunk holding `f`, unevaluated. `fix f` makes a thunk
   holding `f` and marked as tied.

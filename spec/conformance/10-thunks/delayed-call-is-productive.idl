@@ -1,5 +1,6 @@
 -- spec: §10.1.1 (termination)
 -- expect: value 3
+-- divergence: D-10.2 (IdyllBoot)
 use Std.Thunk (Thunk, delay, force)
 
 data Nats where

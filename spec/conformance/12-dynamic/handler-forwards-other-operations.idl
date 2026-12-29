@@ -1,0 +1,12 @@
+-- spec: §12.4.6 R-Handle-Op (a handler of another effect is passed by)
+-- expect: value 105
+effect Ask where
+  ask : () -> Int
+
+effect Tell where
+  tell : () -> Int
+
+both : () -> Int ! {Ask, Tell}
+both u = ask () + tell ()
+
+handle (handle both () with ask _ k -> k 5) with tell _ k -> k 100

@@ -38,7 +38,7 @@ program reached [D-16.3].
 Silo reads one file of Cut text, version 0, with the back end's reader
 (`cut::parse`), removes positions and names (`cut::strip`), and lowers it to
 AxCut with the back end's lowering (`cut::lower::executable`, which also
-refuses a `μ` where a value is wanted, R-Mu). What it builds of a program
+refuses a `μ` where a value is wanted, C-Read-Mu). What it builds of a program
 written to be debugged is, to the byte, what it builds of the same program
 without positions and names.
 

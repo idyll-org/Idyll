@@ -1,0 +1,10 @@
+-- spec: §12.4.6 R-Handle-Op; §12.5.4 outcomes
+-- expect: value -1
+use Std.Exn (abort)
+
+check : Int -> Int ! Abort
+check n
+  | n < 0 = abort "negative"
+  | otherwise = n
+
+handle check 3 + check (0 - 4) with abort m k -> let w = putErr m in 0 - 1

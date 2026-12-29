@@ -1,6 +1,5 @@
 -- spec: §5.5.8
 -- expect: value 1
--- divergence: D-5.4
 f : Bool -> Int
 f otherwise
   | otherwise = 1

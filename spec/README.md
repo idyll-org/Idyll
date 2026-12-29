@@ -21,12 +21,13 @@ disagreement is written down (see *Divergences*), not settled silently.
 | 9 | [09-effects.md](09-effects.md) | Effects, rows, handlers, `Div` | draft |
 | 10 | [10-thunks.md](10-thunks.md) | `Thunk`, delay and force | draft |
 | 11 | [11-elaboration.md](11-elaboration.md) | From the surface to Core: implicits, traits, records, codata, equations | draft |
-| 12 | [12-dynamic.md](12-dynamic.md) | Dynamic semantics: what a program computes | waiting on a decision ([semantics-choice.md](semantics-choice.md)) |
+| 12 | [12-dynamic.md](12-dynamic.md) | Dynamic semantics: what a program computes | draft, small-step operational (decided by Chris 2026-12-29; the proposal was [semantics-choice.md](semantics-choice.md)) |
 | 13 | [13-macros.md](13-macros.md) | Macros, derives, `@cfg`, `includeStr` | draft |
 | 14 | [14-cut.md](14-cut.md) | Cut, the intermediate language the runtimes take | draft |
 | 15 | [15-glade.md](15-glade.md) | Glade, the bytecode runtime | draft |
 | 16 | [16-silo.md](16-silo.md) | Silo, the native runtime | draft |
-| — | [DIVERGENCES.md](DIVERGENCES.md) | Where the spec, the docs and the two compilers disagree | living |
+| — | [DIVERGENCES.md](DIVERGENCES.md) | Index of every divergence: where the spec, the docs, the compilers and the runtimes disagree | living |
+| — | [divergences/](divergences/) | The divergence entries, one file per chapter (`divergences/NN.md`) | living |
 | — | [conformance/](conformance/) | Programs every implementation must agree on | living |
 
 ## Conventions (every chapter follows these)
@@ -56,9 +57,12 @@ $$
 $$
 ```
 
-Rule names are `Prefix-Name`: `L-` lexical, `Lay-` layout, `T-` typing,
-`Eq-` conversion, `G-` grades, `E-` effects, `El-` elaboration, `R-`
-reduction, `M-` macros, `C-` Cut.
+Rule names are `Prefix-Name` (§1.4.3): `L-` lexical (§2), `Lay-` layout
+(§3), `N-` names and modules (§5), `T-` typing (§6, §7), `Sub-` subtyping
+(§7.6), `Eq-` conversion (§7.5, §8, §9), `G-` grades (§8), `E-` effects
+(§9), `El-` elaboration (§10, §11), `El-D-` derived forms (§11.3), `R-`
+reduction (§12), `M-` macros (§13), `C-` Cut (§14). §14, §15 and §16 also
+number **requirements** (**Requirement 15.1.1.**).
 
 **Where each statement comes from.** A rule that the implementations
 agree on is stated plainly. Each chapter ends with **Sources**: the files
@@ -68,8 +72,14 @@ was written from, so a reader can check it.
 **Divergences.** Where the Rust compiler (`compiler/`), the bootstrap
 (`IdyllBoot/`), the reference interpreter (`idyll-eval/`), the runtimes or
 the docs disagree, or where something is unspecified, the text says so at
-that point with a tag, **[D-N.k]** (chapter N, the k-th), and the entry in
-[DIVERGENCES.md](DIVERGENCES.md) gives each side and the options. The spec
+that point with a tag, **[D-N.k]** (chapter N, the k-th), and its entry,
+`## D-N.k: title` in [divergences/NN.md](divergences/) (the file of chapter
+N, two digits), gives the spec's text, each side (**Rust compiler**,
+**IdyllBoot**, **Docs**, and **Runtimes** where they matter, with file and
+line) and the **Options**, and, where it applies, which conformance
+programs show it (**Programs**). [DIVERGENCES.md](DIVERGENCES.md) indexes
+every entry by kind and by whether it waits on a decision, soundness holes
+first. The spec
 does not pick a side for a divergence unless Chris has decided it; the
 entry says who decided and when. A spec statement that contradicts what a
 compiler does is not a fix to that compiler: the mismatch is reported.

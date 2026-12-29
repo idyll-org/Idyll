@@ -1,6 +1,5 @@
 -- spec: §13.2.4
 -- expect: reject coverage
--- divergence: D-13.2
 f : Int -> Int
 f 0 = 10
 @cfg(any())

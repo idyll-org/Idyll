@@ -1,6 +1,5 @@
 -- spec: §7.10.7, §7.15.5
 -- expect: accept
--- divergence: D-7.3
 data Void
 
 @terminating

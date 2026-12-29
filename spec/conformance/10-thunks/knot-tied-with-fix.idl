@@ -1,5 +1,6 @@
 -- spec: §10.4
 -- expect: value 12586269025
+-- divergence: D-10.2 (IdyllBoot)
 use Std.Thunk (Thunk)
 
 data Stream a = Cons a (Thunk (Stream a))

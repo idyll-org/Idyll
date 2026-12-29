@@ -1,6 +1,5 @@
 -- spec: §3.3.3 Lay-Mark-Handle [D-3.4]
 -- expect: reject parse
--- divergence: D-3.4
 -- Marking counts every `handle` the lexer read, before §3.6 decides which
 -- are names: the function `handle` on the first line makes the `with`
 -- below a handler's, and its equations are not read as a view's.

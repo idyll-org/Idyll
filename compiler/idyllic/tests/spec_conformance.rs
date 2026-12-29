@@ -62,7 +62,8 @@ enum Outcome {
 
 fn outcome(header: &Header, verdict: Verdict) -> Outcome {
     let tags = header.divergences.join(", ");
-    match (verdict, header.divergences.is_empty()) {
+    // a divergence of IdyllBoot's alone is no excuse for the Rust compiler
+    match (verdict, header.divergences.is_empty() || header.boot_only) {
         (Verdict::Pass, true) => Outcome::Pass,
         (Verdict::Pass, false) => Outcome::UnexpectedPass(tags),
         (Verdict::Fail(why), true) => Outcome::Fail(why),
@@ -503,8 +504,18 @@ fn a_header_names_divergences_and_more_than_one_section() {
     let h = read("-- spec: §7.3.2 T-App\n-- spec: §8.1\n-- expect: accept\n-- divergence: D-7.3, D-8.12\n").expect("read");
     assert_eq!(h.spec.len(), 2);
     assert_eq!(h.divergences, vec!["D-7.3".to_string(), "D-8.12".to_string()]);
+    assert!(!h.boot_only);
     // a comment of its own in the header is let be
     assert!(read("-- spec: §1\n-- why this is here\n-- expect: accept\n").is_ok());
+}
+
+#[test]
+fn a_divergence_of_idyllboot_alone_does_not_excuse_the_rust_compiler() {
+    let h = read("-- spec: §10.5\n-- expect: value 1\n-- divergence: D-10.2 (IdyllBoot)\n").expect("read");
+    assert_eq!(h.divergences, vec!["D-10.2".to_string()]);
+    assert!(h.boot_only);
+    assert!(matches!(outcome(&h, Verdict::Pass), Outcome::Pass));
+    assert!(matches!(outcome(&h, Verdict::Fail("no".into())), Outcome::Fail(_)));
 }
 
 #[test]

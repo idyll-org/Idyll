@@ -1,8 +1,8 @@
 # Choosing the dynamic semantics: operational or denotational
 
-**Status: a proposal, waiting on Chris's decision.** Chapter 12 is written
-once the choice is made. Everything else in the spec (grammar, typing,
-elaboration) does not depend on it.
+**Status: Decided by Chris on 2026-12-29: small-step operational semantics.**
+Chapter 12 ([12-dynamic.md](12-dynamic.md)) is written in that style. The
+rest of this file is the record of the proposal.
 
 ## What has to be described
 

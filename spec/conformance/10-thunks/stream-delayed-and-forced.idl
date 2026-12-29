@@ -1,5 +1,6 @@
 -- spec: §10.3 El-Delay; El-Force; §10.1.1
 -- expect: value 60
+-- divergence: D-10.2 (IdyllBoot)
 use Std.Thunk (Thunk)
 
 data Stream a = Cons a (Thunk (Stream a))

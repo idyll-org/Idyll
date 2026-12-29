@@ -1,0 +1,11 @@
+-- spec: §12.4.4 R-Proj; §12.3.1 values (cocase)
+-- expect: value 3
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)
+
+(nats 0).Tail.Tail.Tail.Head

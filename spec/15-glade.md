@@ -30,7 +30,7 @@ with the back end's reader (`cut::parse`, which is the grammar of §14.3), then
 removes positions and names (`cut::strip`), so that a program built to be
 debugged runs exactly as it would without them (§14.3.9). Glade lowers the
 program to AxCut with the back end's lowering, which refuses a `μ` where a
-value is wanted (R-Mu, §14.6.1), and compiles it to its bytecode.
+value is wanted (C-Read-Mu, §14.6.1), and compiles it to its bytecode.
 
 ## 15.3 The command line
 

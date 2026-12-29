@@ -93,6 +93,9 @@ pub struct Header {
     pub expect: Expect,
     /// the divergences it is known to fail by (`D-7.3`), if any
     pub divergences: Vec<String>,
+    /// the divergences are IdyllBoot's alone (`-- divergence: D-10.2 (IdyllBoot)`):
+    /// the Rust compiler is held to the program as if it named none
+    pub boot_only: bool,
 }
 
 /// One conformance program.
@@ -113,6 +116,7 @@ pub fn header(source: &str) -> Result<Header, String> {
     let mut expect: Option<Expect> = None;
     let mut output: Option<Vec<String>> = None;
     let mut divergences = Vec::new();
+    let mut boot_only = false;
     // (a byte order mark, as some editors begin a file with, is no token)
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     for line in source.lines().take_while(|l| l.starts_with("--")) {
@@ -136,6 +140,11 @@ pub fn header(source: &str) -> Result<Header, String> {
             };
             output.get_or_insert_with(Vec::new).push(text.to_string());
         } else if let Some(rest) = line.strip_prefix("-- divergence:") {
+            let (rest, only) = match rest.trim_end().strip_suffix("(IdyllBoot)") {
+                Some(rest) => (rest, true),
+                None => (rest, false),
+            };
+            boot_only |= only;
             let tags: Vec<&str> = rest.split([',', ' ']).filter(|t| !t.is_empty()).collect();
             if tags.is_empty() {
                 return Err("`-- divergence:` names no divergence".into());
@@ -161,7 +170,7 @@ pub fn header(source: &str) -> Result<Header, String> {
         (Some(_), Some(_)) => return Err("`-- | ` output lines, but the expectation is not `output`, `stop` or `exit`".into()),
         (Some(e), None) => e,
     };
-    Ok(Header { spec, expect, divergences })
+    Ok(Header { spec, expect, divergences, boot_only })
 }
 
 fn expectation(text: &str) -> Result<Expect, String> {

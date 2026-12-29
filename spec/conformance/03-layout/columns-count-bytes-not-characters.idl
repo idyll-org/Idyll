@@ -1,6 +1,5 @@
 -- spec: §3.2.2 [D-3.2]
 -- expect: reject parse
--- divergence: D-3.2
 -- Lined up by characters with `True`, the `_` is at byte column 24, left
 -- of the block's 25: the block ends, and the line is read as a new item.
 g : String -> Int

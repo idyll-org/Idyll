@@ -1015,8 +1015,9 @@ declaration says never changes what an earlier one means.
 
 ## 7.15 Soundness
 
-The following are conjectures: no proof exists, and chapter 12 (the
-reduction relation `M ⟶ M′`) is pending. They are stated so that a
+The following are conjectures: no proof exists. The reduction relation
+`M ⟶ M′` is §12.4, and §12.10 restates these with the dynamic side and
+lists where the known holes break them. They are stated so that a
 counterexample is recognisable as a bug.
 
 **Conjecture 7.15.1 (Subject reduction).** If `⊢ Σ`, `Γ ⊢ M : A ! ε` and
