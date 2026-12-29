@@ -986,7 +986,6 @@ fn a_parameter_called_otherwise_is_warned_of_where_it_is_bound() {
 }
 
 #[test]
-#[ignore = "known bug: with a `where`, the parser takes a last guard `| otherwise` to hold by its name, so a parameter of that name that is false runs its body"]
 fn a_guard_on_a_parameter_called_otherwise_with_a_where_still_tests_it() {
     // with a `where`, the last guard was once taken to hold by its name
     // alone, so `pick False 3` was 3, not the next equation's 7
@@ -997,7 +996,6 @@ fn a_guard_on_a_parameter_called_otherwise_with_a_where_still_tests_it() {
 }
 
 #[test]
-#[ignore = "known bug: with a `where`, the parser takes a last guard `| otherwise` to hold by its name, though the `where` binds it"]
 fn a_where_that_binds_otherwise_is_what_its_guard_tests() {
     hides_and_is("pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n", "79");
 }
