@@ -128,6 +128,7 @@ pub mod prune;
 mod positivity;
 mod sequences;
 mod termination;
+mod thunks;
 mod tests;
 pub mod typer;
 mod unify;

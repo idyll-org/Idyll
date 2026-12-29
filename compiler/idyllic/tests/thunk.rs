@@ -105,3 +105,22 @@ fn it_runs_on_the_runtime() {
         }
     }
 }
+
+// with `delay` and `force` put in by the checker, the same cells: a stream
+// whose tail is kept, run by Cut's interpreter and on the runtime
+#[test]
+fn delay_and_force_put_in_lower_as_written_ones_do() {
+    let src = "use Std.Thunk (Thunk)\n\n\
+               data Stream a = Cons a (Thunk (Stream a))\nuse Stream.*\n\n\
+               nats : Int -> Stream Int\nnats n = Cons n (nats (n + 1))\n\n\
+               nth : Int -> Stream a -> a\nnth n (Cons x t)\n  | n < 1 = x\n  | otherwise = nth (n - 1) t\n\n\
+               nth 30 (nats 12)\n";
+    assert!(cut(src).contains("#delay"));
+    assert_eq!(answer(src, 1_000_000), "42");
+    let out = pipeline::run(src, &OPTS);
+    match &out.evaluation {
+        Some(Evaluation::Value(v)) => assert_eq!(v, "42"),
+        Some(Evaluation::Failed(why)) if why.contains("needs `glade`") => {}
+        other => panic!("ran to {other:?}"),
+    }
+}
