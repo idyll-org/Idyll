@@ -286,6 +286,20 @@ fn places(tokens: &Value) -> Vec<(u64, u64, u64)> {
     data.chunks(5).map(next).collect()
 }
 
+/// The same, with those that only a character is between made one: what a
+/// path's last name means decides whether the path is one token, `A.B.C`, or
+/// that name has its own.
+fn joined(tokens: &Value) -> Vec<(u64, u64, u64)> {
+    let mut out: Vec<(u64, u64, u64)> = Vec::new();
+    for (line, col, len) in places(tokens) {
+        match out.last_mut() {
+            Some((l, c, n)) if *l == line && *c + *n + 1 == col => *n = col + len - *c,
+            _ => out.push((line, col, len)),
+        }
+    }
+    out
+}
+
 /// Whether semantic tokens are pieces of the lines of `text`, in order, each
 /// in the file's code, and none cuts a name: of a literate file, `code` is
 /// its cells, the ones that are no part of its module too, each with where
@@ -390,7 +404,7 @@ fn edited_is_fresh(
             }
             // what a name means, in a file that does not parse, is as it was
             // when it did: one just opened has no such time
-            if places(a) != places(b) {
+            if joined(a) != joined(b) {
                 return differ("where the colours are", a, b);
             }
         }

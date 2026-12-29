@@ -32,12 +32,17 @@ fn known_bug_a_handler_goes_on_in_a_case() {
 }
 
 /// What a type variable stands for can be told by an alternative of a `case`
-/// (as with the clause above, where what is matched is not a variable, it is).
+/// (as with the clause above, where what is matched is not a variable, it is);
+/// and a number in one can be of what it is told outside it.
 #[test]
 #[ignore = "known bug: the type of an argument is not found in the alternatives of a case"]
 fn known_bug_a_type_is_found_in_an_alternative() {
     let f = "f : {a : Type} -> Maybe a -> Int\nf _ = 0\n\n";
-    come_to(&[(&format!("{f}g : Bool -> Int\ng b = f (if b then Just 1 else Nothing)\n\ng True\n"), "0")]);
+    let same = "same : {a : Type} -> List a -> List a -> List a\nsame xs _ = xs\n\n";
+    come_to(&[
+        (&format!("{f}g : Bool -> Int\ng b = f (if b then Just 1 else Nothing)\n\ng True\n"), "0"),
+        (&format!("{same}g : (Int, Int) -> List (Maybe Float32)\ng p = same (case p of (_, _) -> Just 0.5 :: Nil) Nil\n\ng (1, 2)\n"), "(Just 0.5) :: Nil"),
+    ]);
 }
 
 /// The effects a term is found to have, where something in it can have any,
