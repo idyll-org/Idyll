@@ -41,9 +41,11 @@ fn mismatched(why: &str) -> bool {
     each_error(why, |e| e.starts_with("type mismatch") && e.lines().filter(|l| l.contains("-- ")).any(applied))
 }
 
-/// That effects not known yet, `?0`, are declared `@many`.
+/// That effects not known yet, `?0`, or none at all, `{}`, which they were
+/// found to be since, are declared `@many`.
 fn resumed(why: &str) -> bool {
-    each_error(why, |e| e.starts_with("these effects may be resumed more than once") && e.contains("stands for effects resumed at most once, and ?"))
+    let unknown = |e: &str| ["?", "{} "].iter().any(|row| e.contains(&format!("stands for effects resumed at most once, and {row}")));
+    each_error(why, |e| e.starts_with("these effects may be resumed more than once") && unknown(e))
 }
 
 /// That a data type, moved, has a constructor in one of its own's types that
@@ -124,7 +126,9 @@ mod tests {
     fn effects_not_known_yet_are_known_and_others_not() {
         let of = |effects: &str| format!("Error: these effects may be resumed more than once\n  `-- the implicit argument e stands for effects resumed at most once, and {effects} has an operation declared @many\n");
         assert_eq!(bug(&of("?0")), Some("known_bug_effects_not_known_yet_are_not_many"));
+        assert_eq!(bug(&of("{}")), Some("known_bug_effects_not_known_yet_are_not_many"));
         assert_eq!(bug(&of("Choose")), None);
+        assert_eq!(bug(&of("{Choose}")), None);
     }
 
     #[test]
