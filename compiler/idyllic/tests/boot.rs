@@ -3058,12 +3058,31 @@ fn boot_builds_with_lingua_as_the_driver_does() {
 /// What the derives written in Idyll of a build write and say, held to
 /// this compiler's (docs/ELAB.md): a build of each package of the tree's
 /// `derives/` (`driver::derive_cases`): `tests/derives.rs`'s programs, and
-/// corners, those whose derive runs out of steps, gives up, writes what is
-/// not Idyll or an expression, is not in scope or is no derive among them.
+/// corners, those whose derive gives up, writes what is not Idyll or an
+/// expression, is not in scope or is no derive among them. (One that runs out
+/// of steps is [`boot_stops_a_derive_that_never_ends_as_this_compiler_does`]'s.)
 #[test]
 fn boot_derives_as_this_compiler_does() {
     let t = DriverTree::new("derive");
     agree_on(boot(), &["derive"], &[], &driver::derive_cases(&t.dir), derive_case, trimmed);
+}
+
+/// A derive that never ends is stopped, and said to have run away, as this
+/// compiler's is. `IdyllBoot/` takes half an hour over the steps a derive may
+/// take, so this is run at night (`.github/workflows/properties.yml`).
+#[test]
+#[ignore = "takes half an hour: run at night"]
+fn boot_stops_a_derive_that_never_ends_as_this_compiler_does() {
+    let t = DriverTree::new("derive-spin");
+    agree_on(boot(), &["derive"], &[], &driver::derive_that_never_ends(&t.dir), derive_case, trimmed);
+}
+
+/// As many steps as this compiler gives a derive, `IdyllBoot/` does.
+#[test]
+fn boot_gives_a_derive_as_many_steps_as_this_compiler_does() {
+    let source = std::fs::read_to_string(repo().join("IdyllBoot/src/Derives.idl")).expect("IdyllBoot/'s derives");
+    let given = source.lines().find_map(|l| l.strip_prefix("deriveFuel = "));
+    assert_eq!(given, Some(idyllic::derive::FUEL.to_string().as_str()));
 }
 
 /// What `derive` writes of a case (see [`boot_derives_as_this_compiler_does`]):

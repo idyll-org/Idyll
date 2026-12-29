@@ -6,6 +6,7 @@
 #
 #   scripts/boot-tests.sh build DIR     both, put in DIR
 #   scripts/boot-tests.sh part N DIR    part N of the tests, with what is there
+#   scripts/boot-tests.sh night DIR     those too long for a pull request
 #
 # Without parts: `cargo test --test boot`, in compiler/.
 set -eu
@@ -38,6 +39,11 @@ boot_runs_out_of_fuel_as_idyll_eval
 '
 last=4
 
+# Those run at night (.github/workflows/properties.yml), `#[ignore]`d
+night='
+boot_stops_a_derive_that_never_ends_as_this_compiler_does
+'
+
 usage() {
   sed -n 's/^#   //p' "$0" >&2
   exit 2
@@ -62,7 +68,7 @@ part() {
   chmod +x "$dir/tests" "$dir/IdyllBoot"
   # a name that is no test's would be run by no part, and say nothing
   all=$("$dir/tests" --list | sed -n 's/: test$//p')
-  for name in $part1 $part2 $part3; do
+  for name in $part1 $part2 $part3 $night; do
     printf '%s\n' "$all" | grep -qx "$name" || { echo "boot-tests.sh: there is no test $name" >&2; exit 1; }
   done
   # where cargo runs them, on the stack it gives them (.cargo/config.toml)
@@ -74,6 +80,7 @@ part() {
     1) exec "$dir/tests" --exact $part1 ;;
     2) exec "$dir/tests" --exact $part2 ;;
     3) exec "$dir/tests" --exact $part3 ;;
+    night) exec "$dir/tests" --exact --ignored $night ;;
     "$last")
       skip=
       for name in $part1 $part2 $part3; do skip="$skip --skip $name"; done
@@ -86,5 +93,6 @@ part() {
 case ${1-} in
   build) [ $# = 2 ] || usage; build "$2" ;;
   part) [ $# = 3 ] || usage; part "$2" "$3" ;;
+  night) [ $# = 2 ] || usage; part night "$2" ;;
   *) usage ;;
 esac
