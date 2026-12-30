@@ -810,6 +810,33 @@ does not terminate. `f 0 = …; f n = f (n − 1)` is not seen to terminate
 `compiler/idyllic-typecheck/src/termination.rs:750–960`;
 `IdyllBoot/src/Termination.idl:585–845`.)
 
+**Natural numbers counted down.** A variable is **known to be of** a type
+`D` of natural numbers (§6.6.4, Std's `Nat` or a program's own) when it is
+a parameter whose lambda's note gives its type as `D`, or the field of
+`D`'s successor matched in a `case`. Such a variable `x` gets a fact
+from any test of a `case` whose alternatives are `True` and `False`,
+whatever the test is: the test is computed with `x` each number of `D`
+from the least a fact already gives (`0` at first) up, with every other
+variable standing for itself, and a call of a trait's method at an
+instance that is a record written out made that field of it (so `==`,
+`>` and `!=` compute as their instances say). Where it gives the same
+`Bool` `b` for each of them up to `k − 1`, `k` being at most the least
+plus `4`, the branch for the other `Bool` knows that `x ≥ k`. A test that
+gives a `Bool` whatever `x` is says nothing of `x`.
+
+Then `Param(k) ↦ (Param(i), Smaller)` also when the argument is no
+variable split out of a parameter, a fact says that `x ≥ c` (`c ≥ 1`) for
+an `x` that is `pᵢ` or a piece of it, and the argument, computed with `x`
+standing for `c` more than a new variable `y` (`S (S y)` for `c = 2`),
+comes to `y` plus less than `c`. So `i − 1` is smaller than `i` where
+`i == 0` is `False`, or `i > 0` or `i != 0` is `True`; `pred i` is too;
+and so is `i − 2` where `i < 2` is `False`. The test and the subtraction
+are computed, not trusted, so a program's own count down is seen as Std's
+is. `f n = f (n − 1)`, with no test, is not seen to terminate: `0 − 1` is
+`0`. (`nat_floors`, `nat_smaller`, `nat_params`,
+`compiler/idyllic-typecheck/src/termination.rs`; IdyllBoot does not yet
+do this [D-7.9].)
+
 **7.10.4 The size-change test.** Summaries compose: following a call
 `f → g` with `G₁` and then `g → h` with `G₂` gives `f → h` with
 `G₂ ∘ G₁`, mapping a slot of `h` to the slot of `f` its source's source
@@ -839,7 +866,9 @@ A group seen to terminate only so is accepted, but stays **opaque**.
   codomain at or after that point (`declares_div`,
   `compiler/idyllic-typecheck/src/elab.rs:2109`). Otherwise the program is
   refused (`MayNotTerminate`: "f may not terminate") [D-7.6], the error saying
-  whether an `Int` was counted with no test, or past the end of `Int`.
+  whether an `Int` was counted with no test, or past the end of `Int`, or
+  a natural number counted down with no test that it is not zero (where
+  it says to match on the successor, or to test for zero first).
   A recursive definition of arity `0` cannot declare `Div` [D-7.2];
 - a call that runs only inside a lambda or a `cocase` method whose own
   type says `! Div` (`tail : () → Stream ! Div`) is left out of the
