@@ -26,7 +26,9 @@ Idyll programming language:
    rewritten before it is checked.
 6. **Cut and the runtimes**: the intermediate language a compiler hands a
    runtime, and what every runtime must do with it (§14); what is particular
-   to Glade (§15) and to Silo (§16).
+   to Glade (§15) and to Silo (§16); and AxCut, the lower language Glade and
+   Silo compile Cut through (§17), which binds those two runtimes and is not
+   part of the language.
 
 **1.1.2 The standard library.** `Std` is specified only where the language
 depends on it:
@@ -300,6 +302,7 @@ specification it belongs to:
 | `R-` | reduction: the steps of the dynamic semantics | §12 |
 | `M-` | macros, derives, `@cfg`, `includeStr` | §13 |
 | `C-` | Cut: representations and well-formedness | §14 |
+| `AX-` | AxCut: well-formedness (`AX-WF-`, `AX-Rep-`), the machine, linearity (`AX-L-`); binds Glade and Silo only | §17 |
 
 §4 states no named rules: its grammar is its rules. Chapter 3 also names
 its layout errors (`Lay-Err-Brace`, `Lay-Err-End`, `Lay-Err-Nested`, §3.7); those are names

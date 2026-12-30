@@ -26,6 +26,7 @@ disagreement is written down (see *Divergences*), not settled silently.
 | 14 | [14-cut.md](14-cut.md) | Cut, the intermediate language the runtimes take | draft |
 | 15 | [15-glade.md](15-glade.md) | Glade, the bytecode runtime | draft |
 | 16 | [16-silo.md](16-silo.md) | Silo, the native runtime | draft |
+| 17 | [17-axcut.md](17-axcut.md) | AxCut, the lower IR of Glade and Silo (binds those two runtimes; not part of the language) | draft |
 | — | [DIVERGENCES.md](DIVERGENCES.md) | Index of every divergence: where the spec, the docs, the compilers and the runtimes disagree | living |
 | — | [divergences/](divergences/) | The divergence entries, one file per chapter (`divergences/NN.md`) | living |
 | — | [conformance/](conformance/) | Programs every implementation must agree on | living |
@@ -61,8 +62,8 @@ Rule names are `Prefix-Name` (§1.4.3): `L-` lexical (§2), `Lay-` layout
 (§3), `N-` names and modules (§5), `T-` typing (§6, §7), `Sub-` subtyping
 (§7.6), `Eq-` conversion (§7.5, §8, §9), `G-` grades (§8), `E-` effects
 (§9), `El-` elaboration (§10, §11), `El-D-` derived forms (§11.3), `R-`
-reduction (§12), `M-` macros (§13), `C-` Cut (§14). §14, §15 and §16 also
-number **requirements** (**Requirement 15.1.1.**).
+reduction (§12), `M-` macros (§13), `C-` Cut (§14), `AX-` AxCut (§17). §14,
+§15, §16 and §17 also number **requirements** (**Requirement 15.1.1.**).
 
 **Where each statement comes from.** A rule that the implementations
 agree on is stated plainly. Each chapter ends with **Sources**: the files
@@ -97,3 +98,6 @@ elaborates to Core: the meaning of a surface program is the meaning of the
 Core it elaborates to. Chapter 12 says what Core computes. Chapter 13 says
 how macros and derives rewrite a program before it is checked. Chapters
 14–16 say what the runtimes must do with the Cut a program is lowered to.
+Chapter 17 defines AxCut, which Glade and Silo lower Cut to and compile: it
+holds those two runtimes to one definition, and leaves any other runtime
+free to compile Cut its own way.
