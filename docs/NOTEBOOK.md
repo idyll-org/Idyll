@@ -279,7 +279,10 @@ selected, `c` does that and inserts, `y` copies, `p` `P` paste after and
 before, `u` `U` undo and redo, `i` `a` `I` `A` insert, `o` `O` open a line
 below or above, `K` says what the name at the cursor is, `gd` goes to its
 definition, `Space l` is the language menu, and `Esc` drops what is
-selected. In insert mode keys type, the arrows move (and cross into the
+selected. `v` is select mode, as Helix's: each move then takes the
+selection along (`j` `k` stay in the cell), `y` `d` `c` act on what is
+selected and go back to normal mode, and `v` or `Esc` go back too (`Esc`
+dropping the selection); the status line says `SELECT`. In insert mode keys type, the arrows move (and cross into the
 text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
 the last one (in a cell, two more after `=` or the word `where`, `of` or
 `let`), `Tab` is two
@@ -508,9 +511,8 @@ completion while typing, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the
 debugger, packaging and the GUI. The cursor edits one cell or stretch of
 text at a time, and what `u` would undo is forgotten when it moves into
-another (coming back too); what `y` copied goes with it, and to another notebook open. There is no
-`v` select mode yet: `x` selects a line, again the next, and `w` `b` `e` a
-word; what is selected stays selected after `y`, as in Helix, until `Esc`.
+another (coming back too); what `y` copied goes with it, and to another notebook open. What is
+selected stays selected after `y`, as in Helix, until `Esc`.
 Copying reaches the notebooks open here, not the system's clipboard. Hover and go to definition read a notebook in a package's folder
 on its own, with Std, as the language server reads a file that is none
 of the package's modules, so a name of the package's own is not found

@@ -3755,6 +3755,7 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Select => "SELECT  h j k l w b e extend · x the line · y copy · d delete · c change · v or Esc back".into(),
                 Mode::Normal if self.tour.is_some() => "NORMAL  i insert · Space menu · Space r run · Tab the try box · Space T n next · : prompt · :q quit".into(),
                 Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
                 Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
@@ -4075,6 +4076,19 @@ mod tests {
         press(&mut v, "B");
         let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(step.open, Some(dir.join("B.lidl")));
+    }
+
+    #[test]
+    fn v_in_a_cell_says_select_mode_on_the_status_line() {
+        let mut v = view();
+        press(&mut v, "jjjv");
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Select));
+        assert!(status(&mut v).starts_with("SELECT"), "{}", status(&mut v));
+        assert_eq!(v.cursor_style(), Some(Mode::Select));
+        // j takes the selection to the next line, in the cell
+        press(&mut v, "jy");
+        assert_eq!(v.take_register(), "steps : Int -> Int\ns");
+        assert!(status(&mut v).starts_with("NORMAL"));
     }
 
     #[test]
