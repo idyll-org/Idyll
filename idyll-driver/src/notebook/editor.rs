@@ -4,8 +4,8 @@
 //!
 //! Two modes, as Helix has them. In **normal** mode keys move and act:
 //! `h` `j` `k` `l` (and the arrows), `w` `b` `e` by words, `gh` `gl` to
-//! the line's ends, `gg` `ge` to the cell's, `gd` to the definition of the
-//! name at the cursor and `K` says what it is (the view asks the language
+//! the line's ends, `gg` `ge` to the cell's, `gn` `gp` to the next or the last
+//! notebook open, `gd` to the definition of the name at the cursor and `K` says what it is (the view asks the language
 //! server); `x` selects the line (again,
 //! the next too), `d` deletes what is selected, or the character under the
 //! cursor, `c` does that and inserts, `y` copies and `p` `P` paste after
@@ -41,6 +41,9 @@ pub enum Edit {
     Hover,
     /// `g d`: go to the definition of the name at the cursor
     Definition,
+    /// `g n`, `g p`: the next or the last notebook open (buffer)
+    NextBuffer,
+    PreviousBuffer,
     /// `k` or `Up` on the first line: the cursor would go above the text,
     /// at `column`, the column `j` and `k` keep to; it has not moved
     Above { column: usize },
@@ -103,6 +106,11 @@ impl CellEditor {
     pub fn with_register(mut self, register: String) -> Self {
         self.register = register;
         self
+    }
+
+    /// Take `register` as what `p` pastes, in place of what it was.
+    pub fn set_register(&mut self, register: String) {
+        self.register = register;
     }
 
     /// What `y` and `d` copied, taken out of the editor to hand on to the
@@ -401,6 +409,8 @@ impl CellEditor {
                 KeyCode::Char('h') => self.cursor = self.line_start(line),
                 KeyCode::Char('l') => self.cursor = self.line_end(line),
                 KeyCode::Char('d') => return Edit::Definition,
+                KeyCode::Char('n') => return Edit::NextBuffer,
+                KeyCode::Char('p') => return Edit::PreviousBuffer,
                 _ => {}
             }
             self.anchor = None;

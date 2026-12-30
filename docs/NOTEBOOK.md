@@ -185,7 +185,10 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space c d`, `Space c u` | Delete the cursor's cell, its output with it; bring back the cell deleted last. |
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space e` | Show the file tree, and go to it, or hide it. |
-| `Space f` | Open a file by name, from a picker that floats over the notebook. |
+| `Space f` | Open a file by name, from a picker that floats over the notebook: beside the notebooks open already, as a buffer, as Helix opens one. |
+| `g n` `g p`, `:bn` `:bp` | The next or the last notebook open, each as it was left; the header says which of how many open it is. What `y` copied goes with you, for `p` there. |
+| `Space b` | Choose among the notebooks open, from a picker. |
+| `:bc` | Close this notebook (saved already), and show the next open. |
 | `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
 | `Space i` | The cursor's cell at each stage of the compiler, in the side pane. |
 | `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
@@ -324,7 +327,7 @@ or else the first name the cell declares. The next key puts the card away;
 
 **Go to definition.** `gd` in a cell, in normal mode (or `Space l d`
 there), moves the cursor to where the name at it is defined: in this
-notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened; and
+notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened beside this one (`g p` comes back); and
 anywhere else, Std or the prelude say, the status line says where
 (`path:line`).
 
@@ -505,7 +508,10 @@ completion while typing, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the
 debugger, packaging and the GUI. The cursor edits one cell or stretch of
 text at a time, and what `u` would undo is forgotten when it moves into
-another (coming back too); what `y` copied goes with it. Hover and go to definition read a notebook in a package's folder
+another (coming back too); what `y` copied goes with it, and to another notebook open. There is no
+`v` select mode yet: `x` selects a line, again the next, and `w` `b` `e` a
+word; what is selected stays selected after `y`, as in Helix, until `Esc`.
+Copying reaches the notebooks open here, not the system's clipboard. Hover and go to definition read a notebook in a package's folder
 on its own, with Std, as the language server reads a file that is none
 of the package's modules, so a name of the package's own is not found
 there yet; and going to a definition in another notebook
