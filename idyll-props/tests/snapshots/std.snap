@@ -72,6 +72,8 @@ constructor List.Nil : {a : Type} -> List a
 constructor Maybe.Just : {a : Type} -> (_ : [1] a) -> Maybe a
 constructor Maybe.Nothing : {a : Type} -> Maybe a
 constructor Mul.Mul : {a : Type} -> (* : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Mul a
+constructor Nat.S : (_ : [1] Nat) -> Nat
+constructor Nat.Z : Nat
 constructor Num.Num : {a : Type} -> (#super0 : [1] Add a) -> (#super1 : [1] Sub a) -> (#super2 : [1] Mul a) -> Num a
 constructor Pair.Pair : {a : Type} -> {b : Type} -> (_ : [1] a) -> (_ : [1] b) -> (a, b)
 constructor PartialEq.PartialEq : {a : Type} -> (== : [1] a -> a -> Bool) -> (!= : [1] a -> a -> Bool) -> PartialEq a
@@ -312,6 +314,7 @@ type Integer : (a : Type) -> Type
 type List : (a : Type) -> Type
 type Maybe : (a : Type) -> Type
 type Mul : (a : Type) -> Type
+type Nat : Type
 type Num : (a : Type) -> Type
 type Pair : (a : Type) -> (b : Type) -> Type
 type PartialEq : (a : Type) -> Type
@@ -1832,8 +1835,6 @@ compareEqual : (n : [0..1] Nat) -> (m : [0..1] Nat) -> (_ : [0..1] Eq Ordering (
 compareFlip : (n : [0..1] Nat) -> (m : [0..1] Nat) -> Eq Ordering (compare m n) (invert (compare n m))
 compareSelf : (n : [1] Nat) -> Eq Ordering (compare n n) Equal
 compareTrans : (n : [0..1] Nat) -> (m : [0..1] Nat) -> (k : [0..1] Nat) -> (_ : [0..1] Eq Ordering (compare n m) Less) -> (_ : [0..1] Eq Ordering (compare m k) Less) -> Eq Ordering (compare n k) Less
-constructor Nat.S : (_ : [1] Nat) -> Nat
-constructor Nat.Z : Nat
 decEq : (n : [0..1] Nat) -> (m : [0..1] Nat) -> Dec (Eq Nat n m)
 double : (_ : [1] Nat) -> Nat
 equal : (_ : [0..1] Nat) -> (_ : [0..1] Nat) -> Bool
@@ -1864,7 +1865,6 @@ succInjective : {n : Nat} -> {m : Nat} -> (_ : [1] Eq Nat (S n) (S m)) -> Eq Nat
 times : (_ : [1] Nat) -> Nat -> Nat
 timesIs : (n : [0..1] Nat) -> (m : [1] Nat) -> Eq Nat (times n (unbox (copied m))) (times n m)
 toInt : (_ : [1] Nat) -> Int
-type Nat : Type
 zeroNotSucc : {m : Nat} -> (_ : [1] Eq Nat Z (S m)) -> Void
 
 # Std.Num.Sized

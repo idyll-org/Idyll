@@ -5019,7 +5019,8 @@ what works on it.
 | `Std.Macro`, `Std.Elab` | for [macros](#macros) and derives written in Idyll: tokens (`TokenTree`), `quote!`, the effect `Expand`; a declaration as data (`Data`, `Ctor`, `Term`, `Decl`), the effect `Elab` |
 
 A module and its type share a name, so its constructors are
-`Std.Num.Nat.Nat.Z`, or bare after `use Std.Num.Nat.Nat.*`.
+`Std.Num.Nat.Nat.Z`, or bare after `use Std.Num.Nat.Nat.*`. The type itself
+is in the prelude, so `Nat`, `Nat.Z` and `Nat.S` need no `use`.
 
 ```idris
 > use Std.Collections.List (map, sum, reverse, length)
