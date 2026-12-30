@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 102 divergences: 53 undecided design, 12 compiler bug, 11 runtime disagreement, 10 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 6 IdyllBoot gap, 1 decided (D-14.3); 86 need a decision.
+**Counts**: 109 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 6 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
 
 ## Soundness holes
 
@@ -218,3 +218,15 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-16.2](divergences/16.md#d-162-silos-executables-can-sample-themselves-which-the-tutorial-says-they-cannot) | Silo's executables can sample themselves, which the tutorial says they cannot | docs out of date | yes |
 | [D-16.3](divergences/16.md#d-163-glade-and-silo-answer-processcovered-differently) | Glade and Silo answer `Process.covered` differently | runtime disagreement | yes |
 | [D-16.4](divergences/16.md#d-164-the-host-functions-of-a-library-are-documented-in-a-file-that-does-not-exist) | The host functions of a library are documented in a file that does not exist | docs out of date | yes |
+
+### §17 AxCut ([divergences/17.md](divergences/17.md))
+
+| Id | Title | Kind | Needs Chris's decision |
+| --- | --- | --- | --- |
+| [D-17.1](divergences/17.md#d-171-the-crate-calls-sym-repstr-and-documents-it-as-a-string) | The crate calls `sym` `Rep::Str`, and documents it as a String | docs out of date | no |
+| [D-17.2](divergences/17.md#d-172-the-machines-documentation-is-out-of-date) | The machine's documentation is out of date | docs out of date | no |
+| [D-17.3](divergences/17.md#d-173-the-machine-performs-few-of-the-worlds-operations) | The machine performs few of the world's operations | runtime disagreement | no |
+| [D-17.4](divergences/17.md#d-174-the-machine-takes-a-default-arm-or-the-true-branch-where-the-chapter-is-stuck) | The machine takes a default arm, or the true branch, where the chapter is stuck | runtime disagreement | no |
+| [D-17.5](divergences/17.md#d-175-a-program-carries-no-arities-so-arms-and-methods-are-held-to-them-only-while-it-runs) | A program carries no arities, so arms and methods are held to them only while it runs | undecided design | yes |
+| [D-17.6](divergences/17.md#d-176-glades-docscutmd-calls-axcut-linear) | Glade's `docs/CUT.md` calls AxCut linear | docs out of date | no |
+| [D-17.7](divergences/17.md#d-177-the-lowering-gives--for-an-erased-value-where-a-binder-of-another-representation-takes-it) | The lowering gives `()` for an erased value where a binder of another representation takes it | compiler bug | no |

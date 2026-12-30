@@ -37,8 +37,9 @@ program reached [D-16.3].
 
 Silo reads one file of Cut text, version 0, with the back end's reader
 (`cut::parse`), removes positions and names (`cut::strip`), and lowers it to
-AxCut with the back end's lowering (`cut::lower::executable`, which also
-refuses a `μ` where a value is wanted, C-Read-Mu). What it builds of a program
+AxCut (§17) with the back end's lowering (`cut::lower::executable`, §17.8.1,
+which also refuses a `μ` where a value is wanted, C-Read-Mu): the same
+lowering Glade uses, so the two compile one program of AxCut. What it builds of a program
 written to be debugged is, to the byte, what it builds of the same program
 without positions and names.
 
@@ -134,13 +135,13 @@ refers to (`silo_<fingerprint>`), and the program does not link.
 
 ## 16.4 How Silo runs a program
 
-**Note.** This section describes Silo's design (`docs/SILO.md`); it imposes
-nothing beyond Requirement 16.1.1, but says where a conforming Silo could go
-wrong.
+**Note.** This section describes Silo's design (`docs/SILO.md`); beyond
+Requirement 16.1.1, the requirements it names and Requirement 16.4.3 at its
+end, it imposes nothing, but says where a conforming Silo could go wrong.
 
-- **Linearised, counted.** AxCut is made linear: every copy and drop of a
-  reference is explicit (`crates/silo-llvm/src/linear.rs`), and counting is
-  never atomic, since a block belongs to one thread's heap. A value nothing
+- **Linearised, counted.** AxCut is made linear (§17.7): every copy and drop
+  of a reference is explicit (`crates/silo-llvm/src/linear.rs`), and counting
+  is never atomic, since a block belongs to one thread's heap. A value nothing
   else holds is reused in place (an array updated, a constructor rebuilt in
   the block of the one taken apart): **Requirement 16.4.1.** reuse must never
   be observable (§14.9.9). Only a program that can tie a cycle carries a
@@ -170,6 +171,19 @@ wrong.
   `<name>.1.ll`, ...; removed unless `SILO_KEEP_IR` is set); an object is
   compiled again only when its unit's text changes (`<name>.units`).
   **Requirement 16.4.2.** Reusing an object must not change the outcome.
+
+**Requirement 16.4.3 (AxCut, made linear).** Silo must compile, for every
+program P of Cut it accepts, the program of AxCut that the lowering of
+§17.8.1 makes of P (Requirement 17.2.1), made linear as §17.7 says: the
+linear form it compiles must hold to the ownership rules of §17.7.3 in every
+block that can run, and must erase to that program and compute its outcome
+on the machine of §17.6 (Requirement 17.7.5). The lowering must keep Cut's
+meaning (Requirement 17.8.2). What Silo adds on top of AxCut is its own: the
+linearization (sharing, erasing, borrowed parameters and the copies of
+blocks that own them, reuse in place), the LLVM IR, the native stack on
+which it keeps the continuations the lowering says are frames, and its
+handling of the tables of Requirement 17.8.3. **Note.** The AxCut `silo emit
+axcut` prints is the back end's, unchanged (§17.11).
 
 ## 16.5 Profile-guided builds
 
@@ -239,6 +253,11 @@ of a package with exports writes it under the package's
 
 ## 16.8 How Silo is held to the specification
 
+**Note.** What Silo compiles is held to chapter 17 by Idyll's
+`idyll-eval/tests/axcut.rs`: the AxCut of each program to §17.4, and Silo's
+linear form of it (`silo_llvm::linear::program`) to §17.7's ownership rules
+(§17.11).
+
 **Note.** Silo's own tests build every program of Idyll's Cut corpus
 (`tests/corpus`) with `silo` and hold what it prints, answers and how it
 exits to the reference interpreter's answers (`crates/silo-cli/tests/corpus.rs`),
@@ -260,6 +279,8 @@ D-16.1.
   `export_table`, `divide`), `linear.rs`; `crates/silo/src/lib.rs`
   (`silo_export_run`, `silo_failed`, ...), `native.rs`, `prims.rs`,
   `sched.rs`, `profile.rs`, `overflow.rs`, `build.rs`.
+- AxCut and its linear form, what Silo compiles: chapter 17 and its sources
+  (§17.13).
 - Idyll: `TUTORIAL.md` (Compiling to native code; Profiles: Glade and Silo;
   Profile-guided release builds; Calling C), `docs/MOBILE.md`,
   `compiler/idyllic/src/runtime.rs`, `idyll-eval/tests/spec.rs`, `README.md`.

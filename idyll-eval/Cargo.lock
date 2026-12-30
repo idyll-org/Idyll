@@ -108,7 +108,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "axcut"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
+source = "git+https://github.com/idyll-org/Glade?rev=2b51d744e07135c7740171a3d6a50cd9bd771342#2b51d744e07135c7740171a3d6a50cd9bd771342"
 dependencies = [
  "cut-intern",
  "cut-rt",
@@ -223,7 +223,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "cut"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
+source = "git+https://github.com/idyll-org/Glade?rev=2b51d744e07135c7740171a3d6a50cd9bd771342#2b51d744e07135c7740171a3d6a50cd9bd771342"
 dependencies = [
  "axcut",
  "cut-intern",
@@ -235,7 +235,7 @@ dependencies = [
 [[package]]
 name = "cut-intern"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
+source = "git+https://github.com/idyll-org/Glade?rev=2b51d744e07135c7740171a3d6a50cd9bd771342#2b51d744e07135c7740171a3d6a50cd9bd771342"
 dependencies = [
  "lasso",
  "once_cell",
@@ -245,7 +245,7 @@ dependencies = [
 [[package]]
 name = "cut-rt"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
+source = "git+https://github.com/idyll-org/Glade?rev=2b51d744e07135c7740171a3d6a50cd9bd771342#2b51d744e07135c7740171a3d6a50cd9bd771342"
 dependencies = [
  "cut-intern",
  "cut-span",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "cut-span"
 version = "0.1.0"
-source = "git+https://github.com/idyll-org/Glade?rev=b17afe0548afe86f22e9ebb7be2558e96e11f932#b17afe0548afe86f22e9ebb7be2558e96e11f932"
+source = "git+https://github.com/idyll-org/Glade?rev=2b51d744e07135c7740171a3d6a50cd9bd771342#2b51d744e07135c7740171a3d6a50cd9bd771342"
 dependencies = [
  "chumsky",
  "serde",
@@ -382,6 +382,7 @@ dependencies = [
  "idyllic-diagnostics",
  "idyllic-typecheck",
  "idyllic-world",
+ "silo-llvm",
 ]
 
 [[package]]
@@ -855,6 +856,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "silo-llvm"
+version = "0.1.1"
+source = "git+https://github.com/idyll-org/Silo?rev=4121e1056faea583f6754da4fa8b96b6ab51eec2#4121e1056faea583f6754da4fa8b96b6ab51eec2"
+dependencies = [
+ "axcut",
+ "cut-intern",
+ "cut-rt",
+]
 
 [[package]]
 name = "smallvec"

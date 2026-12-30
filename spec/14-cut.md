@@ -43,8 +43,10 @@ Cut is also a contract between Idyll and the back end Glade and Silo share
 (the crates `cut`, `axcut` and `cut-rt` in Glade's repository), which another
 language's front end could use. This chapter specifies Cut *as Idyll uses
 it*. Where the back end's own document (`docs/CUT.md` in Glade's repository)
-describes more, such as records or a second lower IR (AxCut), that is noted
-as such and is not required of an Idyll front end.
+describes more, such as records, that is noted as such and is not required
+of an Idyll front end. The lower IR Glade and Silo compile Cut through,
+AxCut, is defined in chapter 17, which binds those two runtimes only: what
+this chapter requires of a runtime does not depend on it.
 
 ### 14.1.2 Notation
 
