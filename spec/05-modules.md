@@ -168,7 +168,8 @@ the prelude scope is empty. The prelude's own `use`s are resolved before
 any other module's (§5.6.4).
 
 **Note.** What the prelude gives today: `List`, `Maybe`, `Result` and
-their constructors, `Pair`, `otherwise`, `|>` and `<|`, the operator traits
+their constructors, `Pair`, the type `Nat` (without its constructors, which
+are written `Nat.Z` and `Nat.S`, §5.5.5), `otherwise`, `|>` and `<|`, the operator traits
 and their methods (`+`, `==`, `<`, …), `Display`/`display`,
 `Debug`/`debug`, the numeric traits, the arrays, `Sequence`, the world's
 effects (`Console`, `Fs`, `Process`, …) with their operations, `Ref`,
