@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 109 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 6 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
+**Counts**: 110 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 7 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
 
 ## Soundness holes
 
@@ -104,6 +104,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-7.6](divergences/07.md#d-76-comments-in-the-rust-compiler-describe-an-older-termination-rule) | Comments in the Rust compiler describe an older termination rule | docs out of date | no |
 | [D-7.7](divergences/07.md#d-77-which-recursive-definitions-that-terminate-compute-in-types) | Which recursive definitions that terminate compute in types | undecided design | yes |
 | [D-7.8](divergences/07.md#d-78-the-right-hand-side-of-an-unreachable-equation-is-not-checked) | The right-hand side of an unreachable equation is not checked | undecided design | yes |
+| [D-7.9](divergences/07.md#d-79-idyllboot-does-not-see-a-nat-counted-down-past-a-test-as-smaller) | IdyllBoot does not see a `Nat` counted down past a test as smaller | IdyllBoot gap | no |
 
 ### §8 Grades ([divergences/08.md](divergences/08.md))
 

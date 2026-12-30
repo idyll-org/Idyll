@@ -872,10 +872,13 @@ fn datas_of(session: &Session, opts: &Options) -> Vec<(String, Vec<(String, usiz
     let mut out: Vec<(String, Vec<(String, usize)>)> = Vec::new();
     for d in decls.iter().filter(|d| d.kind == find::Kind::Constructor) {
         let Some((ty, _)) = d.name.rsplit_once('.') else { continue };
+        // (one from elsewhere under where it is from: the prelude's `Nat`
+        // is another type than a `Nat` of the notebook's own)
+        let ty = if d.module.is_empty() { ty.to_string() } else { format!("{}.{ty}", d.module) };
         let arity = explicit_arrows(&d.detail);
-        match out.iter_mut().find(|(t, _)| t == ty) {
+        match out.iter_mut().find(|(t, _)| *t == ty) {
             Some((_, cs)) => cs.push((d.spelling.clone(), arity)),
-            None => out.push((ty.to_string(), vec![(d.spelling.clone(), arity)])),
+            None => out.push((ty, vec![(d.spelling.clone(), arity)])),
         }
     }
     out

@@ -1133,6 +1133,9 @@ impl TypeError {
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
                     ),
+                    termination::Counted::NatDown => format!(
+                        "a Nat counted down is seen to end where it is taken apart, as `{name} (Nat.S k) = {name} k` does, or under a test that it is not zero, as `| n == 0 = .. | otherwise = {name} (n - 1)` does; with no test, n - 1 of zero is zero again. Or {div}"
+                    ),
                     termination::Counted::Apart => format!(
                         "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
                     ),

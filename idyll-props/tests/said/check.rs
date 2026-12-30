@@ -345,6 +345,7 @@ instance T Void where
             "f : Int -> Int\nf 0 = 0\nf n = f (n - 1)",
             "f : Int -> Int\nf n = f (n + 1)",
             "f : Int -> Int -> Int\nf i n = if i < n then f (i + 2) n else i",
+            "use Std.Num.Nat (Nat)\nf : Nat -> Nat\nf i = f (i - 1)",
             r#"
 f : Int -> Int -> Int
 f n k = if n <= 0 then 0 else go k
