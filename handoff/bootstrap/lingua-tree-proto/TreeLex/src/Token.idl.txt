@@ -1,0 +1,149 @@
+-- Idyll's tokens, as the Rust lexer's `Token` has them
+-- (`compiler/idyllic-lexer/src/token.rs`).
+--
+-- A token is its kind and where it is: the bytes from `start` up to `stop`
+-- of the source. What a literal holds is not decoded here: the text is
+-- there to be read, by the parser, when it is wanted.
+
+-- What a token is. The last three are virtual: the lexer never makes them,
+-- only the layout pass, for the blocks indentation says are there.
+@pub
+@derive(PartialEq)
+data Kind
+  = Error
+  | Newline
+  | Upper
+  | QualUpper
+  | QualLower
+  | Lower
+  | Op
+  | Backtick
+  | Goal
+  | ConOp
+  | Int
+  | Float
+  | Str
+  | InterpStart
+  | InterpMid
+  | InterpEnd
+  | Char
+  | LParen
+  | RParen
+  | LBrace
+  | RBrace
+  | LBracket
+  | RBracket
+  | VLBrace
+  | VRBrace
+  | VSemi
+  | Bang
+  | Hash
+  | BackSlash
+  | Colon
+  | Semi
+  | Comma
+  | Period
+  | Eq
+  | LArrow
+  | RArrow
+  | RFatArrow
+  | Bar
+  | Underscore
+  | At
+  | Infinity
+  | Mod
+  | Module
+  | Use
+  | Data
+  | Codata
+  | TypeKeyword
+  | Let
+  | In
+  | Where
+  | Effect
+  | Handle
+  | With
+  | Case
+  | Cocase
+  | And
+  | Or
+  | Of
+  | If
+  | Then
+  | Else
+
+use Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, Codata, TypeKeyword, Let, In, Where, Handle, With, Case, Cocase, And, Or, Of, If, Then, Else)
+
+-- A kind by its name, as the dumps write it (`IdyllBoot kinds`).
+@pub
+kindName : Kind -> String
+kindName Error = "Error"
+kindName Newline = "Newline"
+kindName Upper = "Upper"
+kindName QualUpper = "QualUpper"
+kindName QualLower = "QualLower"
+kindName Lower = "Lower"
+kindName Op = "Op"
+kindName Backtick = "Backtick"
+kindName Goal = "Goal"
+kindName ConOp = "ConOp"
+kindName Kind.Int = "Int"
+kindName Kind.Float = "Float"
+kindName Str = "Str"
+kindName InterpStart = "InterpStart"
+kindName InterpMid = "InterpMid"
+kindName InterpEnd = "InterpEnd"
+kindName Kind.Char = "Char"
+kindName LParen = "LParen"
+kindName RParen = "RParen"
+kindName LBrace = "LBrace"
+kindName RBrace = "RBrace"
+kindName LBracket = "LBracket"
+kindName RBracket = "RBracket"
+kindName VLBrace = "VLBrace"
+kindName VRBrace = "VRBrace"
+kindName VSemi = "VSemi"
+kindName Bang = "Bang"
+kindName Hash = "Hash"
+kindName BackSlash = "BackSlash"
+kindName Colon = "Colon"
+kindName Semi = "Semi"
+kindName Comma = "Comma"
+kindName Period = "Period"
+kindName Eq = "Eq"
+kindName LArrow = "LArrow"
+kindName RArrow = "RArrow"
+kindName RFatArrow = "RFatArrow"
+kindName Bar = "Bar"
+kindName Underscore = "Underscore"
+kindName At = "At"
+kindName Infinity = "Infinity"
+kindName Mod = "Mod"
+kindName Module = "Module"
+kindName Use = "Use"
+kindName Data = "Data"
+kindName Codata = "Codata"
+kindName TypeKeyword = "TypeKeyword"
+kindName Let = "Let"
+kindName In = "In"
+kindName Where = "Where"
+kindName Kind.Effect = "Effect"
+kindName Handle = "Handle"
+kindName With = "With"
+kindName Case = "Case"
+kindName Cocase = "Cocase"
+kindName And = "And"
+kindName Or = "Or"
+kindName Of = "Of"
+kindName If = "If"
+kindName Then = "Then"
+kindName Else = "Else"
+
+-- A token, and the bytes of the source it covers.
+@pub
+record Tok = { kind : Kind, start : Int, stop : Int }
+
+-- A token of no width at `at`, as the layout pass makes its virtual ones.
+@pub
+tokAt : Kind -> Int -> Tok
+tokAt kind at = Tok { kind = kind, start = at, stop = at }

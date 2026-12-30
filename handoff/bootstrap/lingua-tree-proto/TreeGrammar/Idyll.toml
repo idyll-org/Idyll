@@ -1,0 +1,8 @@
+[package]
+name = "TreeGrammar"
+version = "0.1.0"
+
+[dependencies]
+Lingua = { path = "../../IdyllBoot/vendor/Lingua" }
+Scythe = { path = "../../IdyllBoot/vendor/Scythe" }
+TreeLex = { path = "../TreeLex" }

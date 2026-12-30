@@ -1,0 +1,7 @@
+[package]
+name = "TreeDraft"
+version = "0.1.0"
+
+[dependencies]
+Lingua = { path = "../../IdyllBoot/vendor/Lingua" }
+Scythe = { path = "../../IdyllBoot/vendor/Scythe" }

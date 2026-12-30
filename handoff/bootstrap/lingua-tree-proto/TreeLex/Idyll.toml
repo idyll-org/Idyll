@@ -1,0 +1,6 @@
+[package]
+name = "TreeLex"
+version = "0.1.0"
+
+[dependencies]
+Scythe = { path = "../../IdyllBoot/vendor/Scythe" }

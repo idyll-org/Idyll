@@ -1,0 +1,191 @@
+-- `TreeMain FILES...`: each file's editor tree, as the `"tree"` of
+-- `idyll tree --json` writes it (idyll-driver/src/editor/tree.rs), read by
+-- the Lingua grammar in TreeGrammar.
+
+use TreeGrammar.Grammar (Idyll, IdyllNode, parseIdyll, rootIdyll, kindIdyll, isTokenIdyll, childrenIdyll, spanIdyll, displayIdyll)
+use TreeLex.Fold (treeTokens, lexemesOf)
+use TreeLex.Token (Kind, Tok)
+use Lingua.Span (Span)
+use Lingua.Span.Span.*
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+
+-- A node's name in idyll-tree/1: its rule's, but for the rules that are a
+-- second copy of one, or named apart from front/'s.
+nodeName : String -> String
+nodeName "DataKind" = "Kind"
+nodeName "ItemLine" = "Line"
+nodeName "MacroUse" = "MacroCall"
+nodeName "CfgLine" = "AttrLine"
+nodeName "CtorAttrLine" = "AttrLine"
+nodeName "ClauseOpName" = "OpName"
+nodeName "ClauseParen" = "Paren"
+nodeName n = n
+
+startsWithAfterMinus : String -> String -> Bool
+startsWithAfterMinus text p =
+  S.startsWith p (if S.startsWith "-" text then S.drop text 1 else text)
+
+-- A token's name, as front/'s lexer called it (tree.rs's `token_name`).
+tokenName : Kind -> String -> String
+tokenName Kind.Error _ = "Error"
+tokenName Kind.Newline _ = "Whitespace"
+tokenName Kind.Upper _ = "UpperIdent"
+tokenName Kind.QualUpper _ = "QualUpper"
+tokenName Kind.QualLower _ = "QualLower"
+tokenName Kind.Lower _ = "LowerIdent"
+tokenName Kind.Op _ = "OpIdent"
+tokenName Kind.Backtick _ = "BacktickIdent"
+tokenName Kind.Goal _ = "Goal"
+tokenName Kind.ConOp _ = "ConOpIdent"
+tokenName Kind.Int text =
+  if startsWithAfterMinus text "0b" then "Binary"
+  else if startsWithAfterMinus text "0o" then "Octal"
+  else if startsWithAfterMinus text "0x" then "Hexadecimal"
+  else "Decimal"
+tokenName Kind.Float _ = "Float"
+tokenName Kind.Str _ = "Str"
+tokenName Kind.InterpStart _ = "InterpStart"
+tokenName Kind.InterpMid _ = "InterpMid"
+tokenName Kind.InterpEnd _ = "InterpEnd"
+tokenName Kind.Char _ = "Char"
+tokenName Kind.LParen _ = "LParen"
+tokenName Kind.RParen _ = "RParen"
+tokenName Kind.LBrace _ = "LBrace"
+tokenName Kind.RBrace _ = "RBrace"
+tokenName Kind.LBracket _ = "LBracket"
+tokenName Kind.RBracket _ = "RBracket"
+tokenName Kind.VLBrace _ = "VLBrace"
+tokenName Kind.VRBrace _ = "VRBrace"
+tokenName Kind.VSemi _ = "VSemi"
+tokenName Kind.Bang _ = "Bang"
+tokenName Kind.Hash _ = "Hash"
+tokenName Kind.BackSlash _ = "BackSlash"
+tokenName Kind.Colon _ = "Colon"
+tokenName Kind.Semi _ = "Semi"
+tokenName Kind.Comma _ = "Comma"
+tokenName Kind.Period _ = "Period"
+tokenName Kind.Eq _ = "Equals"
+tokenName Kind.LArrow _ = "LArrow"
+tokenName Kind.RArrow _ = "RArrow"
+tokenName Kind.RFatArrow _ = "RFatArrow"
+tokenName Kind.Bar _ = "Bar"
+tokenName Kind.Underscore _ = "Underscore"
+tokenName Kind.At _ = "At"
+tokenName Kind.Infinity text = if text == "inf" then "Inf" else "Infinity"
+tokenName Kind.Mod _ = "Mod"
+tokenName Kind.Module _ = "Module"
+tokenName Kind.Use _ = "Use"
+tokenName Kind.Data _ = "Data"
+tokenName Kind.Codata _ = "Codata"
+tokenName Kind.TypeKeyword _ = "TypeUpper"
+tokenName Kind.Let _ = "Let"
+tokenName Kind.In _ = "In"
+tokenName Kind.Where _ = "Where"
+tokenName Kind.Effect _ = "Effect"
+tokenName Kind.Handle _ = "Handle"
+tokenName Kind.With _ = "With"
+tokenName Kind.Case _ = "Case"
+tokenName Kind.Cocase _ = "Cocase"
+tokenName Kind.And _ = "And"
+tokenName Kind.Or _ = "Or"
+tokenName Kind.Of _ = "Of"
+tokenName Kind.If _ = "If"
+tokenName Kind.Then _ = "Then"
+tokenName Kind.Else _ = "Else"
+
+hex4 : Int -> String
+hex4 n =
+  let d = \(k : Int) -> S.slice "0123456789abcdef" k (k + 1)
+  in "00" ++ d (n / 16) ++ d (n % 16)
+
+@terminating
+escFrom : String -> Int -> Int -> Int -> Vector String -> String
+escFrom s n i from out =
+  if i >= n
+    then S.concatAll (V.toList (V.pushBack out (S.slice s from n)))
+    else
+      let b = stringByteAt s i
+          piece =
+            if b == 34 then Just "\\\""
+            else if b == 92 then Just "\\\\"
+            else if b == 10 then Just "\\n"
+            else if b == 13 then Just "\\r"
+            else if b == 9 then Just "\\t"
+            else if b < 32 or b == 127 then Just ("\\u" ++ hex4 b)
+            else Nothing
+      in case piece of
+        Just p -> escFrom s n (i + 1) (i + 1) (V.pushBack (V.pushBack out (S.slice s from i)) p)
+        Nothing -> escFrom s n (i + 1) from out
+
+quoted : String -> String
+quoted s = "\"" ++ escFrom s (stringByteLength s) 0 0 V.empty ++ "\""
+
+-- What a node is written as, and its span: by the tokens the leaves are (in
+-- order, the virtual ones among them), from the `i`th on.
+record Out = { text : Vector String, next : Int, from : Int, to : Int }
+
+@terminating
+nodeJson : String -> Vector Tok -> IdyllNode -> Int -> Out
+nodeJson src ts n i =
+  case spanIdyll n of
+    Span a b ->
+      if isTokenIdyll n
+        then
+          let k = displayIdyll (kindIdyll n)
+              text = stringSlice src a b
+          in if k == "Whitespace" or k == "Comment"
+            then Out { text = V.singleton ("{\"kind\":\"" ++ k ++ "\",\"span\":[" ++ S.fromInt a ++ "," ++ S.fromInt b ++ "],\"text\":" ++ quoted text ++ ",\"trivia\":true}"), next = i, from = a, to = b }
+            else
+              (case V.get ts i of
+                Just t ->
+                  let name = tokenName t.kind text
+                      trivia = t.kind == Kind.VLBrace or t.kind == Kind.VRBrace or t.kind == Kind.VSemi
+                  in Out { text = V.singleton ("{\"kind\":\"" ++ name ++ "\",\"span\":[" ++ S.fromInt a ++ "," ++ S.fromInt b ++ "],\"text\":" ++ quoted text ++ (if trivia then ",\"trivia\":true}" else "}")), next = i + 1, from = a, to = b }
+                Nothing -> Out { text = V.singleton "(no token)", next = i, from = a, to = b })
+        else
+          let kids = childrenIdyll n
+              walk =
+                V.foldl (\(acc : Out) (c : IdyllNode) ->
+                  let o = nodeJson src ts c acc.next
+                  in Out { text = V.pushBack acc.text (S.concatAll (V.toList o.text)), next = o.next, from = (if acc.from < 0 then o.from else acc.from), to = o.to })
+                  (Out { text = V.empty, next = i, from = 0 - 1, to = a }) kids
+              from = if walk.from < 0 then a else walk.from
+              name = nodeName (displayIdyll (kindIdyll n))
+          in Out { text = V.singleton ("{\"kind\":\"" ++ name ++ "\",\"span\":[" ++ S.fromInt from ++ "," ++ S.fromInt walk.to ++ "],\"children\":[" ++ S.join "," (V.toList walk.text) ++ "]}"), next = walk.next, from = from, to = walk.to }
+
+treeJson : String -> String
+treeJson src =
+  case parseIdyll src of
+    (tree, errs) ->
+      let o = nodeJson src (treeTokens src) (rootIdyll tree) 0
+      in if V.len errs > 0
+        then "(lingua errors) " ++ S.join "; " (V.toList (V.map (\(e : (Int, String)) -> case e of { (at, m) -> S.fromInt at ++ ": " ++ m }) errs)) ++ "\n" ++ S.concatAll (V.toList o.text)
+        else S.concatAll (V.toList o.text)
+
+eachFile : List String -> () ! {Console, Fs}
+eachFile Nil = ()
+eachFile (f :: rest) =
+  let _ = putStrLn ("== " ++ f)
+      _ = (case readToString f of { Ok src -> putStrLn (treeJson src); Err e -> putStrLn ("cannot read " ++ f) })
+  in eachFile rest
+
+eachParse : List String -> () ! {Console, Fs}
+eachParse Nil = ()
+eachParse (f :: rest) =
+  let _ = (case readToString f of { Ok src -> (case parseIdyll src of { (tree, errs) -> putStrLn (f ++ " " ++ S.fromInt (V.len (childrenIdyll (rootIdyll tree)))) }); Err e -> () })
+  in eachParse rest
+
+eachFold : List String -> () ! {Console, Fs}
+eachFold Nil = ()
+eachFold (f :: rest) =
+  let _ = (case readToString f of { Ok src -> putStrLn (f ++ " " ++ S.fromInt (V.len (lexemesOf src))); Err e -> () })
+  in eachFold rest
+
+main : () -> () ! Eff
+main () =
+  case args () of
+    "--parse" :: files -> eachParse files
+    "--fold" :: files -> eachFold files
+    files -> eachFile files
