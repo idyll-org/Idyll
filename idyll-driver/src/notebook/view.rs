@@ -124,6 +124,20 @@ pub struct Step {
     /// the notebook was deleted, and where it went, to say on the start
     /// screen, which takes its place
     pub deleted: Option<String>,
+    /// another notebook open to go to, or this one to close (`g n`, `g p`,
+    /// `:bc`)
+    pub buffer: Option<BufferMove>,
+}
+
+/// Where to go among the notebooks open (see [`super::buffers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferMove {
+    /// `g n`, `:bn`
+    Next,
+    /// `g p`, `:bp`
+    Previous,
+    /// `:bc`
+    Close,
 }
 
 pub struct View {
@@ -229,6 +243,12 @@ pub struct View {
     /// whether the cursor's line is to be scrolled to the top at the next
     /// frame (a step of the tour gone to)
     to_top: bool,
+    /// the notebooks open (this one with them), in order, and which is
+    /// this one: what `Space b` chooses from and the header counts
+    buffers: (Vec<PathBuf>, usize),
+    /// what `y` copied in another notebook, for this one's `p`, until the
+    /// cursor is in a piece here
+    carried: Option<String>,
     /// the cells `Space c d` took out, the last last: where each was, and
     /// its text, for `Space c u` to put back
     deleted_cells: Vec<(usize, String)>,
@@ -417,6 +437,8 @@ impl View {
             try_ran: None,
             try_running: 0,
             to_top: false,
+            buffers: (Vec::new(), 0),
+            carried: None,
             deleted_cells: Vec::new(),
             scroll_to_end: false,
             note: None,
@@ -473,6 +495,54 @@ impl View {
             self.focus = Focus::Edit;
         }
         self.tree.take().map(|t| (t, shown))
+    }
+
+    /// What `y` copied here, to go on to another notebook's `p`.
+    pub fn take_register(&mut self) -> String {
+        let here = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
+        if here.is_empty() { self.carried.take().unwrap_or_default() } else { here }
+    }
+
+    /// What `y` copied in another notebook, for `p` here.
+    pub fn give_register(&mut self, register: String) {
+        if register.is_empty() {
+            return;
+        }
+        match self.editor.as_mut() {
+            Some(e) => e.set_register(register),
+            None => self.carried = Some(register),
+        }
+    }
+
+    /// The notebooks open, this one among them at `at`.
+    pub fn set_buffers(&mut self, paths: Vec<PathBuf>, at: usize) {
+        self.buffers = (paths, at);
+    }
+
+    /// Whether cells are running, whose outputs are this notebook's to
+    /// write.
+    pub fn running(&self) -> bool {
+        self.running.is_some() || !self.queued.is_empty()
+    }
+
+    /// Whether this is a lesson or the tour, whose notebooks follow one
+    /// another in place of each other rather than as buffers.
+    pub fn guided(&self) -> bool {
+        self.lesson.is_some() || self.tour.is_some()
+    }
+
+    /// `Space b`: a picker of the notebooks open.
+    fn pick_buffer(&mut self) {
+        let (paths, _) = &self.buffers;
+        if paths.len() < 2 {
+            self.message = "this is the only notebook open: Space f opens another beside it".into();
+            return;
+        }
+        // (each shown from the folder they are all in)
+        let mut root = paths[0].parent().map(Path::to_path_buf).unwrap_or_default();
+        while !paths.iter().all(|p| p.starts_with(&root)) && root.pop() {}
+        let files = paths.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect();
+        self.picker = Some(Picker::of(&root, files, "Notebooks open"));
     }
 
     /// Whether the file tree is on the screen.
@@ -860,7 +930,7 @@ impl View {
         };
         // (what was copied goes on with the cursor; undo stays with the
         // piece it was done in)
-        let register = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
+        let register = self.editor.as_mut().map(CellEditor::take_register).filter(|r| !r.is_empty()).or_else(|| self.carried.take()).unwrap_or_default();
         let mut e = match piece {
             Piece::Cell(i) => CellEditor::new(i, text, mode),
             Piece::Prose(_) => CellEditor::new(usize::MAX, text, mode).prose(),
@@ -1204,6 +1274,8 @@ impl View {
             }
             Edit::Hover => self.hover(step),
             Edit::Definition => self.definition(step),
+            Edit::NextBuffer => step.buffer = Some(BufferMove::Next),
+            Edit::PreviousBuffer => step.buffer = Some(BufferMove::Previous),
             Edit::Changed if self.prose_edit => {
                 let (body, mode) = (editor.body(), editor.mode);
                 let body = body.strip_suffix('\n').unwrap_or(&body).to_string();
@@ -1645,6 +1717,9 @@ impl View {
                     entries.push(("T", "the tour…"));
                 }
                 entries.push(("f", "open a file…"));
+                if self.buffers.0.len() > 1 {
+                    entries.push(("b", "the notebooks open…"));
+                }
                 entries.push(("F", "find a declaration…"));
                 entries.push(("e", if self.tree_shown() { "hide the file tree" } else { "the file tree" }));
                 entries.push(("n", "a new notebook"));
@@ -2584,6 +2659,7 @@ impl View {
                 KeyCode::Char('n') => step.new_notebook = true,
                 KeyCode::Char('e') => self.toggle_tree(),
                 KeyCode::Char('f') => self.picker = Some(Picker::new(&self.project())),
+                KeyCode::Char('b') => self.pick_buffer(),
                 KeyCode::Char('F') => self.open_finder(step),
                 KeyCode::Char('i') => self.ir(None, step),
                 KeyCode::Char('g') => {
@@ -2686,6 +2762,9 @@ impl View {
             Said::Entry(entry) if self.proof.is_some() && entry != ":q" && entry != ":quit" => self.tactic_entry(&entry, step),
             Said::Entry(entry) => match entry.as_str() {
                 ":q" | ":quit" => step.quit = true,
+                ":bn" | ":bnext" | ":buffer-next" => step.buffer = Some(BufferMove::Next),
+                ":bp" | ":bprev" | ":buffer-previous" => step.buffer = Some(BufferMove::Previous),
+                ":bc" | ":bclose" | ":buffer-close" => step.buffer = Some(BufferMove::Close),
                 ":tactic" => self.begin_proof(None),
                 _ if entry.starts_with(":tactic ") => self.begin_proof(Some(entry[8..].trim())),
                 ":check" => self.check_lesson(step),
@@ -3003,6 +3082,9 @@ impl View {
             Span::styled(format!(" {} ", self.notebook.title()), self.style(Style::new().bold())),
             Span::styled(format!("· {name}"), self.dim()),
         ];
+        if self.buffers.0.len() > 1 {
+            left.push(Span::styled(format!(" · {} of {} open", self.buffers.1 + 1, self.buffers.0.len()), self.dim()));
+        }
         if let (Some(n), Some(lesson)) = (self.lesson, self.the_lesson()) {
             let done = self.progress.as_deref().is_some_and(|f| learn::done_in(f).contains(&lesson.id));
             left.push(Span::styled(format!(" · lesson {} of {}", n + 1, learn::course().lessons.len()), self.dim()));
@@ -3958,6 +4040,54 @@ mod tests {
         press(&mut v, " cd");
         assert!(status(&mut v).contains("put the cursor in one"));
         assert_eq!(v.notebook.text, before);
+    }
+
+    #[test]
+    fn g_n_g_p_and_bc_move_among_the_notebooks_open_and_space_b_chooses_one() {
+        let mut v = view();
+        // in the code cell, normal mode
+        press(&mut v, "jjj");
+        assert_eq!(v.key(key('g')).buffer, None);
+        assert_eq!(v.key(key('n')).buffer, Some(BufferMove::Next));
+        v.key(key('g'));
+        assert_eq!(v.key(key('p')).buffer, Some(BufferMove::Previous));
+        for (said, to) in [(":bn", BufferMove::Next), (":bp", BufferMove::Previous), (":bc", BufferMove::Close)] {
+            v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            for c in said.chars() {
+                v.key(key(c));
+            }
+            let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert_eq!(step.buffer, Some(to), "{said}");
+            v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
+        // alone, Space b says so
+        press(&mut v, " b");
+        assert!(status(&mut v).contains("the only notebook open"), "{}", status(&mut v));
+        // with others open: counted in the header, and chosen from
+        let dir = std::env::temp_dir();
+        v.set_buffers(vec![dir.join("A.lidl"), dir.join("Collatz.lidl"), dir.join("B.lidl")], 1);
+        let s = screen(&mut v, 100, 30);
+        assert!(s[0].contains("2 of 3 open"), "{}", s[0]);
+        press(&mut v, " b");
+        let s = screen(&mut v, 100, 30).join("\n");
+        assert!(s.contains("Notebooks open") && s.contains("A.lidl") && s.contains("B.lidl"), "{s}");
+        // B, chosen, is to be opened (and so gone to, as it is open)
+        press(&mut v, "B");
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(step.open, Some(dir.join("B.lidl")));
+    }
+
+    #[test]
+    fn what_y_copied_goes_on_to_another_notebooks_p() {
+        let mut v = view();
+        press(&mut v, "jjjxy");
+        let copied = v.take_register();
+        assert_eq!(copied, "steps : Int -> Int\n");
+        let mut w = view();
+        // given before the cursor is in a cell, and kept until it is
+        w.give_register(copied);
+        press(&mut w, "jjjp");
+        assert!(w.notebook.text.contains("steps : Int -> Int\nsteps : Int -> Int\n"), "{}", w.notebook.text);
     }
 
     #[test]
