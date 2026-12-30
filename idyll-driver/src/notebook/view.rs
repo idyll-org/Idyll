@@ -229,6 +229,12 @@ pub struct View {
     /// whether the cursor's line is to be scrolled to the top at the next
     /// frame (a step of the tour gone to)
     to_top: bool,
+    /// the cells `Space c d` took out, the last last: where each was, and
+    /// its text, for `Space c u` to put back
+    deleted_cells: Vec<(usize, String)>,
+    /// `j` past the last line: scroll to the end of the notebook at the next
+    /// frame
+    scroll_to_end: bool,
     /// what the course said last (a check's verdict, a hint), shown above
     /// the prompt in place of the last entry's answer
     note: Option<(String, String)>,
@@ -411,6 +417,8 @@ impl View {
             try_ran: None,
             try_running: 0,
             to_top: false,
+            deleted_cells: Vec::new(),
+            scroll_to_end: false,
             note: None,
             goals: Vec::new(),
             proof: None,
@@ -1048,6 +1056,44 @@ impl View {
         self.focus = Focus::Edit;
     }
 
+    /// `Space c d`: take the cursor's cell out of the notebook, its output
+    /// with it; `Space c u` puts it back.
+    fn delete_cell(&mut self) {
+        let Some(cell) = self.selected_cell() else {
+            self.message = "Space c d deletes a cell: put the cursor in one first".into();
+            return;
+        };
+        if self.running.is_some() || !self.queued.is_empty() {
+            self.message = "cells are running: delete one once the run is done".into();
+            return;
+        }
+        let kind = match self.notebook.cells()[cell].kind {
+            Kind::Code => "code cell",
+            Kind::Run => "eval cell",
+            Kind::Sketch => "sketch",
+        };
+        let (at, removed) = self.notebook.remove_cell(cell);
+        self.deleted_cells.push((at, removed));
+        self.tokens.clear();
+        self.changed();
+        self.open_near(at.min(self.notebook.text.len()), Mode::Normal);
+        self.message = format!("deleted the {kind}: Space c u brings it back");
+    }
+
+    /// `Space c u`: put the cell deleted last back where it was.
+    fn restore_cell(&mut self) {
+        let Some((at, removed)) = self.deleted_cells.pop() else {
+            self.message = "no cell has been deleted to bring back".into();
+            return;
+        };
+        let cell = self.notebook.put_back(at, &removed);
+        self.tokens.clear();
+        self.changed();
+        self.open(Piece::Cell(cell), Where::First(0), Mode::Normal);
+        self.focus = Focus::Edit;
+        self.message = "the cell is back".into();
+    }
+
     /// New prose after the chosen piece, edited at once, its placeholder
     /// selected for `c` to change.
     fn new_prose(&mut self) {
@@ -1136,16 +1182,24 @@ impl View {
             // Ctrl-c says how to quit)
             Edit::Leave if key.code == KeyCode::Char('c') => self.message = ":q quits (or Ctrl-c at the prompt)".into(),
             Edit::Leave => {}
+            // a piece moved into is shown whole, when it fits on the screen
+            // (a longer one is followed by its cursor's line, not scrolled to
+            // its top)
             Edit::Above { column } => {
                 if let Some(k) = self.selected.checked_sub(1) {
                     self.open_piece_in(k, Where::Last(column), mode);
-                    self.follow = false;
+                    self.follow = self.fits(k);
                 }
             }
             Edit::Below { column } => {
                 if self.selected + 1 < self.pieces().len() {
                     self.open_piece_in(self.selected + 1, Where::First(column), mode);
-                    self.follow = false;
+                    self.follow = self.fits(self.selected);
+                } else {
+                    // past the last line there is no more to go to, but what is
+                    // under it (the cell's output, its box's bottom) is
+                    // scrolled to
+                    self.scroll_to_end = true;
                 }
             }
             Edit::Hover => self.hover(step),
@@ -1572,7 +1626,7 @@ impl View {
     /// menu that floats over the notebook.
     fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match prefix {
-            'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
+            'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("d", "delete the cell"), ("u", "bring back the cell deleted last"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
             'L' => {
                 // (a lesson with an exercise has nothing to type in its box)
                 let mut entries = vec![("a", "the answer box"), ("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")];
@@ -2495,6 +2549,8 @@ impl View {
                 KeyCode::Char('e') => self.new_cell_here(Kind::Run),
                 KeyCode::Char('s') => self.new_cell_here(Kind::Sketch),
                 KeyCode::Char('t') => self.new_prose(),
+                KeyCode::Char('d') => self.delete_cell(),
+                KeyCode::Char('u') => self.restore_cell(),
                 KeyCode::Char('k') => match self.answer.clone() {
                     Some((entry, _, declares)) if !entry.starts_with(':') => {
                         self.new_cell(if declares { Kind::Code } else { Kind::Run }, &entry);
@@ -2545,8 +2601,9 @@ impl View {
                 KeyCode::Char('T') => self.message = "Space T is the tour's keys: :tour opens the tour".into(),
                 KeyCode::Char('r') => match self.selected_cell().map(|i| (i, self.notebook.cells()[i].kind)) {
                     Some((i, Kind::Run)) => step.requests.extend(self.run(&[i])),
+                    Some((_, Kind::Code)) => self.message = "this is a code cell, part of the module: Space r runs an eval cell (Space c e makes one), Space R runs them all".into(),
                     Some(_) => self.message = "Space r runs an eval cell; Space R runs them all".into(),
-                    None => {}
+                    None => self.message = "Space r runs the eval cell the cursor is in: put the cursor in one first (Space R runs them all)".into(),
                 },
                 KeyCode::Char('R') => {
                     let runs = self.notebook.runs();
@@ -2562,6 +2619,14 @@ impl View {
     fn choose(&mut self, cell: usize) {
         self.selected = cell;
         self.follow = true;
+    }
+
+    /// Whether piece `k` fits on the screen whole, as the last frame drew it.
+    fn fits(&self, k: usize) -> bool {
+        match (self.rows.get(k), self.rows.get(k + 1)) {
+            (Some(&top), Some(&next)) => next - top <= self.height,
+            _ => true,
+        }
     }
 
     /// Scroll by `by` rows, down or up, the cursor going with the screen:
@@ -3018,6 +3083,9 @@ impl View {
             && let (Some((row, _)), Some((top, _))) = (self.cursor_spot(width as usize), chosen)
         {
             self.scroll = top + row;
+        }
+        if std::mem::take(&mut self.scroll_to_end) {
+            self.scroll = total.saturating_sub(self.height);
         }
         // the line being edited stays on screen
         let spot = self.cursor_spot(width as usize).filter(|_| self.focus == Focus::Edit);
@@ -3812,6 +3880,84 @@ mod tests {
         let sketch = at("not yet");
         assert!(s[sketch - 1].contains("sketch"), "{}", s.join("\n"));
         assert!(!s[sketch - 1].starts_with('╭'));
+    }
+
+    /// A notebook longer than the screen, whose last cell is an eval cell.
+    fn long_view() -> View {
+        let mut text = String::from("# Long\n");
+        for i in 0..8 {
+            text.push_str(&format!("\nProse {i}.\n\n```idyll\nf{i} : Int -> Int\nf{i} n = n + {i}\n```\n"));
+        }
+        text.push_str("\n```idyll eval\nf1 10\n```\n");
+        View::new(Notebook::new(Path::new("Long.lidl"), text), None).plain()
+    }
+
+    #[test]
+    fn a_cell_moved_into_is_shown_whole_and_the_last_ones_output_can_be_reached() {
+        let mut v = long_view();
+        screen(&mut v, 60, 20);
+        // down line by line, as j (or a scroll wheel's arrow keys) goes, to
+        // the eval cell's one line
+        let mut s = Vec::new();
+        for _ in 0..200 {
+            v.key(key('j'));
+            s = screen(&mut v, 60, 20);
+            if v.selected_cell() == Some(8) {
+                break;
+            }
+        }
+        assert_eq!(v.selected_cell(), Some(8));
+        let shown = s.join("\n");
+        assert!(shown.contains("not run yet"), "the cell's output is on the screen with it:\n{shown}");
+        assert!(s.iter().any(|l| l.starts_with('╰')) && s.iter().rposition(|l| l.starts_with('╰')) > s.iter().position(|l| l.contains("f1 10")), "and its box's bottom:\n{shown}");
+        // a longer output: j past the last line scrolls the rest into view
+        v.notebook.replace(v.notebook.text.clone() + "\n```output 0000\n" + &"a line\n".repeat(10) + "the end\n```\n");
+        screen(&mut v, 60, 20);
+        v.key(key('j'));
+        let s = screen(&mut v, 60, 20);
+        assert!(s.join("\n").contains("the end"), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn space_r_where_there_is_no_eval_cell_says_why_nothing_ran() {
+        let mut v = view();
+        // in the heading's prose
+        press(&mut v, " r");
+        assert!(status(&mut v).contains("put the cursor in one"), "{}", status(&mut v));
+        // in the code cell
+        press(&mut v, "jjj r");
+        assert!(status(&mut v).contains("this is a code cell"), "{}", status(&mut v));
+    }
+
+    #[test]
+    fn space_c_d_deletes_the_cursors_cell_and_space_c_u_brings_it_back() {
+        let mut v = view();
+        let before = v.notebook.text.clone();
+        let cells = v.notebook.cells().len();
+        // to the eval cell, which has no output yet
+        press(&mut v, "jjjjjj");
+        assert_eq!(v.selected_cell(), Some(1));
+        press(&mut v, " cd");
+        assert_eq!(v.notebook.cells().len(), cells - 1);
+        assert!(!v.notebook.text.contains("steps 27"), "{}", v.notebook.text);
+        assert!(!v.notebook.text.contains("\n\n\n"), "no blank lines pile up: {:?}", v.notebook.text);
+        assert!(v.unsaved(), "saved in a moment");
+        assert!(status(&mut v).contains("Space c u brings it back"), "{}", status(&mut v));
+        press(&mut v, " cu");
+        assert_eq!(v.notebook.text, before);
+        assert_eq!(v.selected_cell(), Some(1), "the cursor on the cell put back");
+        press(&mut v, " cu");
+        assert!(status(&mut v).contains("no cell has been deleted"));
+        // its output goes with it
+        v.notebook.replace(v.notebook.text.replace("steps 27\n```\n", "steps 27\n```\n\n```output 0000\n27 : Int\n```\n"));
+        v.open_piece(v.notebook.pieces().iter().position(|p| *p == Piece::Cell(1)).expect("the eval cell"), Where::First(0));
+        press(&mut v, " cd");
+        assert!(!v.notebook.text.contains("27 : Int") && !v.notebook.text.contains("```output"), "{}", v.notebook.text);
+        // and in prose there is no cell to delete
+        let mut v = view();
+        press(&mut v, " cd");
+        assert!(status(&mut v).contains("put the cursor in one"));
+        assert_eq!(v.notebook.text, before);
     }
 
     #[test]
