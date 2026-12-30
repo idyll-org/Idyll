@@ -3316,6 +3316,16 @@ up : Int -> Int -> Int
 (0, 5) : (Int, Int)
 ```
 
+A `Nat` has no end to wrap past, but `0 - 1` is `0` again, so `f i = f
+(i - 1)` would go on for ever at `0`. A call on `i - 1` ends where a test
+around it says `i` is not zero: `| i == 0 = a | otherwise = loop b (a + b)
+(i - 1)` is seen to end, as is one under `i > 0` or `i != 0`, and one on `i
+- 2` where `i < 2` is false. The checker works out what the test says by
+computing it, with `i` at `0`, `1`, `2` and so on, and what `i - 1` is by
+computing it with `i` the successor of something, so `pred i`, and a type
+of natural numbers of your own with its own tests, count the same. Matching
+on `Nat.S k` and recurring on `k` needs no test at all.
+
 Calling a function with `Div` has `Div` too, so it spreads to whatever
 uses one, and a program may have it at the top: that is what running it
 might do.

@@ -297,7 +297,8 @@ impl Checker {
             } else {
                 let group: Vec<(usize, &Rc<Core>, usize)> =
                     round.iter().map(|&i| (lifted[i].0, &bodies[i], super::termination::arity(&lifted[i].1))).collect();
-                let ended = self.all_end(base, &group);
+                let nats: Vec<Vec<Option<usize>>> = round.iter().map(|&i| self.nat_params(&lifted[i].1)).collect();
+                let ended = self.all_end(base, &group, &nats);
                 if ended.ends {
                     continue;
                 }
@@ -307,7 +308,7 @@ impl Checker {
                 }
                 // (what counts may be under a test in another of them)
                 match ended.counted {
-                    Counted::No | Counted::Observed => ended.counted,
+                    Counted::No | Counted::Observed | Counted::NatDown => ended.counted,
                     _ => Counted::Apart,
                 }
             };

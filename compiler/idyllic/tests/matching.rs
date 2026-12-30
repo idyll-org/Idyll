@@ -444,6 +444,48 @@ fn counting_an_int_down_to_zero_by_equality_may_not_end() {
     assert!(help.contains("if n <= 0 then .. else count (n - 1)"), "{help}");
 }
 
+// A `Nat` taken one less, `i - 1`, is smaller than `i` where a test around
+// the call says `i` is not zero: the test, and the `-`, are computed, with `i`
+// a small number, and `i` the successor of a new variable.
+#[test]
+fn a_nat_counted_down_past_a_test_that_it_is_not_zero_ends() {
+    let src = "use Std.Num.Nat (Nat, toInt, pred)\n\n\
+               fib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\n\
+               down : Nat -> Int\ndown i\n  | i > 0 = 1 + down (i - 1)\n  | otherwise = 0\n\n\
+               nonzero : Nat -> Int\nnonzero i\n  | i != 0 = 1 + nonzero (pred i)\n  | otherwise = 0\n\n\
+               halve : Nat -> Int\nhalve i\n  | i < 2 = 0\n  | otherwise = 1 + halve (i - 2)\n\n\
+               (toInt (fib 10), down 7, nonzero 3, halve 9)\n";
+    assert_eq!(result(src), "(55, 7, 3, 4) : (Int, Int, Int, Int)");
+    // a type of natural numbers of a program's own, with its own test and
+    // its own subtraction
+    let own = "data N = Zero | Succ N\n\nuse N.*\n\n\
+               less : N -> N -> N\nless n Zero = n\nless Zero (Succ m) = Zero\nless (Succ n) (Succ m) = less n m\n\n\
+               isZero : N -> Bool\nisZero Zero = True\nisZero (Succ n) = False\n\n\
+               count : N -> Int\ncount n\n  | isZero n = 0\n  | otherwise = 1 + count (less n (Succ Zero))\n\n\
+               count (Succ (Succ (Succ Zero)))\n";
+    assert_eq!(result(own), "3 : Int");
+}
+
+#[test]
+fn a_nat_counted_down_with_no_test_that_it_is_not_zero_may_not_end() {
+    let message = |f: &str| format!("{f} may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div");
+    for (f, def, nat_help) in [
+        // `0 - 1` is `0` again
+        ("bare", "bare : Nat -> Int\nbare i = bare (i - 1)\n", true),
+        // `i` may be `0` where it is not `5`
+        ("five", "five : Nat -> Int\nfive i\n  | i == 5 = 0\n  | otherwise = five (i - 1)\n", true),
+        // `2 - 3` is `0`, seen as no smaller: the test says too little
+        ("over", "over : Nat -> Int\nover i\n  | i < 2 = 0\n  | otherwise = over (i - 3)\n", false),
+        // up is no way down
+        ("up", "up : Nat -> Int\nup i\n  | i == 0 = 0\n  | otherwise = up (i + 1)\n", false),
+    ] {
+        let out = run(&format!("use Std.Num.Nat (Nat)\n\n{def}"));
+        assert_eq!(diags(&out), [message(f)], "{def}");
+        let help = out.diagnostics[0].help.join(" ");
+        assert_eq!(help.contains(&format!("{f} (Nat.S k) = {f} k")), nat_help, "{help}");
+    }
+}
+
 #[test]
 fn counting_up_and_then_down_again_may_not_end() {
     rejects(
