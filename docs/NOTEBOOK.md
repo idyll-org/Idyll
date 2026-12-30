@@ -173,7 +173,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 
 | Keys | What they do |
 |---|---|
-| `j` `k`, `↓` `↑` | The next or the last line, in text or a cell. |
+| `j` `k`, `↓` `↑` | The next or the last line, in text or a cell. A cell gone into is shown whole, when it fits on the screen; past the last line, the notebook is scrolled to its end. |
 | `Ctrl-d` `Ctrl-u`, `PgDn` `PgUp` | Scroll half a screen, the cursor going with it. |
 | `i`, `a`, `o` | Type before or after the cursor, or on a new line below it, in text or a cell. |
 | `Esc` | Back to normal mode; in normal mode, drop what is selected. |
@@ -182,13 +182,14 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space c t` | New text after the cursor's paragraph or cell, its placeholder selected for `c` to change. |
 | `Space c k` | Keep the last entry at the prompt as a cell after the cursor's paragraph or cell: code if it declared something, `eval` if not. |
 | `Space c o` | Edit the cursor's cell in `$VISUAL` or `$EDITOR`. |
+| `Space c d`, `Space c u` | Delete the cursor's cell, its output with it; bring back the cell deleted last. |
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space e` | Show the file tree, and go to it, or hide it. |
 | `Space f` | Open a file by name, from a picker that floats over the notebook. |
 | `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
 | `Space i` | The cursor's cell at each stage of the compiler, in the side pane. |
 | `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
-| `Space r` | Run the cursor's `eval` cell. |
+| `Space r` | Run the cursor's `eval` cell (elsewhere it says why nothing ran). |
 | `Space R` | Run every `eval` cell, in order. |
 | `Space g g` | The goals pane, beside the notebook, with the keys. |
 | `Space g p` | Proof search on the goal chosen in the goals pane (or the first in the cursor's cell), the terms the checker takes offered in a picker. |
@@ -248,6 +249,12 @@ sees the code and the `eval` cells before it, and nothing typed at the
 prompt. What each came to, as the REPL prints it, is written into the file
 as the cell's ```` ```output HASH ```` block, `HASH` a short hash of the
 code cells, the `eval` cells before it and the cell itself.
+
+When the code has an error, the run and the prompt still see the rest of
+it: each top-level declaration an error is in (a function's signature and
+its equations together) is left out, again until what is left checks, and
+an `eval` cell that fails says which declarations were left out. The error
+itself is still shown where it is.
 
 The prompt has a session of its own over the same code, which keeps what is
 entered as `idyll repl` does.

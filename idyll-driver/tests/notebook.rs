@@ -248,3 +248,30 @@ fn the_try_box_is_typed_as_it_is_typed_and_run_on_enter() {
     to.send(Request::TryOut { entry: "half 9".into() }).expect("sent");
     assert!(matches!(next(&from), Reply::TriedOut { said, failed: false, .. } if said == "4 : Int"), "what was tried is kept, as at the prompt");
 }
+
+#[test]
+fn an_error_in_one_declaration_leaves_the_rest_of_the_code_to_the_eval_cells_and_the_prompt() {
+    // `fib` checks, `oops` does not: a cell that uses `fib` still runs, and
+    // one that uses `oops` is told why it is not there
+    let text = "# Fib\n\n```idyll\nfib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n```\n\n```idyll\noops : Int\noops = \"no\"\n```\n\n```idyll eval\nfib 10\n```\n\n```idyll eval\noops + 1\n```\n";
+    let nb = Notebook::new(Path::new("Fib.lidl"), text.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    assert!(matches!(next(&from), Reply::Loaded { errors: 1, .. }), "the error is still said");
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { cell, said: s, .. } => said.push((cell, s)),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said[0], (2, "55 : Int".to_string()));
+    assert!(said[1].1.contains("left out") && said[1].1.contains("oops : Int"), "{}", said[1].1);
+    // the prompt has `fib` too
+    to.send(Request::Prompt { entry: "fib 10".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "55 : Int"));
+}
