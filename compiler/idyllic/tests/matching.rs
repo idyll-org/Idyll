@@ -152,7 +152,7 @@ fn division_and_remainder() {
 #[test]
 fn an_operator_can_be_defined_by_equations() {
     let src = format!("{NAT}{PLUS}S Z + S (S Z)\n");
-    assert_eq!(result(&src), "S (S (S Z)) : Nat");
+    assert_eq!(result(&src), "3 : Nat");
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn impossible_cases_can_be_left_out_or_said_so() {
 fn a_case_whose_later_argument_has_no_constructor_is_not_missing() {
     let lte = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\n";
     let minus = "minus : (n m : Nat) -> LTE m n -> Nat\nminus n Z LTEZero = n\nminus (S n) (S m) (LTESucc q) = minus n m q\n\n";
-    assert_eq!(result(&format!("{NAT}{lte}{minus}minus (S (S Z)) (S Z) (LTESucc LTEZero)\n")), "S Z : Nat");
+    assert_eq!(result(&format!("{NAT}{lte}{minus}minus (S (S Z)) (S Z) (LTESucc LTEZero)\n")), "1 : Nat");
     // (one a constructor of the later argument could still be is missing)
     rejects(
         &format!("{NAT}{lte}f : (n m : Nat) -> LTE m n -> Nat\nf n Z LTEZero = n\n"),
@@ -838,10 +838,10 @@ const VECTOR: &str = "data Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  
 fn an_implicit_pattern_names_an_implicit_argument() {
     // `{n}` binds it; given a grade, it is there to be returned
     let len = "len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} _ = n\n\n";
-    assert_eq!(result(&format!("{NAT}{VECTOR}{len}len (VCons 1 (VCons 2 VNil))\n")), "S (S Z) : Nat");
+    assert_eq!(result(&format!("{NAT}{VECTOR}{len}len (VCons 1 (VCons 2 VNil))\n")), "2 : Nat");
     // and a lambda's `\{m}` as an equation's
     let lam = "lenL : {n : [] Nat} -> Vec n Int -> Nat\nlenL = \\{m} v -> m\n\n";
-    assert_eq!(result(&format!("{NAT}{VECTOR}{lam}lenL (VCons 3 VNil)\n")), "S Z : Nat");
+    assert_eq!(result(&format!("{NAT}{VECTOR}{lam}lenL (VCons 3 VNil)\n")), "1 : Nat");
 }
 
 #[test]

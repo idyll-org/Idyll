@@ -3341,8 +3341,16 @@ impl Checker {
                 ctx = self.declare_constant(&ctx, &c.name, ty);
                 if let (Some(u), Some(data)) = (c.name.unique, d.name.unique) {
                     let opens = self.field_opens(&shape, c, fields);
-                    let info = CtorInfo { name: c.name.text.clone(), data, tag, params: n + implicit, fields, opens };
+                    let info = CtorInfo { name: c.name.text.clone(), data, tag, params: n + implicit, fields, opens, nat: false };
                     self.ctors.insert(u, info);
+                }
+            }
+            // (known once every constructor is declared)
+            if let Some((zero, succ)) = d.name.unique.and_then(|data| self.nat_zero_succ(data)) {
+                for c in [zero, succ] {
+                    if let Some(info) = self.ctors.get_mut(&c) {
+                        info.nat = true;
+                    }
                 }
             }
             shapes.push(shape);

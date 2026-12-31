@@ -293,15 +293,15 @@ fn a_field_whose_type_depends_on_another_is_made_matched_and_shown() {
     let decls = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
                  data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\n\nuse Vec.*\n\n\
                  data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\nuse Sigma.*\n\n";
-    assert_eq!(result(&format!("{decls}(Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "Sigma Z 5 : Sigma Nat (\\k -> Int)");
+    assert_eq!(result(&format!("{decls}(Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "Sigma 0 5 : Sigma Nat (\\k -> Int)");
     assert_eq!(
         result(&format!("{decls}(Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int))\n")),
-        "Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
+        "Sigma 1 (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
     );
     // and an array of such values, whose element's type the field says
     assert_eq!(
         result(&format!("{decls}(Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil; ] : Sigma Nat (\\k -> Array (Vec k Int)))\n")),
-        "Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil] : Sigma Nat (\\k -> Array (Vec k Int))"
+        "Sigma 1 #[Cons 5 Nil; Cons 6 Nil] : Sigma Nat (\\k -> Array (Vec k Int))"
     );
     let second = "second : Sigma Nat (\\k -> Int) -> Int\nsecond (Sigma k n) = n + 1\n\n";
     assert_eq!(result(&format!("{decls}{second}second (Sigma (S Z) 41)\n")), "42 : Int");

@@ -1,5 +1,5 @@
 -- spec: §11.16.2 El-Num-Inst
--- expect: value S (S (S Z)) : Nat
+-- expect: value 3 : Nat
 use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 

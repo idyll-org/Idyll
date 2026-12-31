@@ -6397,25 +6397,30 @@ showValue l s t x k atom =
       (case arrayShow l s t elem of
         Just sym -> Just (Call sym (x :: Nil) (k :: Nil))
         Nothing -> Nothing)
-    Data key0 cs ->
-      let key = shownAs l s key0 t
-      in (case dataShow l s key cs of
-        Nothing -> Nothing
-        Just defs ->
-          let which =
-                (case (atom, defs.sdAtom) of
-                  (True, Just a) ->
-                    -- made the first time a field needs it
-                    if memberS key (getRef l.lwAtoms)
-                      then Just a
-                      else let _ = insertS l.lwAtoms key
-                           in (case atomDef l s defs a cs of
-                             Just u -> Just a
-                             Nothing -> Nothing)
-                  _ -> Just defs.sdShow)
-          in (case which of
-            Just w -> Just (Call w (x :: Nil) (k :: Nil))
-            Nothing -> Nothing))
+    Data key0 cs -- a natural number, as the number it counts
+      | counts l cs ->
+        (case natShow l s (shownAs l s key0 t) cs of
+          Just sym -> Just (Call sym (x :: Nil) (k :: Nil))
+          Nothing -> Nothing)
+      | otherwise ->
+        let key = shownAs l s key0 t
+        in (case dataShow l s key cs of
+          Nothing -> Nothing
+          Just defs ->
+            let which =
+                  (case (atom, defs.sdAtom) of
+                    (True, Just a) ->
+                      -- made the first time a field needs it
+                      if memberS key (getRef l.lwAtoms)
+                        then Just a
+                        else let _ = insertS l.lwAtoms key
+                             in (case atomDef l s defs a cs of
+                               Just u -> Just a
+                               Nothing -> Nothing)
+                    _ -> Just defs.sdShow)
+            in (case which of
+              Just w -> Just (Call w (x :: Nil) (k :: Nil))
+              Nothing -> Nothing))
     Hidden -> Nothing
 
 -- Several values shown in turn, then `done` with their strings.
@@ -6457,6 +6462,116 @@ indexOfList x Nil i = Nothing
 indexOfList x (y :: rest) i
   | intsEq x y = Just i
   | otherwise = indexOfList x rest (i + 1)
+
+-- Whether these are a type of natural numbers' zero and successor
+-- (`ciNat`), whose values are shown as numbers.
+counts : Lw -> List ShownCtor -> Bool ! Checks
+counts l (z :: n :: Nil) = countsBy l z and countsBy l n
+counts l cs = False
+
+countsBy : Lw -> ShownCtor -> Bool ! Checks
+countsBy l c =
+  case M.lookup c.scUnique (ctors l) of
+    Just i -> i.ciNat
+    Nothing -> False
+
+-- `55`, and not fifty-five `S`s round a `Z`: the successors counted along
+-- the value, one call after another, so that a large number needs no
+-- deeper a stack than a small one, then the count written as `showInt`
+-- writes it. A number needs no parentheses as a field.
+natShow : Lw -> Scope -> String -> List ShownCtor -> Maybe Symbol ! Checks
+natShow l s key cs =
+  case M.lookup key (getRef l.lwShows) of
+    Just known -> (case known of { Just d -> Just d.sdShow; Nothing -> Nothing })
+    Nothing ->
+      let showS = named l.lwPackage "show" key
+          count = named l.lwPackage "count" key
+          defs = ShowDefs { sdShow = showS, sdAtom = Nothing, sdItems = Nothing }
+          _ = setRef l.lwShows (M.insert key (Just defs) (getRef l.lwShows))
+      in (case natDefs l s showS count cs of
+        Just u -> Just showS
+        Nothing -> let _ = setRef l.lwShows (M.insert key Nothing (getRef l.lwShows)) in Nothing)
+
+natDefs : Lw -> Scope -> Symbol -> Symbol -> List ShownCtor -> Maybe () ! Checks
+natDefs l s showS count cs =
+  case getRef l.lwShowInt of
+    Nothing -> Nothing
+    Just si ->
+      -- `count x n`: `x`, with `n` successors already counted
+      let x = name l "x"
+          n = name l "n"
+          k = name l "k"
+      in (case natArms l s si count n k cs Nil of
+        Nothing -> Nothing
+        Just arms ->
+          let _ =
+                setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def {
+                  dfSymbol = count,
+                  dfRepVars = Nil,
+                  dfEffectVars = Nil,
+                  dfParams = bnd x Ptr :: bnd n I64 :: Nil,
+                  dfConts = k :: Nil,
+                  dfRow = Just noEffects,
+                  dfBody = Statement.Cut (Var x) (Case arms)
+                }))
+              -- the whole: counted from none
+              x2 = name l "x"
+              k2 = name l "k"
+              _ =
+                pushShow l showS x2 k2 (Call count (Var x2 :: Producer.Int 0 :: Nil) (Consumer.Var k2 :: Nil))
+          in Just ())
+
+natArms
+   : Lw
+  -> Scope
+  -> Symbol
+  -> Symbol
+  -> String
+  -> String
+  -> List ShownCtor
+  -> List Arm
+  -> Maybe (List Arm) ! Checks
+natArms l s si count n k Nil acc = Just acc
+natArms l s si count n k (c :: rest) acc =
+  let _ =
+        (case M.lookup c.scUnique (ctors l) of {
+          Just i -> setRef l.lwDatas (M.insert i.ciData True (getRef l.lwDatas)); Nothing -> () })
+  in case symbol l c.scUnique of
+    Nothing -> Nothing
+    Just sym ->
+      (case shownFields l s c of
+        Nothing -> Nothing
+        Just (fields, vars) ->
+          let kv = Consumer.Var k
+              bodyM =
+                (case vars of
+                  Nil -> Just (Call si (Var n :: Nil) (kv :: Nil))
+                  f :: Nil ->
+                    let m = name l "m"
+                    in Just (primThen "add" (Var n :: Producer.Int 1 :: Nil) m I64 (Call count (f :: Var m :: Nil) (kv :: Nil)))
+                  _ -> Nothing)
+          in (case bodyM of
+            Nothing -> Nothing
+            Just body0 ->
+              -- (as a data type's field that may be in a box: see `dataArms`)
+              let nowhere =
+                    Env {
+                      eSlots = M.empty,
+                      eCount = 0,
+                      eScope = s,
+                      eFields = Nil,
+                      eEffectVars = Nil,
+                      eKeys = Nil,
+                      eMade = Nil,
+                      eErased = Nil
+                    }
+              in (case heldFields l nowhere fields body0 Nil of
+                (body, heldBs) ->
+                  natArms l s si count n k rest (V.snoc acc (K.Arm {
+                    armCtor = Just sym,
+                    armFields = heldBs,
+                    armBody = body
+                  })))))
 
 isPair : ShownCtor -> Bool
 isPair c = c.scName == "Pair" and V.lengthL c.scFields == 2

@@ -981,7 +981,9 @@ it.
 ### 14.8.5 The answer
 
 A program whose `answer` is `str` writes its final value as the REPL does
-(numbers by §14.9.6, strings quoted, constructors applied to their fields,
+(numbers by §14.9.6, a value of a type of natural numbers (§6.6.4) as the
+number it counts in decimal, `55` and not `S (S (...))`, strings quoted,
+constructors applied to their fields,
 lists infix, arrays as `#[a; b]`, a function or a type as nothing). That text
 is made by Idyll code the lowering adds (`show.rs`), not by the runtime's
 `show` primitive, so it is the same on every runtime. A front end may put a

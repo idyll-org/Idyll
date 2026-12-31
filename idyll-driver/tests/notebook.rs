@@ -61,6 +61,35 @@ fn eval_cells_run_against_the_code_and_each_other_and_the_prompt_sees_the_code()
     assert!(matches!(next(&from), Reply::Answered { said, .. } if said.contains("twice")));
 }
 
+/// A natural number an eval cell comes to is written as the number it is,
+/// `55 : Nat`, and not as fifty-five `S`s round a `Z`.
+#[test]
+fn an_eval_cell_writes_a_nat_as_a_number() {
+    let book = "# Fibonacci\n\n```idyll\nfib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n```\n\n```idyll eval\nfib 10\n```\n\n```idyll eval\n(fib 0, Just (fib 20))\n```\n";
+    let nb = Notebook::new(Path::new("Fibonacci.lidl"), book.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    match next(&from) {
+        Reply::Loaded { generation: 1, errors, problems, .. } => assert_eq!(errors, 0, "{problems}"),
+        _ => panic!("a load"),
+    }
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { said: s, .. } => said.push(s),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said, ["55 : Nat", "(0, Just 6765) : (Nat, Maybe Nat)"]);
+    // and so does the prompt
+    to.send(Request::Prompt { entry: "fib 12".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "144 : Nat"));
+}
+
 #[test]
 fn what_is_wrong_with_the_code_is_said_at_the_notebooks_own_lines() {
     let nb = Notebook::new(Path::new("Broken.lidl"), "# Broken\n\nProse.\n\n```idyll\nx : Int\nx = \"no\"\n```\n".to_string());

@@ -1,5 +1,5 @@
 -- spec: §11.7.4 El-Cand; §11.7.3 El-AutoApp
--- expect: value S Z : Nat
+-- expect: value 1 : Nat
 use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 

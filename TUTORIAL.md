@@ -2573,7 +2573,7 @@ half _ = Z
 
 half : (_ : [1] Nat) -> Nat
 > half (S (S (S (S (S Z)))))
-S (S Z) : Nat
+2 : Nat
 > second : List Int -> Int
 second (_ :: y :: _) = y
 second _ = 0
@@ -2582,6 +2582,10 @@ second : (_ : [0..1] List Int) -> Int
 > second (1 :: 2 :: 3 :: Nil)
 2 : Int
 ```
+
+`half` came to `2`, not `S (S Z)`: a value of a type made like `Nat`, one
+constructor with no fields and one whose one field is the type itself, is
+shown as the number it counts.
 
 `xs@p` matches `p` and names the whole thing `xs` as well. An operator
 can be defined by equations too, written infix: `Z + m = m`, with its
