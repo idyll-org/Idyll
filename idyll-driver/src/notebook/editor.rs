@@ -10,8 +10,11 @@
 //! the next too), `d` deletes what is selected, or the character under the
 //! cursor, `c` does that and inserts, `y` copies and `p` `P` paste after
 //! or before, `u` `U` undo and redo; `i` `a` `I` `A` `o` `O` insert, and
-//! `Esc` leaves the cell. In **insert** mode keys type, `Enter` starts a
-//! line indented as the one before it, `Tab` is two spaces, and `Esc` goes
+//! `Esc` leaves the cell. `v` is Helix's select mode: from there each move
+//! (`h` `j` `k` `l`, `w` `b` `e`, `gh` `gl` `gg` `ge`) takes the selection
+//! along, `y` `d` `c` act on it and go back to normal mode, and `v` or
+//! `Esc` go back too (`Esc` dropping the selection).
+//! In **insert** mode keys type, `Enter` starts a line indented as the one before it, `Tab` is two spaces, and `Esc` goes
 //! back to normal mode. `j` or `k` (or `Down` or `Up`, in either mode)
 //! past the last or first line moves nothing and says so, for the view to
 //! go on into the piece below or above.
@@ -25,6 +28,8 @@ use ropey::Rope;
 pub enum Mode {
     Normal,
     Insert,
+    /// `v`: Helix's select mode, where a move takes the selection with it
+    Select,
 }
 
 /// What a key did to the cell.
@@ -206,7 +211,7 @@ impl CellEditor {
     pub fn key(&mut self, key: KeyEvent) -> Edit {
         match self.mode {
             Mode::Insert => self.insert_key(key),
-            Mode::Normal => self.normal_key(key),
+            Mode::Normal | Mode::Select => self.normal_key(key),
         }
     }
 
@@ -401,6 +406,11 @@ impl CellEditor {
 
     fn normal_key(&mut self, key: KeyEvent) -> Edit {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // (in select mode the selection starts where the cursor is, and a
+        // move takes its other end along)
+        if self.mode == Mode::Select && self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
         if std::mem::take(&mut self.pending_g) {
             let (line, _) = self.position();
             match key.code {
@@ -413,11 +423,23 @@ impl CellEditor {
                 KeyCode::Char('p') => return Edit::PreviousBuffer,
                 _ => {}
             }
-            self.anchor = None;
+            if self.mode != Mode::Select {
+                self.anchor = None;
+            }
             return Edit::Moved;
         }
         let (line, _) = self.position();
+        let selecting = self.mode == Mode::Select;
         match key.code {
+            KeyCode::Esc if selecting => {
+                self.mode = Mode::Normal;
+                self.anchor = None;
+            }
+            KeyCode::Char('v') if selecting => self.mode = Mode::Normal,
+            KeyCode::Char('v') => {
+                self.mode = Mode::Select;
+                self.anchor = Some(self.anchor.unwrap_or(self.cursor));
+            }
             KeyCode::Esc if self.anchor.is_some() => self.anchor = None,
             KeyCode::Esc => return Edit::Leave,
             KeyCode::Char('c') if ctrl => return Edit::Leave,
@@ -426,6 +448,9 @@ impl CellEditor {
             KeyCode::Char('%') => self.select_all(),
             // a word moved over is selected, as Helix has it, so that `d`
             // and `c` act on it
+            KeyCode::Char('w') if selecting => self.cursor = self.next_word((self.cursor + 1).min(self.text.len_chars())).saturating_sub(1).max(self.cursor),
+            KeyCode::Char('b') if selecting => self.cursor = self.last_word(self.cursor),
+            KeyCode::Char('e') if selecting => self.cursor = self.word_end((self.cursor + 1).min(self.text.len_chars().saturating_sub(1))),
             KeyCode::Char('w') => {
                 let from = if self.anchor.is_some() { (self.cursor + 1).min(self.text.len_chars()) } else { self.cursor };
                 let to = self.next_word(from);
@@ -457,6 +482,7 @@ impl CellEditor {
                 self.cursor = if end < self.text.len_chars() { end } else { end.saturating_sub(1).max(start) };
             }
             KeyCode::Char('d') => {
+                self.mode = Mode::Normal;
                 return if self.delete() { Edit::Changed } else { Edit::Moved };
             }
             KeyCode::Char('c') => {
@@ -467,6 +493,8 @@ impl CellEditor {
             KeyCode::Char('y') => {
                 let (lo, hi) = self.selection().unwrap_or((self.cursor, (self.cursor + 1).min(self.text.len_chars())));
                 self.register = self.text.slice(lo..hi).to_string();
+                // (what is selected stays so, as in Helix, until `Esc`)
+                self.mode = Mode::Normal;
             }
             KeyCode::Char(p @ ('p' | 'P')) if !self.register.is_empty() => {
                 self.snapshot();
@@ -485,6 +513,7 @@ impl CellEditor {
                 self.text.insert(at, &text);
                 self.cursor = at;
                 self.anchor = None;
+                self.mode = Mode::Normal;
                 return Edit::Changed;
             }
             KeyCode::Char('u') => return self.travel(true),
@@ -507,6 +536,11 @@ impl CellEditor {
                 self.insert(&format!("{indent}\n"));
                 self.cursor -= 1;
                 return Edit::Changed;
+            }
+            // a move in select mode takes the selection along, and stays in
+            // the cell
+            code if selecting => {
+                self.motion(code);
             }
             code => {
                 if let Some(edit) = self.motion(code) {
@@ -538,6 +572,7 @@ impl CellEditor {
         self.text = Rope::from_str(&text);
         self.cursor = cursor.min(self.text.len_chars());
         self.anchor = None;
+        self.mode = Mode::Normal;
         Edit::Changed
     }
 }
@@ -591,6 +626,54 @@ mod tests {
         let mut e = CellEditor::new(0, "", Mode::Insert).prose();
         keys(&mut e, "Here is the proof of⏎next⏎  x =⏎y");
         assert_eq!(e.body(), "Here is the proof of\nnext\n  x =\n  y\n");
+    }
+
+    #[test]
+    fn v_selects_as_the_cursor_moves_and_y_copies_the_lines_moved_over() {
+        let mut e = CellEditor::new(0, "one\ntwo\nthree\nfour\n", Mode::Normal);
+        keys(&mut e, "v");
+        assert_eq!(e.mode, Mode::Select);
+        // two lines down: from where v was pressed to the cursor
+        keys(&mut e, "jj");
+        assert_eq!(e.selection(), Some((0, 9)));
+        // and to the end of that line, through its break
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE)), Edit::Moved);
+        keys(&mut e, "l");
+        assert_eq!(e.selection(), Some((0, 14)));
+        // j past the last line stays in the cell, selecting
+        assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), Edit::Moved);
+        keys(&mut e, "jjj");
+        assert_eq!(e.mode, Mode::Select);
+        keys(&mut e, "kgl");
+        keys(&mut e, "y");
+        assert_eq!(e.mode, Mode::Normal, "y goes back to normal mode");
+        assert_eq!(e.register, "one\ntwo\nthree\n");
+        assert!(e.selection().is_some(), "and what is selected stays so, as in Helix");
+        keys(&mut e, "⎋");
+        assert_eq!(e.selection(), None);
+    }
+
+    #[test]
+    fn v_then_d_deletes_what_was_moved_over_and_esc_leaves_select_mode_with_nothing_selected() {
+        let mut e = CellEditor::new(0, "steps n = 1 + steps n\n", Mode::Normal);
+        keys(&mut e, "vww");
+        keys(&mut e, "d");
+        assert_eq!(e.mode, Mode::Normal);
+        assert_eq!(e.body(), "= 1 + steps n\n");
+        keys(&mut e, "u");
+        assert_eq!(e.body(), "steps n = 1 + steps n\n");
+        e.put_cursor(0);
+        keys(&mut e, "vl⎋");
+        assert_eq!((e.mode, e.selection()), (Mode::Normal, None));
+        // v again goes back to normal mode, keeping what is selected
+        e.put_cursor(0);
+        keys(&mut e, "vlv");
+        assert_eq!(e.mode, Mode::Normal);
+        assert_eq!(e.selection(), Some((0, 2)));
+        // and c changes it, in insert mode
+        keys(&mut e, "c");
+        assert_eq!(e.mode, Mode::Insert);
+        assert_eq!(e.body(), "eps n = 1 + steps n\n");
     }
 
     #[test]

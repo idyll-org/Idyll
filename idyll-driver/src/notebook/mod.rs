@@ -468,7 +468,7 @@ fn shape_of(screen: &Screen) -> ratatui::crossterm::cursor::SetCursorStyle {
     use ratatui::crossterm::cursor::SetCursorStyle;
     match screen {
         Screen::Notebook(v) => match v.cursor_style() {
-            Some(editor::Mode::Normal) => SetCursorStyle::SteadyBlock,
+            Some(editor::Mode::Normal | editor::Mode::Select) => SetCursorStyle::SteadyBlock,
             Some(editor::Mode::Insert) => SetCursorStyle::SteadyBar,
             None => SetCursorStyle::DefaultUserShape,
         },
