@@ -1,0 +1,9 @@
+-- spec: §11.12.3 El-M-Guard, El-M-NoGuard
+-- expect: value (-1, 0, 1) : (Int, Int, Int)
+sign : Int -> Int
+sign n
+  | n < 0 = -1
+sign 0 = 0
+sign n = 1
+
+(sign (-5), sign 0, sign 7)

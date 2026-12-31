@@ -1,0 +1,16 @@
+-- spec: §12.2.2 erasure (Erased note); §12.4.3 R-Unbox
+-- expect: value 5
+-- divergence: D-12.4
+@terminating
+spin : Int -> Int
+spin n
+  | n == 0 = 7
+  | otherwise = spin (n - 1)
+
+ignore : Int [0] -> Int
+ignore b = let [x] = b in 5
+
+box : Int [0]
+box = [spin 1000000]
+
+ignore box

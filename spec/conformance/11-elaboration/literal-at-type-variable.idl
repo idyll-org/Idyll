@@ -1,0 +1,8 @@
+-- spec: §11.16.2 El-Num-Var, El-Num-Prim
+-- expect: value (2432902008176640000, 120) : (Int, UInt8)
+factorial : {n : Type} -> Integer n => n -> n ! Div
+factorial k
+  | k == 0 = 1
+  | otherwise = k * factorial (k - 1)
+
+(factorial 20, factorial (toUInt8 5))

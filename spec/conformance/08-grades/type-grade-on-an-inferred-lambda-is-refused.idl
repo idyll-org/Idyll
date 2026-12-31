@@ -1,0 +1,5 @@
+-- spec: §8.7
+-- expect: reject type
+f = \(x : (1, 0) Int) -> x
+
+0

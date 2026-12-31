@@ -41,8 +41,6 @@ Effects are tracked in types as rows and handled by handlers. The syntax
 looks like Haskell, or like Agda wherever something is dependent:
 
 ```idris
-use Std.Num.Nat (Nat)
-
 data Vec : Nat -> Type -> Type where
   Nil : Vec 0 a
   Cons : a -> Vec n a -> Vec (n + 1) a

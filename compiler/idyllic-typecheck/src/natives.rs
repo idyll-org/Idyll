@@ -104,12 +104,13 @@ impl Checker {
                 // positively: a data type may have itself in one
                 if native.is_type() {
                     self.positive_params.insert(u, vec![true; arity]);
-                    // but only an array, which is never changed in place,
-                    // holds what it is given as subtyping may widen it: a
+                    // but only an array or a thunk, which are never changed
+                    // in place as seen, hold what they are given as
+                    // subtyping may widen it: a
                     // `Ref (() -> Int)` seen as a `Ref (() -> Int ! Abort)`
                     // could be set to what aborts and read back as what
                     // doesn't (see `Checker::subtype`)
-                    self.covariant_params.insert(u, vec![native == Native::Array; arity]);
+                    self.covariant_params.insert(u, vec![matches!(native, Native::Array | Native::Thunk); arity]);
                 }
             }
         }

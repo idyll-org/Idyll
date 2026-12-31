@@ -2426,6 +2426,24 @@ applyTo
   -> List Value
   -> (Core, Value, Usage) ! Checks
 applyTo t ctx fc fty fu a before =
+  -- (a thunk of a function, forced to be applied)
+  case thunkOf t fty of
+    Just inner ->
+      (case forced t ctx fc inner of
+        Just f -> applyToHead t ctx f (force t inner) fu a before
+        Nothing -> applyToHead t ctx fc fty fu a before)
+    Nothing -> applyToHead t ctx fc fty fu a before
+
+applyToHead
+   : Tc
+  -> Ctx
+  -> Core
+  -> Value
+  -> Usage
+  -> HTerm
+  -> List Value
+  -> (Core, Value, Usage) ! Checks
+applyToHead t ctx fc fty fu a before =
   let param = (case fty of { Pi name i grade it dom cod -> name; _ -> "" })
       pi =
         (case fty of
@@ -2854,11 +2872,93 @@ fallback t ctx e expected =
                 | otherwise -> insert t ctx core0 actual0 u0
               _ -> insert t ctx core0 actual0 u0)
       in (case ins of
-        (core, actual, u)
-          | subtype t ctx.lvl actual expected or (narrow t ctx.lvl actual expected and subtype t ctx.lvl actual expected) ->
-            (core, u)
-          | postpone t ctx actual expected -> (core, u)
-          | otherwise -> let _ = err t "Mismatch" in (Error, u))
+        (core1, actual1, u1) ->
+          -- (put off, or forced, where the two differ by a thunk)
+          case thunked t ctx core1 actual1 expected u1 of
+            (core, actual, u)
+              | subtype t ctx.lvl actual expected or (narrow t ctx.lvl actual expected and subtype t ctx.lvl actual expected) ->
+                (core, u)
+              | postpone t ctx actual expected -> (core, u)
+              | otherwise -> let _ = err t "Mismatch" in (Error, u))
+
+-- ---------------------------------------------------------------------------
+-- Thunks (`thunks.rs`), put in and taken out where the types say, as Idris
+-- does with `Lazy`: a term of type `a` where a `Thunk a` is wanted is put
+-- off, `delay (\_ -> e)`, and one of type `Thunk a` where an `a` is wanted,
+-- or applied as the function it holds, is forced, `force e`. What is put
+-- off is pure and shared, so what it uses is charged without limit.
+-- ---------------------------------------------------------------------------
+
+-- What a `Thunk a` holds, `a`, if `ty` is one.
+thunkOf : Tc -> Value -> Maybe Value ! Checks
+thunkOf t ty =
+  case force t ty of
+    Opaque u name (Elim.App a :: Nil)
+      | M.lookup u (getRef t.natives) == Just "Thunk" -> Just a
+      | otherwise -> Nothing
+    _ -> Nothing
+
+-- Whether a type is known: not one still to be worked out, nor an error.
+knownType : Tc -> Value -> Bool ! Checks
+knownType t ty =
+  case force t ty of
+    Flex m sp -> False
+    Value.Error -> False
+    _ -> True
+
+-- `c`, of type `actual`, put off or forced where `expected` differs from
+-- it by a thunk; with the type it then has, and what it uses. Anything
+-- else as it is.
+thunked : Tc -> Ctx -> Core -> Value -> Value -> Usage -> (Core, Value, Usage) ! Checks
+thunked t ctx c actual expected u
+  | knownType t actual and knownType t expected =
+    case (thunkOf t expected, thunkOf t actual) of
+      (Just held, Nothing) ->
+        (case effectsOf t u of
+          Nothing -> putOff t ctx c actual expected u
+          Just effects -> (c, actual, u))
+      (Nothing, Just a) ->
+        (case forced t ctx c a of
+          Just f -> (f, a, u)
+          Nothing -> (c, actual, u))
+      _ -> (c, actual, u)
+  | otherwise = (c, actual, u)
+
+-- (put off, it is run as often as the thunk is forced, which is once, but
+-- may be shared: what it uses is charged as an unrestricted parameter's
+-- argument is)
+putOff : Tc -> Ctx -> Core -> Value -> Value -> Usage -> (Core, Value, Usage) ! Checks
+putOff t ctx c actual expected u =
+  case force t expected of
+    Opaque th name sp ->
+      (case delayed t ctx c actual of
+        Just d ->
+          let scaled = uScale u (V.polyConstant G.any)
+          in (d, Opaque th name (Elim.App actual :: Nil), { scaled | effects = Nil, calls = False })
+        Nothing -> (c, actual, u))
+    _ -> (c, actual, u)
+
+-- `delay {a} (\_ -> c)`: `c`, of type `a` in `ctx`, put off.
+delayed : Tc -> Ctx -> Core -> Value -> Maybe Core ! Checks
+delayed t ctx c a =
+  case nativeNamed t "delay" of
+    Nothing -> Nothing
+    Just u ->
+      let unit = LitTy C.bUnit
+          none = V.polyValue (V.polyConstant G.zero)
+          body = C.transform (\(x : Core) (inner : Int) -> shiftVar 1 x inner) 0 c
+          fn = lam t ctx "_" none unit body
+          ty = quote t ctx.lvl a
+      in Just (App (App (Core.Opaque u "delay") (Core.Runtime Erased ty)) fn)
+
+-- `force {a} c`: `c`, of type `Thunk a` in `ctx`, forced.
+forced : Tc -> Ctx -> Core -> Value -> Maybe Core ! Checks
+forced t ctx c a =
+  case nativeNamed t "force" of
+    Nothing -> Nothing
+    Just u ->
+      let ty = quote t ctx.lvl a
+      in Just (App (App (Core.Opaque u "force") (Core.Runtime Erased ty)) c)
 
 -- ---------------------------------------------------------------------------
 -- Bindings
@@ -3787,24 +3887,39 @@ caseOf t ctx scrutinee clauses0 expected =
       case infer t ctx scrutinee of
         (sc0, sty0, su0) ->
           case insert t ctx sc0 sty0 su0 of
-            (sc, sty, su) ->
-              case force t sty of
-                Value.Error -> failed
-                _ ->
-                  let goal =
-                        (case expected of {
-                          Just ty -> ty; Nothing ->
-                            eval t ctx.env (freshMeta t ctx "the type of this case") })
-                      boolOk =
-                        (if anyBoolPattern clauses
-                          then unify t ctx.lvl sty (LitTy C.bBool)
-                          else True)
-                  in if boolOk
-                    then (let _ = refineScrutinee t ctx sty clauses
-                          in caseOn t ctx scrutinee clauses aside sc sty su goal)
-                    else let _ = err t "Mismatch"
-                             _ = abandon t goal
-                         in failed
+            (sc1, sty1, su) ->
+              -- (what a thunk holds is what is matched: no variable, then, to
+              -- split in place)
+              case matchedThunk t ctx sc1 sty1 of
+                (sc, sty, held) ->
+                  case force t sty of
+                    Value.Error -> failed
+                    _ ->
+                      let goal =
+                            (case expected of {
+                              Just ty -> ty; Nothing ->
+                                eval t ctx.env (freshMeta t ctx "the type of this case") })
+                          boolOk =
+                            (if anyBoolPattern clauses
+                              then unify t ctx.lvl sty (LitTy C.bBool)
+                              else True)
+                      in if boolOk
+                        then (let _ = refineScrutinee t ctx sty clauses
+                              in caseOn t ctx scrutinee clauses aside sc sty su goal held)
+                        else let _ = err t "Mismatch"
+                                 _ = abandon t goal
+                             in failed
+
+-- A matched value of type `sty`, forced if it is a thunk, which is then held
+-- (`True`): what is matched is what it holds.
+matchedThunk : Tc -> Ctx -> Core -> Value -> (Core, Value, Bool) ! Checks
+matchedThunk t ctx sc sty =
+  case thunkOf t sty of
+    Just inner ->
+      (case forced t ctx sc inner of
+        Just f -> (f, inner, True)
+        Nothing -> (sc, sty, False))
+    Nothing -> (sc, sty, False)
 
 -- `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say what
 -- is matched, it is of the data type of the constructor its patterns start
@@ -3946,13 +4061,18 @@ caseOn
   -> Value
   -> Usage
   -> Value
+  -> Bool
   -> (Core, Value, Usage) ! Checks
-caseOn t ctx scrutinee clauses aside sc sty su goal =
+caseOn t ctx scrutinee clauses aside sc sty su goal held =
   let failed = anyTrue aside
+      -- (a top-level definition with effects is no variable to refine: to
+      -- look at it has them; nor is a thunk, whose value is what it holds)
       variable =
         (case scrutinee of
-          HTerm.Var x us ->
-            (case effectsOf t su of { Nothing -> boundSlot ctx x; Just e -> Nothing })
+          HTerm.Var x us
+            | held -> Nothing
+            | otherwise ->
+              (case effectsOf t su of { Nothing -> boundSlot ctx x; Just e -> Nothing })
           _ -> Nothing)
   in case variable of
     Just k ->
@@ -8355,8 +8475,8 @@ isLinear t ty =
       in if native == Just "MArray"
         then True
         else -- (an array is as linear as what it holds, which each read of it
-        -- would give again)
-        let array = native == Just "Array"
+        -- would give again; and so is a thunk, which each force gives again)
+        let array = native == Just "Array" or native == Just "Thunk"
         in if (if array then False else (if M.member u (getRef t.datas) then False else True))
           then False
           else dataIsLinear t u or anyLinearArg t spine
@@ -8476,14 +8596,13 @@ hiddenIn t ((l, dom) :: rest) result
   | otherwise = hiddenIn t rest result
 
 -- Whether `ty` is the type variable at `a`, or has it among the arguments
--- of a data type or an array, or in a box.
+-- of a data type, an array or a thunk, or in a box.
 shows : Tc -> Value -> Int -> Bool ! Checks
 shows t ty a =
   case force t ty of
     Rigid l n spine -> l == a and (case spine of { Nil -> True; _ -> False })
     Opaque u n spine
-      | M.member u (getRef t.datas) or M.lookup u (getRef t.natives) == Just "Array" ->
-        anyShows t (appArgs spine) a
+      | M.member u (getRef t.datas) or T.holdsAsSeen t u -> anyShows t (appArgs spine) a
       | otherwise -> False
     BoxTy g inner -> shows t inner a
     Value.Comp inner r -> shows t inner a
@@ -8904,6 +9023,7 @@ uncompactableIn t ty seen =
           | native == "Task" -> Just "a thread"
           | native == "Channel" -> Just "a channel"
           | native == "TVar" -> Just "a TVar"
+          | native == "Thunk" -> Just "a thunk"
           | native == "Compact" -> Nothing
           | otherwise -> firstUncompactable t args seen
         Nothing

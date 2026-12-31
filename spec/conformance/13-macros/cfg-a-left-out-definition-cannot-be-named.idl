@@ -1,0 +1,7 @@
+-- spec: §13.2.4
+-- expect: reject rename
+@cfg(any())
+hidden : Int
+hidden = 1
+
+hidden

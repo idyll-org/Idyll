@@ -1,0 +1,6 @@
+-- spec: §8.1.4 G-Fits
+-- expect: reject grade
+twice : (x : [0..1] Int) -> Int
+twice x = x + x
+
+twice 3

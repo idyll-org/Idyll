@@ -132,8 +132,9 @@ impl Checker {
                     return true;
                 }
                 // (an array is as linear as what it holds, which each read
-                // of it would give again)
-                let array = self.natives.get(u).is_some_and(|n| n.native == Native::Array);
+                // of it would give again; and so is a thunk, which each
+                // force gives again)
+                let array = self.natives.get(u).is_some_and(|n| matches!(n.native, Native::Array | Native::Thunk));
                 if !array && !self.datas.contains_key(u) {
                     return false;
                 }
@@ -228,7 +229,7 @@ impl Checker {
     fn shows(&self, ty: &VTy, a: Lvl) -> bool {
         match &*self.force(ty.clone()) {
             Value::Rigid(l, _, spine) => *l == a && spine.is_empty(),
-            Value::Opaque(u, _, spine) if self.datas.contains_key(u) || self.natives.get(u).is_some_and(|n| n.native == Native::Array) => {
+            Value::Opaque(u, _, spine) if self.datas.contains_key(u) || self.natives.get(u).is_some_and(|n| matches!(n.native, Native::Array | Native::Thunk)) => {
                 spine.iter().any(|e| matches!(e, Elim::App(x) if self.shows(x, a)))
             }
             Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.shows(inner, a),

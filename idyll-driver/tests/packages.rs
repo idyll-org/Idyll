@@ -466,3 +466,45 @@ fn a_file_alone_is_named_as_a_module_too() {
     assert_eq!(common::value(&out), "2");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A package that depends, by path, on `Bindings`, whose directory is
+/// `bindings/idyll` in a git repository: `Game`'s own, or another (as a
+/// game's scripts depend on Mira's bindings, in Mira's repository).
+fn bindings_beside(who: &str, game_in_its_repo: bool) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("idyll-dirdep-{}-{who}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (engine, game) = match game_in_its_repo {
+        true => (root.join("Engine"), root.join("Engine").join("games").join("Game")),
+        false => (root.join("Engine"), root.join("Game")),
+    };
+    std::fs::create_dir_all(engine.join(".git")).unwrap();
+    common::write(&engine.join("bindings/idyll/Idyll.toml"), "[package]\nname = \"Bindings\"\nversion = \"0.1.0\"\n");
+    common::write(&engine.join("bindings/idyll/src/Lib.idl"), "@pub\ndouble : Int -> Int\ndouble n = n * 2\n");
+    let to = if game_in_its_repo { "../../bindings/idyll" } else { "../Engine/bindings/idyll" };
+    common::write(
+        &game.join("Idyll.toml"),
+        &format!("[package]\nname = \"Game\"\nversion = \"0.1.0\"\n\n[dependencies]\nBindings = {{ path = \"{to}\" }}\n"),
+    );
+    common::write(&game.join("src/Main.idl"), "use Bindings (double)\n\ndouble 21\n");
+    (root, game)
+}
+
+/// Its directory's name was chosen in that other repository, where the
+/// package building can't rename it: it is not held to PascalCase.
+#[test]
+fn a_path_dependency_in_another_repository_is_not_held_to_pascal_case() {
+    let (root, game) = bindings_beside("other", false);
+    let out = pipeline::build(&game, Profile::Debug, &common::OPTS);
+    assert!(said(&out).is_empty(), "unexpected diagnostics: {:?}", said(&out));
+    assert_eq!(common::value(&out), "42");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the repository of the package building, it is.
+#[test]
+fn a_path_dependency_in_the_same_repository_is_held_to_pascal_case() {
+    let (root, game) = bindings_beside("same", true);
+    let got = said(&pipeline::build(&game, Profile::Debug, &common::OPTS));
+    assert!(got.iter().any(|d| d.contains("rename it to `bindings/Bindings`")), "{got:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}

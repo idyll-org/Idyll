@@ -1,0 +1,32 @@
+-- Lingua: compilers written as their specification.
+--
+-- Its macros, and nothing else: `syntax!` and `lang!` declare a compiler's
+-- languages, `pass!` the steps between them, and the others what stands around
+-- them -- a database of queries, a command line, a formatter, an editor's
+-- server, a prompt, a debugger, tools for agents, a build. What a macro makes
+-- of a declaration is named after it (`CalcTree`, `parseCalc`, `SessionDb`), so
+-- a compiler's own modules use those names and seldom anything of Lingua's.
+--
+-- Where a macro is given functions to call, the types they take and answer
+-- are in a module of its own beside this one: `Lingua.Diagnostic`, `Span`,
+-- `Table`, `Data`, `Query`, `Cli`, `Lsp`, `Repl`, `Dap`, `Mcp` and `Make`.
+-- `Lingua.Internal` is what the macros are made of and what they write calls:
+-- it is there for them, and changes without notice.
+
+@pub use Lingua.Internal.Macros (syntax, lang, pass)
+
+@pub use Lingua.Internal.Database (database)
+
+@pub use Lingua.Internal.CliMacro (cli)
+
+@pub use Lingua.Internal.FormatMacro (format)
+
+@pub use Lingua.Internal.ReplMacro (repl)
+
+@pub use Lingua.Internal.LspMacro (lsp)
+
+@pub use Lingua.Internal.DapMacro (dap)
+
+@pub use Lingua.Internal.McpMacro (mcp)
+
+@pub use Lingua.Internal.MakeMacro (make)

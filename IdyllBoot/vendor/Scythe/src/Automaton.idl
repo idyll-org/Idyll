@@ -1,0 +1,746 @@
+-- From a pattern to a machine: the states a lexer walks.
+--
+-- Two steps. A pattern becomes a nondeterministic automaton by Thompson's
+-- construction -- one state per position in the pattern, with edges that read
+-- a byte and edges that read nothing. Then the subset construction makes it
+-- deterministic: a state of the machine that runs is a *set* of states of the
+-- one built here, and the set it moves to is the only place it can be after
+-- reading a byte. What runs therefore never backtracks and never guesses.
+--
+-- Bytes are handled in ranges throughout. A class is a handful of ranges, and
+-- the alphabet is split at the boundaries those ranges mention rather than
+-- into 256 letters -- which is what keeps the second step affordable.
+--
+-- --- what logos does, and what is done here -----------------------------------
+--
+-- The subset construction answers a *correct* machine, not a small or a quick
+-- one. logos puts passes between that machine and the code it emits, and
+-- these are the ones done here:
+--
+-- * **dead ends are pruned.** A state that cannot reach an accepting state can
+--   only ever end in a backtrack, so logos walks the graph backwards from the
+--   accepting states and throws away everything it does not reach. A scan that
+--   would have read to the end of an identifier before giving up now stops at
+--   the byte that made it hopeless.
+-- * **equivalent states are merged, to a fixed point.** Two states that accept
+--   the same token and move the same way are the same state. Merging two can
+--   make two more identical, so logos repeats the pass until the count stops
+--   falling -- which is what `minimize` does here.
+-- * **the alphabet is cut to byte classes.** logos carries a `ByteClass` per
+--   edge rather than 256 separate cases; two bytes no pattern tells apart cost
+--   one column between them, not two.
+--
+-- What comes out is a table: `trans[state * classes + classOf[byte]]`. The
+-- generator (`Gen.idl`) writes it out as a function per state; a lexer made at
+-- run time (`Lexer.idl`) and `scan` walk it directly. Classes stay folded in
+-- it, so `classOf` is the only 256-wide thing, and equivalent columns are
+-- merged, so a table narrows to the distinctions the patterns actually draw.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Collections.HashMap as M
+use Std.Collections.HashMap (HashMap)
+use Std.String as S
+use Std.Sort (sort, sortOn)
+use Std.Bytes (stringToBytes, bytesToString)
+use Std.Bool (not)
+use Scythe.Regex (Re)
+use Scythe.Regex.Re.*
+
+-- A nondeterministic automaton: for each state, the byte ranges it moves on
+-- and the states it reaches without reading anything.
+@pub
+data Nfa = Nfa (Vector (Vector (Int, Int, Int))) (Vector (Vector Int))
+
+-- A machine to walk.
+--
+-- `classOf` is 256 long and sends a byte to its class; `trans` is `states` by
+-- `classes` and sends a state and a class to the next state, or to -1 where
+-- there is no move; `accepts` says what each state accepts, or -1 for a state
+-- that accepts nothing. All three are arrays rather than vectors because this
+-- is the one part of the library that runs per byte, and an array is read in
+-- constant time where a persistent vector walks a tree.
+@pub
+data Dfa = Dfa (Array Int) (Array Int) (Array Int) Int
+
+@pub
+dfaClassOf : Dfa -> Array Int
+dfaClassOf (Dfa c _ _ _) = c
+
+@pub
+dfaTrans : Dfa -> Array Int
+dfaTrans (Dfa _ t _ _) = t
+
+@pub
+dfaAccepts : Dfa -> Array Int
+dfaAccepts (Dfa _ _ a _) = a
+
+@pub
+dfaClasses : Dfa -> Int
+dfaClasses (Dfa _ _ _ n) = n
+
+-- How many states the machine has: `accepts` has one entry each.
+@pub
+dfaStates : Dfa -> Int
+dfaStates d = arrayLen (dfaAccepts d)
+
+-- --- a table, as text and back ---------------------------------------------------
+--
+-- A generated lexer has to write its table into the source it writes, and a
+-- string of numbers is the compact way: one literal, whatever its length,
+-- rather than one per entry. It is read back here, once, where the generated
+-- module binds it; nothing per byte of input touches this.
+
+-- The numbers in `s`, which are separated by commas and may be negative.
+@pub
+readInts : String -> Array Int
+readInts s =
+  let bytes = stringToBytes s in V.toArray (readFrom bytes (arrayLen bytes) 0 V.empty 0 False False)
+
+@terminating
+readFrom : Array UInt8 -> Int -> Int -> Vector Int -> Int -> Bool -> Bool -> Vector Int
+readFrom bytes n i out cur neg any
+  | i >= n = if any then V.pushBack out (signed cur neg) else out
+  | otherwise =
+    let b = toInt (arrayGetOr (toUInt8 0) bytes i)
+    -- `,` ends a number, `-` opens a negative one, and anything else is a digit.
+    in if b == 44
+      then readFrom bytes n (i + 1) (V.pushBack out (signed cur neg)) 0 False False
+      else if b == 45
+        then readFrom bytes n (i + 1) out cur True any
+        else readFrom bytes n (i + 1) out (cur * 10 + (b - 48)) neg True
+
+signed : Int -> Bool -> Int
+signed cur neg
+  | neg = 0 - cur
+  | otherwise = cur
+
+-- The numbers in `s` as the bytes of a string: a table packed one byte to an
+-- entry, where `readInts` spends a word on each. Read with `stringByteAt`,
+-- which is one load.
+--
+-- Every number has to be below 128. A string is UTF-8, and a byte above that
+-- on its own is not, so it would not survive the trip.
+@pub
+packBytes : String -> String
+packBytes s = bytesToString (V.toArray (V.map toUInt8 (V.fromArray (readInts s))))
+
+-- "there is no such state", in a transition table and in an accept table.
+@pub
+none : Int
+none = 0 - 1
+
+-- --- building the nondeterministic one ----------------------------------------
+
+nfaMoves : Nfa -> Vector (Vector (Int, Int, Int))
+nfaMoves (Nfa moves _) = moves
+
+nfaEps : Nfa -> Vector (Vector Int)
+nfaEps (Nfa _ eps) = eps
+
+fresh : Nfa -> (Nfa, Int)
+fresh (Nfa moves eps) = (Nfa (V.pushBack moves V.empty) (V.pushBack eps V.empty), V.len moves)
+
+addMove : Nfa -> Int -> Int -> Int -> Int -> Nfa
+addMove (Nfa moves eps) from lo hi to =
+  Nfa (V.updateAt moves from (\ms -> V.pushBack ms (lo, hi, to))) eps
+
+addEps : Nfa -> Int -> Int -> Nfa
+addEps (Nfa moves eps) from to = Nfa moves (V.updateAt eps from (\es -> V.pushBack es to))
+
+-- Everything `re` matches, as states leading out of `from`. Answers the
+-- machine and the state it ends in.
+@terminating
+build : Nfa -> Int -> Re -> (Nfa, Int)
+build n from re =
+  case re of
+    Empty -> (n, from)
+    Lit b -> case fresh n of (n1, to) -> (addMove n1 from b b to, to)
+    Class negated ranges ->
+      case fresh n of
+        (n1, to) ->
+          let rs = if negated then complement ranges else ranges
+          in (V.foldl (moveRange from to) n1 rs, to)
+    Cat rs -> V.foldl buildStep (n, from) rs
+    Alt rs -> case fresh n of (n1, out) -> (V.foldl (buildBranch from out) n1 rs, out)
+    Star r ->
+      -- One state that is both the way in and the way out, so it accepts nothing
+      -- as readily as it accepts many.
+      case fresh n of
+        (n1, loop) ->
+          case build (addEps n1 from loop) loop r of (n3, ended) -> (addEps n3 ended loop, loop)
+
+moveRange : Int -> Int -> Nfa -> (Int, Int) -> Nfa
+moveRange from to m (lo, hi) = addMove m from lo hi to
+
+@terminating
+buildStep : (Nfa, Int) -> Re -> (Nfa, Int)
+buildStep (m, at) r = build m at r
+
+@terminating
+buildBranch : Int -> Int -> Nfa -> Re -> Nfa
+buildBranch from out m r =
+  case fresh m of
+    (m1, entry) -> case build (addEps m1 from entry) entry r of (m3, ended) -> addEps m3 ended out
+
+-- The ranges 0..255 leaves out.
+@pub
+complement : Vector (Int, Int) -> Vector (Int, Int)
+complement ranges = gaps (sortOn lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
+
+lowOf : (Int, Int) -> Int
+lowOf (lo, _) = lo
+
+gaps : List (Int, Int) -> Int -> Vector (Int, Int) -> Vector (Int, Int)
+gaps Nil at sofar
+  | at <= 255 = V.pushBack sofar (at, 255)
+  | otherwise = sofar
+gaps ((lo, hi) :: rest) at sofar =
+  let kept = if at < lo then V.pushBack sofar (at, lo - 1) else sofar
+  in gaps rest (if hi + 1 > at then hi + 1 else at) kept
+
+-- --- making it deterministic ---------------------------------------------------
+--
+-- Written to do each piece of work once. Three things are worked out before
+-- the construction starts rather than inside it: every state's closure over the
+-- edges that read nothing, which letter each byte falls in, and what each state
+-- accepts. With those, one state of the machine is made in a single pass over
+-- the edges of the states in it -- each edge drops its target into the letters
+-- it covers -- where asking every letter in turn about every edge was the
+-- product of the two.
+
+-- The states reachable from `states` without reading anything, themselves
+-- included.
+closure : Nfa -> Vector Int -> Vector Int
+closure n states = closureOf n (V.toList states) states
+
+@terminating
+closureOf : Nfa -> List Int -> Vector Int -> Vector Int
+closureOf n Nil seen = seen
+closureOf n (s :: rest) seen =
+  let next = V.getOr V.empty (nfaEps n) s
+      unseen = V.filter (\t -> not (V.elem t seen)) next
+  in closureOf n (V.toList (V.append (V.fromList rest) unseen)) (V.append seen unseen)
+
+sortVec : Vector Int -> Vector Int
+sortVec v = v |> V.toList |> sort |> V.fromList
+
+-- Every state's own closure, sorted.
+closures : Nfa -> Vector (Vector Int)
+closures n = V.map (\s -> s |> V.singleton |> closure n |> sortVec) (V.range 0 (V.len (nfaEps n)))
+
+-- The closure of a set of states: the union of theirs, sorted, each once.
+closeAll : Vector (Vector Int) -> Vector Int -> Vector Int
+closeAll eclose states = states |> V.concatMap (\s -> V.getOr V.empty eclose s) |> sortVec |> uniq
+
+-- A sorted vector with its repeats taken out.
+uniq : Vector Int -> Vector Int
+uniq v = V.foldl uniqStep V.empty v
+
+uniqStep : Vector Int -> Int -> Vector Int
+uniqStep acc x =
+  case V.last acc of
+    Just y -> if x == y then acc else V.pushBack acc x
+    Nothing -> V.pushBack acc x
+
+-- Every byte where a range begins or ends: the alphabet, in as few pieces as
+-- the patterns can tell apart.
+alphabet : Nfa -> Vector (Int, Int)
+alphabet n = lettersOf (nfaMoves n)
+
+-- The same, over any table of `(lo, hi, to)` rows. The boundaries the rows
+-- mention cut 0..255 into the pieces no row can tell apart.
+lettersOf : Vector (Vector (Int, Int, Int)) -> Vector (Int, Int)
+lettersOf rows =
+  let edges = V.foldl (\acc ms -> V.foldl edgePoints acc ms) (V.singleton 0) rows
+      points = sortVec (V.filter (\p -> p <= 255) edges)
+  in intervals (V.toList (uniq points)) V.empty
+
+edgePoints : Vector Int -> (Int, Int, Int) -> Vector Int
+edgePoints inner (lo, hi, _) = V.pushBack (V.pushBack inner lo) (hi + 1)
+
+intervals : List Int -> Vector (Int, Int) -> Vector (Int, Int)
+intervals Nil sofar = sofar
+intervals (p :: rest) sofar =
+  let hi = nextBound rest in intervals rest (if p <= hi then V.pushBack sofar (p, hi) else sofar)
+
+nextBound : List Int -> Int
+nextBound Nil = 255
+nextBound (q :: _) = q - 1
+
+-- Which letter each byte is in. The letters cut 0..255 at every boundary an
+-- edge has, so an edge's range is exactly the letters from its first byte's to
+-- its last byte's.
+letterIndex : Vector (Int, Int) -> Vector Int
+letterIndex letters = V.concatMap (letterRun letters) (V.range 0 (V.len letters))
+
+letterRun : Vector (Int, Int) -> Int -> Vector Int
+letterRun letters i = case V.getOr (0, 0) letters i of (lo, hi) -> V.replicate (hi - lo + 1) i
+
+-- The machine `patterns` make, with each state saying which token it accepts.
+--
+-- `patterns` is a token's number and its pattern, in the order they were
+-- declared: where two of them match the same text, the earlier one wins, which
+-- is the rule logos follows and the one that lets a keyword beat an identifier.
+@pub
+compile : Vector (Int, Re) -> Dfa
+compile patterns =
+  case V.foldl addPattern (start, V.empty) patterns of
+    (n, ends) ->
+      case subset n ends of
+        (moves, accepts, _, _) ->
+          case prune moves accepts of
+            (moves1, accepts1) ->
+              case minimize moves1 accepts1 of (moves2, accepts2) -> tabulate moves2 accepts2
+
+start : Nfa
+start = Nfa (V.singleton V.empty) (V.singleton V.empty)
+
+-- Where two patterns or more match the same text: for each state of the
+-- machine `patterns` make in which more than one of them accepts, the ones
+-- that do, by number, and the shortest text that leads there, as bytes.
+--
+-- `compile` takes the earliest of them, and says nothing; logos takes the one
+-- of highest priority, and refuses a machine where two share it. This is what
+-- both are deciding between, for a check of either (`Gen`'s `@strict`).
+@pub
+overlaps : Vector (Int, Re) -> Vector (Vector Int, Vector Int)
+overlaps patterns =
+  case V.foldl addPattern (start, V.empty) patterns of
+    (n, ends) ->
+      case subset n ends of
+        (_, _, sets, paths) ->
+          V.filter
+            (\o -> case o of (ids, _) -> V.len ids > 1)
+            (V.map (\i ->
+              (V.getOr V.empty sets i, V.getOr V.empty paths i)) (V.range 0 (V.len sets)))
+
+addPattern : (Nfa, Vector (Int, Int)) -> (Int, Re) -> (Nfa, Vector (Int, Int))
+addPattern (m, es) (id, re) =
+  case fresh m of
+    (m1, entry) ->
+      case build (addEps m1 0 entry) entry re of (m3, ended) -> (m3, V.pushBack es (ended, id))
+
+-- What the construction reads at every state: the moves, the closures, the
+-- letter of each byte, the letters, and what each state accepts.
+data Ctx
+  = Ctx
+    (Vector (Vector (Int, Int, Int)))
+    (Vector (Vector Int))
+    (Vector Int)
+    (Vector (Int, Int))
+    (Vector (Vector Int))
+
+-- The machine's moves and what each state accepts; and, beside them, every
+-- token each state accepts and the shortest text that reaches it, for
+-- `overlaps`.
+subset
+   : Nfa
+  -> Vector (Int, Int)
+  -> (Vector (Vector (Int, Int, Int)), Vector Int, Vector (Vector Int), Vector (Vector Int))
+subset n ends =
+  let letters = alphabet n
+      eclose = closures n
+      first = V.getOr V.empty eclose 0
+      ctx = Ctx (nfaMoves n) eclose (letterIndex letters) letters (acceptsAll n ends)
+  in explore ctx (V.toList (V.singleton first)) (M.insert (key first) 0 M.empty) V.empty V.empty V.empty (V.singleton V.empty)
+
+-- Every token that ends at each state of the nondeterministic machine.
+acceptsAll : Nfa -> Vector (Int, Int) -> Vector (Vector Int)
+acceptsAll n ends = V.foldl acceptStep (V.replicate (V.len (nfaEps n)) V.empty) ends
+
+acceptStep : Vector (Vector Int) -> (Int, Int) -> Vector (Vector Int)
+acceptStep acc (state, id) = V.updateAt acc state (\ids -> V.pushBack ids id)
+
+-- One state of the machine at a time, adding whatever it leads to. The states
+-- are taken in the order they are numbered, so the one being explored is
+-- number `V.len moves`, and the first text found to reach each is a shortest.
+@terminating
+explore
+   : Ctx
+  -> List (Vector Int)
+  -> HashMap String Int
+  -> Vector (Vector (Int, Int, Int))
+  -> Vector Int
+  -> Vector (Vector Int)
+  -> Vector (Vector Int)
+  -> (Vector (Vector (Int, Int, Int)), Vector Int, Vector (Vector Int), Vector (Vector Int))
+explore ctx Nil seen moves accepts sets paths = (moves, accepts, sets, paths)
+explore (Ctx nmoves eclose letterOf letters acc) (states :: rest) seen moves accepts sets paths =
+  let ctx = Ctx nmoves eclose letterOf letters acc
+      buckets = targets nmoves letterOf (V.len letters) states
+      here = V.getOr V.empty paths (V.len moves)
+      ids = acceptedBy acc states
+  in case V.foldl (exploreLetter eclose letters buckets here) (V.empty, V.fromList rest, seen, paths) (V.range 0 (V.len letters)) of
+    (rows, todo1, seen1, paths1) ->
+      explore ctx (V.toList todo1) seen1 (V.pushBack moves rows) (V.pushBack accepts (V.getOr none ids 0)) (V.pushBack sets ids) paths1
+
+exploreLetter
+   : Vector (Vector Int)
+  -> Vector (Int, Int)
+  -> Vector (Vector Int)
+  -> Vector Int
+  -> (Vector (Int, Int, Int), Vector (Vector Int), HashMap String Int, Vector (Vector Int))
+  -> Int
+  -> (Vector (Int, Int, Int), Vector (Vector Int), HashMap String Int, Vector (Vector Int))
+exploreLetter eclose letters buckets here (rs, queue, known, paths) i =
+  let hit = V.getOr V.empty buckets i
+  in if V.isEmpty hit
+    then (rs, queue, known, paths)
+    else let to = closeAll eclose hit
+             lo = lowOf (V.getOr (0, 0) letters i)
+             hi = highOf (V.getOr (0, 0) letters i)
+         in case M.lookup (key to) known of
+           Just id -> (V.pushBack rs (lo, hi, id), queue, known, paths)
+           Nothing ->
+             let id = M.size known
+             in ( V.pushBack rs (lo, hi, id)
+               , V.pushBack queue to
+               , M.insert (key to) id known
+               , V.pushBack paths (V.pushBack here lo)
+               )
+
+highOf : (Int, Int) -> Int
+highOf (_, hi) = hi
+
+-- For each letter, the states `states` move to on it: every edge of every
+-- state, dropped into the letters its range covers.
+targets : Vector (Vector (Int, Int, Int)) -> Vector Int -> Int -> Vector Int -> Vector (Vector Int)
+targets nmoves letterOf wide states =
+  V.foldl (\acc s ->
+    V.foldl (dropEdge letterOf) acc (V.getOr V.empty nmoves s)) (V.replicate wide V.empty) states
+
+dropEdge : Vector Int -> Vector (Vector Int) -> (Int, Int, Int) -> Vector (Vector Int)
+dropEdge letterOf inner (lo, hi, to) =
+  V.foldl (\b i ->
+    V.updateAt b i (\ts ->
+      V.pushBack ts to)) inner (V.range (V.getOr 0 letterOf lo) (V.getOr 0 letterOf hi + 1))
+
+-- Every token a set of states accepts, earliest first, each once. The first is
+-- what the set accepts: where two tokens match the same text, the earlier
+-- one wins.
+acceptedBy : Vector (Vector Int) -> Vector Int -> Vector Int
+acceptedBy acc states = states |> V.concatMap (\s -> V.getOr V.empty acc s) |> sortVec |> uniq
+
+-- A set of states, as text, so it can be looked up.
+key : Vector Int -> String
+key states = states |> V.map showInt |> V.toList |> S.join ","
+
+-- --- pruning dead ends ---------------------------------------------------------
+--
+-- A state that cannot reach an accepting state has nothing to offer: every walk
+-- that enters it ends by falling back to whatever was accepted earlier. logos
+-- walks the graph backwards from its accepting states and keeps only what it
+-- reaches; the same set is found here by asking, until the answer stops
+-- changing, which states accept or lead to one that does.
+
+prune
+   : Vector (Vector (Int, Int, Int))
+  -> Vector Int
+  -> (Vector (Vector (Int, Int, Int)), Vector Int)
+prune moves accepts =
+  let live = liveFix moves (V.map (\a -> a >= 0) accepts)
+      -- The start state stays whatever the answer, so that a machine which accepts
+      -- nothing at all is still a machine.
+      live1 = V.set live 0 True
+  in keepStates moves accepts live1
+
+@terminating
+liveFix : Vector (Vector (Int, Int, Int)) -> Vector Bool -> Vector Bool
+liveFix moves live =
+  let next =
+        V.map (\i ->
+          V.getOr False live i or V.any (leadsLive live) (V.getOr V.empty moves i)) (V.range 0 (V.len live))
+  in if countTrue next == countTrue live then next else liveFix moves next
+
+leadsLive : Vector Bool -> (Int, Int, Int) -> Bool
+leadsLive live (_, _, to) = V.getOr False live to
+
+countTrue : Vector Bool -> Int
+countTrue v = V.foldl (\acc b -> if b then acc + 1 else acc) 0 v
+
+-- The machine with only the states `live` marks, renumbered to close the gaps.
+keepStates
+   : Vector (Vector (Int, Int, Int))
+  -> Vector Int
+  -> Vector Bool
+  -> (Vector (Vector (Int, Int, Int)), Vector Int)
+keepStates moves accepts live =
+  let ids = renumber live
+      kept = V.filter (\i -> V.getOr False live i) (V.range 0 (V.len live))
+  in -- The edges that survive are chosen by the *old* number, and only then
+  -- renumbered: asking `ids` about a number it has already answered for
+  -- would be asking it the wrong question.
+  ( V.map (\i -> V.map (renumberMove ids) (V.filter (keptMove ids) (V.getOr V.empty moves i))) kept
+    , V.map (\i -> V.getOr none accepts i) kept
+    )
+
+renumberMove : Vector Int -> (Int, Int, Int) -> (Int, Int, Int)
+renumberMove ids (lo, hi, to) = (lo, hi, V.getOr none ids to)
+
+keptMove : Vector Int -> (Int, Int, Int) -> Bool
+keptMove ids (_, _, to) = V.getOr none ids to >= 0
+
+-- Old state numbers to new ones, or to -1 for the ones being dropped.
+renumber : Vector Bool -> Vector Int
+renumber live = case V.foldl renumberStep (V.empty, 0) live of (ids, _) -> ids
+
+renumberStep : (Vector Int, Int) -> Bool -> (Vector Int, Int)
+renumberStep (ids, next) b
+  | b = (V.pushBack ids next, next + 1)
+  | otherwise = (V.pushBack ids none, next)
+
+-- --- merging equivalent states --------------------------------------------------
+--
+-- Two states that accept the same token and move the same way cannot be told
+-- apart, so they are one state. Merging a pair can leave two others identical,
+-- which is why logos repeats the pass until the count stops falling.
+
+@terminating
+minimize
+   : Vector (Vector (Int, Int, Int))
+  -> Vector Int
+  -> (Vector (Vector (Int, Int, Int)), Vector Int)
+minimize moves accepts =
+  let canon = canonical moves accepts
+  in if V.len (V.filter (\i -> V.getOr 0 canon i != i) (V.range 0 (V.len accepts))) == 0
+    then (moves, accepts)
+    else let -- Point every edge at the canonical state, then drop the states that are no
+         -- longer anybody's canonical one, and go round again.
+         rewritten = V.map (\row -> V.map (pointAt canon) row) moves
+         live = V.map (\i -> V.getOr 0 canon i == i) (V.range 0 (V.len accepts))
+         in case keepStates rewritten accepts live of (moves1, accepts1) -> minimize moves1 accepts1
+
+pointAt : Vector Int -> (Int, Int, Int) -> (Int, Int, Int)
+pointAt canon (lo, hi, to) = (lo, hi, V.getOr 0 canon to)
+
+-- For each state, the first state it is indistinguishable from.
+canonical : Vector (Vector (Int, Int, Int)) -> Vector Int -> Vector Int
+canonical moves accepts =
+  case V.foldl (canonStep moves accepts) (V.empty, M.empty) (V.range 0 (V.len accepts)) of
+    (ids, _) -> ids
+
+canonStep
+   : Vector (Vector (Int, Int, Int))
+  -> Vector Int
+  -> (Vector Int, HashMap String Int)
+  -> Int
+  -> (Vector Int, HashMap String Int)
+canonStep moves accepts (ids, seen) i =
+  let k = stateKey moves accepts i
+  in case M.lookup k seen of
+    Just first -> (V.pushBack ids first, seen)
+    Nothing -> (V.pushBack ids i, M.insert k i seen)
+
+-- A state as text: what it accepts and where it goes. The rows are built in one
+-- order for every state, so two equal states have equal text.
+stateKey : Vector (Vector (Int, Int, Int)) -> Vector Int -> Int -> String
+stateKey moves accepts i =
+  showInt (V.getOr none accepts i) ++ "|" ++ S.join "," (V.toList (V.map showMove (V.getOr V.empty moves i)))
+
+showMove : (Int, Int, Int) -> String
+showMove (lo, hi, to) = showInt lo ++ "-" ++ showInt hi ++ ">" ++ showInt to
+
+-- --- laying the table out flat ---------------------------------------------------
+
+-- The machine as the three arrays a walk reads.
+tabulate : Vector (Vector (Int, Int, Int)) -> Vector Int -> Dfa
+tabulate moves accepts =
+  let letters = lettersOf moves
+      wide = V.len letters
+      classOf = letterIndex letters
+      trans = transTable moves classOf wide
+  in case mergeClasses classOf trans wide (V.len accepts) of
+    (classOf1, trans1, narrow) ->
+      Dfa (V.toArray classOf1) (V.toArray trans1) (V.toArray accepts) narrow
+
+-- `states` by `wide`, read as `trans[state * wide + class]`: each state's row
+-- starts empty and each of its edges fills in the letters it covers. The edges
+-- of one state never overlap, so the order they are laid down in is no matter.
+transTable : Vector (Vector (Int, Int, Int)) -> Vector Int -> Int -> Vector Int
+transTable moves classOf wide =
+  V.concatMap (\row -> V.foldl (fillEdge classOf) (V.replicate wide none) row) moves
+
+fillEdge : Vector Int -> Vector Int -> (Int, Int, Int) -> Vector Int
+fillEdge classOf cells (lo, hi, to) =
+  V.foldl (\cs i -> V.set cs i to) cells (V.range (V.getOr 0 classOf lo) (V.getOr 0 classOf hi + 1))
+
+-- Two classes that every state treats alike are one class. This is logos's
+-- `ByteClass::merge` seen from the table's side: it takes columns out of the
+-- table without changing a single answer it gives.
+mergeClasses : Vector Int -> Vector Int -> Int -> Int -> (Vector Int, Vector Int, Int)
+mergeClasses classOf trans wide states =
+  let ids = columnIds trans wide states
+      narrow = 1 + V.foldl (\m c -> if c > m then c else m) 0 ids
+  in if narrow == wide
+    then (classOf, trans, wide)
+    else let -- The first old class that was given each new number stands for it.
+         firsts = V.map (\c -> firstWith ids c) (V.range 0 narrow)
+         in ( V.map (\c -> V.getOr 0 ids c) classOf
+           , V.concatMap (\s ->
+             V.map (\old -> V.getOr none trans (s * wide + old)) firsts) (V.range 0 states)
+           , narrow
+           )
+
+firstWith : Vector Int -> Int -> Int
+firstWith ids c =
+  V.foldl (\found i ->
+    if found < 0 and V.getOr none ids i == c then i else found) none (V.range 0 (V.len ids))
+
+-- Each class's new number: classes with the same column share one.
+columnIds : Vector Int -> Int -> Int -> Vector Int
+columnIds trans wide states =
+  case V.foldl (columnStep trans wide states) (V.empty, M.empty, 0) (V.range 0 wide) of
+    (ids, _, _) -> ids
+
+columnStep
+   : Vector Int
+  -> Int
+  -> Int
+  -> (Vector Int, HashMap String Int, Int)
+  -> Int
+  -> (Vector Int, HashMap String Int, Int)
+columnStep trans wide states (ids, seen, next) c =
+  let k = columnKey trans wide states c
+  in case M.lookup k seen of
+    Just id -> (V.pushBack ids id, seen, next)
+    Nothing -> (V.pushBack ids next, M.insert k next seen, next + 1)
+
+columnKey : Vector Int -> Int -> Int -> Int -> String
+columnKey trans wide states c =
+  V.range 0 states
+    |> V.map (\s -> showInt (V.getOr none trans (s * wide + c)))
+    |> V.toList
+    |> S.join ","
+
+-- --- walking it ------------------------------------------------------------------
+--
+-- Every loop here calls itself in tail position with its numbers annotated
+-- `Int`, which is a jump.
+--
+-- And what a walk answers is one `Int`, not a pair: the end of the longest
+-- match and the token it was, packed as `stop * 65536 + token + 1` -- 0 when
+-- nothing matched. A pair would be an allocation per token for the scanner to
+-- take apart again straight away.
+
+@pub
+bytesOf : String -> Array UInt8
+bytesOf input = stringToBytes input
+
+-- A match packed into one word: where it ended and what it was.
+@pub
+packMatch : Int -> Int -> Int
+packMatch stop id = stop * 65536 + id + 1
+
+-- The token a packed match was, or -1 for no match.
+@pub
+matchId : Int -> Int
+matchId r = r % 65536 - 1
+
+-- Where a packed match ended.
+@pub
+matchEnd : Int -> Int
+matchEnd r = r / 65536
+
+-- Walk `input` from the start, answering what it accepts and how far it read.
+@pub
+longest : Dfa -> String -> (Int, Int)
+longest d input = longestFrom d (bytesOf input) 0
+
+-- The same, from `at` in bytes already taken apart, as a pair: the token, or -1,
+-- and where it ended.
+@pub
+longestFrom : Dfa -> Array UInt8 -> Int -> (Int, Int)
+longestFrom (Dfa classOf trans accepts wide) bytes at =
+  let r = walkBytes classOf trans accepts wide bytes (arrayLen bytes) 0 at 0
+  in if r == 0 then (none, at) else (matchId r, matchEnd r)
+
+-- The longest match in `input` from byte `at`, packed: what a scanner calls,
+-- once per token. The string is read where it is, a byte at a time, rather
+-- than being taken apart into an array first.
+@pub
+matchFrom : Dfa -> String -> Int -> Int
+matchFrom (Dfa classOf trans accepts wide) input at =
+  walk classOf trans accepts wide input (stringByteLength input) 0 at 0
+
+-- The same, reading no byte at `end` or after it: the input as if it stopped
+-- there, without cutting it. `end` past the input is its end.
+@pub
+matchFromBefore : Dfa -> String -> Int -> Int -> Int
+matchFromBefore (Dfa classOf trans accepts wide) input at end =
+  walk classOf trans accepts wide input (bounded input end) 0 at 0
+
+-- How far the machine reads from `at`: to the end of the longest match, or,
+-- where nothing matches, to where it stopped -- the span logos gives the
+-- error it makes there. `at` itself when it reads nothing. (A generated lexer
+-- answers the same from its own state functions.)
+@pub
+reachFrom : Dfa -> String -> Int -> Int
+reachFrom (Dfa classOf trans accepts wide) input at =
+  reachWalk classOf trans accepts wide input (stringByteLength input) 0 at 0 / 65536
+
+-- The same, reading no byte at `end` or after it.
+@pub
+reachFromBefore : Dfa -> String -> Int -> Int -> Int
+reachFromBefore (Dfa classOf trans accepts wide) input at end =
+  reachWalk classOf trans accepts wide input (bounded input end) 0 at 0 / 65536
+
+-- Where a walk told to stop at `end` stops: there, or at the end of the input
+-- if that comes first.
+@pub
+bounded : String -> Int -> Int
+bounded input end = let n = stringByteLength input in if end < n then end else n
+
+-- One state of the walk. The accept is read on entering a state, so the best
+-- match so far is always the last accepting state passed through.
+@terminating
+walk : Array Int -> Array Int -> Array Int -> Int -> String -> Int -> Int -> Int -> Int -> Int
+walk classOf trans accepts wide input n state i best =
+  let acc = arrayGetOr none accepts state
+      best1 = if acc >= 0 then packMatch i acc else best
+  in if i >= n
+    then best1
+    else let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (stringByteAt input i))
+         in if to < 0 then best1 else walk classOf trans accepts wide input n to (i + 1) best1
+
+-- The walk `reachFrom` takes: as `walk`, but a state that does not accept
+-- notes where it is while nothing has matched yet.
+@terminating
+reachWalk : Array Int -> Array Int -> Array Int -> Int -> String -> Int -> Int -> Int -> Int -> Int
+reachWalk classOf trans accepts wide input n state i best =
+  let acc = arrayGetOr none accepts state
+      here =
+        if acc >= 0 then i * 65536 + acc + 1 else (if best % 65536 == 0 then i * 65536 else best)
+  in if i >= n
+    then here
+    else let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (stringByteAt input i))
+         in if to < 0 then here else reachWalk classOf trans accepts wide input n to (i + 1) here
+
+-- The same over bytes already in an array.
+@terminating
+walkBytes
+   : Array Int
+  -> Array Int
+  -> Array Int
+  -> Int
+  -> Array UInt8
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+  -> Int
+walkBytes classOf trans accepts wide bytes n state i best =
+  let acc = arrayGetOr none accepts state
+      best1 = if acc >= 0 then packMatch i acc else best
+  in if i >= n
+    then best1
+    else let to =
+               arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (toInt (arrayGetOr (toUInt8 0) bytes i)))
+         in if to < 0 then best1 else walkBytes classOf trans accepts wide bytes n to (i + 1) best1
+
+-- Where `state` goes on reading `b`, or nothing.
+@pub
+next : Dfa -> Int -> Int -> Maybe Int
+next (Dfa classOf trans _ wide) state b =
+  let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf b)
+  in if to < 0 then Nothing else Just to

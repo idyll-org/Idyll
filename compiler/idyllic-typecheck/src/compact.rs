@@ -133,6 +133,7 @@ impl Checker {
                         Native::Task => Some("a thread"),
                         Native::Channel => Some("a channel"),
                         Native::TVar => Some("a TVar"),
+                        Native::Thunk => Some("a thunk"),
                         Native::Compact => None,
                         _ => args.iter().find_map(|x| self.uncompactable_in(x, seen)),
                     };

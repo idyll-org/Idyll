@@ -1,0 +1,102 @@
+-- The original's tests of `Lingua.Internal.Parser`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.State (State)
+use Lingua.Internal.Parser (Parser, Event, parser, parsing, open, close, openBefore, advance, expect, at, nth, eventList)
+use Lingua.Internal.Parser.Event.*
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+said
+   : {a : Type}
+  -> Array String
+  -> (String -> String)
+  -> (() -> a ! State (Parser String))
+  -> Vector (Event String)
+said ks name body = eventList (Std.Tuple.snd (parsing (parser ks "eof" "error" name) body))
+
+sumBody : () -> () ! State (Parser String)
+sumBody u =
+  let root = open {String} ()
+      lit = open {String} ()
+      _ = advance {String} ()
+      lhs = close lit "Lit"
+      sum = openBefore {String} lhs
+      _ = advance {String} ()
+      _ = expect "num"
+      _ = close sum "Sum"
+      _ = close root "File"
+  in ()
+
+-- `1 + 2` as a sum: the `1` read first, then wrapped once the `+` is seen.
+@test
+aNodeClosedCanBeWrappedInAnother : () -> () ! Test
+aNodeClosedCanBeWrappedInAnother u =
+  assertEq
+    (said #["num"; "+"; "num"] (\(k : String) -> k) sumBody)
+    (vec #[Open "File", Open "Sum", Open "Lit", Advance, Close, Advance, Advance, Close, Close])
+    "the sum holds the literal"
+
+@test
+whatIsMissingIsSaidAndNothingIsTaken : () -> () ! Test
+whatIsMissingIsSaidAndNothingIsTaken u =
+  assertEq (said #["+";] (\(k : String) -> "`${k}`") (\(v : ()) -> expect "num")) (vec #[
+    Error "expected `num`"
+  ]) "an error, and the `+` still there"
+
+@terminating
+spin : Int -> Int ! State (Parser String)
+spin n
+  | at "eof" = n
+  | otherwise = spin (n + 1)
+
+@test
+aLoopThatStopsMovingIsStopped : () -> () ! Test
+aLoopThatStopsMovingIsStopped u =
+  assertEq (V.last (said #["x";] (\(k : String) -> k) (\(v : ()) ->
+    spin 0))) (Just (Error "the parser is stuck here")) "stuck, said, and over"
+
+@terminating
+spinNodes : Int -> Int ! State (Parser String)
+spinNodes n
+  | at "eof" = n
+  | otherwise =
+    let m = open {String} ()
+        _ = close m "node"
+    in spinNodes (n + 1)
+
+@test
+openingAndClosingOnTheSpotIsStuckToo : () -> () ! Test
+openingAndClosingOnTheSpotIsStuckToo u =
+  assertEq (V.last (said #["x";] (\(k : String) -> k) (\(v : ()) ->
+    spinNodes 0))) (Just (Error "the parser is stuck here")) "no deeper, and no further"
+
+@terminating
+peek : Int -> () ! State (Parser String)
+peek i
+  | i >= 10 = ()
+  | otherwise = let _ = nth {String} 0 in peek (i + 1)
+
+@terminating
+down : Int -> () ! State (Parser String)
+down n
+  | n == 0 = advance {String} ()
+  | otherwise =
+    let m = open {String} ()
+        _ = down (n - 1)
+        _ = peek 0
+        _ = close m "node"
+    in ()
+
+isStuck : Event String -> Bool
+isStuck (Error m) = m == "the parser is stuck here"
+isStuck _ = False
+
+@test
+unwindingDeepNestingAtTheEndIsNotStuck : () -> () ! Test
+unwindingDeepNestingAtTheEndIsNotStuck u =
+  assertEq (V.any isStuck (said #["x";] (\(k : String) -> k) (\(v : ()) ->
+    down 1000))) False "a thousand levels, each looking ten times"

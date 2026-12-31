@@ -444,6 +444,48 @@ fn counting_an_int_down_to_zero_by_equality_may_not_end() {
     assert!(help.contains("if n <= 0 then .. else count (n - 1)"), "{help}");
 }
 
+// A `Nat` taken one less, `i - 1`, is smaller than `i` where a test around
+// the call says `i` is not zero: the test, and the `-`, are computed, with `i`
+// a small number, and `i` the successor of a new variable.
+#[test]
+fn a_nat_counted_down_past_a_test_that_it_is_not_zero_ends() {
+    let src = "use Std.Num.Nat (Nat, toInt, pred)\n\n\
+               fib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\n\
+               down : Nat -> Int\ndown i\n  | i > 0 = 1 + down (i - 1)\n  | otherwise = 0\n\n\
+               nonzero : Nat -> Int\nnonzero i\n  | i != 0 = 1 + nonzero (pred i)\n  | otherwise = 0\n\n\
+               halve : Nat -> Int\nhalve i\n  | i < 2 = 0\n  | otherwise = 1 + halve (i - 2)\n\n\
+               (toInt (fib 10), down 7, nonzero 3, halve 9)\n";
+    assert_eq!(result(src), "(55, 7, 3, 4) : (Int, Int, Int, Int)");
+    // a type of natural numbers of a program's own, with its own test and
+    // its own subtraction
+    let own = "data N = Zero | Succ N\n\nuse N.*\n\n\
+               less : N -> N -> N\nless n Zero = n\nless Zero (Succ m) = Zero\nless (Succ n) (Succ m) = less n m\n\n\
+               isZero : N -> Bool\nisZero Zero = True\nisZero (Succ n) = False\n\n\
+               count : N -> Int\ncount n\n  | isZero n = 0\n  | otherwise = 1 + count (less n (Succ Zero))\n\n\
+               count (Succ (Succ (Succ Zero)))\n";
+    assert_eq!(result(own), "3 : Int");
+}
+
+#[test]
+fn a_nat_counted_down_with_no_test_that_it_is_not_zero_may_not_end() {
+    let message = |f: &str| format!("{f} may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div");
+    for (f, def, nat_help) in [
+        // `0 - 1` is `0` again
+        ("bare", "bare : Nat -> Int\nbare i = bare (i - 1)\n", true),
+        // `i` may be `0` where it is not `5`
+        ("five", "five : Nat -> Int\nfive i\n  | i == 5 = 0\n  | otherwise = five (i - 1)\n", true),
+        // `2 - 3` is `0`, seen as no smaller: the test says too little
+        ("over", "over : Nat -> Int\nover i\n  | i < 2 = 0\n  | otherwise = over (i - 3)\n", false),
+        // up is no way down
+        ("up", "up : Nat -> Int\nup i\n  | i == 0 = 0\n  | otherwise = up (i + 1)\n", false),
+    ] {
+        let out = run(&format!("use Std.Num.Nat (Nat)\n\n{def}"));
+        assert_eq!(diags(&out), [message(f)], "{def}");
+        let help = out.diagnostics[0].help.join(" ");
+        assert_eq!(help.contains(&format!("{f} (Nat.S k) = {f} k")), nat_help, "{help}");
+    }
+}
+
 #[test]
 fn counting_up_and_then_down_again_may_not_end() {
     rejects(
@@ -956,4 +998,64 @@ fn a_let_is_what_it_is_bound_to_in_the_types_after_it() {
     assert_eq!(checked(format!("{nat}{of}{good}1\n")), Vec::<String>::new());
     let bad = "bad : Vec2 (S2 Z2) Int\nbad = let n = S2 (S2 Z2) in let v : Vec2 n Int = VCons 1 (VCons 2 VNil) in v\n\n";
     assert!(checked(format!("{nat}{bad}1\n")).iter().any(|d| d.starts_with("type mismatch")), "{:?}", checked(format!("{nat}{bad}1\n")));
+}
+
+/// Each diagnostic's severity, headline and first label.
+fn said(out: &pipeline::Output) -> Vec<String> {
+    out.diagnostics
+        .iter()
+        .map(|d| {
+            let label = d.labels.first().map_or(String::new(), |l| format!(": {}", l.message));
+            format!("{:?} {}{label}", d.severity, d.message)
+        })
+        .collect()
+}
+
+const HIDES: &str = "Warning `otherwise` here hides the prelude's: a guard `| otherwise` in its scope tests this one";
+
+/// What a program says, which is only `HIDES`, and the value it comes to.
+#[track_caller]
+fn hides_and_is(src: &str, value: &str) {
+    let out = run(src);
+    assert_eq!(said(&out), vec![HIDES.to_string()], "{src}");
+    assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v.to_string() == value), "{src}\n{:?}", out.evaluation);
+}
+
+#[test]
+fn a_parameter_called_otherwise_is_warned_of_where_it_is_bound() {
+    // what the Mira games met: a guard `| otherwise` after it tests it
+    hides_and_is("pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = 0\n  | otherwise = n\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n", "73");
+}
+
+#[test]
+fn a_guard_on_a_parameter_called_otherwise_with_a_where_still_tests_it() {
+    // with a `where`, the last guard was once taken to hold by its name
+    // alone, so `pick False 3` was 3, not the next equation's 7
+    hides_and_is(
+        "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n",
+        "73",
+    );
+}
+
+#[test]
+fn a_where_that_binds_otherwise_is_what_its_guard_tests() {
+    hides_and_is("pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n", "79");
+}
+
+#[test]
+fn any_local_called_otherwise_is_warned_of() {
+    hides_and_is("(\\otherwise -> otherwise) True\n", "True");
+    hides_and_is("let otherwise = False in otherwise\n", "False");
+    hides_and_is("f : Bool\nf =\n  let otherwise = False\n      y = 1\n  in otherwise\n\nf\n", "False");
+    hides_and_is("case Just False of\n  Just otherwise -> otherwise\n  Nothing -> True\n", "False");
+}
+
+#[test]
+fn a_top_level_otherwise_is_warned_of_and_its_guards_test_it() {
+    hides_and_is("otherwise : Bool\notherwise = False\n\nf : Int -> Int\nf n\n  | n < 0 = 0\n  | otherwise = n\nf n = 7\n\nf 3\n", "7");
+}
+
+#[test]
+fn the_prelude_s_otherwise_is_not_warned_of() {
+    accepts("f : (n : [] Int) -> Int\nf n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\n\nf 3\n");
 }

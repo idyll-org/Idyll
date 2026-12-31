@@ -1,0 +1,12 @@
+-- spec: §9.8.3; §9.15
+-- expect: value 6
+effect Ask where
+  ask : () -> Int
+
+sum3 : () -> Int ! Ask
+sum3 u = ask () + ask () + ask ()
+
+twice : (() -> Int ! e) -> Int ! e
+twice f = f () + f ()
+
+handle twice sum3 with ask _ k -> k 1

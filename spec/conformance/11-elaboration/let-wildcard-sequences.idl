@@ -1,0 +1,10 @@
+-- spec: §11.3.7 El-D-LetWild
+-- expect: output
+-- | one
+-- | two
+-- | three
+main : () -> () ! Console
+main () =
+  let _ = putStrLn "one"
+      _ = putStrLn "two"
+  in putStrLn "three"

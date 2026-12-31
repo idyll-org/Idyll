@@ -129,6 +129,11 @@ impl Env {
         env
     }
 
+    /// Whether `e` is a variable that may not be told apart here.
+    fn is_unseen(&self, e: &Term) -> bool {
+        matches!(&*e.is, Is::Var(x) if self.unseen.contains(x))
+    }
+
     /// Where a pure function's body is.
     fn doing(&self, row: &Row) -> Env {
         Env { row: row.clone(), many: self.many && row.var.is_some(), ..self.clone() }
@@ -1004,7 +1009,8 @@ impl Gen<'_> {
         }
         let mut env = env.quiet(self.often(env));
         let erased = std::mem::take(&mut env.erased);
-        env.unseen = erased.iter().map(|(x, _)| *x).collect();
+        // (and what was erased where this is, in another such place)
+        env.unseen.extend(erased.iter().map(|(x, _)| *x));
         env.vars.extend(erased);
         term(ty.clone(), Is::Erased(self.term(&env, ty, depth.min(1))))
     }
@@ -1428,6 +1434,9 @@ impl Gen<'_> {
             }
             self.term(env, &u, depth)
         };
+        if env.is_unseen(&e) {
+            return None;
+        }
         let mut alts = Vec::new();
         let ways = self.cover(&e.ty, 2);
         for way in ways {
@@ -1627,6 +1636,10 @@ impl Gen<'_> {
                 let n = self.below(d.ctors[0].fields.len());
                 let of = Sub::types(&d.params, args).ty(&d.ctors[0].fields[n].ty);
                 let old = self.term(env, t, depth);
+                // (its other fields are read, as a pattern would)
+                if env.is_unseen(&old) {
+                    return Some(old);
+                }
                 return Some(term(t.clone(), Is::Update(old, *id, n, self.term(env, &of, depth))));
             }
         }

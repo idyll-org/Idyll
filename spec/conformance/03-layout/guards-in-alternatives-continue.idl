@@ -1,0 +1,12 @@
+-- spec: §3.4 Lay-Cont
+-- expect: value ("negative", "zero", "something else") : (String, String, String)
+-- Lines further right than the block's column go on with its item.
+classify : List Int -> String
+classify xs =
+  case xs of
+    x :: _
+      | x < 0 -> "negative"
+      | x == 0 -> "zero"
+    _ -> "something else"
+
+(classify #[-1, 2], classify #[0], classify #[7])

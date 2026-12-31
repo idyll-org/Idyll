@@ -394,7 +394,9 @@ Unlike the other rules here, the build enforces this one. A manifest whose
 a git repository, below its top, that isn't. The top of a checkout and a
 directory outside any repository are left alone, since whoever cloned or
 made them chose their names, and so is anything fetched as a git
-dependency.
+dependency. So is a path dependency in another repository than the package
+being built (*Chris*, 2026-12-29), as a game's scripts depend on Mira's
+`bindings/idyll`: its name was chosen there, where the build can't rename it.
 
 ### A type names an argument only when it uses the name
 

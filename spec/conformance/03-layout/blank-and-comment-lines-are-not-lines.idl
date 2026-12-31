@@ -1,0 +1,13 @@
+-- spec: §3.3.4 Lay-Mark-Line
+-- expect: value 3 : Int
+-- A blank line, or one of only a comment, begins nothing: the comment
+-- below in column 1 does not end the block.
+x : Int
+x =
+  let a = 1
+
+-- a comment at the margin
+      b = 2
+  in a + b
+
+x

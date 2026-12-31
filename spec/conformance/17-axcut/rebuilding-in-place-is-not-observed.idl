@@ -1,0 +1,10 @@
+-- spec: §17.7.3 AX-L-Let AX-L-DropReuse (reuse); Requirement 16.4.1
+-- expect: value (2 :: 3 :: 4 :: Nil, 1 :: 2 :: 3 :: Nil)
+bump : List Int -> List Int
+bump xs =
+  case xs of
+    Nil -> Nil
+    y :: ys -> (y + 1) :: bump ys
+
+let xs = 1 :: 2 :: 3 :: Nil
+in (bump xs, xs)

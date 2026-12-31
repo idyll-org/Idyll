@@ -1,0 +1,189 @@
+-- The port against the crate: every case in `Cases.idl`, whose expected results
+-- came from calling anstyle itself, plus a few examples.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Std.String as S
+use Std.Tuple (fst, snd)
+use Bloom.Cases (cases)
+use Bloom.Color.*
+use Bloom.Color.AnsiColor.*
+use Bloom.Color.Color.*
+use Bloom.Effects.*
+use Bloom.Style.*
+use Std.Maybe (withDefault)
+
+byte : Int -> Int
+byte i = withDefault 0 (S.byteAt cases i)
+
+@terminating
+numFrom : Int -> Int -> Int -> Int -> Int
+numFrom i n k acc
+  | k >= n = acc
+  | otherwise = numFrom i n (k + 1) (acc * 64 + (byte (i + k) - 48))
+
+-- A base-64 number of `n` digits at `i`, and where the next field starts.
+num : Int -> Int -> (Int, Int)
+num i n = (numFrom i n 0 0, i + n)
+
+-- A string, its length first, and where the next field starts.
+str : Int -> (String, Int)
+str i = let len = fst (num i 3) in (S.slice cases (i + 3) (i + 3 + len), i + 3 + len)
+
+ansiAt : Int -> AnsiColor
+ansiAt i = withDefault Black (ansiFromIndex i)
+
+-- A colour, perhaps, and where it ends.
+readColor : Int -> (Maybe Color, Int)
+readColor i
+  | fst kind == 0 = (Nothing, snd kind)
+  | fst kind == 1 = let a = num (snd kind) 1 in (Just (Ansi (ansiAt (fst a))), snd a)
+  | fst kind == 2 = let n = num (snd kind) 2 in (Just (Ansi256 (fst n)), snd n)
+  | otherwise =
+    let r = num (snd kind) 2
+        g = num (snd r) 2
+        b = num (snd g) 2
+    in (Just (Rgb (fst r) (fst g) (fst b)), snd b)
+  where
+    kind = num i 1
+
+effectsFromBits : Int -> Effects
+effectsFromBits b = effectsOf (V.filter (\e -> hasEffect (Effects b) e) allEffects)
+
+bitsOf : Effects -> Int
+bitsOf es =
+  V.sum (V.map (\k ->
+    if hasEffect es (V.getOr Effect.Bold allEffects k)
+      then Std.Num.Bits.shl 1 k
+      else 0) (V.range 0 12))
+
+effectsOfStyle : Style -> Effects
+effectsOfStyle s = case s of { Style { effects = es } -> es }
+
+flag : Bool -> Int
+flag b
+  | b = 1
+  | otherwise = 0
+
+-- Kind 0: a style, and its effects combined with another set.
+styleCase : Int -> (List String, List String, Int)
+styleCase i =
+  let fg = readColor i
+      bg = readColor (snd fg)
+      ul = readColor (snd bg)
+      effects = num (snd ul) 2
+      other = num (snd effects) 2
+      es = effectsFromBits (fst effects)
+      os = effectsFromBits (fst other)
+      s = withEffects es (withUnderlineColor (fst ul) (withBg (fst bg) (withFg (fst fg) style)))
+      rendered = str (snd other)
+      resetText = str (snd rendered)
+      alternate = str (snd resetText)
+      isPlainFlag = num (snd alternate) 1
+      debug = str (snd isPlainFlag)
+      contains = num (snd debug) 1
+      inserted = num (snd contains) 2
+      removed = num (snd inserted) 2
+      ored = num (snd removed) 2
+      subbed = num (snd ored) 2
+      names = str (snd subbed)
+      want =
+        #[
+          fst rendered,
+          fst resetText,
+          fst alternate,
+          "${fst isPlainFlag}",
+          fst debug,
+          "${fst contains}",
+          "${fst inserted} ${fst removed} ${fst ored} ${fst subbed}",
+          fst names
+        ]
+      got =
+        #[
+          render s,
+          renderReset s,
+          renderReset s,
+          "${flag (isPlain s)}",
+          effectsDebug es,
+          "${flag (containsEffects es os)}",
+          "${bitsOf (insertEffects es os)} ${bitsOf (removeEffects es os)}" ++ " ${bitsOf (effectsOfStyle (addEffects os s))} ${bitsOf (effectsOfStyle (subEffects os s))}",
+          es |> effectsList |> V.map (\e -> effectsDebug (effectSet e)) |> V.toList |> S.join ","
+        ]
+  in (want, got, snd names)
+
+-- Kind 1: a palette colour as one of the sixteen.
+paletteCase : Int -> (List String, List String, Int)
+paletteCase i =
+  let n = num i 2
+      expected = num (snd n) 1
+      got =
+        case ansiFromIndex (fst n) of
+          Just a -> ansiIndex a
+          Nothing -> 16
+  in (#["${fst expected}"], #["${got}"], snd expected)
+
+-- Kind 2: one of the sixteen, brightened, dimmed and on a background.
+ansiCase : Int -> (List String, List String, Int)
+ansiCase i =
+  let k = num i 1
+      brightened = num (snd k) 1
+      dimmedIndex = num (snd brightened) 1
+      brightFlag = num (snd dimmedIndex) 1
+      onText = str (snd brightFlag)
+      onDefaultText = str (snd onText)
+      paletteText = str (snd onDefaultText)
+      a = ansiAt (fst k)
+      want =
+        #[
+          "${fst brightened} ${fst dimmedIndex} ${fst brightFlag}",
+          fst onText,
+          fst onDefaultText,
+          fst paletteText
+        ]
+      got =
+        #[
+          "${ansiIndex (bright True a)} ${ansiIndex (bright False a)} ${flag (isBright a)}",
+          render (on (Ansi a) (Ansi (ansiAt (15 - fst k)))),
+          render (onDefault (Ansi a)),
+          renderFg (Ansi256 (ansiIndex a))
+        ]
+  in (want, got, snd paletteText)
+
+runCase : Int -> (List String, List String, Int)
+runCase i
+  | fst kind == 0 = styleCase (snd kind)
+  | fst kind == 1 = paletteCase (snd kind)
+  | otherwise = ansiCase (snd kind)
+  where
+    kind = num i 1
+
+-- The number of cases from `i` on, and those where the port differs:
+-- (expected, actual), last first.
+@terminating
+check : Int -> Int -> List (List String, List String) -> (Int, List (List String, List String))
+check i n bad
+  | i >= S.byteLength cases = (n, bad)
+  | otherwise =
+    case runCase i of
+      (want, got, next) -> check next (n + 1) (if want == got then bad else (want, got) :: bad)
+
+-- The number of cases, and the first few where the port differs.
+@test
+resultsMatchTheCrate : () -> () ! Test
+resultsMatchTheCrate u =
+  case check 0 0 #[] of
+    (n, bad) ->
+      assertEq (n, L.take 3 (L.reverse bad)) (3272, #[]) "cases where the port and anstyle differ"
+
+@test
+examples : () -> () ! Test
+examples u =
+  let warning = bold (withFg (Just (Ansi Red)) style)
+      a =
+        assertEq (paint warning "careful") "\U0000001B[1m\U0000001B[31mcareful\U0000001B[0m" "paint"
+      b = assertEq (paint style "plain") "plain" "plain"
+  in assertEq (effectsDebug (effectsOf (V.fromList #[
+    Effect.Italic,
+    Effect.Bold
+  ]))) "Effects(BOLD | ITALIC)" "debug"

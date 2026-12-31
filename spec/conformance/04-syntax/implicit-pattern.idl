@@ -1,0 +1,9 @@
+-- spec: §4.6, §4.5.5
+-- expect: value (3, 4)
+size : {n : [] Int} -> Int -> Int
+size {n} x = n + x
+
+times : {n : [] Int} -> Int -> Int
+times = \{n} x -> n * x
+
+(size {1} 2, times {2} 2)

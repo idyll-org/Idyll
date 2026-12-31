@@ -1,0 +1,6 @@
+-- spec: §8.6 G-Unbox
+-- expect: reject grade
+f : (b : Int [2]) -> Int
+f b = let [x] = b in x
+
+f [1]

@@ -1,0 +1,7 @@
+-- spec: §4.5.13, §4.7.5
+-- expect: accept
+T : Type 1
+T = Type
+
+U : Type
+U = Int

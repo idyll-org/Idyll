@@ -1,0 +1,9 @@
+-- spec: §8.5.3 G-App
+-- expect: reject grade
+dup : (n : [2] Int) -> Int
+dup n = n + n
+
+f : (y : [1] Int) -> Int
+f y = dup y
+
+f 1

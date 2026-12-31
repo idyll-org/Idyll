@@ -49,7 +49,16 @@ jobs:
       - working-directory: compiler
         env:
           IDYLL_BOOT_SKIP: "1"
-        run: cargo test --locked --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast -- --skip every_conformance_program
+      # The specification's conformance programs (spec/conformance/README.md),
+      # on the reference interpreter and on Glade, in a step of their own so
+      # that what each came to is shown: the expected failures, which name a
+      # divergence, and those that name one and pass. (The tests above built
+      # it.) IdyllBoot/ is held to the same programs in its parts below.
+      - name: The specification's conformance programs
+        if: ${{ !cancelled() }}
+        working-directory: compiler
+        run: cargo test --locked -p idyllic --test spec_conformance every_conformance_program -- --nocapture
 
   # IdyllBoot/'s comparisons with the Rust compiler, in parts that run side by
   # side (scripts/boot-tests.sh): the merge queue waits an hour for a check,
@@ -73,14 +82,14 @@ jobs:
           retention-days: 1
 
   boot:
-    name: IdyllBoot (${{ matrix.part }} of 3)
+    name: IdyllBoot (${{ matrix.part }} of 4)
     needs: boot-build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -111,9 +120,17 @@ jobs:
       # Every .idl file in the repository set out as `idyll fmt` sets it out,
       # so that what is read in it is what an editor that formats on save
       # would leave (the tests have built `idyll` already)
+      # (but spec/conformance/'s programs, which are text as the
+      # specification's tests of lexing and layout have to be written, CR
+      # line ends, tabs and all, and some of which are no program at all)
       - name: Idyll code is formatted
         working-directory: idyll-driver
-        run: cargo run --locked --quiet -- fmt --check ..
+        run: |
+          set --
+          for d in ../*/ ../spec/*/; do
+            case $d in ../target/|../spec/|../spec/conformance/) ;; *) set -- "$@" "$d" ;; esac
+          done
+          cargo run --locked --quiet -- fmt --check "$@"
       # Every lint warning is an error (docs/LINT.md), over all the Idyll code,
       # IdyllBoot/ with it. A hint never fails: `idyll lint --fix` makes the
       # safe fixes

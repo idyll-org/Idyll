@@ -1,0 +1,10 @@
+-- spec: §11.7.5 El-Search-Defer (an auto binder the rest of the type determines)
+-- expect: value Sorted (1 :: 2 :: Nil) : Sorted Int (instance Ord Int)
+use Std.Cmp (Ord)
+
+data Sorted (a : Type) (o : Ord a) = Sorted (List a)
+
+SortedBy : (a : Type) -> {auto o : Ord a} -> Type
+SortedBy a @{o} = Sorted a o
+
+(Sorted.Sorted (1 :: 2 :: Nil) : SortedBy Int)

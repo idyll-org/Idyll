@@ -1,0 +1,8 @@
+-- spec: §5.3.2
+-- expect: reject rename
+module A where
+  @pub
+  y : Int
+  y = 2
+
+y

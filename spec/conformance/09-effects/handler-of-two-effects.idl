@@ -1,0 +1,11 @@
+-- spec: §9.8.2 H1
+-- expect: reject type
+effect Ask where
+  ask : () -> Int
+
+effect Bell where
+  ring : () -> ()
+
+handle ask () with
+  ask _ k -> k 1
+  ring _ k -> k ()

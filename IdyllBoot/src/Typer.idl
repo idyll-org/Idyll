@@ -51,6 +51,7 @@ use Natives (NativeKind, nativeNamed)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Bool (not)
 
 -- ---------------------------------------------------------------------------
 -- Representations
@@ -3429,13 +3430,30 @@ caseType ty s scrutinee (CaseAlt h n vs b :: rest) alike first =
       (case outside ty s inner found of
         Nothing -> caseType ty s scrutinee rest alike first
         Just t
-          | isUnknown (rep ty s t) ->
+          | not (isUnknown (rep ty s t)) and (plainTy t or sameThere ty s inner found t) -> Just t
+          | otherwise ->
             case first of
               Just (t1, th) -> caseType ty s scrutinee rest (alike and same ty t1 t) first
               Nothing ->
-                let there = matchedIn ty (onlySince inner s) found
-                in caseType ty s scrutinee rest alike (Just (t, outside ty s inner there))
-          | otherwise -> Just t)
+                caseType ty s scrutinee rest alike (Just (t, outsideThere ty s inner found)))
+
+-- What an alternative found to be `found`, in `inner`, is outside it, with
+-- what is matched there put in.
+outsideThere : Typer -> Scope -> Scope -> Value -> Maybe Value ! Checks
+outsideThere ty s inner found = outside ty s inner (matchedIn ty (onlySince inner s) found)
+
+-- Whether `t` is what the alternative's type is outside it too.
+sameThere : Typer -> Scope -> Scope -> Value -> Value -> Bool ! Checks
+sameThere ty s inner found t =
+  case outsideThere ty s inner found of
+    Just th -> same ty t th
+    Nothing -> True
+
+-- Whether `t` is a type that has nothing in it, and so is one everywhere.
+plainTy : Value -> Bool
+plainTy (LitTy l) = True
+plainTy (Opaque u x Nil) = True
+plainTy t = False
 
 -- The metavariable an application is of, if it is of one.
 @pub

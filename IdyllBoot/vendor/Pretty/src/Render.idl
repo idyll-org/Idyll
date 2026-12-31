@@ -1,0 +1,294 @@
+-- Laying a document out: the crate's `src/render.rs`, Wadler's algorithm
+-- with the crate's stack of commands. The port keeps that stack as the crate
+-- keeps it, entry for entry: where a line break continues and where an
+-- annotation ends both depend on it.
+--
+-- Copyright Jonathan Sterling, Darin Morrison, Markus Westerlind and the
+-- pretty.rs contributors, and the Idyll port's authors. Licensed under MIT:
+-- see LICENSE and COPYRIGHT.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Cmp (min, max)
+use Pretty.Doc (Doc)
+use Pretty.Doc.Doc.*
+
+-- A piece of rendered output: text, or the start or end of an annotation.
+@pub
+@derive(Debug, PartialEq)
+data Chunk a = Write String | Push a | Pop
+
+data Mode = Break | Flat
+
+-- The renderer's state: the column, the stack of commands `(indentation,
+-- mode, document)` with the top first, the stack sizes at which annotations
+-- end with the last first, and the output so far.
+record State a = {
+  sPos : Int,
+  sWidth : Int,
+  sStack : List (Int, Mode, Doc a),
+  sSize : Int,
+  sLevels : List Int,
+  sLevelCount : Int,
+  sOut : Vector (Chunk a)
+}
+
+push : {a : Type} -> Int -> Mode -> Doc a -> State a -> State a
+push ind mode d s = { s | sStack = (ind, mode, d) :: s.sStack, sSize = s.sSize + 1 }
+
+-- Pushes the right-hand documents of `d`'s chain of appends, and gives the
+-- leftmost: the crate's `append_docs`.
+@terminating
+pushRights : {a : Type} -> Int -> Mode -> Doc a -> State a -> (Doc a, State a)
+pushRights ind mode d s =
+  case d of
+    Append l r -> pushRights ind mode l (push ind mode r s)
+    _ -> (d, s)
+
+-- The crate's `append_docs2`: the pieces of `r`, then of `l`, so that they
+-- come off the stack left to right.
+pushAppend : {a : Type} -> Int -> Mode -> Doc a -> Doc a -> State a -> (Doc a, State a)
+pushAppend ind mode l r s =
+  case pushRights ind mode r s of (d, s1) -> pushRights ind mode l (push ind mode d s1)
+
+emit : {a : Type} -> Chunk a -> State a -> State a
+emit chunk s = { s | sOut = V.pushBack s.sOut chunk }
+
+@terminating
+spaceString : Int -> String -> String
+spaceString n acc
+  | n <= 0 = acc
+  | otherwise = spaceString (n - 1) (acc ++ " ")
+
+newline : {a : Type} -> Int -> State a -> State a
+newline ind s = { (emit (Chunk.Write ("\n" ++ spaceString ind "")) s) | sPos = ind }
+
+-- The same pushes as `pushRights`, onto the list of documents `fitting` has
+-- still to measure.
+@terminating
+rightsOnto : {a : Type} -> Doc a -> List (Doc a) -> (Doc a, List (Doc a))
+rightsOnto d pending =
+  case d of
+    Append l r -> rightsOnto l (r :: pending)
+    _ -> (d, pending)
+
+@terminating
+fitNext : {a : Type} -> List (Doc a) -> List (Int, Mode, Doc a) -> Mode -> Int -> Int -> Int -> Bool
+fitNext pending rest mode pos ind width =
+  case pending of
+    d :: more -> fitDoc d more rest mode pos ind width
+    Nil ->
+      case rest of
+        (_, _, d) :: below -> fitDoc d Nil below Mode.Break pos ind width
+        Nil -> True
+
+@terminating
+fitText
+   : {a : Type}
+  -> Int
+  -> List (Doc a)
+  -> List (Int, Mode, Doc a)
+  -> Mode
+  -> Int
+  -> Int
+  -> Int
+  -> Bool
+fitText len pending rest mode pos ind width =
+  let p = pos + len in if p > width then False else fitNext pending rest mode p ind width
+
+@terminating
+fitDoc
+   : {a : Type}
+  -> Doc a
+  -> List (Doc a)
+  -> List (Int, Mode, Doc a)
+  -> Mode
+  -> Int
+  -> Int
+  -> Int
+  -> Bool
+fitDoc d pending rest mode pos ind width =
+  case d of
+    Empty -> fitNext pending rest mode pos ind width
+    Append l r ->
+      case rightsOnto r pending of
+        (last, p1) ->
+          case rightsOnto l (last :: p1) of (first, p2) -> fitDoc first p2 rest mode pos ind width
+    Hardline ->
+      case mode of
+        Mode.Break -> True
+        Mode.Flat -> False
+    RenderLen len _ -> fitText len pending rest mode pos ind width
+    Text t -> fitText (stringByteLength t) pending rest mode pos ind width
+    FlatAlt broken flat ->
+      case mode of
+        Mode.Break -> fitDoc broken pending rest mode pos ind width
+        Mode.Flat -> fitDoc flat pending rest mode pos ind width
+    Column f -> fitDoc (f pos) pending rest mode pos ind width
+    Nesting f -> fitDoc (f ind) pending rest mode pos ind width
+    Nest _ next -> fitDoc next pending rest mode pos ind width
+    Group next -> fitDoc next pending rest mode pos ind width
+    Annotated _ next -> fitDoc next pending rest mode pos ind width
+    Union _ next -> fitDoc next pending rest mode pos ind width
+    Fail -> False
+
+-- Whether `d` fits in the rest of the line from `pos`, flat, followed by the
+-- commands on the stack, broken: the crate's `fitting`.
+fitting : {a : Type} -> Doc a -> Int -> Int -> State a -> Bool
+fitting d pos ind s = fitDoc d Nil s.sStack Mode.Flat pos ind s.sWidth
+
+@terminating
+dropTop : {a : Type} -> Int -> List a -> List a
+dropTop n xs
+  | n <= 0 = xs
+  | otherwise =
+    case xs of
+      _ :: rest -> dropTop (n - 1) rest
+      Nil -> Nil
+
+-- Ends the annotations whose content is done: the crate's loop after each
+-- command.
+@terminating
+closeLevels : {a : Type} -> State a -> State a
+closeLevels s =
+  case s.sLevels of
+    level :: rest
+      | level == s.sSize ->
+        closeLevels (emit Chunk.Pop { s | sLevels = rest, sLevelCount = s.sLevelCount - 1 })
+    _ -> s
+
+wrote : {a : Type} -> Int -> String -> Bool -> State a -> (Maybe Bool, State a)
+wrote len t fits s =
+  let s1 = { (emit (Chunk.Write t) s) | sPos = s.sPos + len }
+  in (Just (fits and s1.sPos <= s1.sWidth), s1)
+
+-- Runs commands until the stack is down to `top` entries: the crate's
+-- `best`. Gives whether all text fitted, or `Nothing` if the document
+-- failed.
+@terminating
+bestFrom : {a : Type} -> Int -> Bool -> State a -> (Maybe Bool, State a)
+bestFrom top fits s
+  | top >= s.sSize = (Just fits, s)
+  | otherwise =
+    case s.sStack of
+      cmd :: rest ->
+        case runCommand cmd fits { s | sStack = rest, sSize = s.sSize - 1 } of
+          (Just fits2, s2) -> bestFrom top fits2 (closeLevels s2)
+          (Nothing, s2) -> (Nothing, s2)
+      Nil -> (Just fits, s)
+
+-- One command, and the documents it turns into in place.
+@terminating
+runCommand : {a : Type} -> (Int, Mode, Doc a) -> Bool -> State a -> (Maybe Bool, State a)
+runCommand cmd fits s =
+  case cmd of
+    (ind, mode, d) ->
+      case d of
+        Empty -> (Just fits, s)
+        Append l r ->
+          case pushAppend ind mode l r s of (first, s1) -> runCommand (ind, mode, first) fits s1
+        FlatAlt broken flat ->
+          case mode of
+            Mode.Break -> runCommand (ind, mode, broken) fits s
+            Mode.Flat -> runCommand (ind, mode, flat) fits s
+        Group inner ->
+          case mode of
+            Mode.Break
+              | fitting inner s.sPos ind s -> runCommand (ind, Mode.Flat, inner) fits s
+            _ -> runCommand (ind, mode, inner) fits s
+        Nest offset inner -> runCommand (max 0 (ind + offset), mode, inner) fits s
+        Hardline ->
+          case s.sStack of
+            (nextInd, nextMode, next) :: rest ->
+              runCommand
+                (nextInd, nextMode, next)
+                fits
+                (newline nextInd { s | sStack = rest, sSize = s.sSize - 1 })
+            Nil -> (Just fits, newline ind s)
+        RenderLen len t -> wrote len t fits s
+        Text t -> wrote (stringByteLength t) t fits s
+        Annotated ann inner ->
+          let s1 =
+                emit
+                  (Chunk.Push ann)
+                  { s | sLevels = s.sSize :: s.sLevels, sLevelCount = s.sLevelCount + 1 }
+          in runCommand (ind, mode, inner) fits s1
+        Union l r ->
+          let size = s.sSize
+              trial = push ind mode l { s | sOut = V.empty }
+          in case bestFrom size True trial of
+            (Just True, s1) -> (Just fits, { s1 | sOut = V.append s.sOut s1.sOut })
+            (_, s1) ->
+              let kept = s1.sLevelCount - s.sLevelCount
+                  back =
+                    {
+                      s1 | sPos = s.sPos,
+                        sOut = s.sOut,
+                        sStack = dropTop (s1.sSize - size) s1.sStack,
+                        sSize = min size s1.sSize,
+                        sLevels = dropTop kept s1.sLevels,
+                        sLevelCount = min s.sLevelCount s1.sLevelCount
+                      }
+              in runCommand (ind, mode, r) fits back
+        Column f -> runCommand (ind, mode, f s.sPos) fits s
+        Nesting f -> runCommand (ind, mode, f ind) fits s
+        Fail -> (Nothing, s)
+
+-- `chunk` added to the output: text joined to the text before it, and empty
+-- text dropped.
+mergeOne : {a : Type} -> Vector (Chunk a) -> Chunk a -> Vector (Chunk a)
+mergeOne acc chunk =
+  case chunk of
+    Chunk.Write t
+      | S.isEmpty t -> acc
+    Chunk.Write t ->
+      case V.get acc (V.len acc - 1) of
+        Just (Chunk.Write before) -> V.set acc (V.len acc - 1) (Chunk.Write (before ++ t))
+        _ -> V.pushBack acc chunk
+    _ -> V.pushBack acc chunk
+
+-- Adjacent text joined, and empty text dropped.
+merged : {a : Type} -> Vector (Chunk a) -> Vector (Chunk a)
+merged chunks = V.foldl mergeOne V.empty chunks
+
+-- `d` laid out in `width` columns, as text and annotations, or `Err` if the
+-- document failed.
+@pub
+renderChunks : {a : Type} -> Int -> Doc a -> Result String (Vector (Chunk a))
+renderChunks width d =
+  let start =
+        State {
+          sPos = 0,
+          sWidth = width,
+          sStack = (0, Mode.Break, d) :: Nil,
+          sSize = 1,
+          sLevels = Nil,
+          sLevelCount = 0,
+          sOut = V.empty
+        }
+  in case bestFrom 0 True start of
+    (Just _, s) -> Ok (merged s.sOut)
+    (Nothing, _) -> Err "Document failed to render"
+
+chunkText : {a : Type} -> Chunk a -> String
+chunkText c =
+  case c of
+    Chunk.Write t -> t
+    _ -> ""
+
+-- `d` laid out in `width` columns, or `Err` if the document failed.
+@pub
+render : {a : Type} -> Int -> Doc a -> Result String String
+render width d =
+  case renderChunks width d of
+    Ok chunks -> Ok (S.concatAll (V.toList (V.map chunkText chunks)))
+    Err e -> Err e
+
+-- `d` laid out in `width` columns, and printed.
+@pub
+printDoc : {a : Type} -> Int -> Doc a -> Result String () ! Console
+printDoc width d =
+  case render width d of
+    Ok text -> Ok (putStr text)
+    Err e -> Err e

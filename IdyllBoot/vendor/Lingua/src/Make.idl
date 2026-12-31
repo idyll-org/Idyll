@@ -1,0 +1,19 @@
+-- Lingua.Make: what a `make!`'s compiler is given to compile a unit from, to
+-- link what the units made and to compile a unit a part at a time; the files
+-- it may touch; and what a unit may depend on.
+
+-- A unit.
+@pub use Lingua.Internal.Make (Building, Given, unitDir, unitSources, unitImports, unitOut)
+
+-- The files a compiler may touch: the build answers these, and the prelude's
+-- `Fs` is refused.
+@pub use Lingua.Internal.Make (Files)
+
+-- What the units made, put together.
+@pub use Lingua.Internal.Make (Linking, linkRoot, linkUnits, linkOut, linkDirOf)
+
+-- Part of a unit.
+@pub use Lingua.Internal.Make (Part, partDir, partSources, partImports, partUnitImports, partOut, partUnitPaths)
+
+-- A unit that is somewhere else.
+@pub use Lingua.Internal.Resolve (Dep, GitRef, Req, reqOf)

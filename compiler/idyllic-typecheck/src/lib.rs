@@ -128,6 +128,7 @@ pub mod prune;
 mod positivity;
 mod sequences;
 mod termination;
+mod thunks;
 mod tests;
 pub mod typer;
 mod unify;
@@ -1152,6 +1153,9 @@ impl TypeError {
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
                     ),
+                    termination::Counted::NatDown => format!(
+                        "a Nat counted down is seen to end where it is taken apart, as `{name} (Nat.S k) = {name} k` does, or under a test that it is not zero, as `| n == 0 = .. | otherwise = {name} (n - 1)` does; with no test, n - 1 of zero is zero again. Or {div}"
+                    ),
                     termination::Counted::Apart => format!(
                         "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
                     ),
@@ -1795,6 +1799,9 @@ pub struct Checker {
     /// The record chosen for each update of one of several records, by
     /// the update's node (see [`hir::TermKind::Update`]).
     update_choice: HashMap<NodeId, usize>,
+    /// Where a `delay` (true) or a `force` (false) was put in, by the node
+    /// of the term it was put around (see `thunks`).
+    thunked: HashMap<NodeId, bool>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -2106,6 +2113,10 @@ pub struct TypeCheckResult {
     /// not: where it was made, and the hint. ([`Self::ahead`] says a hint is
     /// needed by every definition checked together with the one it is in.)
     pub hints_taken: Vec<(NodeId, usize)>,
+    /// Where the checker put a `delay` (true) or a `force` (false) in, by
+    /// the node of the term it is around: what an editor shows, so that
+    /// what is put off stays in sight.
+    pub thunked: Vec<(NodeId, bool)>,
     /// The grades `[]` that need not have been written, each by the node of
     /// the grade, with whether it is so: the binder has the grade without
     /// it, and every type stays as it is. Empty unless
@@ -2271,6 +2282,7 @@ fn check_module_as(
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
+        thunked: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         settled_overloads: 0,
@@ -2487,6 +2499,11 @@ fn check_module_as(
     } else {
         body
     };
+    // what the program exports to C: nothing, from `idyll test`'s, which is
+    // run as a program, not built as a library of what its packages export
+    // (a package of tests that depends on bindings, as a game's scripts on
+    // Mira's, would run none of them)
+    let exported = if m.testing && entry { Vec::new() } else { exports };
     tc.judge_declared(m.linear_body);
     let ran_main = m.body.is_none() && body.is_some();
     let program = body.as_ref().map(|(core, _)| Checker::wrap_lets(core.clone(), lets.clone()));
@@ -2625,6 +2642,7 @@ fn check_module_as(
     let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
+    compiled.testing = m.testing && entry;
     compiled.symbols = symbols
         .iter()
         .filter(|(u, _)| (m.uniques.0..m.uniques.1).contains(*u))
@@ -2659,6 +2677,8 @@ fn check_module_as(
         false => Vec::new(),
     };
     let hints_taken = tc.ahead_uses.iter().map(|u| (u.node, u.hint)).collect();
+    let mut thunked: Vec<(NodeId, bool)> = tc.thunked.iter().map(|(&n, &d)| (n, d)).collect();
+    thunked.sort_unstable_by_key(|(n, _)| n.0);
     TypeCheckResult {
         body_type,
         compiled,
@@ -2678,13 +2698,14 @@ fn check_module_as(
         errors,
         symbols,
         toplevel,
-        roots: exports.iter().map(|(u, _, _)| *u).collect(),
-        exports,
+        roots: exported.iter().map(|(u, _, _)| *u).collect(),
+        exports: exported,
         extracts: m.extracts.clone(),
         pure,
         catalog,
         ahead,
         hints_taken,
+        thunked,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
         typer: typer::Typer::new(tc),
     }

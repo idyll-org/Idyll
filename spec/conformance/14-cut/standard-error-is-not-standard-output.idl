@@ -1,0 +1,9 @@
+-- spec: §14.11.4, §14.12.1 Console.writeError
+-- expect: output
+-- | a
+-- | c
+main : () -> () ! Eff
+main () =
+  let u = putStrLn "a"
+      v = putErr "b\n"
+  in putStrLn "c"

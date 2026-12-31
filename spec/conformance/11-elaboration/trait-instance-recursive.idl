@@ -1,0 +1,17 @@
+-- spec: §11.8.3 El-D-Instance; §11.8.4
+-- expect: value ("yes", "1,2,.") : (String, String)
+trait Describe (a : Type) where
+  describe : a -> String
+
+instance Describe Int where
+  describe n = showInt n
+
+instance Describe Bool where
+  describe True = "yes"
+  describe False = "no"
+
+instance Describe a => Describe (List a) where
+  describe Nil = "."
+  describe (x :: xs) = describe x ++ "," ++ describe xs
+
+(describe True, describe (1 :: 2 :: Nil))

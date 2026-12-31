@@ -1,0 +1,5 @@
+-- spec: §2.9.3, §2.13
+-- expect: reject lex
+-- A surrogate is no Unicode scalar value.
+s : String
+s = "\u{D800}"

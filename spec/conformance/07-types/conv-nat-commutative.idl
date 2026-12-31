@@ -1,0 +1,18 @@
+-- spec: §7.5.4 Eq-Nat, §6.6.4
+-- expect: accept
+data Nat = Z | S Nat
+use Nat.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+data Eq : Nat -> Nat -> Type where
+  Refl : Eq x x
+use Eq.*
+
+comm : (n : [0] Nat) -> (m : [0] Nat) -> Eq (plus n m) (plus m n)
+comm n m = Refl
+
+rightZero : (n : [0] Nat) -> Eq (plus n Z) n
+rightZero n = Refl

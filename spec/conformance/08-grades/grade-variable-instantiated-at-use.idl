@@ -1,0 +1,14 @@
+-- spec: §8.2.5
+-- expect: reject grade
+@linear
+
+app : {a b : Type} -> {r : Grade} -> (a [r] -> b) -> a [r] -> b
+app f [x] = f [x]
+
+copy : Int [2] -> Int
+copy [x] = x + x
+
+use1 : (y : [1] Int) -> Int
+use1 y = app copy [y]
+
+0

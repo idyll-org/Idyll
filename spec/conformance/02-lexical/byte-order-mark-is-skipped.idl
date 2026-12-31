@@ -1,0 +1,8 @@
+﻿-- spec: §2.1.1 L-Bom
+-- expect: value 2 : Int
+-- This file begins with a byte order mark, which is no token and takes
+-- no column.
+x : Int
+x = 1
+
+x + 1

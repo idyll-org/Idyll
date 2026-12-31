@@ -1,0 +1,25 @@
+-- spec: §12.4.6 R-Handle-Op R-Resume-Once; §12.3.4 evaluation contexts
+-- expect: output
+-- | clause
+-- | rest
+-- | after the resumption
+-- | 11
+effect Ask where
+  ask : () -> Int
+
+asked : () -> Int ! {Ask, Console}
+asked u =
+  let n = ask ()
+      v = putStrLn "rest"
+  in n + 1
+
+main : () -> () ! Eff
+main () =
+  printInt (
+    handle asked () with
+      ask _ k ->
+        let a = putStrLn "clause"
+            r = k 10
+            b = putStrLn "after the resumption"
+        in r
+    )

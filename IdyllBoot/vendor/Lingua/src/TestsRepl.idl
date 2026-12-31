@@ -1,0 +1,793 @@
+-- The original's tests of `Lingua.Internal.Repl`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.String as S
+use Std.Char as C
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Console (withOutput, withInput)
+use Std.Terminal as T
+use Std.Terminal (Key, Event, Code)
+use Lingua.Internal.Green as G
+use Lingua.Internal.Lsp (classOf)
+use LineEditor (Editor)
+use Doodle as D
+use Doodle (Buffer)
+use Lingua.Internal.Repl (Theme, Reply, Spoken, Hit, Finder, Found, Step, Opened, Manner, Paging, unfinished, candidates, byteAt, finder, finderOf, findKey, shownIn, findDrawn, find, hitName, painted, themeOr, themeName, command, commandOf, commandNames, helped, commandCandidates, editorOf, run, runMode, saying, spoke, plainManner, manner, quittingManner, pane, paging, pagingShown, pagingAt, pagesKey, pagesDrawn)
+
+-- What the prompts in these tests do: what a prompt does, and nothing more.
+effect Here = {Console, Terminal, Fs, Mut}
+
+-- What a finder in these tests does: nothing but answer.
+effect Plain = {}
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+lines : String -> Vector String
+lines t = V.fromList (S.split "\n" t)
+
+@test
+anEntryIsUnfinishedWhenItsOnlyErrorsAreAtItsEnd : () -> () ! Test
+anEntryIsUnfinishedWhenItsOnlyErrorsAreAtItsEnd u =
+  let a = assertEq (unfinished "let x =" (vec #[7])) True "something is missing after it"
+      b = assertEq (unfinished "let x =  \n" (vec #[7])) True "and space after it is not something"
+      c = assertEq (unfinished "let = 1 in x" (vec #[4])) False "an error inside it is an error"
+      d = assertEq (unfinished "let = 1 in" (vec #[4, 10])) False "even with one at the end too"
+  in assertEq (unfinished "1 + 2" V.empty) False "and none is finished"
+
+@test
+tabOffersWhatStartsAsTheNameDoes : () -> () ! Test
+tabOffersWhatStartsAsTheNameDoes u =
+  let all =
+        vec #[
+          ("length", "function"),
+          ("lines", "function"),
+          ("let", "keyword"),
+          ("map", "function")
+        ]
+      a =
+        assertEq (candidates "x + le" 6 all) (4, vec #[
+          "length",
+          "let"
+        ]) "from where the name starts"
+      b = assertEq (candidates "le" 2 all) (0, vec #["length", "let"]) "at the text's start"
+      c = assertEq (candidates "let" 3 all) (0, V.empty) "nothing for what is whole"
+  in assertEq (byteAt "\u00e9a" 1) 2 "and a compiler is told the byte, which is not the character"
+
+things : Vector (String, String, String)
+things =
+  vec #[
+    ("length", "[a] -> Int", "How many there are."),
+    ("lines", "String -> [String]", "Each line of a text."),
+    ("map", "(a -> b) -> [a] -> [b]", "Each, through a function.")
+  ]
+
+charKey : Char -> Key
+charKey c = T.key (Code.Character (C.toString c))
+
+keys : String -> Vector Key
+keys text = text |> S.chars |> V.fromList |> V.map charKey
+
+pressed : Key -> Event
+pressed k = Event.Pressed k
+
+after : Vector Key -> (Finder Plain, Found)
+after ks =
+  V.foldl (\(acc : (Finder Plain, Found)) (k : Key) ->
+    findKey (fst acc) k) (finder things, Found.Looking) ks
+
+-- The name of what was chosen, if anything was.
+chosen : Found -> Maybe String
+chosen f =
+  case f of
+    Found.Chose h -> Just (hitName h)
+    _ -> Nothing
+
+names : Finder Plain -> Vector String
+names f = V.map hitName (shownIn f)
+
+@test
+theFinderNarrowsAsItIsTypedIn : () -> () ! Test
+theFinderNarrowsAsItIsTypedIn u =
+  let a =
+        assertEq (names (finder things)) (vec #[
+          "length",
+          "lines",
+          "map"
+        ]) "everything, with nothing typed"
+      b =
+        assertEq (keys "li" |> after |> fst |> names) (vec #[
+          "lines",
+          "length"
+        ]) "what the letters are found in, the likeliest first: `li` starts one, and is an `l` and the `I` of `Int` in the other"
+      c = assertEq (keys "String" |> after |> fst |> names) (vec #["lines"]) "by what it is, too"
+      d = assertEq (keys "lix" |> after |> fst |> names) V.empty "nothing, when a letter is in none"
+  in assertEq (V.append (keys "lix") (vec #[T.key Code.Backspace]) |> after |> fst |> names) (vec #[
+    "lines",
+    "length"
+  ]) "and what there was, with the letter taken back"
+
+@test
+theFinderChoosesOrIsPutAway : () -> () ! Test
+theFinderChoosesOrIsPutAway u =
+  let a =
+        assertEq (chosen (snd (after (vec #[
+          T.key Code.Down,
+          T.key Code.Enter
+        ])))) (Just "lines") "the second, chosen"
+      b =
+        assertEq (chosen (snd (after (vec #[
+          T.key Code.Down,
+          T.key Code.Down,
+          T.key Code.Down,
+          T.key Code.Up,
+          T.key Code.Enter
+        ])))) (Just "lines") "no further down than the last"
+      c =
+        assertEq (chosen (snd (after (V.append (keys "ma") (vec #[
+          T.key Code.Enter
+        ]))))) (Just "map") "the one found"
+      d = assertEq (snd (after (vec #[T.key Code.Escape]))) Found.PutAway "Escape puts it away"
+  in assertEq (snd (after (V.append (keys "zzz") (vec #[
+    T.key Code.Enter
+  ])))) Found.PutAway "and so does choosing nothing"
+
+@test
+theFinderIsDrawnWithWhatIsChosenBesideIt : () -> () ! Test
+theFinderIsDrawnWithWhatIsChosenBesideIt u =
+  let drawn = D.plain (findDrawn (fst (after (vec #[T.key Code.Down]))) 60)
+      a =
+        assertEq (V.getOr "" drawn 0) "╭─ find ───────────────────────────────────────────────────╮" "a border, titled"
+      b = assertEq (S.startsWith "│> " (V.getOr "" drawn 1)) True "the query's line"
+      c =
+        assertEq (S.contains "lines" (V.getOr "" drawn 3) and S.contains "String -> [String]" (V.getOr "" drawn 3)) True "the chosen name's row, and what it is beside the list"
+  in assertEq (V.len drawn) 12 "twelve rows of it"
+
+@test
+aNameIsFoundFromKeys : () -> () ! {Test, Console}
+aNameIsFoundFromKeys u =
+  let events = V.map pressed (V.append (keys "ma") (vec #[T.key Code.Enter]))
+      got = withOutput (\(v : ()) -> T.withEvents events (\(w : ()) -> find things))
+  in assertEq (fst got) (Just "map") "what was chosen"
+
+@test
+whatAServerClassifiesIsPaintedWhereItIs : () -> () ! Test
+whatAServerClassifiesIsPaintedWhereItIs u =
+  -- A keyword, a name and a number, and an operator, which has no colour.
+  let bright = themeOr "bright"
+      a =
+        assertEq (painted bright "let x = 12" (vec #[
+          (0, 3, classOf "keyword"),
+          (4, 5, classOf "variable"),
+          (8, 10, classOf "number")
+        ])) "\u001b[1;35mlet\u001b[0m \u001b[94mx\u001b[0m = \u001b[33m12\u001b[0m" "each token in its class's colour, and what is between them as it was"
+  in assertEq (painted bright "a -- one\nb" (vec #[
+    (2, 8, classOf "comment")
+  ])) "a \u001b[2m-- one\u001b[0m\nb" "and nothing of a line's colour on the next"
+
+@test
+aThemeSaysHowEachClassIsShown : () -> () ! Test
+aThemeSaysHowEachClassIsShown u =
+  let classes = vec #[(0, 3, classOf "keyword"), (4, 5, classOf "variable")]
+      a =
+        assertEq (painted (themeOr "quiet") "let x" classes) "\u001b[1mlet\u001b[0m x" "a keyword bold, and a name as it is"
+      b = assertEq (painted (themeOr "plain") "let x" classes) "let x" "nothing coloured"
+  in assertEq (themeName (themeOr "no such theme")) "soft" "and a theme nobody has is the first"
+
+ownThree : Vector String
+ownThree = vec #["help", "quit", "theme"]
+
+@test
+aLineForThePromptChoosesATheme : () -> () ! Test
+aLineForThePromptChoosesATheme u =
+  let on = themeOr "bright"
+      a = assertEq (ownThree |> command ":theme warm" on |> snd |> themeName) "warm" "the one named"
+      b =
+        assertEq (themeName (snd (command ":theme" on ownThree))) "bright" "asked which there are, the one that is on stays"
+      listed = ownThree |> command ":theme" on |> fst |> lines
+      c =
+        assertEq (V.len listed, S.startsWith "  soft" (V.getOr "" listed 0), S.startsWith "* bright" (V.getOr "" listed 1)) (6, True, True) "each on a line, the one that is on marked"
+      d =
+        assertEq (themeName (snd (command ":theme mauve" on ownThree)), S.startsWith "no theme is called `mauve`" (fst (command ":theme mauve" on ownThree))) ("bright", True) "one nobody has changes nothing, and is said"
+  in assertEq (fst (command ":mauve" on ownThree)) "`:mauve` is not something this prompt does: it has `:help`, `:quit`, `:theme`" "and what is not a command is said not to be, with what there is"
+
+spoken : Vector (String, String, String, () -> String -> Reply ! Here)
+spoken =
+  vec #[("type", "EXPR", "what an expression is", typeOf), ("quit", "", "leave, saying so", bye)]
+
+-- `[]` stays on these handlers: a command list wants `String -> Reply`,
+-- and left out, `rest` is graded by its use, `[0..1]` or `[1]`, which the
+-- list refuses (the lint misses that the type has to match the list)
+@allow("default-grade")
+typeOf : () -> (rest : [] String) -> Reply ! Here
+typeOf db rest = Reply.Said (rest ++ " : Int")
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+bye : () -> (rest : [] String) -> Reply ! Here
+bye db rest = Reply.Leave "bye"
+
+-- A painter that paints nothing.
+asIs : (th : [] Theme) -> (t : [] String) -> String ! Here
+asIs th t = t
+
+-- A finder that finds nothing.
+noneFound : (t : [] String) -> (q : [] String) -> Vector Hit ! Here
+noneFound t q = V.empty
+
+-- A command's line, entered as the entry.
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+entryOf : (l : [] String) -> Reply ! Here
+entryOf l = Reply.Entry l
+
+@test
+aCommandIsItsNameAndTheRestOfItsLine : () -> () ! Test
+aCommandIsItsNameAndTheRestOfItsLine u =
+  let a = assertEq (commandOf ":type  1 + 2 ") ("type", "1 + 2") "the name, and what is after it"
+      b = assertEq (commandOf "  :help") ("help", "") "with nothing after it"
+  in assertEq (commandOf ":") ("", "") "and a colon alone names nothing"
+
+@test
+aPromptHasItsOwnCommandsAndTheLanguages : () -> () ! Test
+aPromptHasItsOwnCommandsAndTheLanguages u =
+  let a =
+        assertEq (commandNames (V.take spoken 0)) (vec #[
+          "help",
+          "quit",
+          "theme"
+        ]) "its own, with none given"
+      b =
+        assertEq (commandNames spoken) (vec #[
+          "type",
+          "quit",
+          "help",
+          "theme"
+        ]) "the language's first, and its own `quit` in place of the prompt's"
+  in assertEq (lines (helped spoken)) (vec #[
+    ":type EXPR     what an expression is",
+    ":quit          leave, saying so",
+    ":help          what this prompt does",
+    ":theme [NAME]  the themes there are, or the one named turned on"
+  ]) "and help says each, what is written after it, and what it is for"
+
+@test
+tabCompletesACommandsName : () -> () ! Test
+tabCompletesACommandsName u =
+  let ns = commandNames spoken
+      a =
+        assertEq (commandCandidates ":t" 2 ns) (1, vec #["type", "theme"]) "what starts as it does"
+      b = assertEq (commandCandidates ":" 1 ns) (1, ns) "every one, after the colon alone"
+  in assertEq (commandCandidates ":type qu" 8 ns) (8, V.empty) "and nothing after the name"
+
+-- A language's own search: `map`'s type, from a library not in scope.
+library : String -> Vector Hit
+library q
+  | q == "(a -> b) -> [a] -> [b]" or S.isEmpty q =
+    V.singleton (Hit.Hit "map" "(a -> b) -> [a] -> [b]" "Std.List" "Each, through a function." "List.map" "use Std.List as List")
+  | otherwise = V.empty
+
+@test
+aLanguagesSearchAnswersTheFinder : () -> () ! Test
+aLanguagesSearchAnswersTheFinder u =
+  let f =
+        V.foldl (\(acc : Finder Plain) (k : Key) ->
+          fst (findKey acc k)) (finderOf library) (keys "(a -> b) -> [a] -> [b]")
+      a = assertEq (V.map hitName (shownIn f)) (vec #["map"]) "found by its type"
+      drawn = D.plain (findDrawn f 80)
+      b =
+        assertEq (V.any (\(l : String) -> S.contains "Std.List" l) drawn, V.any (\(l : String) ->
+          S.contains "first runs: use Std.List as List" l) drawn) (True, True) "where it is from, and that choosing it runs the `use` that brings it in"
+  in assertEq (chosen (snd (findKey f (T.key Code.Enter)))) (Just "map") "and it is what Enter chooses"
+
+textTree : String -> G.Green String
+textTree t = G.token "Text" t
+
+-- A prompt that is all defaults but its commands, its finder, its painting
+-- and the panes a key opens.
+editorWith
+   : Maybe (Theme -> String -> String ! Here)
+  -> (String -> String -> Vector Hit ! Here)
+  -> Vector String
+  -> Vector (String, String -> Int -> Opened Here ! Here)
+  -> Ref Theme
+  -> Ref (Vector String, Maybe String, String)
+  -> Editor Here
+editorWith paint look commands panes theme pending =
+  editorOf theme pending "> " paint textTree (\(t : String) -> V.empty) (\(k : String) -> "") (\(g
+     : G.Green String) ->
+    "") (\(t : String) (at : Int) -> V.empty) look commands panes
+
+-- A prompt that is all defaults but its commands, its modes and what it shows
+-- above each line.
+plainEditor : Vector String -> Ref Theme -> Ref (Vector String, Maybe String, String) -> Editor Here
+plainEditor commands theme pending = editorWith (Just asIs) noneFound commands V.empty theme pending
+
+ran : String -> String
+ran t = "ran " ++ t
+
+noPanes : Vector (String, String -> Int -> Opened Here ! Here)
+noPanes = V.empty
+
+noModes : Vector (String, String -> Maybe String ! Here)
+noModes = V.empty
+
+noCommands : Vector (String, String, String, () -> String -> Reply ! Here)
+noCommands = V.empty
+
+nothingAbove : () -> String ! Here
+nothingAbove u = ""
+
+-- What a prompt writes for `events`, with `editorOn`, `commands` and `panes`,
+-- evaluating an entry as `ran` and it.
+prompted
+   : Vector Key
+  -> (Ref Theme -> Ref (Vector String, Maybe String, String) -> Editor Here)
+  -> Vector (String, String, String, () -> String -> Reply ! Here)
+  -> Vector (String, String -> Int -> Opened Here ! Here)
+  -> Vector (String, String -> Maybe String ! Here)
+  -> String ! {Console, Fs, Mut}
+prompted events editorOn commands panes modes =
+  snd (withOutput (\(v : ()) ->
+    T.withEvents (V.map pressed events) (\(w : ()) ->
+      run editorOn "plain" "" (\(t : String) ->
+        saying ran t) () commands panes modes nothingAbove plainManner)))
+
+@test
+aChoiceRunsWhatItBringsBeforeItsLine : () -> () ! {Test, Console, Fs, Mut}
+aChoiceRunsWhatItBringsBeforeItsLine u =
+  -- The finder's choice puts `List.map` on the line, and the `use` it needs
+  -- is entered just before that line is.
+  let editorOn = editorWith Nothing (\(t : String) (q : String) -> library q) V.empty noPanes
+      out =
+        prompted (vec #[
+          T.ctrl "f",
+          T.key Code.Enter,
+          T.key Code.Enter
+        ]) editorOn noCommands noPanes noModes
+  in assertEq (S.contains "ran use Std.List as List\nran List.map\n" out) True "the `use`, then the line"
+
+counterKey : Int -> Key -> Step Int ! Here
+counterKey n k =
+  case T.keyCode k of
+    Code.Up -> Step.Go (n + 1)
+    Code.Enter -> Step.Put ("n=" ++ showInt n) 3 ""
+    Code.Character c -> if c == "x" then Step.Enter "x!" else Step.Go n
+    _ -> Step.Close
+
+counterDraw : Int -> Int -> Buffer ! Here
+counterDraw n cols =
+  D.writeIn (D.blank 20 1) (D.area (D.blank 20 1)) 0 0 D.style ("count " ++ showInt n)
+
+-- A pane that counts: Up counts one more, Enter puts the count on the line,
+-- `x` enters text of its own, and Escape closes it.
+counter : () -> Int -> String -> Int -> Opened Here ! Here
+counter db file text at =
+  pane (\(d : ()) (f : Int) (t : String) (c : Int) -> 0) counterKey counterDraw db file text at
+
+countPane : String -> Int -> Opened Here ! Here
+countPane t at = counter () 0 t at
+
+-- What a prompt with `counter` opened by Ctrl-T and by `:count` writes for
+-- `events`, evaluating an entry as `ran` and it.
+counting : Vector Key -> String ! {Console, Fs, Mut}
+counting events =
+  let panes = vec #[("ctrl-t", countPane), (":count", countPane)]
+      editorOn = editorWith (Just asIs) noneFound V.empty panes
+  in prompted events editorOn noCommands panes noModes
+
+@test
+aPaneAKeyOpensPutsWhatItEndsWithOnTheLine : () -> () ! {Test, Console, Fs, Mut}
+aPaneAKeyOpensPutsWhatItEndsWithOnTheLine u =
+  let a =
+        assertEq (S.contains "ran n=2\n" (counting (vec #[
+          T.ctrl "t",
+          T.key Code.Up,
+          T.key Code.Up,
+          T.key Code.Enter,
+          T.key Code.Enter
+        ]))) True "two counted, put on the line, and the line entered"
+      b =
+        assertEq (S.contains "ran x!\n" (counting (vec #[
+          T.ctrl "t",
+          T.key (Code.Character "x")
+        ]))) True "and text it enters is entered"
+  in assertEq (S.contains "ran" (counting (vec #[
+    T.ctrl "t",
+    T.key Code.Escape
+  ]))) False "closed, it leaves nothing"
+
+@test
+aPaneACommandOpensPutsItsTextOnTheNextLine : () -> () ! {Test, Console, Fs, Mut}
+aPaneACommandOpensPutsItsTextOnTheNextLine u =
+  assertEq (S.contains "ran n=1 + 1\n" (counting (V.concat (vec #[
+    keys ":count",
+    vec #[T.key Code.Enter, T.key Code.Up, T.key Code.Enter],
+    keys " + 1",
+    vec #[T.key Code.Enter]
+  ])))) True "opened by its command; what it puts begins the next entry, and is gone on with there"
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+again : () -> (rest : [] String) -> Reply ! Here
+again db rest = Reply.Edit "1 + 2"
+
+@test
+aCommandMayPutTextOnTheNextLine : () -> () ! {Test, Console, Fs, Mut}
+aCommandMayPutTextOnTheNextLine u =
+  let edits = vec #[("again", "", "the last entry, to go on with", again)]
+      out =
+        prompted (V.concat (vec #[
+          keys ":again",
+          vec #[T.key Code.Enter],
+          keys " * 3",
+          vec #[T.key Code.Enter]
+        ])) (plainEditor (commandNames edits)) edits noPanes noModes
+  in assertEq (S.contains "ran 1 + 2 * 3\n" out) True "the text it gave, gone on with and entered"
+
+-- A mode that counts what is entered in it: each entry is `counted`, `:done`
+-- hands back how many there were, `:goal` says so above each line, and
+-- `:quit` leaves it with nothing.
+counted : String -> Maybe String ! Here
+counted arg =
+  let n = newRef 0
+      commands =
+        vec #[
+          ("done", "", "hand back how many", handBack n),
+          ("quit", "", "leave with nothing", leaveMode)
+        ]
+  in runMode (plainEditor (commandNames commands)) "plain" "" (\(t : String) ->
+    saying (\(x : String) -> countedOne n x) t) () commands noPanes noModes (\(u : ()) ->
+    "goal: " ++ arg ++ ", " ++ showInt (getRef n) ++ " so far") plainManner
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+handBack : Ref Int -> () -> (rest : [] String) -> Reply ! Here
+handBack n db rest = Reply.Back (showInt (getRef n))
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+leaveMode : () -> (rest : [] String) -> Reply ! Here
+leaveMode db rest = Reply.Leave ""
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+countMode : () -> (rest : [] String) -> Reply ! Here
+countMode db rest = Reply.Mode "count" rest
+
+countedOne : Ref Int -> String -> String ! Mut
+countedOne n t = let u = setRef n (getRef n + 1) in "counted " ++ t
+
+inModes : Vector Key -> String ! {Console, Fs, Mut}
+inModes ks =
+  let commands = vec #[("count", "GOAL", "count in a mode", countMode)]
+  in prompted ks (plainEditor (commandNames commands)) commands noPanes (vec #[("count", counted)])
+
+@test
+aModeIsAPromptOfItsOwnThatHandsBackWhatItMade : () -> () ! {Test, Console, Fs, Mut}
+aModeIsAPromptOfItsOwnThatHandsBackWhatItMade u =
+  let enter = vec #[T.key Code.Enter]
+      out =
+        inModes (V.concat (vec #[
+          keys ":count two",
+          enter,
+          keys "a",
+          enter,
+          keys "b",
+          enter,
+          keys ":done",
+          enter,
+          keys " + 1",
+          enter
+        ]))
+      a =
+        assertEq (S.contains "counted a\n" out and S.contains "counted b\n" out and not (S.contains "ran a" out)) True "what is entered in the mode is the mode's"
+      b = assertEq (S.contains "goal: two, 1 so far\n" out) True "what it shows above its lines"
+  in assertEq (S.contains "ran 2 + 1\n" out) True "and what it hands back begins the next line below"
+
+@test
+aModeLeftWithNothingHandsBackNothing : () -> () ! {Test, Console, Fs, Mut}
+aModeLeftWithNothingHandsBackNothing u =
+  let enter = vec #[T.key Code.Enter]
+      out = inModes (V.concat (vec #[keys ":count x", enter, keys ":quit", enter, keys "z", enter]))
+  in assertEq (S.contains "ran z\n" out) True "the prompt below goes on as it was"
+
+-- Three pages: the second as long as the pane has rows for twice over.
+stages : Vector (String, String)
+stages =
+  vec #[
+    ("tokens", "Int 1\nPlus\nInt 2"),
+    ("parse", S.join "\n" (V.toList (V.map (\(i : Int) -> "line " ++ showInt i) (V.range 1 13)))),
+    ("types", "Int")
+  ]
+
+pageStep : Maybe Paging -> Key -> Maybe Paging
+pageStep acc k =
+  case acc of
+    Just p ->
+      case pagesKey p k of
+        Step.Go q -> Just q
+        _ -> Nothing
+    Nothing -> Nothing
+
+-- Pages after `keys`, in a pane 10 rows high, which shows 6 of a page's lines:
+-- the one showing and how far each is scrolled, or `None` once closed.
+paged : Vector Key -> Maybe (Int, Vector Int)
+paged ks = M.map pagingShown (V.foldl pageStep (Just (paging "ir" stages 0 (vec #[0, 0, 0]) 10)) ks)
+
+shiftTab : Key
+shiftTab = { T.key Code.Tab | shift = True }
+
+@test
+pagesAreTurnedAndScrolledEachByItself : () -> () ! Test
+pagesAreTurnedAndScrolledEachByItself u =
+  let a =
+        assertEq (paged (vec #[
+          T.key Code.Right,
+          T.key Code.Tab,
+          T.key Code.Right
+        ])) (Just (0, vec #[0, 0, 0])) "from page to page, and round from the last to the first"
+      b =
+        assertEq (paged (vec #[
+          T.key Code.Left,
+          shiftTab,
+          T.key (Code.Character "h")
+        ])) (Just (0, vec #[0, 0, 0])) "and back the other way"
+      c =
+        assertEq (paged (vec #[
+          T.key (Code.Character "2"),
+          T.key Code.Down,
+          T.key Code.Down,
+          T.key Code.Right,
+          T.key Code.Left
+        ])) (Just (1, vec #[
+          0,
+          2,
+          0
+        ])) "a page by its number, scrolled, and still scrolled when it is come back to"
+      d =
+        assertEq (paged (vec #[
+          T.key (Code.Character "2"),
+          T.key Code.PageDown,
+          T.key Code.PageDown,
+          T.key Code.Down
+        ])) (Just (1, vec #[
+          0,
+          6,
+          0
+        ])) "no further than its last line at the bottom: 12 lines, 6 shown"
+      e =
+        assertEq (paged (vec #[
+          T.key (Code.Character "2"),
+          T.key Code.End,
+          T.key (Code.Character "k"),
+          T.key Code.Home,
+          T.key Code.Up
+        ])) (Just (1, vec #[0, 0, 0])) "and no further back than its first"
+      f =
+        assertEq (paged (vec #[T.key Code.Down, T.key (Code.Character "9")])) (Just (0, vec #[
+          0,
+          0,
+          0
+        ])) "a page that is short enough is not scrolled, and one that is not there is not turned to"
+  in assertEq (paged (vec #[T.key Code.Right, T.key Code.Escape]), paged (vec #[
+    T.key (Code.Character "q")
+  ]), paged (vec #[T.ctrl "c"])) (Nothing, Nothing, Nothing) "Escape, `q` and Ctrl-C close it"
+
+@test
+pagesAreDrawnWithTheirNamesAcrossTheTop : () -> () ! Test
+pagesAreDrawnWithTheirNamesAcrossTheTop u =
+  let start = paging "ir" stages 1 (vec #[0, 2, 0]) 10
+      drawn = D.plain (pagesDrawn start 50)
+      a =
+        assertEq (V.take drawn 3) (vec #[
+          "╭─ ir ───────────────────────────────────────────╮",
+          "│ 1 tokens · 2 parse · 3 types                   │",
+          "│────────────────────────────────────────────────│"
+        ]) "the title, and each page's number and name"
+      b =
+        assertEq (V.getOr "" drawn 3, V.getOr "" drawn 8) ("│line 3                                          │", "│line 8                                          │") "as much of the page showing as fits, from as far as it is scrolled"
+      c =
+        assertEq (V.getOr "" drawn 9) "╰─ 3–8 of 12 · ←→ page · ↑↓ scroll · esc close ──╯" "and which lines those are"
+      narrow = D.plain (pagesDrawn (pagingAt start 2) 24)
+  in assertEq (S.contains "3 types" (V.getOr "" narrow 1), V.getOr "" narrow 9) (True, "╰─ ←→ page · ↑↓ scroll─╯") "a page that is chosen is in sight however narrow the pane, and one that fits says no lines"
+
+-- `body` with `lines` as its input and no terminal to put into raw mode: a
+-- file or a pipe.
+withoutTerminal
+   : {a : Type}
+  -> Vector String
+  -> (() -> a ! {Console, Terminal | e})
+  -> a ! {Console | e}
+withoutTerminal ls body =
+  withInput ls (\(u : ()) ->
+    handle body () with
+      return x -> x
+      rawMode on k -> k False
+      readKey v k -> k (TerminalEvent.TerminalEvent 0 "" 0)
+      terminalSize v k -> k (0, 0))
+
+-- `[]` stays, as on `typeOf`
+@allow("default-grade")
+irStages : () -> (rest : [] String) -> Reply ! Here
+irStages db rest = Reply.Pages (":ir " ++ rest) stages
+
+-- What a prompt whose `:ir` answers `stages` writes, given `keys` -- or, with
+-- none, `lines` and no terminal.
+irPrompt : Vector Key -> Vector String -> String ! {Console, Fs, Mut}
+irPrompt ks ls =
+  let irCommands = vec #[("ir", "EXPR", "what an expression is at each stage", irStages)]
+  in if V.isEmpty ks
+    then snd (withOutput (\(v : ()) ->
+      withoutTerminal ls (\(w : ()) ->
+        run (plainEditor (commandNames irCommands)) "plain" "" (\(t : String) ->
+          saying ran t) () irCommands noPanes noModes nothingAbove plainManner)))
+    else prompted ks (plainEditor (commandNames irCommands)) irCommands noPanes noModes
+
+@test
+aCommandsPagesAreReadThenThePromptGoesOn : () -> () ! {Test, Console, Fs, Mut}
+aCommandsPagesAreReadThenThePromptGoesOn u =
+  let out =
+        irPrompt (V.concat (vec #[
+          keys ":ir 1 + 2",
+          vec #[T.key Code.Enter, T.key Code.Right, T.key Code.Escape],
+          keys "z",
+          vec #[T.key Code.Enter]
+        ])) V.empty
+      a =
+        assertEq (S.contains "─ :ir 1 + 2 ─" out and S.contains "Int 1" out) True "the first page, shown"
+      b = assertEq (S.contains "line 1" out) True "and the second, turned to"
+  in assertEq (S.contains "ran z\n" out) True "and closed, the prompt reads on"
+
+-- A prompt with no terminal, given `lines`, answering each entry `eval`
+-- and going about other lines as `manner` says: what it wrote, keeping its
+-- entries in the file `history`.
+answeringIn
+   : String
+  -> Vector String
+  -> (String -> Vector Spoken ! Here)
+  -> Manner Here
+  -> String ! {Console, Fs, Mut}
+answeringIn history ls eval how =
+  snd (withOutput (\(v : ()) ->
+    withoutTerminal ls (\(w : ()) ->
+      run (plainEditor V.empty) "plain" history eval () noCommands noPanes noModes nothingAbove how)))
+
+answering
+   : Vector String
+  -> (String -> Vector Spoken ! Here)
+  -> Manner Here
+  -> String ! {Console, Fs, Mut}
+answering ls eval how = answeringIn "" ls eval how
+
+@test
+withNoTerminalEachPageIsWrittenUnderItsName : () -> () ! {Test, Console, Fs, Mut}
+withNoTerminalEachPageIsWrittenUnderItsName u =
+  let out = irPrompt V.empty (vec #[":ir 1 + 2", "z"])
+      a =
+        assertEq (S.contains "── tokens ──\nInt 1\nPlus\nInt 2\n\n── parse ──\nline 1\n" out) True "one after another, a line between them"
+      b = assertEq (S.contains "── types ──\nInt\nran z\n" out) True "and then the next entry"
+      c = assertEq (S.contains "\u001b" out) False "and nothing drawn"
+      panes = vec #[(":count", countPane)]
+  in assertEq (snd (withOutput (\(v : ()) ->
+    withoutTerminal (vec #[":count", "y"]) (\(w : ()) ->
+      run (plainEditor V.empty) "plain" "" (\(t : String) ->
+        saying ran t) () noCommands panes noModes nothingAbove plainManner)))) "ran y\n" "and a pane a command opens is not opened at all"
+
+@test
+anEmptyAnswerWritesNothing : () -> () ! {Test, Console, Fs, Mut}
+anEmptyAnswerWritesNothing u =
+  assertEq (answering (vec #["use x", "y"]) (\(t : String) ->
+    saying (\(x : String) ->
+      if x == "y" then "ran y" else "") t) plainManner) "ran y\n" "not even a line's end"
+
+@test
+anAnswersPartsAreWrittenInOrderEachWhereItGoes : () -> () ! {Test, Console, Fs, Mut}
+anAnswersPartsAreWrittenInOrderEachWhereItGoes u =
+  assertEq (answering (vec #["x"]) (\(t : String) ->
+    vec #[
+      Spoken.ToOut "one",
+      Spoken.ToErr "wrong",
+      Spoken.ToOut "",
+      Spoken.ToOut "two"
+    ]) plainManner) "one\ntwo\n" "standard output's parts on it, the error on standard error, and the empty part nowhere"
+
+-- What `speak` makes of the language's function: it is given `spoke`, and
+-- leaves nothing to write after.
+speak : String -> (Spoken -> () ! Here) -> () ! Here
+speak t sayIt =
+  let a = sayIt (Spoken.ToOut "first")
+      b = putStr ("ran " ++ t ++ "\n")
+  in sayIt (Spoken.ToOut "then")
+
+@test
+partsSpokenAsTheyComeAreWrittenInOrderWithWhatTheRunPrints : () -> () ! {Test, Console, Fs, Mut}
+partsSpokenAsTheyComeAreWrittenInOrderWithWhatTheRunPrints u =
+  assertEq (answering (vec #["x"]) (\(t : String) ->
+    let w = speak t (\(p : Spoken) -> spoke p)
+    in V.empty) plainManner) "first\nran x\nthen\n" "the run's own output between the parts"
+
+@test
+aLineNoCommandTakesIsTheLanguagesWhereItSaysSo : () -> () ! {Test, Console, Fs, Mut}
+aLineNoCommandTakesIsTheLanguagesWhereItSaysSo u =
+  let how = manner (vec #["quit"]) (Just entryOf) False False
+      a =
+        assertEq (answering (vec #[":x 1", ":theme", ":quit", "after"]) (\(t : String) ->
+          saying ran t) how) "ran :x 1\nran :theme\n" "an unknown command and an own one it does not keep, entered; `:quit` kept"
+  in assertEq (answering (vec #[":x"]) (\(t : String) ->
+    saying ran t) plainManner) "`:x` is not something this prompt does: it has `:help`, `:quit`, `:theme`\n" "and where it does not, the line is said to be none"
+
+-- What the prompt writes to its history file, kept: what it gives, each
+-- piece written (the last first), and the paths it named.
+keptIn
+   : {a : Type}
+  -> (() -> a ! {Fs | e})
+  -> ((saved : [1] List String)
+  -> (seen : [1] List String)
+  -> (a, List String, List String) ! e) ! e
+keptIn body =
+  handle body () with
+    return x -> \(saved : List String) (seen : List String) -> (x, saved, seen)
+    readToString p k ->
+      \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
+    readBytes p k -> \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
+    writeString p q k ->
+      \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: q :: seen)
+    writeBytes p q k ->
+      \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: bytesSeen q :: seen)
+    appendString p q k ->
+      \(saved : List String) (seen : List String) -> k (Ok ()) (q :: saved) (p :: seen)
+    removeFile p k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: seen)
+    createDir p k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: seen)
+    createDirAll p k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: seen)
+    removeDir p k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: seen)
+    removeDirAll p k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: seen)
+    rename p q k -> \(saved : List String) (seen : List String) -> k (Ok ()) saved (p :: q :: seen)
+    copy p q k -> \(saved : List String) (seen : List String) -> k (Ok 0) saved (p :: q :: seen)
+    listDir p k -> \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
+    exists p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
+    isFile p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
+    isDir p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
+    metadata p k -> \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
+
+-- Bytes written, kept among the paths as that they were.
+bytesSeen : (bs : [1] Array UInt8) -> String
+bytesSeen bs = let gone = arrayToList bs in "bytes"
+
+savedOf : {a : Type} -> (a, List String, List String) -> Vector String
+savedOf (x, saved, seen) = V.reverse (V.fromList saved)
+
+keptLines : Bool -> Vector String ! {Console, Mut}
+keptLines remember =
+  let how = manner (vec #["quit"]) (Just entryOf) remember False
+  in savedOf (keptIn (\(u : ()) ->
+    answeringIn "h" (vec #[":x", "y"]) (\(t : String) -> saying ran t) how) Nil Nil)
+
+@test
+aCommandsLineKeptIsNotKeptAgainAsTheEntryItAnswers : () -> () ! {Test, Console, Mut}
+aCommandsLineKeptIsNotKeptAgainAsTheEntryItAnswers u =
+  let a = assertEq (keptLines True) (vec #[":x\n", "y\n"]) "the line typed, once"
+  in assertEq (keptLines False) (vec #[":x\n", "y\n"]) "and with commands not kept, the entry"
+
+ctrlCRun : Manner Here -> String ! {Console, Fs, Mut}
+ctrlCRun how =
+  let ks = V.concat (vec #[keys "1", vec #[T.ctrl "c"], keys "2", vec #[T.key Code.Enter]])
+  in snd (withOutput (\(v : ()) ->
+    T.withEvents (V.map pressed ks) (\(w : ()) ->
+      runMode (plainEditor V.empty) "plain" "" (\(t : String) ->
+        saying ran t) () noCommands noPanes noModes nothingAbove how)))
+
+@test
+ctrlCEndsAPromptThatSaysSo : () -> () ! {Test, Console, Fs, Mut}
+ctrlCEndsAPromptThatSaysSo u =
+  let a =
+        assertEq (S.contains "ran 2" (ctrlCRun plainManner)) True "the entry given up, and the next entered"
+  in assertEq (S.contains "ran 2" (ctrlCRun (quittingManner plainManner))) False "or the prompt ended"
+
+@test
+aCommandsNameEndsAtALinesEnd : () -> () ! Test
+aCommandsNameEndsAtALinesEnd u = assertEq (commandOf ":t\n1 + 2") ("t", "1 + 2") "as at a space"

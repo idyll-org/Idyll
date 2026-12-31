@@ -1,0 +1,6 @@
+-- spec: §14.9.2 ltF eq
+-- expect: value (False, False, False, True) : (Bool, Bool, Bool, Bool)
+nan : Float
+nan = 0.0 / 0.0
+
+(nan == nan, nan < 1.0, 1.0 < nan, 0.0 == 0.0 * (0.0 - 1.0))

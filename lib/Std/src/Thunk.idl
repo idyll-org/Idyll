@@ -1,0 +1,82 @@
+-- Thunks: a value put off until it is first asked for, then kept.
+--
+--   use Std.Thunk (Thunk)
+--
+--   data Stream a = Cons a (Thunk (Stream a))
+--
+--   nats : Int -> Stream Int
+--   nats n = Cons n (nats (n + 1))
+--
+--   tail : Stream a -> Stream a
+--   tail (Cons x rest) = rest
+--
+-- Idyll works an argument out before the call it is given to. A thunk does
+-- not: `delay f` keeps `f`, and `force` works `f ()` out the first time it
+-- is asked, keeps what it gave, and hands that back every time after,
+-- without running `f` again. So a value several readers look at costs one
+-- working out, where a `codata` value, or a function of `()`, works its
+-- answer out at every observation.
+--
+-- As Idris does with `Lazy`, the checker puts `delay` and `force` in for
+-- you where the types differ by a thunk alone: a term of type `a` where a
+-- `Thunk a` is wanted is put off, as `nats (n + 1)` is above, and a term of
+-- type `Thunk a` where an `a` is wanted is forced, as `rest` is, and so is a
+-- thunk of a function that is applied or of data that is matched. Writing
+-- `delay (\u -> e)` and `force t` yourself means the same. What is put off
+-- is pure: whether an effect happened once or twice would otherwise depend
+-- on who looked first.
+--
+-- What it may hold. A thunk is shared, so `f` captures nothing linear (a
+-- function given for a parameter that may be used more than once never
+-- does). A thunk of a linear type is linear itself, as an array of one is:
+-- it is forced at most once, and nothing linear is ever handed out twice.
+-- A thunk holds a function, so no compact region holds one.
+--
+-- A call put off inside `delay` is made when the thunk is forced, so the
+-- productivity check takes `delay` as it takes a `cocase` with one
+-- destructor, and `force` as that destructor: `nats` above needs nothing
+-- said of its recursion.
+--
+-- Knots. A definition that refers to itself is worked out again wherever
+-- it is used, so a structure that looks back at itself, Hughes' `fibs = 0
+-- : 1 : zipWith (+) fibs (tail fibs)`, is tied through a thunk instead,
+-- with `fix`: the thunk is handed to what makes it, and each part is made
+-- once.
+--
+--   knot : Thunk (Stream Int) -> Stream Int
+--   knot self = Cons 0 (Cons 1 (zipWith (\x y -> x + y) self (tail self)))
+--
+--   fibs : () -> Stream Int ! Div
+--   fibs u = force (fix knot)
+
+-- A value of type `a`, put off.
+@pub
+@native
+Thunk : Type -> Type
+
+-- `f ()`, put off until `force` asks for it.
+@pub
+@native
+delay : {a : Type} -> (() -> a) -> Thunk a
+
+-- What `t` gives: worked out the first time, then kept.
+@pub
+@native
+force : {a : Type} -> (t : [1] Thunk a) -> a
+
+-- A thunk of what `f` gives, given the thunk itself: a knot tied through
+-- it. Forcing the thunk inside `f` before `f` has given anything goes round
+-- for ever, so this is `Div`.
+@pub
+@native
+fix : {a : Type} -> (Thunk a -> a) -> Thunk a ! Div
+
+-- `x` as a thunk, with nothing left to work out.
+@pub
+ready : {a : Type} -> a -> Thunk a
+ready x = delay (\u -> x)
+
+-- `f` of what `t` gives, put off as `t` is.
+@pub
+map : {a b : Type} -> (a -> b) -> Thunk a -> Thunk b
+map f t = delay (\u -> f (force t))

@@ -351,6 +351,8 @@ pub enum Picked {
 /// what is typed.
 pub struct Picker {
     root: PathBuf,
+    /// what the box is titled with: `Open a file`
+    title: &'static str,
     /// every file, from the root
     files: Vec<String>,
     /// whether there were more files than [`MOST_FILES`]
@@ -366,7 +368,15 @@ impl Picker {
     pub fn new(root: &Path) -> Picker {
         let root = same(root);
         let (files, cut) = files(&root);
-        let mut picker = Picker { root, files, cut, query: String::new(), hits: Vec::new(), selected: 0, scroll: 0 };
+        let mut picker = Picker { root, title: "Open a file", files, cut, query: String::new(), hits: Vec::new(), selected: 0, scroll: 0 };
+        picker.refresh();
+        picker
+    }
+
+    /// A picker of `files` alone (each under `root`), titled `title`: the
+    /// notebooks open (`Space b`).
+    pub fn of(root: &Path, files: Vec<String>, title: &'static str) -> Picker {
+        let mut picker = Picker { root: root.to_path_buf(), title, files, cut: false, query: String::new(), hits: Vec::new(), selected: 0, scroll: 0 };
         picker.refresh();
         picker
     }
@@ -441,7 +451,7 @@ impl Picker {
         let height = if over.height < 10 { over.height } else { (over.height * 7 / 10).max(10) };
         let rect = Rect { x: over.x + (over.width - width) / 2, y: over.y + (over.height - height) / 2, width, height };
         let more = if self.cut { "+" } else { "" };
-        let title = format!(" Open a file · {} of {}{more} ", self.hits.len(), self.files.len());
+        let title = format!(" {} · {} of {}{more} ", self.title, self.hits.len(), self.files.len());
         let block = Block::bordered().border_type(BorderType::Rounded).border_style(accent).title(Line::styled(title, style(Style::new().bold())));
         let inner = block.inner(rect);
         frame.render_widget(Clear, rect);

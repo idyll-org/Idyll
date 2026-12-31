@@ -306,7 +306,7 @@ impl State {
                 self.code = code;
                 self.file = file.clone();
                 self.package = package;
-                let (session, checked) = self.module();
+                let (session, checked, _) = self.usable();
                 self.prompt = session;
                 // what was kept at the prompt is entered again, where it
                 // still checks
@@ -330,12 +330,15 @@ impl State {
                 let _ = replies.send(Reply::Loaded { generation, problems, errors, tokens, goals, diagnostics });
             }
             Request::Run { generation, cells } => {
-                let (mut session, _) = self.module();
+                let (mut session, _, left_out) = self.usable();
                 for c in cells {
                     if c.run {
                         let _ = replies.send(Reply::Running { generation, cell: c.cell });
                         let entered = session.enter_in(&c.text, &self.opts, Mode::Run);
-                        let said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                        let mut said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                        if entered.output.has_errors() && !left_out.is_empty() {
+                            said.push_str(&left_out_note(&left_out));
+                        }
                         let _ = replies.send(Reply::Ran { generation, cell: c.cell, hash: c.hash, said });
                     } else {
                         session.enter_in(&c.text, &self.opts, Mode::Lower);
@@ -690,6 +693,46 @@ impl State {
         code[..decl_start].to_string()
     }
 
+    /// The module as far as it checks, for the prompt and the eval cells: the
+    /// code, and when it has errors, the code again with each top-level
+    /// declaration an error is in left out (as blanks, so that offsets stay),
+    /// until what is left checks. What checking the whole code said comes with
+    /// it, and the first line of each declaration left out.
+    fn usable(&self) -> (Session, Output, Vec<String>) {
+        let (mut session, checked) = self.module();
+        if !checked.has_errors() {
+            return (session, checked, Vec::new());
+        }
+        let declarations = declarations(&self.code);
+        let mut out = vec![false; declarations.len()];
+        let mut code = self.code.clone();
+        let mut more = errors_at(&checked);
+        // (each round leaves out a declaration at least, or stops)
+        loop {
+            let mut fewer = false;
+            for at in more {
+                if let Some(i) = declarations.iter().position(|(r, _)| r.contains(&at))
+                    && !out[i]
+                {
+                    out[i] = true;
+                    fewer = true;
+                    blank(&mut code, declarations[i].0.clone());
+                }
+            }
+            if !fewer {
+                break;
+            }
+            let again;
+            (session, again) = self.module_of(&code);
+            if !again.has_errors() {
+                break;
+            }
+            more = errors_at(&again);
+        }
+        let left_out = declarations.into_iter().zip(out).filter(|(_, o)| *o).map(|((_, first), _)| first).collect();
+        (session, checked, left_out)
+    }
+
     /// The same, of `code`.
     fn module_of(&self, code: &str) -> (Session, Output) {
         let mut session = match self.package.as_deref().map(|dir| live::load(dir, &self.opts)) {
@@ -702,6 +745,64 @@ impl State {
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
+}
+
+/// Where each error `checked` says is, in the module's own text (its first
+/// file): those it places there.
+fn errors_at(checked: &Output) -> Vec<usize> {
+    checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .filter_map(|d| match checked.sources.locate(d.labels.first()?.span.start) {
+            Some((0, at)) => Some(at),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The module's top-level declarations, by layout: each from a line at
+/// column 0 to the next one, with a function's signature and its equations
+/// (lines that start with the same name) as one; and each one's first line.
+fn declarations(code: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut starts: Vec<(usize, &str)> = Vec::new();
+    let mut at = 0;
+    for line in code.split_inclusive('\n') {
+        if line.starts_with(|c: char| !c.is_whitespace()) && !line.starts_with("--") {
+            starts.push((at, line));
+        }
+        at += line.len();
+    }
+    let name = |line: &str| -> Option<String> {
+        let word: String = line.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '\'').collect();
+        word.starts_with(|c: char| c.is_lowercase() || c == '_').then_some(word).filter(|w| !idyllic_lexer::keyword::words().any(|k| k == w))
+    };
+    let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut last: Option<String> = None;
+    for (n, &(start, line)) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).map_or(code.len(), |&(s, _)| s);
+        let this = name(line);
+        match out.last_mut() {
+            Some((range, _)) if this.is_some() && this == last => range.end = end,
+            _ => out.push((start..end, line.trim_end().to_string())),
+        }
+        last = this;
+    }
+    out
+}
+
+/// `range` of `code` made spaces, its line breaks kept.
+fn blank(code: &mut String, range: std::ops::Range<usize>) {
+    // (a character of more than one byte is made as many spaces)
+    let blanked: String = code[range.clone()].chars().map(|c| if c == '\n' || c == '\r' { c.to_string() } else { " ".repeat(c.len_utf8()) }).collect();
+    code.replace_range(range, &blanked);
+}
+
+/// What a run says after its error when declarations were left out of the
+/// code for theirs.
+fn left_out_note(left_out: &[String]) -> String {
+    let each: Vec<String> = left_out.iter().map(|l| format!("  {l}")).collect();
+    format!("\n(the code has errors, so these declarations were left out of this run:\n{}\nfix them, and run this again)", each.join("\n"))
 }
 
 /// What an answer, `answer`, is when checking it as a type said
@@ -872,10 +973,13 @@ fn datas_of(session: &Session, opts: &Options) -> Vec<(String, Vec<(String, usiz
     let mut out: Vec<(String, Vec<(String, usize)>)> = Vec::new();
     for d in decls.iter().filter(|d| d.kind == find::Kind::Constructor) {
         let Some((ty, _)) = d.name.rsplit_once('.') else { continue };
+        // (one from elsewhere under where it is from: the prelude's `Nat`
+        // is another type than a `Nat` of the notebook's own)
+        let ty = if d.module.is_empty() { ty.to_string() } else { format!("{}.{ty}", d.module) };
         let arity = explicit_arrows(&d.detail);
-        match out.iter_mut().find(|(t, _)| t == ty) {
+        match out.iter_mut().find(|(t, _)| *t == ty) {
             Some((_, cs)) => cs.push((d.spelling.clone(), arity)),
-            None => out.push((ty.to_string(), vec![(d.spelling.clone(), arity)])),
+            None => out.push((ty, vec![(d.spelling.clone(), arity)])),
         }
     }
     out
@@ -929,6 +1033,22 @@ mod tests {
         assert!(matches!(&instead(&Request::Run { generation: 9, cells: Vec::new() })[..], [Reply::Answered { .. }, Reply::Done { generation: 9 }]));
         let goal = Goal { name: "g".into(), ty: "Nat".into(), context: Vec::new(), span: (0, 2) };
         assert!(matches!(&instead(&Request::Try { generation: 10, code: "?g".into(), goal, plan: Plan::Try { attempts: Vec::new(), search: false } })[..], [Reply::Tried { generation: 10, chosen: None, why }] if why.contains("compiler stopped")));
+    }
+
+    #[test]
+    fn a_declaration_is_its_signature_and_equations_and_what_is_indented_under_them() {
+        let code = "-- a note\nfib : Int -> Int\nfib n\n  | n < 2 = n\n  | otherwise = 1\n\ndata T = A\n       | B\ndata U = C\nx = 1\n";
+        let found: Vec<(&str, String)> = declarations(code).into_iter().map(|(r, first)| (&code[r], first)).collect();
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].0.starts_with("fib : Int") && found[0].0.ends_with("otherwise = 1\n\n"), "{:?}", found[0]);
+        assert_eq!(found[0].1, "fib : Int -> Int");
+        assert_eq!(found[1].0, "data T = A\n       | B\n", "two data types are two declarations");
+        assert_eq!(found[2].1, "data U = C");
+        assert_eq!(found[3].0, "x = 1\n");
+        let mut blanked = code.to_string();
+        blank(&mut blanked, declarations(code)[1].0.clone());
+        assert_eq!(blanked.len(), code.len());
+        assert!(blanked.contains("\n\n          \n          \ndata U"), "{blanked:?}");
     }
 
     #[test]

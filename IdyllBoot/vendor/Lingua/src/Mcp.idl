@@ -1,0 +1,8 @@
+-- Lingua.Mcp: what a tool of an `mcp!`'s may answer, and telling its server
+-- messages, for a test of it.
+
+-- A `String` and a `Json` are answers already; another type is one by an
+-- instance of this.
+@pub use Lingua.Internal.Mcp (Answer)
+
+@pub use Lingua.Internal.Mcp (told)

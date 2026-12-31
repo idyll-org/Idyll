@@ -42,6 +42,9 @@ pub enum RenameError {
     Duplicate { name: String, first: Span, again: Span },
     /// `f : a` with no equation for `f` beside it.
     SignatureWithoutDefinition { name: String, span: Span },
+    /// A name `otherwise` bound where the prelude's is in scope, which it
+    /// hides: a guard `| otherwise` in its scope then tests it (a warning).
+    ShadowsOtherwise { span: Span },
     /// A pattern only a function of one equation of variables may have, in
     /// one that is matched: `[x]`, or `(x : a)`.
     PatternNeedsSimpleEquation { span: Span },
@@ -87,6 +90,9 @@ impl RenameError {
             RenameError::Unbound { name, span } => {
                 Diagnostic::error(format!("name not in scope: {name}")).label(*span, "used here")
             }
+            RenameError::ShadowsOtherwise { span } => Diagnostic::warning("`otherwise` here hides the prelude's")
+                .label(*span, "a guard `| otherwise` in its scope tests this one")
+                .help("give it another name"),
             RenameError::BareConstructor { name, types, span } => {
                 let qualified: Vec<String> = types.iter().map(|t| format!("{t}.{name}")).collect();
                 let first = types.first().map_or("T", String::as_str);
@@ -190,6 +196,10 @@ pub struct RenameResult {
     pub module: hir::Module,
     pub spans: SpanTable,
     pub errors: Vec<RenameError>,
+    /// What is not wrong but is worth saying (each [`RenameError`] that
+    /// [`RenameError::to_diagnostic`] makes a warning): the program renamed
+    /// whatever these say.
+    pub warnings: Vec<RenameError>,
     /// Every name written that the renamer bound or resolved, where it is
     /// written: what an editor shows of a name's definition and uses, and
     /// renames (`idyll names`, `idyll rename`). The passes after this one
@@ -346,6 +356,7 @@ struct Renamer {
     next_unique: usize,
     spans: SpanTable,
     errors: Vec<RenameError>,
+    warnings: Vec<RenameError>,
     /// each data type's constructors, by the type's unique: they live under
     /// it, as `Nat.Z`, and are in scope bare only where a `use` puts them
     ctors: HashMap<usize, Vec<(String, usize)>>,
@@ -643,6 +654,7 @@ pub fn rename_part(
     for (i, (m, b)) in modules.iter().zip(bound).enumerate() {
         r.enter(i);
         r.linear = r.linear_package || m.program.linear;
+        r.top_level_otherwise();
         let (d, e, n, bs) = r.rename_program(m.program, b);
         datas.extend(d);
         effects.extend(e);
@@ -740,7 +752,7 @@ pub fn rename_part(
         version: None,
         linear_body: linear || modules.first().is_some_and(|m| m.program.linear),
     };
-    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences, derives: r.derives_used, embedded: r.embedded }
+    RenameResult { module, spans: r.spans, errors: r.errors, warnings: r.warnings, occurrences: r.occurrences, derives: r.derives_used, embedded: r.embedded }
 }
 
 /// What each `@derive(..)` in a package means (see [`RenameResult::derives`]):
@@ -839,6 +851,7 @@ impl Renamer {
             next_unique: FIRST_USER_UNIQUE,
             spans: SpanTable::default(),
             errors: Vec::new(),
+            warnings: Vec::new(),
             ctors: HashMap::new(),
             type_names: HashMap::new(),
             twins: HashMap::new(),
@@ -1299,6 +1312,9 @@ impl Renamer {
         if name.node == "_" {
             return Ident { unique: Some(u), text: name.node.clone() };
         }
+        if name.node == "otherwise" && self.hides_the_prelude_s(&name.node, u) {
+            self.shadows_otherwise(name.span);
+        }
         let scope = self.scopes.last_mut().expect("scope stack is never empty");
         if let Some(&(_, first)) = scope.get(&name.node) {
             self.errors.push(RenameError::Duplicate {
@@ -1310,6 +1326,36 @@ impl Renamer {
         scope.insert(name.node.clone(), (u, name.span));
         self.occurrences.push(Occurrence { span: name.span, unique: u, binds: true, choice: None });
         Ident { unique: Some(u), text: name.node.clone() }
+    }
+
+    /// Whether binding `name` as `u` hides what the prelude gives by that
+    /// name, which it means where it is bound.
+    fn hides_the_prelude_s(&self, name: &str, u: usize) -> bool {
+        let given = self.base.get(1).and_then(|s| s.get(name)).map(|&(p, _)| p);
+        given.is_some_and(|p| p != u && self.lookup(name) == Some(p))
+    }
+
+    /// A module's own top-level `otherwise`, which hides the prelude's in
+    /// all of it: a module's names are bound before the prelude's are
+    /// known, so it is looked for once they are.
+    fn top_level_otherwise(&mut self) {
+        let own = self.scopes.last().and_then(|s| s.get("otherwise")).copied();
+        let given = self.base.get(1).and_then(|s| s.get("otherwise")).map(|&(p, _)| p);
+        if let (Some((u, span)), Some(p)) = (own, given) {
+            if u != p {
+                self.shadows_otherwise(span);
+            }
+        }
+    }
+
+    /// Warn of an `otherwise` that hides the prelude's, bound at `span`:
+    /// once, though a `where` is renamed again for each guard it is put
+    /// around.
+    fn shadows_otherwise(&mut self, span: Span) {
+        let warning = RenameError::ShadowsOtherwise { span };
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
     }
 
     /// Note a name written at `span` that means `unique`.

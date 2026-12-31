@@ -1428,6 +1428,32 @@ fn the_parameters_of_equations_are_hinted() {
     s.stop();
 }
 
+const THUNKS: &str = "\
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+use Stream.*
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+rest : Stream a -> Stream a
+rest (Cons x t) = t
+";
+
+/// Where the checker put a `delay` or a `force` in, it says so before the
+/// term: what is put off stays in sight.
+#[test]
+fn a_delay_or_force_the_checker_put_in_is_hinted() {
+    let mut s = Server::start_files("thunk-hints", &[], &[("Thunks.idl", THUNKS)]);
+    let uri = s.uri("Thunks");
+    let got = hints_of(&mut s, &uri, THUNKS);
+    assert!(got.contains(&("nats n = Cons n (".to_string(), "delay".to_string())), "{got:?}");
+    assert!(got.contains(&("rest (Cons x t) = ".to_string(), "force".to_string())), "{got:?}");
+    assert_eq!(got.iter().filter(|(_, l)| l == "delay" || l == "force").count(), 2, "{got:?}");
+    s.stop();
+}
+
 #[test]
 fn a_module_of_std_has_inlay_hints() {
     let mut s = Server::start("std-hints");

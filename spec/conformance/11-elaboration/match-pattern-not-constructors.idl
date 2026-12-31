@@ -1,0 +1,11 @@
+-- spec: §11.14 El-MatchPattern
+-- expect: reject type
+@match_pattern
+bump : Int -> Int
+bump n = n + 1
+
+f : Int -> Int
+f (bump n) = n
+f _ = 0
+
+f 3

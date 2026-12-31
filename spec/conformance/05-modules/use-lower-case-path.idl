@@ -1,0 +1,10 @@
+-- spec: §4.4.13, §5.6.1
+-- expect: reject parse
+module A where
+  @pub
+  x : Int
+  x = 1
+
+use A.x
+
+x

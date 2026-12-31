@@ -64,37 +64,41 @@ fn prune_with(
     let recs: HashMap<usize, &RecDef> = rec_defs.iter().map(|d| (d.unique, d)).collect();
     let mut live_lets = vec![false; lets.len()];
     let mut live_recs: HashSet<usize> = HashSet::new();
-    let mut work: Vec<(usize, Rc<Core>)> = vec![(base + lets.len(), body.clone())];
+    // (each term with how many variables there are where it is, and how many
+    // of them are top-level definitions: past those a local definition's are
+    // those of the one it is in, at levels that later definitions have too)
+    let mut work: Vec<(usize, usize, Rc<Core>)> = vec![(base + lets.len(), base + lets.len(), body.clone())];
+    let of = |d: &RecDef| (d.lvl, if d.local { d.from.min(d.lvl) } else { d.lvl }, d.core.clone());
     for (i, (_, rhs)) in lets.iter().enumerate() {
         // (what is no value is computed, for what it does, unless the
         // checker found it does nothing but compute one)
         let computes = !rhs.is_pure_value(is_ctor) && !pure.contains(&toplevel_uniques[i]);
         if computes || roots.contains(&toplevel_uniques[i]) {
             live_lets[i] = true;
-            work.push((base + i, rhs.clone()));
+            work.push((base + i, base + i, rhs.clone()));
         }
     }
     for d in rec_defs.iter().filter(|d| roots.contains(&d.unique)) {
         if live_recs.insert(d.unique) {
-            work.push((d.lvl, d.core.clone()));
+            work.push(of(d));
         }
     }
-    while let Some((at, c)) = work.pop() {
+    while let Some((at, top, c)) = work.pop() {
         let mut levels = HashSet::new();
         let mut opaques = HashSet::new();
         references(&c, at, 0, &mut levels, &mut opaques);
-        for l in levels {
+        for l in levels.into_iter().filter(|l| *l < top) {
             if let Some(i) = l.checked_sub(base).filter(|i| *i < lets.len()) {
                 if !live_lets[i] {
                     live_lets[i] = true;
-                    work.push((base + i, lets[i].1.clone()));
+                    work.push((base + i, base + i, lets[i].1.clone()));
                 }
             }
         }
         for u in opaques {
             if let Some(d) = recs.get(&u) {
                 if live_recs.insert(u) {
-                    work.push((d.lvl, d.core.clone()));
+                    work.push(of(d));
                 }
             }
         }

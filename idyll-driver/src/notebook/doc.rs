@@ -233,6 +233,37 @@ impl Notebook {
         self.read.cells.iter().position(|c| c.fence.start == fence_at).unwrap_or(0)
     }
 
+    /// Take cell `cell` out, its output block with it, and a blank line
+    /// that set it apart: where it was, and the text taken out, which
+    /// [`Notebook::put_back`] puts back.
+    pub fn remove_cell(&mut self, cell: usize) -> (usize, String) {
+        let start = self.read.cells[cell].fence.start;
+        let mut end = self.cell_end(cell);
+        // (one blank line of the two around it goes with it)
+        if self.text[end..].starts_with('\n') && (start == 0 || self.text[..start].ends_with("\n\n")) {
+            end += 1;
+        }
+        let mut text = self.text.clone();
+        let removed: String = text.drain(start..end).collect();
+        self.replace(text);
+        (start, removed)
+    }
+
+    /// Put `removed` back at `at`, as [`Notebook::remove_cell`] took it out
+    /// (at the start of the line `at` is on, if the text has changed since):
+    /// the index of the cell put back.
+    pub fn put_back(&mut self, at: usize, removed: &str) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let at = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let mut text = self.text.clone();
+        text.insert_str(at, removed);
+        self.replace(text);
+        self.read.cells.iter().position(|c| c.fence.start >= at).unwrap_or(0)
+    }
+
     /// New prose, `with`, at `at` (the end of a line, or of the file), set
     /// apart by blank lines: where it starts.
     pub fn insert_prose_at(&mut self, at: usize, with: &str) -> usize {

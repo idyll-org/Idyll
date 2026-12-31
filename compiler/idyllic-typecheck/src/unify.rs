@@ -83,7 +83,7 @@ impl Checker {
             // so one of it fits where the same type is wanted with a
             // parameter its own fits: `Maybe ((x : [1] Int) -> Int)` where
             // `Maybe (Int -> Int)` is, as the function inside would fit on
-            // its own. So does an array, which is never changed in place;
+            // its own. So does an array or a thunk, never changed in place;
             // not a native type that may be (a `Ref`), not a data type with
             // one in it (`data Cell a = Cell (Ref a)`), and not an index:
             // see `covariant_params`.
@@ -131,10 +131,10 @@ impl Checker {
     }
 
     /// Whether a type constructor holds what its parameters are, and no
-    /// more: a data type, or an array.
+    /// more: a data type, an array or a thunk.
     fn holds_its_params(&self, u: usize) -> bool {
         self.datas.contains_key(&u)
-            || self.natives.get(&u).is_some_and(|n| n.native == idyllic_builtins::Native::Array)
+            || self.natives.get(&u).is_some_and(|n| matches!(n.native, idyllic_builtins::Native::Array | idyllic_builtins::Native::Thunk))
     }
 
     /// A new row variable beside `tail`, which is one still to be found:

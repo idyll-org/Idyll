@@ -1,0 +1,6 @@
+-- spec: §8.6 G-Unbox
+-- expect: value 6
+f : (b : Int []) -> Int
+f b = let [x] = b in x + x + x
+
+f [2]

@@ -1,0 +1,11 @@
+-- spec: §7.4.3 T-Let-Eff
+-- expect: reject type
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+f : () -> Int ! Abort
+f u = 3
+
+g : () -> Int ! Abort
+g u = let x = f () in case (IRefl : IEq x 3) of IRefl -> x

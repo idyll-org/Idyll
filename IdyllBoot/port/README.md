@@ -206,6 +206,31 @@ ticked when IdyllBoot/ has it and agrees, or said what it waits on.
   both), `getCompact` reading what is stored (`lower.rs`, `flow.rs`), and
   the Cut machine's regions (the lowering to Cut).
 
+**Thunks** (`Std.Thunk`)
+- [x] The checker's part: `Thunk` is covariant as `Array` is
+  (`natives.rs`'s `covariant_params`, in `Check.idl`'s `declareNatives`)
+  and holds its parameter (`unify.rs`'s `holds_its_params`, `Unify.idl`;
+  both through `State.holdsAsSeen`); a thunk is as linear as what it holds
+  (`linear.rs`'s `is_linear` and `shows`, `Elab.idl`); no region holds one
+  (`compact.rs`, "a thunk", `Elab.idl`'s `uncompactableIn`); and the
+  productivity check takes `delay` of a function as a `cocase` with one
+  destructor and `force` as that destructor (`termination.rs`, in
+  `Termination.idl`'s `termSpine` and `delayed`). `Natives.idl` and
+  `StdSources.idl` were written out again with it.
+- [x] The lowering's part (`lower/natives.rs`): the helpers `#delay`,
+  `#force` and `#fix`, made of `newRef`, `getRef`, `setRef` and a closure's
+  `apply` (`Lower.idl`'s `helperShape` and `makeThunk`, from `makeNative`).
+- [x] delay and force put in where the types say (`thunks.rs`), as Idris
+  does with `Lazy`: `Elab.idl`'s `thunked`, `delayed` and `forced`, from
+  `fallback` after `insert` (a term put off is charged without limit and
+  loses its effects); `applyTo` forces a thunk of a function; `caseOf`
+  forces a thunk it matches (`matchedThunk`), which is then no variable to
+  split in place; and `Termination.idl`'s `unnoted` looks through a
+  `Binds` note for the lambda given to `delay`. `shift` is `C.transform`
+  with `shiftVar 1`.
+- [ ] The machine's part (`idyll-eval`'s `Value::Thunk`, `Frame::Memo` and
+  `Control::Force`, in `Machine.idl`).
+
 ## What the Rust driver has as well
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled

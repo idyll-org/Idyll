@@ -1,0 +1,9 @@
+-- spec: §3.4 Lay-Seq, Lay-Cont
+-- expect: value 1 :: 2 :: 3 :: Nil : List Int
+-- Inside `#[ .. ]` lines may start at any column.
+xs : List Int
+xs = #[1,
+2,
+      3]
+
+xs

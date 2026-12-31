@@ -1,0 +1,366 @@
+-- Events and tokens into a green tree, every byte of the file in it.
+--
+-- The parser read only the tokens that are not trivia; the lexer made them
+-- all. Walking the events, each `Advance` takes the next token that is not
+-- trivia, and every trivia token on the way is put back where it was: before
+-- a node opens, into the node around it -- so a comment above a declaration
+-- belongs to what holds the declaration, as rust-analyzer attaches it -- and
+-- otherwise into the node being read. What is left at the end, and any token
+-- the parser never took, goes to the root, so that nothing written is lost.
+--
+-- The tree's tables are written directly, a slot per node and token as each
+-- is met (`Lingua.Internal.Green`): a node's slot when it opens, its size and end when
+-- it closes. Nothing is made per token but the numbers in those tables.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Lingua.Internal.Green (Green, fromTables, fromTablesAt)
+use Lingua.Internal.Parser (Events, eventCount, isOpenAt, isCloseAt, isAdvanceAt, openKindAt, messageAt)
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+
+ai : Array Int -> Int -> Int
+ai xs i = arrayGetOr 0 xs i
+
+-- What the lexer made, as tables: the text; for each token -- trivia
+-- included, in order, covering the text -- its kind, where it ends, and
+-- whether it is trivia, each starting where the one before it ended; the
+-- kinds of those that are not trivia, which are what the parser reads; and,
+-- for tokens that stand somewhere other than where they are in the text --
+-- tokens given rather than lexed (`tokenLexemes`) -- where each stands, -1
+-- for one that stands where it is, or no tables at all for text. The first
+-- field is the kind an absent slot reads as.
+@pub
+data Lexemes k
+  = Lexemes k String (Array k) (Array Int) (Array Bool) (Array k) (Array Int) (Array Int)
+
+use Lexemes.*
+
+@pub
+lexemesOf : {k : Type} -> k -> String -> Array k -> Array Int -> Array Bool -> Lexemes k
+lexemesOf filler text kinds ends trivia =
+  let parsed =
+        V.range 0 (arrayLen kinds)
+          |> V.filter (\(i : Int) -> not (arrayGetOr False trivia i))
+          |> V.map (\(i : Int) -> arrayGetOr filler kinds i)
+          |> V.toArray
+  in Lexemes filler text kinds ends trivia parsed #[;] #[;]
+
+-- A lexer's tables, written a token at a time: the kinds, where each ends,
+-- whether each is trivia, the kinds of those that are not, and where each
+-- stands, for tokens given with that.
+@pub
+data Lexing k = Lexing k (Buf k) (Buf Int) (Buf Bool) (Buf k) (Buf Int) (Buf Int)
+
+use Lexing.*
+
+@pub
+lexing : {k : Type} -> k -> Lexing k
+lexing filler = lexingFor filler 0
+
+-- The same, for a text of `bytes`: its tables made about the size they will
+-- come to.
+@pub
+lexingFor : {k : Type} -> k -> Int -> Lexing k
+lexingFor filler bytes =
+  let n = bytes / 4
+  in Lexing filler (B.bufferFor n) (B.bufferFor n) (B.bufferFor n) (B.bufferFor n) B.buffer B.buffer
+
+-- One more token, of kind `k`, ending at byte `stop`.
+-- The tables being written, as an effect: a lexer's loop says each piece
+-- with `lexes`, and the tables flow by themselves (`lexingWith` runs it).
+@pub
+effect Lexes (k : Type) where
+  lexes : k -> Int -> Bool -> ()
+
+-- `body`, lexing into `l`: what it answers, and the tables it leaves.
+@pub
+lexingWith : {k a : Type} -> Lexing k -> (() -> a ! {Lexes k | e}) -> (a, Lexing k) ! e
+lexingWith l body = lexesThreaded body l
+
+lexesThreaded : {k a : Type} -> (() -> a ! {Lexes k | e}) -> (Lexing k -> (a, Lexing k) ! e) ! e
+lexesThreaded body =
+  handle body () with
+    return x -> \(st : Lexing k) -> (x, st)
+    lexes kd stop trivia r -> \(st : Lexing k) -> r () (lexed st kd stop trivia)
+
+@pub
+lexed : {k : Type} -> Lexing k -> k -> Int -> Bool -> Lexing k
+lexed (Lexing f ks es ts ps os oe) kd stop trivia =
+  Lexing
+    f
+    (B.push ks kd)
+    (B.push es stop)
+    (B.push ts trivia)
+    (if trivia then ps else B.push ps kd)
+    os
+    oe
+
+-- The same, standing for bytes `from` to `to` of somewhere else: -1 for a
+-- token that stands where it is. Every token of a lexing is written with
+-- this, or none is.
+@pub
+lexedAt : {k : Type} -> Lexing k -> k -> Int -> Bool -> Int -> Int -> Lexing k
+lexedAt l kd stop trivia from to = placedAt (lexed l kd stop trivia) from to
+
+placedAt : {k : Type} -> Lexing k -> Int -> Int -> Lexing k
+placedAt (Lexing f ks es ts ps os oe) from to = Lexing f ks es ts ps (B.push os from) (B.push oe to)
+
+@pub
+lexemesFrom : {k : Type} -> String -> Lexing k -> Lexemes k
+lexemesFrom text (Lexing f ks es ts ps os oe) =
+  Lexemes f text (B.freeze ks) (B.freeze es) (B.freeze ts) (B.freeze ps) (B.freeze os) (B.freeze oe)
+
+-- The tokens a parser reads: the kinds of those that are not trivia.
+@pub
+parsedKinds : {k : Type} -> Lexemes k -> Array k
+parsedKinds (Lexemes _ _ _ _ _ ps _ _) = ps
+
+-- Tokens given rather than lexed as lexemes: each of kind `kinds` says,
+-- standing for the bytes it came with, its text the one it came with. The
+-- text is theirs, a space between each two, so that what reads the tree's
+-- text reads them apart; the spaces are trivia of kind `filler`, standing
+-- where they are.
+@pub
+tokenLexemes : {k : Type} -> k -> (k -> Bool) -> Vector k -> Vector (Int, Int, String) -> Lexemes k
+tokenLexemes filler isTrivia kinds tokens =
+  let texts = V.map (\(x : (Int, Int, String)) -> thirdOf x) tokens
+      l = layAll filler isTrivia kinds tokens 0 0 (lexing filler)
+  in lexemesFrom (S.join " " (V.toList texts)) l
+
+thirdOf : (Int, Int, String) -> String
+thirdOf (_, _, t) = t
+
+@terminating
+layAll
+   : {k : Type}
+  -> k
+  -> (k -> Bool)
+  -> Vector k
+  -> Vector (Int, Int, String)
+  -> Int
+  -> Int
+  -> Lexing k
+  -> Lexing k
+layAll filler isTrivia kinds tokens i at l
+  | i >= V.len tokens = l
+  | otherwise =
+    case V.get tokens i of
+      Just (from, to, t) ->
+        let start = if i > 0 then at + 1 else at
+            l1 = if i > 0 then lexedAt l filler (at + 1) True (0 - 1) (0 - 1) else l
+            kd = V.getOr filler kinds i
+            stop = start + S.byteLength t
+        in layAll filler isTrivia kinds tokens (i + 1) stop (lexedAt l1 kd stop (isTrivia kd) from to)
+      Nothing -> l
+
+-- --- building ----------------------------------------------------------------
+
+-- The tables being written -- kinds, starts, ends, sizes and parents; the next
+-- token and the byte it starts at; the slots of the nodes open, innermost
+-- last, and how many are; the errors so far, where and what; and whether the
+-- root has closed.
+record Builder k = {
+  bKinds : Buf k,
+  bStarts : Buf Int,
+  bStops : Buf Int,
+  bSizes : Buf Int,
+  bParents : Buf Int,
+  bCursor : Int,
+  bOffset : Int,
+  bStack : Buf Int,
+  bDepth : Int,
+  bErrAt : Buf Int,
+  bErrMsg : Buf String,
+  bClosed : Bool
+}
+
+-- The tree the events describe over `lexemes`, and every error with the byte
+-- it was said at. `root` is the kind of the whole file, for the tree of a
+-- parse that said nothing at all.
+@pub
+build : {k : Type} -> k -> Events k -> Lexemes k -> (Green k, Vector (Int, String))
+build root events lexemes =
+  let n = lexemeCount lexemes + eventCount events / 2
+      b0 =
+        Builder {
+          bKinds = B.bufferFor n,
+          bStarts = B.bufferFor n,
+          bStops = B.bufferFor n,
+          bSizes = B.bufferFor n,
+          bParents = B.bufferFor n,
+          bCursor = 0,
+          bOffset = 0,
+          bStack = B.buffer,
+          bDepth = 0,
+          bErrAt = B.buffer,
+          bErrMsg = B.buffer,
+          bClosed = False
+        }
+      b1 = closeAll (walk b0 lexemes events 0 (eventCount events)) lexemes
+      b2 = if B.len b1.bKinds == 0 then closeTop (remaining (openSlot b1 root) lexemes) else b1
+  in finished root lexemes b2
+
+finished : {k : Type} -> k -> Lexemes k -> Builder k -> (Green k, Vector (Int, String))
+finished root (Lexemes f text lks lends lts lps los loe) b =
+  let lexemes = Lexemes f text lks lends lts lps los loe
+      errs =
+        V.map (\(i : Int) -> (B.at 0 b.bErrAt i, B.at "" b.bErrMsg i)) (V.range 0 (B.len b.bErrAt))
+      ks = B.freeze b.bKinds
+      ss = B.freeze b.bStarts
+      zs = B.freeze b.bSizes
+      r = arrayGetOr root ks 0
+  in if arrayLen los == 0
+    then (fromTables r text ks ss (B.freeze b.bStops) zs (B.freeze b.bParents), errs)
+    else let froms =
+               V.toArray (V.map (\(i : Int) ->
+                 placedOf lexemes los zs ss i) (V.range 0 (arrayLen ks)))
+             tos =
+               V.toArray (V.map (\(i : Int) ->
+                 placedOf lexemes loe zs ss i) (V.range 0 (arrayLen ks)))
+             g = fromTablesAt r text ks ss (B.freeze b.bStops) zs (B.freeze b.bParents) froms tos
+         in (g, V.map (\(e : (Int, String)) -> (errorPlace lexemes (fst e), snd e)) errs)
+
+-- Each token where its lexeme stands, each node where its tokens do.
+placedOf : {k : Type} -> Lexemes k -> Array Int -> Array Int -> Array Int -> Int -> Int
+placedOf lexemes table zs ss i
+  | ai zs i == 0 =
+    M.withDefault (0 - 1) (M.map (\(j : Int) -> ai table j) (placeOf lexemes (ai ss i)))
+  | otherwise = 0 - 1
+
+@terminating
+walk : {k : Type} -> Builder k -> Lexemes k -> Events k -> Int -> Int -> Builder k
+walk b lexemes events i n
+  | i >= n = b
+  | otherwise = walk (step b lexemes events i) lexemes events (i + 1) n
+
+step : {k : Type} -> Builder k -> Lexemes k -> Events k -> Int -> Builder k
+step b lexemes events i
+  | b.bClosed = b
+  | isOpenAt events i =
+    openSlot (if b.bDepth > 0 then trivia b lexemes else b) (openKindAt events i)
+  | isAdvanceAt events i =
+    let t = trivia b lexemes in if t.bCursor < lexemeCount lexemes then take t lexemes else t
+  | isCloseAt events i = if b.bDepth <= 1 then closeAll b lexemes else closeTop b
+  | otherwise =
+    let t = trivia b lexemes
+    in { t | bErrAt = B.push t.bErrAt t.bOffset, bErrMsg = B.push t.bErrMsg (messageAt events i) }
+
+lexemeCount : {k : Type} -> Lexemes k -> Int
+lexemeCount (Lexemes _ _ ks _ _ _ _ _) = arrayLen ks
+
+-- The lexeme starting at byte `at` of the text, if one does.
+placeOf : {k : Type} -> Lexemes k -> Int -> Maybe Int
+placeOf (Lexemes _ _ _ ends _ _ _ _) at =
+  let n = arrayLen ends
+      j = firstEnding ends at 0 n
+  in if j < n and (if j == 0 then 0 else ai ends (j - 1)) == at then Just j else Nothing
+
+-- The first lexeme ending after `at` is the one it is in.
+@terminating
+firstEnding : Array Int -> Int -> Int -> Int -> Int
+firstEnding ends at lo hi
+  | lo >= hi = lo
+  | otherwise =
+    let mid = (lo + hi) / 2
+    in if ai ends mid <= at then firstEnding ends at (mid + 1) hi else firstEnding ends at lo mid
+
+-- Where an error said at byte `at` of the text stands: where the next token
+-- with a place does, or the last one's end.
+errorPlace : {k : Type} -> Lexemes k -> Int -> Int
+errorPlace (Lexemes _ _ _ ends _ _ os oe) at =
+  let n = arrayLen ends
+      placed = V.filter (\(j : Int) -> ai os j >= 0) (V.range 0 n)
+  in case V.find (\(j : Int) -> (if j == 0 then 0 else ai ends (j - 1)) >= at) placed of
+    Just j -> ai os j
+    Nothing ->
+      case V.get placed (V.len placed - 1) of
+        Just j -> ai oe j
+        Nothing -> at
+
+-- A node of kind `k` opening here, inside the one open.
+openSlot : {k : Type} -> Builder k -> k -> Builder k
+openSlot b kd =
+  let d = b.bDepth
+      parent = if d > 0 then B.at 0 b.bStack (d - 1) else 0 - 1
+      here = b.bOffset
+      slot = B.len b.bKinds
+  in { b |
+    bKinds = B.push b.bKinds kd,
+      bStarts = B.push b.bStarts here,
+      bStops = B.push b.bStops here,
+      bSizes = B.push b.bSizes 1,
+      bParents = B.push b.bParents parent,
+      bStack = if d < B.len b.bStack then B.put b.bStack d slot else B.push b.bStack slot,
+      bDepth = d + 1
+    }
+
+-- The innermost node open, closed here.
+closeTop : {k : Type} -> Builder k -> Builder k
+closeTop b =
+  let d = b.bDepth
+  in if d <= 0
+    then b
+    else let slot = B.at 0 b.bStack (d - 1)
+         in { b | bSizes = B.put b.bSizes slot (B.len b.bKinds - slot), bStops = B.put b.bStops slot b.bOffset, bDepth = d - 1 }
+
+-- Every trivia token from the cursor on, into the node being read.
+@terminating
+trivia : {k : Type} -> Builder k -> Lexemes k -> Builder k
+trivia b (Lexemes f text ks ends ts ps os oe) =
+  let c = b.bCursor
+  in if c < arrayLen ts and arrayGetOr False ts c
+    then trivia (take b (Lexemes f text ks ends ts ps os oe)) (Lexemes f text ks ends ts ps os oe)
+    else b
+
+-- The next token, into the node being read -- nowhere, if none is open.
+take : {k : Type} -> Builder k -> Lexemes k -> Builder k
+take b (Lexemes f _ ks ends _ _ _ _) =
+  let c = b.bCursor
+      from = b.bOffset
+      to = ai ends c
+      d = b.bDepth
+      t = if d > 0 then tokenSlot b (arrayGetOr f ks c) from to (B.at 0 b.bStack (d - 1)) else b
+  in { t | bCursor = c + 1, bOffset = to }
+
+-- A token's slot: of kind `k`, from byte `from` to `to`, inside `parent`.
+tokenSlot : {k : Type} -> Builder k -> k -> Int -> Int -> Int -> Builder k
+tokenSlot b kd from to parent =
+  { b |
+    bKinds = B.push b.bKinds kd,
+      bStarts = B.push b.bStarts from,
+      bStops = B.push b.bStops to,
+      bSizes = B.push b.bSizes 0,
+      bParents = B.push b.bParents parent
+    }
+
+-- Close every open node, the root last, with every token still unread in it.
+@terminating
+closeAll : {k : Type} -> Builder k -> Lexemes k -> Builder k
+closeAll b lexemes
+  | d == 0 = b
+  | d == 1 = let c = closeTop (remaining b lexemes) in { c | bClosed = True }
+  | otherwise = closeAll (closeTop b) lexemes
+  where
+    d = b.bDepth
+
+@terminating
+remaining : {k : Type} -> Builder k -> Lexemes k -> Builder k
+remaining b lexemes
+  | b.bCursor < lexemeCount lexemes = remaining (take b lexemes) lexemes
+  | otherwise = b
+
+-- Whether the token at `r` is on a path that ends in a token `isEnd` holds of,
+-- a segment each side of each separator: `a.b.c!` -- each of `a`, `b` and `c`
+-- is. What `syntax!`'s `context` entries `ending … via …` ask.
+@pub
+@terminating
+onPath : (Int -> Bool) -> (Int -> Bool) -> (Int -> Bool) -> Int -> Bool
+onPath isEnd isSep isSeg r
+  | isEnd (r + 1) = True
+  | isSep (r + 1) and isSeg (r + 2) = onPath isEnd isSep isSeg (r + 2)
+  | otherwise = False

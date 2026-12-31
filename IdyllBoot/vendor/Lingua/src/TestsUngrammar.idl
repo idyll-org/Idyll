@@ -1,0 +1,96 @@
+-- The original's tests of `Lingua.Internal.Ungrammar`.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Lingua.Internal.Ungrammar (Rule, Def, parseGrammar, defName, defBody)
+use Lingua.Internal.Ungrammar.Rule.*
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+names : Vector Def -> Vector String
+names ds = V.map defName ds
+
+bodies : Vector Def -> Vector Rule
+bodies ds = V.map defBody ds
+
+@test
+aRuleIsReadWithItsLabelsAndRepetition : () -> () ! Test
+aRuleIsReadWithItsLabelsAndRepetition u =
+  case parseGrammar "LetStmt = 'let' name:Name ('=' Expr)? ';'\nList = Item*" of
+    Ok ds ->
+      let _ = assertEq (names ds) (vec #["LetStmt", "List"]) "two rules"
+      in assertEq
+        (bodies ds)
+        (vec #[
+          Seq (vec #[
+            Tok "let" 10,
+            Label "name" 16 (Ref "Name" 21),
+            Opt (Seq (vec #[Tok "=" 27, Ref "Expr" 31])),
+            Tok ";" 38
+          ]),
+          Rep (Ref "Item" 49)
+        ])
+        "each with where it was written"
+    Err e -> assertEq e (0, "") "it reads"
+
+@test
+anAlternationWithALeadingBar : () -> () ! Test
+anAlternationWithALeadingBar u =
+  case parseGrammar "Expr =\n  | Lit // a number\n  | Name" of
+    Ok ds ->
+      assertEq (bodies ds) (vec #[
+        Alt (vec #[Ref "Lit" 11, Ref "Name" 31])
+      ]) "the comment is nothing"
+    Err e -> assertEq e (0, "") "it reads"
+
+@test
+aTokenMayEscapeItsQuote : () -> () ! Test
+aTokenMayEscapeItsQuote u =
+  case parseGrammar "Q = '\\'' '\\\\'" of
+    Ok ds ->
+      assertEq (bodies ds) (vec #[Seq (vec #[Tok "'" 4, Tok "\\" 9])]) "a quote and a backslash"
+    Err e -> assertEq e (0, "") "it reads"
+
+isErrAt : Result (Int, String) (Vector Def) -> (Int, String)
+isErrAt (Err e) = e
+isErrAt (Ok _) = (0 - 1, "it reads")
+
+@test
+aMistakeIsSaidWhereItIs : () -> () ! Test
+aMistakeIsSaidWhereItIs u =
+  let _ = assertEq (isErrAt (parseGrammar "A = (B")) (6, "expected `)`, not the end") "at the end"
+  in assertEq (isErrAt (parseGrammar "A = B ; C")) (6, "`;` is not ungrammar") "at the `;`"
+
+-- (The port's own: a grammar written in braces reads as the same rules, each
+-- where it was written in the file.)
+@test
+aGrammarInBracesReadsAsItsText : () -> () ! Test
+aGrammarInBracesReadsAsItsText u =
+  case Lingua.Internal.Decl.readTokens "Let = \"let\" name:Name (\"=\" Expr)? \";\"\nList = Item*" of
+    Ok ts ->
+      (case Lingua.Internal.Ungrammar.parseGrammarTrees ts 60 of
+        Ok ds ->
+          assertEq
+            (bodies ds)
+            (vec #[
+              Seq (vec #[
+                Tok "let" 6,
+                Label "name" 12 (Ref "Name" 17),
+                Opt (Seq (vec #[Tok "=" 23, Ref "Expr" 27])),
+                Tok ";" 34
+              ]),
+              Rep (Ref "Item" 45)
+            ])
+            "each piece where it was written"
+        Err e -> assertEq e (0, "") "it reads")
+    Err e -> assertEq e (0, "") "it reads as tokens"
+
+@test
+aMistakeInBracesIsSaidWhereItIs : () -> () ! Test
+aMistakeInBracesIsSaidWhereItIs u =
+  case Lingua.Internal.Decl.readTokens "A = B ; C" of
+    Ok ts ->
+      assertEq (isErrAt (Lingua.Internal.Ungrammar.parseGrammarTrees ts 9)) (6, "`;` is not ungrammar") "at the `;`"
+    Err e -> assertEq e (0, "") "it reads as tokens"

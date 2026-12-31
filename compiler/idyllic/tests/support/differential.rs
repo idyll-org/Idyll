@@ -76,7 +76,9 @@ pub fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in entries.flatten() {
         let path = e.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|n| n != "target" && n != "build") {
+            // (not what is built, nor `IdyllBoot/vendor/`, packages of their
+            // own that are not IdyllBoot/'s modules: IdyllBoot/vendor/README.md)
+            if path.file_name().is_some_and(|n| n != "target" && n != "build" && n != "vendor") {
                 idl_files(&path, out);
             }
         } else if path.extension().is_some_and(|x| x == "idl") {
@@ -117,13 +119,22 @@ pub fn dumps_of(
     // run where the files are, a few hundred at a time: a command line has a
     // length it may not pass. (Checked with a package, in as many batches as
     // are worth it, all at once: the package is checked first in each, which
-    // takes a minute, as long as a few hundred programs do.)
+    // takes a minute, as long as a few hundred programs do. And builds whose
+    // derives are run, each of which takes most of a minute, in as many as a
+    // machine of CI's has processors.)
     let with = args.contains(&"--with");
-    let size = if with { files.len().div_ceil((files.len() / 300).clamp(1, 3)).max(1) } else { 200 };
+    let derive = args[0] == "derive";
+    let size = if with {
+        files.len().div_ceil((files.len() / 300).clamp(1, 3)).max(1)
+    } else if derive {
+        files.len().div_ceil(4).max(1)
+    } else {
+        200
+    };
     let run = |batch: &[String]| Command::new(&exe).args(args).args(batch).current_dir(&dir).output().map_err(|e| e.to_string());
     let batches: Vec<&[String]> = files.chunks(size).collect();
     let mut text = String::new();
-    for at_once in batches.chunks(if with { 3 } else { 1 }) {
+    for at_once in batches.chunks(if with || derive { 4 } else { 1 }) {
         let outs: Vec<_> = std::thread::scope(|s| {
             let runs: Vec<_> = at_once.iter().map(|batch| s.spawn(|| run(batch))).collect();
             runs.into_iter().map(|r| r.join().expect("a run")).collect()

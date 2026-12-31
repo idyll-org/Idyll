@@ -1,0 +1,8 @@
+-- spec: §9.2.3
+-- expect: reject type
+data Later (e : Effect) = Later (() -> Int ! e)
+
+effect Next where
+  next : () -> Later Next
+
+0

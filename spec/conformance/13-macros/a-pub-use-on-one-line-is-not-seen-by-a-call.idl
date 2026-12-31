@@ -1,0 +1,5 @@
+-- spec: §13.6.1
+-- expect: reject macro
+@pub use Std.Macro (quote)
+
+Std.Macro.spaced quote! { a b }

@@ -1,0 +1,1625 @@
+-- Lingua.Internal.Repl: a language's prompt -- entries read a line at a time over
+-- LineEditor, coloured as the language server colours a file, completed
+-- with Tab, a finder for names on Ctrl-F, panes a language opens under the
+-- line, its commands (a line that starts with `:`), pages, and modes.
+--
+-- What the prompt does with an entry, and the commands, panes and modes a
+-- language gives it, are what `run` is given; the `repl` declaration writes
+-- the call for a language's database (see README.md).
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Char as C
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Cmp (max, min)
+use Std.Terminal as T
+use Std.Terminal (Key, Event, Code, keyCode, keyCtrl, keyShift)
+use Lingua.Internal.Green (Green)
+use Lingua.Internal.Green as G
+use Lingua.Internal.Lsp (classified, tokenTypes, classOf)
+use LineEditor as LE
+use LineEditor (Editor, Outcome, Bound)
+use Doodle as D
+use Doodle (Buffer, Size, Rect)
+use Fuzzy as F
+
+-- --- small helpers -------------------------------------------------------------
+
+splitV : String -> String -> Vector String
+splitV sep s = V.fromList (S.split sep s)
+
+joinV : String -> Vector String -> String
+joinV sep xs = S.join sep (V.toList xs)
+
+charsV : String -> Vector Char
+charsV s = V.fromList (S.chars s)
+
+fromCharsV : Vector Char -> String
+fromCharsV cs = S.fromChars (V.toList cs)
+
+hasName : String -> Vector String -> Bool
+hasName x xs = V.any (\(y : String) -> y == x) xs
+
+say : String -> () ! Console
+say said
+  | S.isEmpty said = ()
+  | otherwise = putStr (said ++ "\n")
+
+-- What a prompt does besides what its language does: it reads keys and
+-- writes, keeps its history in a file, and keeps cells.
+@pub
+effect Prompting (e : Effect) = {Console, Terminal, Fs, Mut | e}
+
+-- --- what the line asks of the text ------------------------------------------
+
+-- Whether `text` is an entry not finished: the parser found something wrong
+-- with it, and only at its end -- what is there is right as far as it goes.
+@pub
+unfinished : String -> Vector Int -> Bool
+unfinished text errors =
+  let last = S.byteLength (S.trimEnd text)
+  in not (V.isEmpty errors) and V.all (\(at : Int) -> at >= last) errors
+
+-- The tree's text, its tokens coloured by what they are: as an editor
+-- colours them, the classes being the server's (`Lingua.Internal.Lsp`).
+@pub
+coloured : {k : Type} -> Theme -> (k -> String) -> Green k -> String
+coloured theme name g = painted theme (G.text g) (classified name g)
+
+-- `text` with each of `classes` -- the bytes a token is from and to, and its
+-- class -- as `theme` shows that class: what a language server answers for a
+-- file's tokens, shown at a prompt. A line at a time, so that a token over
+-- several lines does not colour what starts the next.
+@pub
+painted : Theme -> String -> Vector (Int, Int, Int) -> String
+painted theme text classes =
+  case V.foldl (\(acc : (String, Int)) (x : (Int, Int, Int)) ->
+    paintStep theme text acc x) ("", 0) classes of
+    (out, at) -> out ++ S.slice text at (S.byteLength text)
+
+paintStep : Theme -> String -> (String, Int) -> (Int, Int, Int) -> (String, Int)
+paintStep theme text (out, at) (from, to, class)
+  | from < at = (out, at)
+  | otherwise =
+    let piece = S.slice text from to
+        shown =
+          case shownAs theme class of
+            Nothing -> piece
+            Just on ->
+              piece
+                |> splitV "\n"
+                |> V.map (\(l : String) -> if S.isEmpty l then l else on ++ l ++ "\u001b[0m")
+                |> joinV "\n"
+    in (out ++ S.slice text at from ++ shown, to)
+
+-- --- themes ------------------------------------------------------------------
+--
+-- How each class of token is shown: a theme is its name and, for each class
+-- it shows in some way, what turns that way on -- a colour of the
+-- terminal's own sixteen, bold, dim -- and a class it does not mention is
+-- shown as it is. `:theme` at a prompt says which there are and which is
+-- on; `:theme quiet` turns one on.
+
+@pub
+data Theme = Theme String (Vector (String, String))
+
+@pub
+themeName : Theme -> String
+themeName (Theme.Theme n ways) = n
+
+-- What turns on how `theme` shows class `class` of `tokenTypes`, if it shows
+-- it in any way.
+shownAs : Theme -> Int -> Maybe String
+shownAs (Theme.Theme n ways) class =
+  let named = V.getOr "" tokenTypes class
+  in M.map (\(w : (String, String)) -> "\u001b[" ++ snd w ++ "m") (V.find (\(w
+     : (String, String)) ->
+    fst w == named) ways)
+
+-- The themes a prompt has. The first is the one it starts with: soft shades,
+-- which read alike whatever the terminal's own colours are.
+@pub
+themes : Vector Theme
+themes =
+  V.fromList #[
+    -- Soft shades of the terminal's 256, the same whatever its own colours.
+    Theme.Theme
+      "soft"
+      (V.fromList #[
+        ("keyword", "1;38;5;183"),
+        ("function", "38;5;117"),
+        ("type", "38;5;116"),
+        ("enumMember", "38;5;216"),
+        ("namespace", "38;5;245"),
+        ("number", "38;5;215"),
+        ("string", "38;5;150"),
+        ("comment", "3;38;5;245")
+      ]),
+    -- A colour for everything name resolution tells apart.
+    Theme.Theme
+      "bright"
+      (V.fromList #[
+        ("keyword", "1;35"),
+        ("function", "93"),
+        ("variable", "94"),
+        ("type", "36"),
+        ("enumMember", "34"),
+        ("namespace", "2;36"),
+        ("number", "33"),
+        ("string", "32"),
+        ("comment", "2")
+      ]),
+    -- Few colours: a function, a type and what is written out stand out,
+    -- and a keyword is bold. As readable on a light ground as a dark one.
+    Theme.Theme
+      "quiet"
+      (V.fromList #[
+        ("keyword", "1"),
+        ("function", "34"),
+        ("type", "36"),
+        ("enumMember", "36"),
+        ("namespace", "2"),
+        ("number", "35"),
+        ("string", "32"),
+        ("comment", "2")
+      ]),
+    -- As an editor's dark theme has them: functions blue, types yellow.
+    Theme.Theme
+      "editor"
+      (V.fromList #[
+        ("keyword", "1;35"),
+        ("function", "94"),
+        ("type", "33"),
+        ("enumMember", "92"),
+        ("namespace", "2;36"),
+        ("number", "91"),
+        ("string", "32"),
+        ("comment", "2;3")
+      ]),
+    -- Warm: red keywords, yellow functions, and numbers apart from both.
+    Theme.Theme
+      "warm"
+      (V.fromList #[
+        ("keyword", "1;31"),
+        ("function", "93"),
+        ("type", "92"),
+        ("enumMember", "33"),
+        ("namespace", "2;33"),
+        ("number", "36"),
+        ("string", "32"),
+        ("comment", "2")
+      ]),
+    -- Nothing coloured.
+    Theme.Theme "plain" V.empty
+  ]
+
+@pub
+themeNamed : String -> Maybe Theme
+themeNamed name = V.find (\(t : Theme) -> themeName t == name) themes
+
+-- The theme a prompt starts with: the one named, or the first.
+@pub
+themeOr : String -> Theme
+themeOr name = M.withDefault (V.getOr (Theme.Theme "plain" V.empty) themes 0) (themeNamed name)
+
+sampleWord : Theme -> String -> String -> String
+sampleWord theme class text =
+  case shownAs theme (classOf class) of
+    Just on -> on ++ text ++ "\u001b[0m"
+    Nothing -> text
+
+-- A line showing a theme: its name, and a word of each class as it shows it.
+sample : Theme -> String
+sample theme =
+  let w = \(class : String) (text : String) -> sampleWord theme class text
+  in S.concatAll #[
+    w "keyword" "let",
+    " ",
+    w "function" "area",
+    " ",
+    w "variable" "r",
+    " : ",
+    w "type" "Float",
+    " = ",
+    w "namespace" "Math",
+    ".",
+    w "enumMember" "Pi",
+    " * ",
+    w "variable" "r",
+    " * ",
+    w "number" "2",
+    " ",
+    w "string" "\"cm\"",
+    " ",
+    w "comment" "-- area"
+  ]
+
+listedLine : Theme -> Theme -> String
+listedLine on t =
+  (if themeName t == themeName on
+    then "*"
+    else " ") ++ " " ++ themeName t ++ S.repeat " " (8 - S.charLength (themeName t)) ++ sample t
+
+-- What a line that starts with `:` does: `:theme` says which themes there
+-- are, the one that is on marked; `:theme name` turns one on. What it says,
+-- and the theme that is on after it.
+@pub
+command : String -> Theme -> Vector String -> (String, Theme)
+command line on has =
+  let words = line |> S.trim |> splitV " " |> V.filter (\(w : String) -> not (S.isEmpty w))
+      listed = joinV "\n" (V.map (\(t : Theme) -> listedLine on t) themes)
+  in case (V.getOr "" words 0, V.get words 1) of
+    (":theme", Nothing) -> (listed, on)
+    (":theme", Just name) ->
+      case themeNamed name of
+        Just t -> (sample t, t)
+        Nothing -> ("no theme is called `" ++ name ++ "`:\n" ++ listed, on)
+    (other, _) ->
+      ("`" ++ other ++ "` is not something this prompt does: it has " ++ joinV ", " (V.map (\(n
+         : String) ->
+        "`:" ++ n ++ "`") has), on)
+
+-- --- commands ----------------------------------------------------------------
+--
+-- A line that starts with `:` is a command: the prompt's own -- `:help`,
+-- `:quit`, `:theme` -- or one the language gave it. A language's command is
+-- its name, what is written after it, what help says of it, and what it
+-- does, given the database and the rest of the line.
+
+-- What a command answers: something said; pages to be read, under a title,
+-- each a name and its text; an entry, entered as if it had been typed; text
+-- the next entry begins with, for its user to go on with; something said,
+-- and the prompt -- or the mode it is in -- left; a mode, entered with a
+-- text; or, in a mode, text handed back to the prompt below, whose next
+-- entry begins with it.
+@pub
+@derive(Debug, PartialEq)
+data Reply
+  = Said String
+  | Pages String (Vector (String, String))
+  | Entry String
+  | Edit String
+  | Leave String
+  | Mode String String
+  | Back String
+
+-- The commands every prompt has: each its name, what is written after it,
+-- and what help says of it.
+@pub
+ownCommands : Vector (String, String, String)
+ownCommands =
+  V.fromList #[
+    ("help", "", "what this prompt does"),
+    ("quit", "", "end the prompt"),
+    ("theme", "[NAME]", "the themes there are, or the one named turned on")
+  ]
+
+-- A command line's name, without its colon, and the rest of it: the name
+-- ends at blank space of any kind, a line's end too -- `:t` and an entry on
+-- the lines after it.
+@pub
+commandOf : String -> (String, String)
+commandOf line =
+  let t = S.trim line
+      cs = charsV t
+      ends =
+        M.withDefault (V.len cs) (V.find (\(i : Int) ->
+          C.isSpace (V.getOr ' ' cs i)) (V.range 0 (V.len cs)))
+      word = fromCharsV (V.take cs ends)
+  in (S.slice word 1 (S.byteLength word), S.trim (S.slice t (S.byteLength word) (S.byteLength t)))
+
+-- What entering something answers, a part at a time, in order: what goes to
+-- standard output, and what -- an error -- to standard error. An empty part
+-- writes nothing.
+@pub
+@derive(Debug, PartialEq)
+data Spoken = ToOut String | ToErr String
+
+-- An `eval` that answers text, as one that answers parts: all of it to
+-- standard output.
+@pub
+saying : (String -> String ! e) -> String -> Vector Spoken ! e
+saying eval t = V.singleton (Spoken.ToOut (eval t))
+
+-- A part written where it goes, on a line of its own: an empty one, not at
+-- all.
+@pub
+spoke : Spoken -> () ! Console
+spoke part =
+  case part of
+    Spoken.ToOut s -> if S.isEmpty s then () else putStr (s ++ "\n")
+    Spoken.ToErr s -> if S.isEmpty s then () else putErr (s ++ "\n")
+
+-- How a prompt goes about what is not an entry: which of its own commands
+-- it has (`own`); what a line that starts with `:` and is no command of its
+-- answers (`unknown`), if not that it is none; whether such lines are kept
+-- in the history as entries are (`remember`); and whether Ctrl-C ends the
+-- prompt rather than giving the entry up (`quitting`).
+@pub
+record Manner (e : Effect) = {
+  own : Vector String,
+  unknown : Maybe (String -> Reply ! e),
+  remember : Bool,
+  quitting : Bool
+}
+
+-- A manner, from its four parts.
+@pub
+manner : {e : Effect} -> Vector String -> Maybe (String -> Reply ! e) -> Bool -> Bool -> Manner e
+manner own unknown remember quitting =
+  Manner { own = own, unknown = unknown, remember = remember, quitting = quitting }
+
+@pub
+plainManner : {e : Effect} -> Manner e
+plainManner = manner (V.fromList #["help", "quit", "theme"]) Nothing False False
+
+-- `m`, Ctrl-C ending the prompt.
+@pub
+quittingManner : {e : Effect} -> Manner e -> Manner e
+quittingManner m = { m | quitting = True }
+
+commandName
+   : {d : Type}
+  -> {e : Effect}
+  -> (String, String, String, d -> String -> Reply ! e)
+  -> String
+commandName (n, a, about, act) = n
+
+commandRow
+   : {d : Type}
+  -> {e : Effect}
+  -> (String, String, String, d -> String -> Reply ! e)
+  -> (String, String, String)
+commandRow (n, a, about, act) = (n, a, about)
+
+ownName : (String, String, String) -> String
+ownName (n, a, about) = n
+
+-- Every command a prompt with `commands` has, by name: the language's, then
+-- the prompt's own that the language did not give one of the same name.
+@pub
+commandNames
+   : {d : Type}
+  -> {e : Effect}
+  -> Vector (String, String, String, d -> String -> Reply ! e)
+  -> Vector String
+commandNames commands = commandNamesWith commands (V.fromList #["help", "quit", "theme"])
+
+-- The same, of a prompt that has only the commands of its own that are
+-- `own`.
+@pub
+commandNamesWith
+   : {d : Type}
+  -> {e : Effect}
+  -> Vector (String, String, String, d -> String -> Reply ! e)
+  -> Vector String
+  -> Vector String
+commandNamesWith commands own =
+  let given = V.map commandName commands
+  in ownCommands
+    |> V.map ownName
+    |> V.filter (\(n : String) -> not (hasName n given) and hasName n own)
+    |> V.append given
+
+-- What `:help` says: each command, what is written after it, and what it is
+-- for -- the language's first.
+@pub
+helped
+   : {d : Type}
+  -> {e : Effect}
+  -> Vector (String, String, String, d -> String -> Reply ! e)
+  -> String
+helped commands = helpedWith commands (V.fromList #["help", "quit", "theme"])
+
+helpHead : (String, String, String) -> String
+helpHead (n, a, about)
+  | S.isEmpty a = ":" ++ n
+  | otherwise = ":" ++ n ++ " " ++ a
+
+helpAbout : (String, String, String) -> String
+helpAbout (n, a, about) = about
+
+-- The same, of a prompt that has only the commands of its own that are
+-- `own`.
+@pub
+helpedWith
+   : {d : Type}
+  -> {e : Effect}
+  -> Vector (String, String, String, d -> String -> Reply ! e)
+  -> Vector String
+  -> String
+helpedWith commands own =
+  let given = V.map commandRow commands
+      names = V.map ownName given
+      rows =
+        V.append given (V.filter (\(o : (String, String, String)) ->
+          not (hasName (ownName o) names) and hasName (ownName o) own) ownCommands)
+      wide =
+        V.foldl (\(w : Int) (r : (String, String, String)) ->
+          max w (S.charLength (helpHead r))) 0 rows
+  in joinV "\n" (V.map (\(r : (String, String, String)) ->
+    helpHead r ++ S.repeat " " (wide + 2 - S.charLength (helpHead r)) ++ helpAbout r) rows)
+
+-- What Tab offers in a command line: the commands that start as the name
+-- after the colon does, while the cursor is in it, and nothing after it.
+@pub
+commandCandidates : String -> Int -> Vector String -> (Int, Vector String)
+commandCandidates text at names =
+  let from = nameStart text at
+  in if S.trim (fromCharsV (V.take (charsV text) from)) == ":"
+    then candidates text at (V.map (\(n : String) -> (n, "")) names)
+    else (at, V.empty)
+
+isNameChar : Char -> Bool
+isNameChar c = C.isAlphaNum c or C.code c == 95 or C.code c == 39
+
+-- Where the name the cursor is at the end of starts: both count characters.
+@pub
+nameStart : String -> Int -> Int
+nameStart text at = backOver (charsV text) at
+
+@terminating
+backOver : Vector Char -> Int -> Int
+backOver cs i
+  | i > 0 and isNameChar (V.getOr (C.fromCode 32) cs (i - 1)) = backOver cs (i - 1)
+  | otherwise = i
+
+-- The byte character `at` of `text` starts at: what a compiler's features
+-- count in.
+@pub
+byteAt : String -> Int -> Int
+byteAt text at = S.byteLength (fromCharsV (V.take (charsV text) at))
+
+-- What Tab offers: of everything that could be written at the cursor, what
+-- starts as the name before it does -- and where that name starts.
+@pub
+candidates : String -> Int -> Vector (String, String) -> (Int, Vector String)
+candidates text at all =
+  let from = nameStart text at
+      typed = fromCharsV (V.drop (V.take (charsV text) at) from)
+  in (from, V.filter (\(n : String) -> S.startsWith typed n and n != typed) (V.map (\(p
+     : (String, String)) ->
+    fst p) all))
+
+-- --- the finder --------------------------------------------------------------
+
+-- What the finder finds: a name; what it is -- its type, its kind; where it
+-- is from; what is said of it; the text choosing it puts on the line; and an
+-- entry to run before the line it is chosen for, or nothing -- a `use` that
+-- brings the name into scope.
+@pub
+@derive(Debug, PartialEq)
+data Hit = Hit String String String String String String
+
+@pub
+hitName : Hit -> String
+hitName (Hit.Hit n what from said insert before) = n
+
+@pub
+hitInsert : Hit -> String
+hitInsert (Hit.Hit n what from said insert before) = insert
+
+@pub
+hitBefore : Hit -> String
+hitBefore (Hit.Hit n what from said insert before) = before
+
+hitWhat : Hit -> String
+hitWhat (Hit.Hit n what from said insert before) = what
+
+hitFrom : Hit -> String
+hitFrom (Hit.Hit n what from said insert before) = from
+
+hitSaid : Hit -> String
+hitSaid (Hit.Hit n what from said insert before) = said
+
+-- `xs` as a query ranks them: what the query's letters are found in, the
+-- likeliest first, by the text `textOf` gives each -- and all of them, as
+-- they came, for a query of nothing. Fuzzy's ranking, for a language's
+-- `search` to use for names.
+@pub
+ranked : {a : Type} -> String -> (a -> String) -> Vector a -> Vector a
+ranked query textOf xs
+  | S.isEmpty (S.trim query) = xs
+  | otherwise = V.map (\(p : (a, F.Found)) -> fst p) (F.rank query textOf xs)
+
+declText : (String, String, String) -> String
+declText (n, what, said) = n ++ " " ++ what
+
+declHit : (String, String, String) -> Hit
+declHit (n, what, said) = Hit.Hit n what "" said n ""
+
+-- What a query finds among declarations, each a name, what it is and what is
+-- said of it: what a finder with no `search` shows.
+@pub
+declared : String -> Vector (String, String, String) -> Vector Hit
+declared query decls = V.map declHit (ranked query declText decls)
+
+-- A finder: what has been typed in it, which of what that finds is chosen,
+-- and what a query finds.
+@pub
+data Finder (e : Effect) = Finder String Int (String -> Vector Hit ! e)
+
+@pub
+finder : {e : Effect} -> Vector (String, String, String) -> Finder e
+finder decls = Finder.Finder "" 0 (\(q : String) -> declared q decls)
+
+-- A finder whose queries `look` answers.
+@pub
+finderOf : {e : Effect} -> (String -> Vector Hit ! e) -> Finder e
+finderOf look = Finder.Finder "" 0 look
+
+-- What a key did: the finder goes on; something was chosen; or it was put
+-- away.
+@pub
+@derive(Debug, PartialEq)
+data Found = Looking | Chose Hit | PutAway
+
+-- What the finder shows: what its query finds.
+@pub
+shownIn : {e : Effect} -> Finder e -> Vector Hit ! e
+shownIn (Finder.Finder query at look) = look query
+
+findTo : {e : Effect} -> String -> (String -> Vector Hit ! e) -> Int -> Int -> (Finder e, Found)
+findTo query look count i = (Finder.Finder query (max 0 (min (count - 1) i)) look, Found.Looking)
+
+@pub
+findKey : {e : Effect} -> Finder e -> Key -> (Finder e, Found) ! e
+findKey f key =
+  case f of
+    Finder.Finder query at look ->
+      let count = V.len (shownIn f)
+      in case keyCode key of
+        Code.Escape -> (f, Found.PutAway)
+        Code.Enter ->
+          case V.get (shownIn f) at of
+            Just h -> (f, Found.Chose h)
+            Nothing -> (f, Found.PutAway)
+        Code.Up -> findTo query look count (at - 1)
+        Code.Down -> findTo query look count (at + 1)
+        Code.Backspace ->
+          (Finder.Finder (fromCharsV (V.take (charsV query) (S.charLength query - 1))) 0 look, Found.Looking)
+        Code.Character c ->
+          if keyCtrl key
+            then (if c == "c" or c == "g" or c == "f"
+              then (f, Found.PutAway)
+              else if c == "p"
+                then findTo query look count (at - 1)
+                else if c == "n" then findTo query look count (at + 1) else (f, Found.Looking))
+            else (Finder.Finder (query ++ c) 0 look, Found.Looking)
+        _ -> (f, Found.Looking)
+
+rectX : Rect -> Int
+rectX r = r.x
+
+rectY : Rect -> Int
+rectY r = r.y
+
+rectW : Rect -> Int
+rectW r = r.w
+
+rectH : Rect -> Int
+rectH r = r.h
+
+-- The finder, drawn `cols` wide: the query, what it finds with the chosen
+-- one marked, and beside them what the chosen one is, where it is from, what
+-- is said of it, and what choosing it will do.
+@pub
+findDrawn : {e : Effect} -> Finder e -> Int -> Buffer ! e
+findDrawn f cols =
+  case f of
+    Finder.Finder query at look ->
+      let found = shownIn f
+          b0 = D.blank (max 20 (min cols 100)) 12
+          b1 = D.border b0 (D.area b0) (D.dimmed D.style) "find"
+          inner = D.inside (D.area b0)
+          parts = D.rows inner (V.fromList #[Size.Cells 1, Size.Share])
+          top = V.getOr inner parts 0
+          rest = V.getOr inner parts 1
+          sides = D.columns rest (V.fromList #[Size.Percent 40, Size.Cells 1, Size.Share])
+          names = V.getOr rest sides 0
+          about = V.getOr rest sides 2
+          b2 = D.writeSpans b1 top 0 0 (V.fromList #[("> ", D.dimmed D.style), (query, D.style)])
+          b3 =
+            D.list b2 names (V.map (\(h : Hit) -> (hitName h, D.style)) found) at (D.invert D.style)
+      in case V.get found at of
+        Nothing -> D.writeIn b3 about 0 0 (D.dimmed D.style) "nothing found"
+        Just h -> drawnHit b3 about h
+
+drawnHit : Buffer -> Rect -> Hit -> Buffer
+drawnHit b3 about h =
+  let n = hitName h
+      insert = hitInsert h
+      before = hitBefore h
+      ax = rectX about
+      ay = rectY about
+      aw = rectW about
+      ah = rectH about
+      b4 = D.writeIn b3 about 0 0 (D.bold D.style) n
+      b5 = D.paragraph b4 (D.rect ax (ay + 1) aw 2) D.style (hitWhat h)
+      b6 =
+        if S.isEmpty (hitFrom h) then b5 else D.writeIn b5 about 0 3 (D.dimmed D.style) (hitFrom h)
+      b7 = D.paragraph b6 (D.rect ax (ay + 4) aw (ah - 5)) (D.dimmed D.style) (hitSaid h)
+      doing = hitDoing n insert before
+  in if S.isEmpty doing then b7 else D.writeIn b7 about 0 (ah - 1) (D.dimmed D.style) doing
+
+hitDoing : String -> String -> String -> String
+hitDoing n insert before
+  | not (S.isEmpty before) = "first runs: " ++ before
+  | insert != n = "puts: " ++ insert
+  | otherwise = ""
+
+columnsOr : () -> Int ! Terminal
+columnsOr u = let cols = fst (T.size ()) in if cols > 0 then cols else 80
+
+-- The finder shown under the cursor's line until something is chosen or it
+-- is put away, and then gone: the name, if one was.
+@pub
+find : Vector (String, String, String) -> Maybe String ! {Console, Terminal}
+find decls = decls |> finder |> findWith |> M.map hitName
+
+-- The same, of any finder: what was chosen, if anything was.
+@pub
+@terminating
+findWith : {e : Effect} -> Finder e -> Maybe Hit ! {Console, Terminal | e}
+findWith f =
+  let u = putStr (D.below (findDrawn f (columnsOr ())))
+  in case T.nextEvent () of
+    Event.Closed -> let w = putStr D.eraseBelow in Nothing
+    Event.Pressed key ->
+      case findKey f key of
+        (f2, Found.Looking) -> findWith f2
+        (f2, Found.Chose h) -> let w = putStr D.eraseBelow in Just h
+        (f2, Found.PutAway) -> let w = putStr D.eraseBelow in Nothing
+    _ -> findWith f
+
+-- --- panes -------------------------------------------------------------------
+--
+-- A pane is shown under the line until it is done with: the finder is one,
+-- and a language may give others -- a view of what a definition compiles to,
+-- what a proof search found, a page of documentation. It is a state, what a
+-- key does to it, and how it is drawn; what it ends with is put on the line,
+-- entered, or nothing.
+
+-- What a key does to a pane: it goes on, in another state; it puts text on
+-- the line, the cursor at a character of it, with an entry to run before
+-- the line or nothing; it enters text; or it closes.
+@pub
+data Step a
+  = Go a
+  | Put String Int String
+  | Enter String
+  | Close
+
+-- A pane, opened: what a key does to it, and how it is drawn, `cols` wide.
+-- Its state is in the two functions, so panes of any state are one type.
+@pub
+data Opened (e : Effect) = Opened (Key -> Step (Opened e) ! e) (Int -> Buffer ! e)
+
+-- A pane in state `s`, opened: `key` is what a key does to a state, and
+-- `draw` how one is drawn.
+@pub
+@terminating
+opened
+   : {s : Type}
+  -> {e : Effect}
+  -> (s -> Key -> Step s ! e)
+  -> (s -> Int -> Buffer ! e)
+  -> s
+  -> Opened e
+opened key draw s =
+  Opened.Opened (\(k : Key) -> stepped key draw (key s k)) (\(cols : Int) -> draw s cols)
+
+@terminating
+stepped
+   : {s : Type}
+  -> {e : Effect}
+  -> (s -> Key -> Step s ! e)
+  -> (s -> Int -> Buffer ! e)
+  -> Step s
+  -> Step (Opened e)
+stepped key draw step =
+  case step of
+    Step.Go s2 -> Step.Go (opened key draw s2)
+    Step.Put t at before -> Step.Put t at before
+    Step.Enter t -> Step.Enter t
+    Step.Close -> Step.Close
+
+-- A pane as a language gives it: `open` makes its state from the database,
+-- the entry, the entry's text and the cursor; `key` and `draw` as above.
+@pub
+pane
+   : {s d : Type}
+  -> {e : Effect}
+  -> (d -> Int -> String -> Int -> s ! e)
+  -> (s -> Key -> Step s ! e)
+  -> (s -> Int -> Buffer ! e)
+  -> d
+  -> Int
+  -> String
+  -> Int
+  -> Opened e ! e
+pane open key draw db file text at = opened key draw (open db file text at)
+
+@pub
+keyOf : {e : Effect} -> Opened e -> Key -> Step (Opened e) ! e
+keyOf (Opened.Opened f d) k = f k
+
+@pub
+drawOf : {e : Effect} -> Opened e -> Int -> Buffer ! e
+drawOf (Opened.Opened f d) cols = d cols
+
+-- A pane shown under the cursor's line until it puts, enters or closes, and
+-- then gone: what it came to.
+@pub
+@terminating
+showing : {e : Effect} -> Opened e -> Step (Opened e) ! {Console, Terminal | e}
+showing o =
+  let u = putStr (D.below (drawOf o (columnsOr ())))
+  in case T.nextEvent () of
+    Event.Closed -> let w = putStr D.eraseBelow in Step.Close
+    Event.Pressed key ->
+      case keyOf o key of
+        Step.Go o2 -> showing o2
+        other -> let w = putStr D.eraseBelow in other
+    _ -> showing o
+
+-- The finder, as a pane over the line `text` with the cursor at character
+-- `at`: what it chooses is put in place of the name before the cursor.
+@pub
+finderPane : {e : Effect} -> (String -> String -> Vector Hit ! e) -> String -> Int -> Opened e
+finderPane look text at =
+  opened finderKey finderDraw (Searching.Searching (finderOf (\(q : String) ->
+    look text q)) text at)
+
+-- The finder's state as a pane: the finder, the line and the cursor.
+data Searching (e : Effect) = Searching (Finder e) String Int
+
+finderKey : {e : Effect} -> Searching e -> Key -> Step (Searching e) ! e
+finderKey st k =
+  case st of
+    Searching.Searching f text at ->
+      case findKey f k of
+        (f2, Found.Looking) -> Step.Go (Searching.Searching f2 text at)
+        (f2, Found.Chose h) ->
+          case replacedName text at (hitInsert h) of (t2, c2) -> Step.Put t2 c2 (hitBefore h)
+        (f2, Found.PutAway) -> Step.Close
+
+finderDraw : {e : Effect} -> Searching e -> Int -> Buffer ! e
+finderDraw st cols = case st of Searching.Searching f text at -> findDrawn f cols
+
+-- `text` with the name before character `at` replaced by `n`: the text, and
+-- where the cursor goes, after `n`.
+replacedName : String -> Int -> String -> (String, Int)
+replacedName text at n =
+  let cs = charsV text
+      from = nameStart text at
+  in (fromCharsV (V.concat (V.fromList #[
+    V.take cs from,
+    charsV n,
+    V.drop cs at
+  ])), from + S.charLength n)
+
+-- The key a pane opens with, written `ctrl-x`: none, for an opening that is
+-- a command.
+@pub
+openingKey : String -> Maybe Key
+openingKey opening
+  | S.startsWith "ctrl-" opening and S.charLength opening == 6 = Just (T.ctrl (S.drop opening 5))
+  | otherwise = Nothing
+
+-- --- pages -------------------------------------------------------------------
+--
+-- What a command answers when it has more to show than a line or two -- what
+-- an entry is at each stage of a compiler, say: pages, each a name and its
+-- text. Where there is a terminal they are a pane, a page at a time, their
+-- names across its top; elsewhere each is written under its name.
+
+-- Pages being read: a title, the pages, the one showing, how far each is
+-- scrolled, and how many rows the pane has.
+@pub
+record Paging = {
+  title : String,
+  pages : Vector (String, String),
+  at : Int,
+  scrolled : Vector Int,
+  rows : Int
+}
+
+-- Pages, as they are being read (what the tests look at).
+@pub
+paging : String -> Vector (String, String) -> Int -> Vector Int -> Int -> Paging
+paging title pages at scrolled rows =
+  Paging { title = title, pages = pages, at = at, scrolled = scrolled, rows = rows }
+
+-- The page showing, and how far each is scrolled.
+@pub
+pagingShown : Paging -> (Int, Vector Int)
+pagingShown p = (p.at, p.scrolled)
+
+-- The same pages, another showing.
+@pub
+pagingAt : Paging -> Int -> Paging
+pagingAt p i = { p | at = i }
+
+-- `pages` as a pane `rows` high, titled `title`: ←/→, Tab and Shift-Tab, `h`
+-- and `l`, or a page's number go from page to page; ↑/↓, PgUp/PgDn, Space,
+-- Home/End, `j`, `k`, `g`, `G`, Ctrl-D and Ctrl-U scroll; Escape or `q`
+-- closes it. What `Reply.Pages` shows, and a language may open it as a pane
+-- of its own.
+@pub
+pagesPane : {e : Effect} -> String -> Vector (String, String) -> Int -> Opened e
+pagesPane title pages rows =
+  opened pagesStep pagesDrawnIn (paging title pages 0 (V.map (\(p : (String, String)) ->
+    0) pages) (max 5 rows))
+
+pagesStep : {e : Effect} -> Paging -> Key -> Step Paging ! e
+pagesStep p k = pagesKey p k
+
+pagesDrawnIn : {e : Effect} -> Paging -> Int -> Buffer ! e
+pagesDrawnIn p cols = pagesDrawn p cols
+
+pageText : (String, String) -> String
+pageText (name, text) = "── " ++ name ++ " ──\n" ++ S.trimEnd text
+
+-- `pages` without a terminal: each under its name, a line between them.
+@pub
+pagesText : Vector (String, String) -> String
+pagesText pages = joinV "\n\n" (V.map pageText pages)
+
+-- How many of a page's lines the pane shows: what the border, the names and
+-- the rule under them leave.
+pageRows : Paging -> Int
+pageRows p = max 1 (p.rows - 4)
+
+pageLines : Paging -> Vector String
+pageLines p = linesOf (snd (V.getOr ("", "") p.pages p.at))
+
+-- The lines of a text: none of an empty one, and no empty line after a last
+-- newline.
+linesOf : String -> Vector String
+linesOf t = V.fromList (S.lines t)
+
+-- The page showing scrolled `by` lines, no further than its first line is at
+-- the top and its last at the bottom.
+scrolledBy : Paging -> Int -> Paging
+scrolledBy p by =
+  let most = max 0 (V.len (pageLines p) - pageRows p)
+  in { p | scrolled = V.set p.scrolled p.at (max 0 (min most (V.getOr 0 p.scrolled p.at + by))) }
+
+-- Page `i`, counted round: after the last is the first.
+turnedTo : Paging -> Int -> Paging
+turnedTo p i = let n = V.len p.pages in if n == 0 then p else { p | at = (i % n + n) % n }
+
+@pub
+pagesKey : Paging -> Key -> Step Paging
+pagesKey p k =
+  let page = pageRows p
+  in case keyCode k of
+    Code.Escape -> Step.Close
+    Code.Right -> Step.Go (turnedTo p (p.at + 1))
+    Code.Left -> Step.Go (turnedTo p (p.at - 1))
+    Code.Tab -> Step.Go (turnedTo p (if keyShift k then p.at - 1 else p.at + 1))
+    Code.Down -> Step.Go (scrolledBy p 1)
+    Code.Up -> Step.Go (scrolledBy p (0 - 1))
+    Code.PageDown -> Step.Go (scrolledBy p page)
+    Code.PageUp -> Step.Go (scrolledBy p (0 - page))
+    Code.Home -> Step.Go (scrolledBy p (0 - V.len (pageLines p)))
+    Code.End -> Step.Go (scrolledBy p (V.len (pageLines p)))
+    Code.Character c -> pagesCharacter p page (keyCtrl k) c
+    _ -> Step.Go p
+
+pagesCharacter : Paging -> Int -> Bool -> String -> Step Paging
+pagesCharacter p page ctrl c
+  | ctrl =
+    if c == "c" or c == "g"
+      then Step.Close
+      else if c == "d"
+        then Step.Go (scrolledBy p (page / 2))
+        else if c == "u" then Step.Go (scrolledBy p (0 - page / 2)) else Step.Go p
+  | c == "q" = Step.Close
+  | c == "l" = Step.Go (turnedTo p (p.at + 1))
+  | c == "h" = Step.Go (turnedTo p (p.at - 1))
+  | c == "j" = Step.Go (scrolledBy p 1)
+  | c == "k" = Step.Go (scrolledBy p (0 - 1))
+  | c == " " = Step.Go (scrolledBy p page)
+  | c == "g" = Step.Go (scrolledBy p (0 - V.len (pageLines p)))
+  | c == "G" = Step.Go (scrolledBy p (V.len (pageLines p)))
+  | otherwise =
+    let n = if S.charLength c == 1 then C.code (V.getOr (C.fromCode 32) (charsV c) 0) - 48 else 0
+    in if n >= 1 and n <= 9 and n <= V.len p.pages then Step.Go { p | at = n - 1 } else Step.Go p
+
+nameSpan : Paging -> D.Style -> Int -> (String, D.Style)
+nameSpan p dim i =
+  (" " ++ showInt (i + 1) ++ " " ++ fst (V.getOr ("", "") p.pages i) ++ " ", if i == p.at
+    then D.invert D.style
+    else dim)
+
+-- The pane, `cols` wide: the title in its border, each page's number and name
+-- across the top with the one showing marked -- from far enough along that it
+-- is in sight -- and as much of that page as fits, below a rule. Its bottom
+-- edge says which lines are shown, when not all of them are, and the keys.
+@pub
+pagesDrawn : Paging -> Int -> Buffer
+pagesDrawn p cols =
+  let b0 = D.blank (max 20 cols) p.rows
+      dim = D.dimmed D.style
+      b1 = D.border b0 (D.area b0) dim p.title
+      inner = D.inside (D.area b0)
+      parts = D.rows inner (V.fromList #[Size.Cells 1, Size.Cells 1, Size.Share])
+      top = V.getOr inner parts 0
+      body = V.getOr inner parts 2
+      topW = rectW top
+      bodyH = rectH body
+      names = V.map (\(i : Int) -> nameSpan p dim i) (V.range 0 (V.len p.pages))
+      wide =
+        \(from : Int) ->
+          V.foldl (\(w : Int) (i : Int) ->
+            w + S.charLength (fst (V.getOr ("", dim) names i)) + 1) 0 (V.range from (p.at + 1))
+      from = M.withDefault p.at (V.find (\(i : Int) -> wide i <= topW) (V.range 0 p.at))
+      spans =
+        V.concatMap (\(n : (String, D.Style)) -> V.fromList #[("·", dim), n]) (V.drop names from)
+      b2 = D.writeSpans b1 top 0 0 (V.drop spans 1)
+      b3 = D.fill b2 (V.getOr inner parts 1) dim "─"
+      lines = pageLines p
+      first = V.getOr 0 p.scrolled p.at
+      b4 =
+        V.foldl (\(b : Buffer) (i : Int) ->
+          D.writeIn b body 0 i D.style (V.getOr "" lines (first + i))) b3 (V.range 0 bodyH)
+      shown =
+        if V.len lines > bodyH
+          then showInt (first + 1) ++ "–" ++ showInt (min (V.len lines) (first + bodyH)) ++ " of " ++ showInt (V.len lines) ++ " · "
+          else ""
+  in D.writeIn b4 (D.rect 2 (p.rows - 1) (D.width b4 - 4) 1) 0 0 dim (" " ++ shown ++ "←→ page · ↑↓ scroll · esc close ")
+
+-- A pane a command opens: shown as one the line opens is, in raw mode, where
+-- there is a terminal; elsewhere there is nobody to press a key, and it is
+-- closed as soon as it is opened.
+shownByCommand
+   : {e : Effect}
+  -> (() -> Opened e ! {Console, Terminal | e})
+  -> Step (Opened e) ! {Console, Terminal | e}
+shownByCommand open
+  | T.enterRaw () =
+    let s = showing (open ())
+        u = T.leaveRaw ()
+    in s
+  | otherwise = Step.Close
+
+longestPage : Int -> (String, String) -> Int
+longestPage n (name, text) = max n (V.len (linesOf text))
+
+-- Pages a command answered: a pane as tall as the longest needs, and no
+-- taller than the terminal has room for below the line, where there is a
+-- terminal -- and elsewhere each written under its name.
+paged : String -> Vector (String, String) -> () ! {Console, Terminal}
+paged title pages
+  | V.isEmpty pages = ()
+  | T.enterRaw () =
+    let room = snd (T.size ())
+        longest = V.foldl longestPage 0 pages
+        rows = max 6 (min ((if room > 0 then room else 24) - 2) (longest + 4))
+        s = showing (pagesPane title pages rows)
+    in T.leaveRaw ()
+  | otherwise = putStr (pagesText pages ++ "\n")
+
+-- --- the prompt --------------------------------------------------------------
+
+-- What panes and commands leave for the line to come: the entries to run
+-- before it, the text to enter in its place if a pane entered one, and the
+-- text the next entry begins with.
+-- The cells a prompt's editor is given: the theme that is on, and what waits
+-- for the next line.
+@pub
+newPending : () -> Ref (Vector String, Maybe String, String) ! Mut
+newPending u = newRef (V.empty, Nothing, "")
+
+-- The line's editor, of what the compiler says of a text: its tree, where
+-- the parser's errors are, what a kind is called, what the next line opens
+-- with, what could be written at a byte of it, what a query of the finder
+-- finds in it -- nothing, for a prompt with no finder -- and the names of
+-- its commands, and the panes a key opens. `pending` is where what a pane
+-- brings is kept until the line is entered: the entries to run before it,
+-- and the text to enter in its place, if a pane entered one.
+@pub
+editorOf
+   : {k : Type}
+  -> {e : Effect}
+  -> Ref Theme
+  -> Ref (Vector String, Maybe String, String)
+  -> String
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> (String -> Green k ! Prompting e)
+  -> (String -> Vector Int ! Prompting e)
+  -> (k -> String)
+  -> (Green k -> String ! Prompting e)
+  -> (String -> Int -> Vector (String, String) ! Prompting e)
+  -> (String -> String -> Vector Hit ! Prompting e)
+  -> Vector String
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Editor (Prompting e)
+editorOf theme pending prompt paint treeOf errorsOf name indentOf completionsOf lookOf commands panes =
+  LE.withBindings (paneBindings pending lookOf panes)
+    (LE.withComplete (\(t : String) (at : Int) ->
+      if isCommand t
+        then commandCandidates t at commands
+        else candidates t at (completionsOf t (byteAt t at)))
+      (LE.withIndent (\(t : String) -> indentOf (treeOf t))
+        (LE.withFinished (\(t : String) -> isCommand t or not (unfinished t (errorsOf t)))
+          -- A line for the prompt itself -- `:theme` -- is not the
+          -- language's to colour, or to call unfinished.
+          (LE.withHighlight (\(t : String) ->
+            if isCommand t then t else highlighted theme paint treeOf name t)
+            (LE.withContinued (S.repeat " " (S.charLength prompt)) (LE.withPrompt prompt LE.editor))))))
+
+highlighted
+   : {k : Type}
+  -> {e : Effect}
+  -> Ref Theme
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> (String -> Green k ! Prompting e)
+  -> (k -> String)
+  -> String
+  -> String ! Prompting e
+highlighted theme paint treeOf name t =
+  case paint of
+    Just shown -> shown (getRef theme) t
+    Nothing -> coloured (getRef theme) name (treeOf t)
+
+-- What a pane opened from the line ended with, made of the line.
+acted
+   : {e : Effect}
+  -> Ref (Vector String, Maybe String, String)
+  -> (String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> String
+  -> Int
+  -> Bound ! Prompting e
+acted pending make text at =
+  case showing (make text at) of
+    Step.Put t c before ->
+      let u = (if S.isEmpty before then () else broughtFirst pending before) in Bound.Edited t c
+    Step.Enter t -> let u = enteredInstead pending t in Bound.Entering
+    _ -> Bound.Kept
+
+enteredInstead : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
+enteredInstead pending t =
+  case getRef pending of (first, instead, next) -> setRef pending (first, Just t, next)
+
+keyedPane
+   : {e : Effect}
+  -> Ref (Vector String, Maybe String, String)
+  -> (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Vector (Key, String -> Int -> Bound ! Prompting e)
+keyedPane pending (opening, make) =
+  case openingKey opening of
+    Just k -> V.singleton (k, \(text : String) (at : Int) -> acted pending make text at)
+    Nothing -> V.empty
+
+bindingKey : {e : Effect} -> (Key, String -> Int -> Bound ! e) -> Key
+bindingKey (k, f) = k
+
+-- What each pane a key opens is bound to: shown, and what it ends with made
+-- of the line. The finder is Ctrl-F, unless a pane of the language's is.
+paneBindings
+   : {e : Effect}
+  -> Ref (Vector String, Maybe String, String)
+  -> (String -> String -> Vector Hit ! Prompting e)
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Vector (Key, String -> Int -> Bound ! Prompting e)
+paneBindings pending lookOf panes =
+  let keyed =
+        V.concatMap (\(p : (String, String -> Int -> Opened (Prompting e) ! Prompting e)) ->
+          keyedPane pending p) panes
+  in if V.any (\(b : (Key, String -> Int -> Bound ! Prompting e)) ->
+    bindingKey b == T.ctrl "f") keyed
+    then keyed
+    else V.pushBack keyed (T.ctrl "f", \(text : String) (at : Int) ->
+      acted pending (\(t : String) (c : Int) -> finderPane lookOf t c) text at)
+
+broughtFirst : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
+broughtFirst pending entry =
+  case getRef pending of
+    (first, instead, next) -> setRef pending (V.pushBack first entry, instead, next)
+
+-- The text the next entry begins with.
+beginNext : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
+beginNext pending text =
+  case getRef pending of (first, instead, n) -> setRef pending (first, instead, text)
+
+-- A prompt as it runs: its editor, the cells it keeps, and what it was given.
+record Prompt (d : Type) (e : Effect) = {
+  pEditor : Editor e,
+  pOn : Ref Theme,
+  pPending : Ref (Vector String, Maybe String, String),
+  pHistory : String,
+  pEval : String -> Vector Spoken ! e,
+  pDb : d,
+  pCommands : Vector (String, String, String, d -> String -> Reply ! e),
+  pPanes : Vector (String, String -> Int -> Opened e ! e),
+  pModes : Vector (String, String -> Maybe String ! e),
+  pStatus : () -> String ! e,
+  pManner : Manner e
+}
+
+-- Entries read with `editor` and each printed as `eval` says, until there
+-- are no more: kept in the file `history`, when it names one.
+-- `editorOn` is the editor, given the cell the theme that is on is kept in
+-- -- a line that starts with `:` is a command, and may change it -- and the
+-- one what panes and commands leave for the next line waits in. `commands`
+-- are the language's own, each given `db` and the rest of its line; `panes`
+-- the language's panes, those a command opens opened here; `modes` the
+-- prompts a command may enter; and `status` what is shown above each line.
+-- `eval` answers what is entered a part at a time (`Spoken`; `saying` makes
+-- one of a function that answers text), and `manner` is how the prompt goes
+-- about what is not an entry (`plainManner`).
+@pub
+run
+   : {d : Type}
+  -> {e : Effect}
+  -> (Ref Theme -> Ref (Vector String, Maybe String, String) -> Editor (Prompting e))
+  -> String
+  -> String
+  -> (String -> Vector Spoken ! Prompting e)
+  -> d
+  -> Vector (String, String, String, d -> String -> Reply ! Prompting e)
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Vector (String, String -> Maybe String ! Prompting e)
+  -> (() -> String ! Prompting e)
+  -> Manner (Prompting e)
+  -> () ! Prompting e
+run editorOn theme history eval db commands panes modes status manner =
+  let r = runMode editorOn theme history eval db commands panes modes status manner in ()
+
+-- A prompt as `run` runs one, until there are no more entries, or a command
+-- leaves it: what it hands back to the prompt it was entered from, if
+-- anything. What a mode is.
+@pub
+runMode
+   : {d : Type}
+  -> {e : Effect}
+  -> (Ref Theme -> Ref (Vector String, Maybe String, String) -> Editor (Prompting e))
+  -> String
+  -> String
+  -> (String -> Vector Spoken ! Prompting e)
+  -> d
+  -> Vector (String, String, String, d -> String -> Reply ! Prompting e)
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Vector (String, String -> Maybe String ! Prompting e)
+  -> (() -> String ! Prompting e)
+  -> Manner (Prompting e)
+  -> Maybe String ! Prompting e
+runMode editorOn theme history eval db commands panes modes status manner =
+  let on = newRef (themeOr theme)
+      pending = newPending ()
+      p =
+        Prompt {
+          pEditor = editorOn on pending,
+          pOn = on,
+          pPending = pending,
+          pHistory = history,
+          pEval = eval,
+          pDb = db,
+          pCommands = commands,
+          pPanes = panes,
+          pModes = modes,
+          pStatus = status,
+          pManner = manner
+        }
+  in entering p (if S.isEmpty history then V.empty else LE.loadHistory history)
+
+-- Whether a line is for the prompt itself, not the language.
+@pub
+isCommand : String -> Bool
+isCommand text = S.startsWith ":" (S.trimStart text)
+
+-- An entry evaluated: kept in the history's file, and what `eval` says of
+-- it written, each part where it goes and a line of its own -- an empty
+-- part, nothing at all.
+entered
+   : {e : Effect}
+  -> String
+  -> (String -> Vector Spoken ! {Console, Fs | e})
+  -> String
+  -> () ! {Console, Fs | e}
+entered history eval text =
+  let u = if S.isEmpty history then () else LE.saveEntry history text
+  in V.foldl (\(w : ()) (part : Spoken) -> spoke part) () (eval text)
+
+-- What the line to come begins with, taken from where it waits.
+takeNext : Ref (Vector String, Maybe String, String) -> String ! Mut
+takeNext pending =
+  case getRef pending of (first, instead, n) -> let w = setRef pending (first, instead, "") in n
+
+-- What was entered: a pane that entered text entered it in place of the line.
+takeInstead : Ref (Vector String, Maybe String, String) -> String -> String ! Mut
+takeInstead pending typed =
+  case getRef pending of
+    (first, Just t, n) -> let w = setRef pending (first, Nothing, n) in t
+    _ -> typed
+
+-- What the finder's choices on this line bring with them, taken.
+takeFirst : Ref (Vector String, Maybe String, String) -> Vector String ! Mut
+takeFirst pending =
+  case getRef pending of
+    (first, instead, n) -> let w = setRef pending (V.empty, Nothing, n) in first
+
+-- `p` is the prompt: its editor, the cells it keeps, and what it was given.
+-- What it hands back when it is left, if anything.
+@terminating
+entering
+   : {d : Type}
+  -> {e : Effect}
+  -> Prompt d (Prompting e)
+  -> Vector String
+  -> Maybe String ! Prompting e
+entering p before =
+  let -- What is shown above the line: a goal, and what it is proved in.
+  u = say (p.pStatus ())
+  -- What a command or a pane left on the line, to begin the entry with.
+  next = takeNext p.pPending
+  in case LE.readEntryFrom p.pEditor before next of
+    Outcome.Ended -> Nothing
+    Outcome.Interrupted -> if p.pManner.quitting then Nothing else entering p before
+    Outcome.Entered typed ->
+      let text = takeInstead p.pPending typed
+      in if S.isEmpty (S.trim text)
+        then entering p before
+        else if isCommand text
+          then let w =
+                     if p.pManner.remember and not (S.isEmpty p.pHistory)
+                       then LE.saveEntry p.pHistory text
+                       else ()
+               in commanded p (V.pushBack before text) text
+          else -- What the finder's choices on this line bring with them -- a `use`
+          -- for a name not in scope -- is run first.
+          let first = takeFirst p.pPending
+              r = V.foldl (\(acc : ()) (b : String) -> entered p.pHistory p.pEval b) () first
+              x = entered p.pHistory p.pEval text
+          in entering p (V.pushBack before text)
+
+findPane
+   : {e : Effect}
+  -> String
+  -> Vector (String, String -> Int -> Opened e ! e)
+  -> Maybe (String -> Int -> Opened e ! e)
+findPane name panes =
+  M.map (\(x : (String, String -> Int -> Opened e ! e)) -> snd x) (V.find (\(x
+     : (String, String -> Int -> Opened e ! e)) ->
+    fst x == ":" ++ name) panes)
+
+commandAct
+   : {d : Type}
+  -> {e : Effect}
+  -> (String, String, String, d -> String -> Reply ! e)
+  -> (d -> String -> Reply ! e)
+commandAct (n, a, about, act) = act
+
+findCommand
+   : {d : Type}
+  -> {e : Effect}
+  -> String
+  -> Vector (String, String, String, d -> String -> Reply ! e)
+  -> Maybe (d -> String -> Reply ! e)
+findCommand name commands =
+  M.map commandAct (V.find (\(c : (String, String, String, d -> String -> Reply ! e)) ->
+    commandName c == name) commands)
+
+-- A line that starts with `:`: a pane it opens, the language's command, or
+-- the prompt's own.
+-- Its `if` chain sits in a `case` branch with a comment inside it, where
+-- guards would need a helper of their own.
+@allow("guards")
+@terminating
+commanded
+   : {d : Type}
+  -> {e : Effect}
+  -> Prompt d (Prompting e)
+  -> Vector String
+  -> String
+  -> Maybe String ! Prompting e
+commanded p again text =
+  case commandOf text of
+    (name, rest) ->
+      case findPane name p.pPanes of
+        Just make ->
+          case shownByCommand (\(u : ()) -> make rest (S.charLength rest)) of
+            Step.Put t c first ->
+              -- There is no line to put it on: the next entry begins with it,
+              -- and what it brings waits for that.
+              let u = if S.isEmpty first then () else broughtFirst p.pPending first
+                  w = beginNext p.pPending t
+              in entering p again
+            Step.Enter t -> let w = entered (unkept p) p.pEval t in entering p again
+            _ -> entering p again
+        Nothing ->
+          let own = p.pManner.own
+          in case findCommand name p.pCommands of
+            Just act -> replied p again (act p.pDb rest)
+            Nothing ->
+              if name == "quit" and hasName "quit" own
+                then Nothing
+                else if name == "help" and hasName "help" own
+                  then let w = say (helpedWith p.pCommands own) in entering p again
+                  else if name == "theme" and hasName "theme" own
+                    then case command text (getRef p.pOn) (commandNamesWith p.pCommands own) of
+                      (said, now) ->
+                        let u = setRef p.pOn now
+                            w = say said
+                        in entering p again
+                    else -- No command of the prompt's: the language's to answer, if it
+                    -- said it would.
+                    case p.pManner.unknown of
+                      Just f -> replied p again (f text)
+                      Nothing ->
+                        let w =
+                              say ("`:" ++ name ++ "` is not something this prompt does: it has " ++ joinV ", " (V.map (\(n
+                                 : String) ->
+                                "`:" ++ n ++ "`") (commandNamesWith p.pCommands own)))
+                        in entering p again
+
+-- The history an entry a command answers is kept in: none, where the
+-- command's own line was kept.
+unkept : {d : Type} -> {e : Effect} -> Prompt d e -> String
+unkept p
+  | p.pManner.remember = ""
+  | otherwise = p.pHistory
+
+findMode
+   : {e : Effect}
+  -> String
+  -> Vector (String, String -> Maybe String ! e)
+  -> Maybe (String -> Maybe String ! e)
+findMode m modes =
+  M.map (\(x : (String, String -> Maybe String ! e)) -> snd x) (V.find (\(x
+     : (String, String -> Maybe String ! e)) ->
+    fst x == m) modes)
+
+-- What a command answered, done: said, shown, entered, or the prompt left.
+@terminating
+replied
+   : {d : Type}
+  -> {e : Effect}
+  -> Prompt d (Prompting e)
+  -> Vector String
+  -> Reply
+  -> Maybe String ! Prompting e
+replied p again reply =
+  case reply of
+    Reply.Said said -> let w = say said in entering p again
+    Reply.Pages title pages -> let w = paged title pages in entering p again
+    Reply.Edit t -> let w = beginNext p.pPending t in entering p again
+    Reply.Entry entry -> let w = entered (unkept p) p.pEval entry in entering p again
+    Reply.Leave said -> let u = say said in Nothing
+    Reply.Back t -> Just t
+    Reply.Mode m arg ->
+      case findMode m p.pModes of
+        Just enter ->
+          case enter arg of
+            Just t -> let w = beginNext p.pPending t in entering p again
+            Nothing -> entering p again
+        Nothing -> let w = say ("there is no mode `" ++ m ++ "`") in entering p again
+
+-- The editor a prompt is given: `editorOf`, or -- with no tree to ask -- one
+-- that colours nothing and takes every entry as finished.
+@pub
+editorFor
+   : {k : Type}
+  -> {e : Effect}
+  -> Ref Theme
+  -> Ref (Vector String, Maybe String, String)
+  -> String
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> Maybe (String -> Green k ! Prompting e)
+  -> (String -> Vector Int ! Prompting e)
+  -> (k -> String)
+  -> (Green k -> String ! Prompting e)
+  -> (String -> Int -> Vector (String, String) ! Prompting e)
+  -> (String -> String -> Vector Hit ! Prompting e)
+  -> Vector String
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Editor (Prompting e)
+editorFor theme pending prompt paint treeOf errorsOf name indentOf completionsOf lookOf commands panes =
+  case treeOf of
+    Just tree ->
+      editorOf theme pending prompt paint tree errorsOf name indentOf completionsOf lookOf commands panes
+    Nothing -> editorWithout prompt paint lookOf commands panes theme pending
+
+plainHighlight
+   : {e : Effect}
+  -> Ref Theme
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> String
+  -> String ! Prompting e
+plainHighlight theme paint t =
+  case paint of
+    Just shown -> if isCommand t then t else shown (getRef theme) t
+    Nothing -> t
+
+-- --- what `repl!` writes calls ----------------------------------------------
+--
+-- A prompt's language is a database and its features, each a function of
+-- the database and a file (`Lingua.Internal.ReplMacro`). What is typed is file 0:
+-- each feature is asked of it after `text` has set it. These give `run` and
+-- `runMode` what they take, from the features as the caller wrote them.
+
+-- `f` of what is typed: the file set to it, and `f` asked of it.
+@pub
+typedIn
+   : {d a : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> (d -> Int -> a ! e)
+  -> String
+  -> a ! e
+typedIn db text f t = let w = text db 0 t in f db 0
+
+-- The same, of what is typed and a byte of it (or a query).
+@pub
+typedAt
+   : {d b a : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> (d -> Int -> b -> a ! e)
+  -> String
+  -> b
+  -> a ! e
+typedAt db text f t at = let w = text db 0 t in f db 0 at
+
+-- What the finder shows of the declarations in what is typed, for a query.
+@pub
+declaredIn
+   : {d : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> (d -> Int -> Vector (String, String, String) ! e)
+  -> String
+  -> String
+  -> Vector Hit ! e
+declaredIn db text f t q = declared q (typedIn db text f t)
+
+-- What entering it answers when the language speaks each part as it comes:
+-- each written then, and nothing left to write after.
+@pub
+spokenIn
+   : {d : Type}
+  -> d
+  -> (d -> Int -> String -> () ! {Console | e})
+  -> (d -> Int -> (Spoken -> () ! {Console | e}) -> () ! {Console | e})
+  -> String
+  -> Vector Spoken ! {Console | e}
+spokenIn db text f t =
+  let w = text db 0 t
+      u = f db 0 spoke
+  in V.empty
+
+-- What is typed, coloured in `theme` by a language server's tokens.
+@pub
+paintedIn
+   : {d : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> (d -> Int -> Vector (Int, Int, Int) ! e)
+  -> Theme
+  -> String
+  -> String ! e
+paintedIn db text f theme t = painted theme t (typedIn db text f t)
+
+-- The language's panes, each given the database and what is typed.
+@pub
+panesIn
+   : {d : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> Vector (String, d -> Int -> String -> Int -> Opened e ! e)
+  -> Vector (String, String -> Int -> Opened e ! e)
+panesIn db text panes =
+  V.map (\(p : (String, d -> Int -> String -> Int -> Opened e ! e)) ->
+    (fst p, paneIn db text (snd p))) panes
+
+paneIn
+   : {d : Type}
+  -> d
+  -> (d -> Int -> String -> () ! e)
+  -> (d -> Int -> String -> Int -> Opened e ! e)
+  -> String
+  -> Int
+  -> Opened e ! e
+paneIn db text mk t at = let w = text db 0 t in mk db 0 t at
+
+-- The modes a command may enter, each given the database.
+@pub
+modesIn
+   : {d : Type}
+  -> d
+  -> Vector (String, d -> String -> Maybe String ! e)
+  -> Vector (String, String -> Maybe String ! e)
+modesIn db modes =
+  V.map (\(m : (String, d -> String -> Maybe String ! e)) -> (fst m, snd m db)) modes
+
+-- What is shown above each line, of the database.
+@pub
+statusIn : {d : Type} -> d -> (d -> Int -> String ! e) -> () -> String ! e
+statusIn db f u = f db 0
+
+-- Nothing shown above a line.
+@pub
+noStatus : () -> String ! e
+noStatus u = ""
+
+-- A line that starts with `:` and is no command, answered by the language.
+@pub
+unknownIn : {d : Type} -> d -> (d -> String -> Reply ! e) -> String -> Reply ! e
+unknownIn db f l = f db l
+
+-- What starting says, written on a line of its own: nothing, if it says
+-- nothing.
+@pub
+started : String -> () ! Console
+started said
+  | S.isEmpty said = ()
+  | otherwise = putStr (said ++ "\n")
+
+-- The editor `editorFor` makes, given the theme's cell and the pending one
+-- last, as `run` gives them.
+@pub
+editorWith
+   : {k : Type}
+  -> {e : Effect}
+  -> String
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> (String -> Green k ! Prompting e)
+  -> (String -> Vector Int ! Prompting e)
+  -> (k -> String)
+  -> (Green k -> String ! Prompting e)
+  -> (String -> Int -> Vector (String, String) ! Prompting e)
+  -> (String -> String -> Vector Hit ! Prompting e)
+  -> Vector String
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Ref Theme
+  -> Ref (Vector String, Maybe String, String)
+  -> Editor (Prompting e)
+editorWith prompt paint treeOf errorsOf name indentOf completionsOf lookOf commands panes theme pending =
+  editorOf theme pending prompt paint treeOf errorsOf name indentOf completionsOf lookOf commands panes
+
+-- The editor of a prompt with no tree to ask: it colours only as `paint`
+-- says, and takes every entry as finished.
+@pub
+editorWithout
+   : {e : Effect}
+  -> String
+  -> Maybe (Theme -> String -> String ! Prompting e)
+  -> (String -> String -> Vector Hit ! Prompting e)
+  -> Vector String
+  -> Vector (String, String -> Int -> Opened (Prompting e) ! Prompting e)
+  -> Ref Theme
+  -> Ref (Vector String, Maybe String, String)
+  -> Editor (Prompting e)
+editorWithout prompt paint lookOf commands panes theme pending =
+  LE.withBindings (paneBindings pending lookOf panes)
+    (LE.withComplete (\(t : String) (at : Int) ->
+      if isCommand t then commandCandidates t at commands else (at, V.empty))
+      (LE.withHighlight (\(t : String) -> plainHighlight theme paint t)
+        (LE.withContinued (S.repeat " " (S.charLength prompt)) (LE.withPrompt prompt LE.editor))))
+
+-- What a finder finds with nothing to look in.
+@pub
+noneFound : String -> String -> Vector Hit ! e
+noneFound t q = V.empty
+
+-- What could be written, with nothing to offer.
+@pub
+noCompletions : String -> Int -> Vector (String, String) ! e
+noCompletions t at = V.empty
+
+-- No errors anywhere.
+@pub
+noErrors : String -> Vector Int ! e
+noErrors t = V.empty
+
+-- What the line after an unfinished entry opens with, when no formatter
+-- says: nothing.
+@pub
+noIndent : {k : Type} -> Green k -> String ! e
+noIndent g = ""

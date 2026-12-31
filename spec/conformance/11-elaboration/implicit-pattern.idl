@@ -1,0 +1,10 @@
+-- spec: §11.5.3; §11.12.3 El-M-Intro
+-- expect: value (42, 0) : (Int, Int)
+twice : {n : [] Int} -> Int
+twice {n} = n * 2
+
+g : {n : [] Int} -> Bool -> Int
+g {n} True = n
+g False = 0
+
+(twice {21}, g {5} False)

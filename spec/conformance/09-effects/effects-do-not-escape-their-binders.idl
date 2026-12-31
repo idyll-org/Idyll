@@ -1,0 +1,11 @@
+-- spec: §9.5
+-- expect: reject type
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+
+data Box : Type 1 where
+  MkBox : (a : Type) -> a -> Box
+
+f b = case b of Box.MkBox a x -> (throw x : Int)
+
+0

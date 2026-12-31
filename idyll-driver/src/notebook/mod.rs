@@ -16,6 +16,7 @@
 //! project ([`project`]): a notebook, with the file tree at the package's
 //! root beside it.
 //!
+//! - [`buffers`]: the notebooks open at once;
 //! - [`doc`]: the file, cut into prose and cells, and outputs written back;
 //! - [`editor`]: a cell's text, edited in place;
 //! - [`library`]: where notebooks are kept, and what a new one is called;
@@ -28,6 +29,7 @@
 //! - [`worker`]: the compiler and the runs, on a thread of their own;
 //! - [`view`]: what is on the screen and what keys do, with no terminal.
 
+pub mod buffers;
 pub mod doc;
 pub mod editor;
 pub mod learn;
@@ -42,6 +44,7 @@ pub mod tree;
 pub mod view;
 pub mod worker;
 
+use buffers::Buffers;
 use doc::Notebook;
 use idyllic::pipeline::Options;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
@@ -51,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 use tree::Tree;
-use view::View;
+use view::{BufferMove, View};
 
 /// How often the file is looked at for a change made elsewhere.
 const WATCH: Duration = Duration::from_millis(300);
@@ -226,6 +229,11 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         Screen::Start(s) => s.load(),
         Screen::Notebook(v) => v.load(),
     });
+    // the notebooks open, the one on the screen with them
+    let mut buffers: Buffers<View> = Buffers::default();
+    if matches!(screen, Screen::Notebook(_)) {
+        buffers.opened(None);
+    }
     terminal::enable_raw_mode()?;
     let mut out = std::io::stdout();
     execute!(out, terminal::EnterAlternateScreen)?;
@@ -259,7 +267,7 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
             {
                 let _ = view.save_now();
                 match open(opts, &path) {
-                    Ok(next) => seen = replace_with(&mut screen, next, &project, &to_worker),
+                    Ok(next) => go_to(&mut screen, &mut buffers, next, &project, &to_worker, &mut seen),
                     Err(e) => view.say(e),
                 }
             }
@@ -281,6 +289,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         }
                     }
                 }
+            }
+            if let Screen::Notebook(view) = &mut screen {
+                let paths = buffers.paths(Some(&view.notebook.path), |v| &v.notebook.path);
+                view.set_buffers(paths, buffers.at().unwrap_or(0));
             }
             terminal.draw(|f| match &mut screen {
                 Screen::Start(s) => s.draw(f),
@@ -313,6 +325,8 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
             }
             // what to open next, if anything
             let mut next: Option<Result<View, String>> = None;
+            // another notebook open to go to, or this one to close
+            let mut moved: Option<BufferMove> = None;
             match &mut screen {
                 Screen::Start(start) => {
                     let step = match input {
@@ -403,7 +417,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         let _ = view.save_now();
                         let start = plain_if(opts, Start::contents(learn::done()));
                         let _ = to_worker.send(start.load());
-                        screen = Screen::Start(start);
+                        // (kept open, to be gone back to)
+                        if let Screen::Notebook(view) = std::mem::replace(&mut screen, Screen::Start(start)) {
+                            buffers.park(view);
+                        }
                         continue;
                     }
                     if let Some(said) = step.deleted {
@@ -411,9 +428,11 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         let mut start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent()));
                         start.say(said);
                         let _ = to_worker.send(start.load());
+                        buffers.forget();
                         screen = Screen::Start(start);
                         continue;
                     }
+                    moved = step.buffer;
                     if step.quit {
                         // (nothing to check any more: only saved)
                         let _ = view.save_now();
@@ -421,8 +440,11 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                     }
                 }
             }
+            if let Some(m) = moved {
+                move_among(&mut screen, &mut buffers, m, &project, &to_worker, &mut seen);
+            }
             match next {
-                Some(Ok(view)) => seen = replace_with(&mut screen, view, &project, &to_worker),
+                Some(Ok(view)) => go_to(&mut screen, &mut buffers, view, &project, &to_worker, &mut seen),
                 Some(Err(e)) => match &mut screen {
                     Screen::Start(s) => s.say(e),
                     Screen::Notebook(v) => v.say(e),
@@ -446,7 +468,7 @@ fn shape_of(screen: &Screen) -> ratatui::crossterm::cursor::SetCursorStyle {
     use ratatui::crossterm::cursor::SetCursorStyle;
     match screen {
         Screen::Notebook(v) => match v.cursor_style() {
-            Some(editor::Mode::Normal) => SetCursorStyle::SteadyBlock,
+            Some(editor::Mode::Normal | editor::Mode::Select) => SetCursorStyle::SteadyBlock,
             Some(editor::Mode::Insert) => SetCursorStyle::SteadyBar,
             None => SetCursorStyle::DefaultUserShape,
         },
@@ -454,23 +476,117 @@ fn shape_of(screen: &Screen) -> ratatui::crossterm::cursor::SetCursorStyle {
     }
 }
 
-/// `view` in place of what is on the screen, the file tree going on from
-/// one notebook to the next as it was, and sent to the worker: when its
-/// file last changed.
-fn replace_with(screen: &mut Screen, view: View, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>) -> Option<(SystemTime, u64)> {
-    let tree = match screen {
-        Screen::Notebook(old) => old.take_tree(),
+/// What one notebook hands on to the next shown in its place: the file
+/// tree, as it was, and what `y` copied, for `p` there.
+fn hand_on(old: &mut View, next: View, project: &Option<PathBuf>) -> View {
+    let register = old.take_register();
+    let mut next = match (old.take_tree(), project) {
+        (Some((tree, shown)), _) => next.with_tree(tree, shown),
+        (None, Some(root)) => next.with_tree(Tree::new(root), true),
+        (None, None) => next,
+    };
+    next.give_register(register);
+    next
+}
+
+/// `next` on the screen, and what was there, if anything, put in `next`'s
+/// place: what was there.
+fn take_view(screen: &mut Screen, next: View) -> Option<View> {
+    match std::mem::replace(screen, Screen::Notebook(next)) {
+        Screen::Notebook(v) => Some(v),
         Screen::Start(_) => None,
+    }
+}
+
+/// The notebook on the screen, read again if its file changed while
+/// another was shown, sent to the worker, and when its file last changed.
+fn shown(screen: &mut Screen, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+    if let Screen::Notebook(view) = screen {
+        view.notebook.reload();
+        let _ = to_worker.send(view.load());
+        *seen = stamp(&view.notebook.path);
+    }
+}
+
+/// `next` on the screen, opened beside what was there (or in its place,
+/// in a lesson or the tour, whose notebooks follow one another); a
+/// notebook open already is gone back to as it was left.
+fn go_to(screen: &mut Screen, buffers: &mut Buffers<View>, next: View, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+    if let Some(i) = buffers.find(&next.notebook.path, |v| &v.notebook.path) {
+        switch_to(screen, buffers, i, project, to_worker, seen);
+        return;
+    }
+    let guided = matches!(screen, Screen::Notebook(v) if v.guided());
+    let next = match screen {
+        Screen::Notebook(old) => hand_on(old, next, project),
+        Screen::Start(_) => match project {
+            Some(root) => next.with_tree(Tree::new(root), true),
+            None => next,
+        },
     };
-    let mut view = match (tree, project) {
-        (Some((tree, shown)), _) => view.with_tree(tree, shown),
-        (None, Some(root)) => view.with_tree(Tree::new(root), true),
-        (None, None) => view,
+    let old = take_view(screen, next);
+    match old {
+        // (in its place)
+        Some(_) if guided && buffers.at().is_some() => {}
+        old => buffers.opened(old),
+    }
+    shown(screen, to_worker, seen);
+}
+
+/// The notebook open at place `to` on the screen, what was there kept.
+fn switch_to(screen: &mut Screen, buffers: &mut Buffers<View>, to: usize, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+    if let Screen::Notebook(v) = screen {
+        if v.running() {
+            v.say("cells are running here: go to another notebook once the run is done");
+            return;
+        }
+        let _ = v.save_now();
+    }
+    let at = buffers.at();
+    let Some(next) = buffers.switch(to, None) else { return };
+    let next = match screen {
+        Screen::Notebook(old) => hand_on(old, next, project),
+        Screen::Start(_) => next,
     };
-    let _ = to_worker.send(view.load());
-    let seen = stamp(&view.notebook.path);
-    *screen = Screen::Notebook(view);
-    seen
+    if let (Some(at), Some(old)) = (at, take_view(screen, next)) {
+        buffers.put(at, old);
+    }
+    shown(screen, to_worker, seen);
+}
+
+/// `g n`, `g p` and `:bc`: the next or the last notebook open, or this one
+/// closed and the next shown.
+fn move_among(screen: &mut Screen, buffers: &mut Buffers<View>, to: BufferMove, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+    let Screen::Notebook(view) = screen else { return };
+    if buffers.len() < 2 {
+        view.say(match to {
+            BufferMove::Close => "this is the only notebook open: :q leaves",
+            _ => "this is the only notebook open: Space f opens another beside it",
+        });
+        return;
+    }
+    match to {
+        BufferMove::Next | BufferMove::Previous => {
+            if let Some(i) = buffers.step(if to == BufferMove::Next { 1 } else { -1 }) {
+                switch_to(screen, buffers, i, project, to_worker, seen);
+            }
+        }
+        BufferMove::Close => {
+            if view.running() {
+                view.say("cells are running here: close it once the run is done");
+                return;
+            }
+            let _ = view.save_now();
+            let name = view.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let Some(next) = buffers.close() else { return };
+            let next = hand_on(view, next, project);
+            *screen = Screen::Notebook(next);
+            shown(screen, to_worker, seen);
+            if let Screen::Notebook(v) = screen {
+                v.say(format!("closed {name}"));
+            }
+        }
+    }
 }
 
 /// The editor to hand text to: `$VISUAL`, `$EDITOR`, or `vi` without

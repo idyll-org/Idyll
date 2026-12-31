@@ -1,0 +1,162 @@
+-- Tests of the port's own for `Lingua.Internal.Cli`, which the original tested only
+-- through the programs its `cli!` wrote: a command line of each kind read
+-- over two specs, and what was asked for written out -- compared with what
+-- the original wrote for the same specs and arguments.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.String (concatAll)
+use Std.Tuple (fst, snd)
+use Lingua.Internal.Cli as Cli
+use Lingua.Internal.Cli (Value, Asked, Spec)
+use Lingua.Diagnostic (renderAll)
+
+vec : {a : Type} -> List a -> Vector a
+vec xs = V.fromList xs
+
+joinV : String -> Vector String -> String
+joinV sep xs = S.join sep (V.toList xs)
+
+@terminating
+shown : Value -> String
+shown v =
+  case v of
+    Value.Text s -> "T(" ++ s ++ ")"
+    Value.Num n -> "N(" ++ showInt n ++ ")"
+    Value.None -> "none"
+    Value.Some x -> "S(" ++ shown x ++ ")"
+    Value.List xs -> "[" ++ joinV "," (V.map shown xs) ++ "]"
+    Value.Bool b -> if b then "yes" else "no"
+
+pairShown : (String, Value) -> String
+pairShown p = fst p ++ "=" ++ shown (snd p)
+
+said : Asked -> String
+said a =
+  case a of
+    Asked.Ran name vals -> "ran " ++ name ++ ": " ++ joinV "; " (V.map pairShown vals)
+    Asked.Help h -> "help\n" ++ h
+    Asked.Complete c -> "complete\n" ++ c
+    Asked.Wrong d line -> "wrong\n" ++ renderAll "command line" line (V.singleton d)
+
+mini : Spec
+mini =
+  Cli.specWith "mini" "a mini program"
+    (vec #[
+      Cli.command "check" "Check each file" (vec #[
+        Cli.arg "files" (Cli.kMany (Cli.kText ())) "the files"
+      ]),
+      Cli.command "run" "Run a program" (vec #[
+        Cli.arg "file" (Cli.kText ()) "the program",
+        Cli.arg "trace" (Cli.kFlag ()) "print each step",
+        Cli.argWritten "steps" (Cli.kOption (Cli.kNum ())) "how many steps" "steps" "s" (vec #[
+          "max-steps"
+        ]) "N" "" (vec #["100"]),
+        Cli.argWritten "emit" (Cli.kOption (Cli.kMany (Cli.kText ()))) "what to write" "emit" "e" V.empty "WHAT" "," V.empty,
+        Cli.arg "rest" (Cli.kLast (Cli.kText ())) "the program's arguments"
+      ]),
+      Cli.command "build" "Build a package" (vec #[
+        Cli.arg "path" (Cli.kMaybe (Cli.kText ())) "where",
+        Cli.arg "noPrune" (Cli.kFlag ()) "keep everything",
+        Cli.arg "runtime" (Cli.kOption (Cli.kChoice (vec #["glade", "silo"]))) "which runtime",
+        Cli.arg "count" (Cli.kNum ()) "how many"
+      ]),
+      Cli.command "repl" "Read and run" (vec #[Cli.arg "quiet" (Cli.kFlag ()) "say less"])
+    ])
+    (vec #[
+      Cli.argWritten "verbose" (Cli.kFlag ()) "say more" "verbose" "v" (vec #[
+        "loud"
+      ]) "verbose" "" V.empty
+    ])
+    "repl"
+    "1.2.0"
+    False
+
+other : Spec
+other =
+  Cli.specWith "other-tool" "another" (vec #[
+    Cli.command "go" "Go" (vec #[Cli.arg "n" (Cli.kNum ()) "n"]),
+    Cli.command "shell" "The shell" (vec #[Cli.arg "x" (Cli.kFlag ()) "x"])
+  ]) V.empty "shell" "" True
+
+cases : Vector (Vector String)
+cases =
+  V.map vec (vec #[
+    Nil,
+    #["--help"],
+    #["help"],
+    #["help", "run"],
+    #["help", "nope"],
+    #["-V"],
+    #["--version"],
+    #["completions", "bash"],
+    #["completions"],
+    #["completions", "zsh"],
+    #["check", "a", "b"],
+    #["check"],
+    #["run", "f.ml", "--trace"],
+    #["run", "f.ml", "--steps", "5"],
+    #["run", "f.ml", "--steps=x"],
+    #["run", "--steps", "5", "--steps", "6", "f"],
+    #["run", "f", "-e", "a,b", "--emit=c"],
+    #["run"],
+    #["run", "f", "-s7"],
+    #["run", "f", "-s=8"],
+    #["run", "f", "--max-steps", "9"],
+    #["build", "--runtime", "silo", "p", "3"],
+    #["build", "--runtime", "x"],
+    #["build", "p", "x"],
+    #["build", "p"],
+    #["nope"],
+    #["-v", "run", "x"],
+    #["--loud", "run", "x"],
+    #["run", "x", "--bogus"],
+    #["build", "p", "1", "q"],
+    #["run", "x", "--trace=1"],
+    #["run", "x", "--steps"],
+    #["--quiet"],
+    #["run", "x", "--", "y", "--trace"],
+    #["run", "x", "-"],
+    #["run", "x", "-3"],
+    #["build", "--no-prune", "p", "2"],
+    #["run", "x", "--help"],
+    #["repl", "-v"]
+  ])
+
+others : Vector (Vector String)
+others =
+  V.map vec (vec #[
+    Nil,
+    #["go", "1"],
+    #["shell"],
+    #["-x"],
+    #["help"],
+    #["go"],
+    #["completions", "bash"]
+  ])
+
+oneCase : Spec -> Vector String -> String
+oneCase s args = "== " ++ joinV " " args ++ "\n" ++ said (Cli.ask s args) ++ "\n"
+
+written : String
+written =
+  joinV "" (V.append (V.map (\(args : Vector String) -> oneCase mini args) cases) (V.map (\(args
+     : Vector String) ->
+    oneCase other args) others))
+
+@test
+eachCommandLineIsReadAsTheOriginalReadIt : () -> () ! Test
+eachCommandLineIsReadAsTheOriginalReadIt u =
+  assertEq written expected "help, completions, commands and their fields, and each mistake drawn"
+
+-- What the original wrote for the same cases.
+expected : String
+expected =
+  concatAll #[
+    "== \nran repl: quiet=no; verbose=no\n== --help\nhelp\nmini -- a mini program\n\nUsage: mini <command> [arguments]\n\nCommands:\n  check [<files>...]       Check each file\n  run <file>               Run a program\n  build [<path>] <count>   Build a package\n  repl                     Read and run\n  help [<command>]         Say what the program or a command takes\n  completions bash         Print a completion script for bash\n\nOptions:\n  -v, --verbose   say more [alias: --loud]\n  -V, --version   Say which version this is\n\nWith no command, `mini` is `mini repl`.\n\n`mini help <command>` says what a command takes.\n\n== help\nhelp\nmini -- a mini program\n\nUsage: mini <command> [arguments]\n\nCommands:\n  check [<files>...]       Check each file\n  run <file>               Run a program\n  build [<path>] <count>   Build a package\n  repl                     Read and run\n  help [<command>]         Say what the program or a command takes\n  completions bash         Print a completion script for bash\n\nOptions:\n  -v, --verbose   say more [alias: --loud]\n  -V, --version   Say which version this is\n\nWith no command, `mini` is `mini repl`.\n\n`mini help <command>` says what a command takes.\n\n== help run\nhelp\nmini run -- Run a program\n\nUsage: mini run <file> [--trace] [--steps <N>] [--emit <WHAT>]... [-- <rest>...]\n\nArguments:\n  <file>   the program\n\nFlags:\n  --trace             print each step\n  -s, --steps <N>     how many steps [default: 100] [alias: --max-steps]\n  -e, --emit <WHAT>   what to write\n\nFlags every command takes:\n  -v, --verbose   say more [alias: --loud]\n\n== help nope\nhelp\nmini -- a mini program\n\nUsage: mini <command> [arguments]\n\nCommands:\n  check [<files>...]       Check each file\n  run <file>               Run a program\n  build [<path>] <count>   Build a package\n  repl                     Read and run\n  help [<command>]         Say what the program or a command takes\n  completions bash         Print a completion script for bash\n\nOptions:\n  -v, --verbose   say more [alias: --loud]\n  -V, --version   Say which version this is\n\nWith no command, `mini` is `mini repl`.\n\n`mini help <command>` says what a command takes.\n\n== -V\nhelp\nmini 1.2.0\n\n== --version\nhelp\nmini 1.2.0\n\n== completions bash\ncomplete\n_mini() {\n  local cur=\"\${COMP_WORDS[COMP_CWORD]}\"\n  if [ \"\$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=(\$(compgen -W \"check run build repl help completions\" -- \"\$cur\"))\n    return\n  fi\n  case \"\${COMP_WORDS[1]}\" in\n    check) COMPREPLY=(\$(compgen -f -W \"--verbose --loud --help\" -- \"\$cur\")) ;;\n    run) COMPREPLY=(\$(compgen -f -W \"--trace --steps --max-steps --emit --verbose --loud --help\" -- \"\$cur\")) ;;\n    build) COMPREPLY=(\$(compgen -f -W \"--no-prune --runtime --verbose --loud --help\" -- \"\$cur\")) ;;\n    repl) COMPREPLY=(\$(compgen -f -W \"--quiet --verbose --loud --help\" -- \"\$cur\")) ;;\n  esac\n}\ncomplete -o default -F _mini mini\n\n== completions\nwrong\nError: `completions` needs a shell\n   ╭─[ command line:1:6 ]\n   │\n 1 │ mini completions\n   │      ─────┬─────  \n",
+    "   │           ╰─────── `completions` needs a shell\n   │ \n   │ Note: `mini completions bash`\n───╯\n\n== completions zsh\nwrong\nError: there are no completions for `zsh`\n   ╭─[ command line:1:18 ]\n   │\n 1 │ mini completions zsh\n   │                  ─┬─  \n   │                   ╰─── there are no completions for `zsh`\n   │ \n   │ Note: `bash` is the shell there are completions for\n───╯\n\n== check a b\nran check: files=[T(a),T(b)]; verbose=no\n== check\nran check: files=[]; verbose=no\n== run f.ml --trace\nran run: file=T(f.ml); trace=yes; steps=S(N(100)); emit=[]; rest=[]; verbose=no\n== run f.ml --steps 5\nran run: file=T(f.ml); trace=no; steps=S(N(5)); emit=[]; rest=[]; verbose=no\n== run f.ml --steps=x\nwrong\nError: `x` is not a number\n   ╭─[ command line:1:15 ]\n   │\n 1 │ mini run f.ml --steps=x\n   │               ────┬────  \n   │                   ╰────── `x` is not a number\n───╯\n\n== run --steps 5 --steps 6 f\nwrong\nError: `--steps` is given twice\n   ╭─[ command line:1:20 ]\n   │\n 1 │ mini run --steps 5 --steps 6 f\n   │                    ───┬───  \n   │                       ╰───── `--steps` is given twice\n   │ \n   │ Note: it takes one value: `-s, --steps <N>`\n───╯\n\n== run f -e a,b --emit=c\nran run: file=T(f); trace=no; steps=S(N(100)); emit=[T(a),T(b),T(c)]; rest=[]; verbose=no\n== run\nwrong\nError: `run` needs <file>\n   ╭─[ command line:1:6 ]\n   │\n 1 │ mini run\n   │      ─┬─  \n   │       ╰─── `run` needs <file>\n   │ \n   │ Note: mini run <file> [--trace] [--steps <N>] [--emit <WHAT>]... [-- <rest>...] [--verbose]\n───╯\n\n== run f -s7\nran run: file=T(f); trace=no; steps=S(N(7)); emit=[]; rest=[]; verbose=no\n== run f -s=8\nran run: file=T(f); trace=no; steps=S(N(8)); emit=[]; rest=[]; verbose=no\n== run f --max-steps 9\nran run: file=T(f); trace=no; steps=S(N(9)); emit=[]; rest=[]; verbose=no\n== build --runtime silo p 3\nran build: path=S(T(p)); noPrune=no; runtime=S(T(silo)); count=N(3); verbose=no\n== build --runtime x\nwrong\nError: `x` is not one of `glade`, `silo`\n   ╭─[ command line:1:22 ]\n   │\n 1 │ mini build --runtime x\n   │                      ┬  \n   │                      ╰── `x` is not one of `glade`, `silo`\n───╯\n\n== build p x\nwrong\nError: `x` is not a number\n   ╭─[ command line:1:14 ]\n   │\n 1 │ mini build p x\n   │              ┬  \n   │              ╰── `x` is not a number\n───╯\n\n== build p\nwrong\nError: `build` needs <count>\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini build p\n   │            ┬  \n   │            ╰── `build` needs <count>\n   │ \n   │ Note: mini build [<path>] [--no-prune] [--runtime <runtime>] <count> [--verbose]\n───╯\n\n== nope\nwrong\nError: there is no command `nope`\n   ╭─[ command line:1:6 ]\n   │\n 1 │ mini nope\n   │      ──┬─  \n   │        ╰─── there is no command `nope`\n   │ \n   │ Note: the commands are `check`, `run`, `build`, `repl`\n───╯\n\n== -v run x\nran run: file=T(x); trace=no; steps=S(N(100)); emit=[]; rest=[]; verbose=yes\n== --loud run x\nran run: file=T(x); trace=no; steps=S(N(100)); emit=[]; rest=[]; verbose=yes\n== run x --bogus\nwrong\n",
+    "Error: `run` has no flag `--bogus`\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini run x --bogus\n   │            ───┬───  \n   │               ╰───── `run` has no flag `--bogus`\n   │ \n   │ Note: `run` takes `--trace`, `--steps`, `--emit`, `--verbose`\n───╯\n\n== build p 1 q\nwrong\nError: `build` takes nothing more\n   ╭─[ command line:1:16 ]\n   │\n 1 │ mini build p 1 q\n   │                ┬  \n   │                ╰── `build` takes nothing more\n   │ \n   │ Note: mini build [<path>] [--no-prune] [--runtime <runtime>] <count> [--verbose]\n───╯\n\n== run x --trace=1\nwrong\nError: `--trace` takes no value\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini run x --trace=1\n   │            ────┬────  \n   │                ╰────── `--trace` takes no value\n   │ \n   │ Note: it is there or it is not\n───╯\n\n== run x --steps\nwrong\nError: `--steps` needs a value\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini run x --steps\n   │            ───┬───  \n   │               ╰───── `--steps` needs a value\n   │ \n   │ Note: `-s, --steps <N>`\n───╯\n\n== --quiet\nran repl: quiet=yes; verbose=no\n== run x -- y --trace\nran run: file=T(x); trace=no; steps=S(N(100)); emit=[]; rest=[T(y),T(--trace)]; verbose=no\n== run x -\nwrong\nError: `run` takes nothing more\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini run x -\n   │            ┬  \n   │            ╰── `run` takes nothing more\n   │ \n   │ Note: mini run <file> [--trace] [--steps <N>] [--emit <WHAT>]... [-- <rest>...] [--verbose]\n───╯\n\n== run x -3\nwrong\nError: `run` takes nothing more\n   ╭─[ command line:1:12 ]\n   │\n 1 │ mini run x -3\n   │            ─┬  \n   │             ╰── `run` takes nothing more\n   │ \n   │ Note: mini run <file> [--trace] [--steps <N>] [--emit <WHAT>]... [-- <rest>...] [--verbose]\n───╯\n\n== build --no-prune p 2\nran build: path=S(T(p)); noPrune=yes; runtime=none; count=N(2); verbose=no\n== run x --help\nhelp\nmini run -- Run a program\n\nUsage: mini run <file> [--trace] [--steps <N>] [--emit <WHAT>]... [-- <rest>...]\n\nArguments:\n  <file>   the program\n\nFlags:\n  --trace             print each step\n  -s, --steps <N>     how many steps [default: 100] [alias: --max-steps]\n  -e, --emit <WHAT>   what to write\n\nFlags every command takes:\n  -v, --verbose   say more [alias: --loud]\n\n== repl -v\nran repl: quiet=no; verbose=yes\n== \nran shell: x=no\n== go 1\nran go: n=N(1)\n== shell\nwrong\nError: there is no command `shell`\n   ╭─[ command line:1:12 ]\n   │\n 1 │ other-tool shell\n   │            ──┬──  \n   │              ╰──── there is no command `shell`\n   │ \n   │ Note: the commands are `go`\n───╯\n\n== -x\nwrong\nError: `shell` has no flag `-x`\n   ╭─[ command line:1:12 ]\n   │\n 1 │ other-tool -x\n   │            ─┬  \n   │             ╰── `shell` has no flag `-x`\n   │ \n   │ Note: `shell` takes `--x`\n───╯\n\n== help\nhelp\nother-tool -- another\n\nUsage: other-tool <command> [arguments]\n\nCommands:\n  go <n>             Go\n  help [<command>]   Say what the program or a command takes\n  completions bash   Print a completion script for bash\n\nWith no command: The shell\n  --x   x\n\n",
+    "`other-tool help <command>` says what a command takes.\n\n== go\nwrong\nError: `go` needs <n>\n   ╭─[ command line:1:12 ]\n   │\n 1 │ other-tool go\n   │            ─┬  \n   │             ╰── `go` needs <n>\n   │ \n   │ Note: other-tool go <n>\n───╯\n\n== completions bash\ncomplete\n_other_tool() {\n  local cur=\"\${COMP_WORDS[COMP_CWORD]}\"\n  if [ \"\$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=(\$(compgen -W \"go help completions\" -- \"\$cur\"))\n    return\n  fi\n  case \"\${COMP_WORDS[1]}\" in\n    go) COMPREPLY=(\$(compgen -f -W \"--help\" -- \"\$cur\")) ;;\n  esac\n}\ncomplete -o default -F _other_tool other-tool\n\n"
+  ]

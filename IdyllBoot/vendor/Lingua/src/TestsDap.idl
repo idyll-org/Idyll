@@ -1,0 +1,228 @@
+-- The original's tests of `Lingua.Internal.Dap`: an adapter told what an editor
+-- would tell it, over a toy machine.
+
+use Std.Test (assertEq)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.String as S
+use Std.Json as J
+use Std.Json (Json)
+use Lingua.Internal.Dap (Machine, Mode, Stop, Frame, Scope, Variable, machine, debugged)
+
+effect Plain = {}
+
+-- A program of `limit` lines, one step each -- or of no end, for a `limit`
+-- below 1: where it is, its last line, its breakpoints, and how it is to
+-- run.
+record Toy = { tAt : Int, tLimit : Int, tStops : Vector Int, tMode : Mode, tFrom : Int }
+
+toy : Machine Toy Plain
+toy =
+  machine toyLaunch toyResume toyRun toyBreakpoints toyFrames toyScopes toyVariables toyEvaluate toyOutput
+
+toyLaunch : String -> Json -> Result String Toy
+toyLaunch path args
+  | path == "/p.toy" =
+    Ok (Toy {
+      tAt = 1,
+      tLimit = args |> J.get "lines" |> M.andThen J.asInt |> M.withDefault 5,
+      tStops = V.empty,
+      tMode = Mode.Continue,
+      tFrom = 1
+    })
+  | otherwise = Err "there is no ${path}"
+
+toyResume : Toy -> Mode -> Toy
+toyResume t mode = { t | tMode = mode, tFrom = t.tAt }
+
+toyBreakpoints : Toy -> String -> Vector Int -> (Toy, Vector (Maybe Int))
+toyBreakpoints t path lines = ({ t | tStops = lines }, V.map (\(l : Int) -> Just l) lines)
+
+toyFrames : Toy -> Vector Frame
+toyFrames t = V.singleton (Frame.Frame "main" "/p.toy" t.tAt 1)
+
+toyScopes : Toy -> Int -> Vector Scope
+toyScopes t frame = V.singleton (Scope.Scope "Locals" 1 False)
+
+toyVariables : Toy -> Int -> Vector Variable
+toyVariables t reference
+  | reference == 1 = V.singleton (Variable.Variable "line" (showInt t.tAt) "Int" 0)
+  | otherwise = V.empty
+
+toyEvaluate : Toy -> Int -> String -> Maybe Variable
+toyEvaluate t frame expr
+  | expr == "line" = Just (Variable.Variable "line" (showInt t.tAt) "Int" 0)
+  | otherwise = Nothing
+
+toyOutput : Toy -> (Toy, String)
+toyOutput t = (t, "")
+
+-- One step at a time: a step stops after one line; a run stops at a line
+-- with a breakpoint other than the one it began on, and ends after the last.
+@terminating
+toyRun : Toy -> Int -> (Toy, Maybe Stop)
+toyRun t budget
+  | budget <= 0 = (t, Nothing)
+  | t.tLimit > 0 and t.tAt >= t.tLimit = (t, Just (Stop.Exited "done"))
+  | otherwise =
+    let next = { t | tAt = t.tAt + 1 }
+    in if t.tMode != Mode.Continue
+      then (next, Just Stop.Step)
+      else if V.any (\(s : Int) -> s == next.tAt) t.tStops
+        then (next, Just Stop.Breakpoint)
+        else toyRun next (budget - 1)
+
+req : Int -> String -> List (String, Json) -> Json
+req n command args =
+  J.jObject (V.fromList #[
+    ("seq", J.jInt n),
+    ("type", J.jString "request"),
+    ("command", J.jString command),
+    ("arguments", J.jObject (V.fromList args))
+  ])
+
+launching : Int -> Vector Json
+launching lines =
+  V.fromList #[
+    req 1 "initialize" Nil,
+    req 2 "launch" #[("program", J.jString "/p.toy"), ("lines", J.jInt lines)],
+    req 3 "setBreakpoints" #[
+      ("source", J.jObject (V.singleton ("path", J.jString "/p.toy"))),
+      ("breakpoints", V.singleton ("line", J.jInt 3) |> J.jObject |> V.singleton |> J.jArray)
+    ],
+    req 4 "configurationDone" Nil
+  ]
+
+-- Each message as one line: an event's name and what matters of it, or the
+-- command a response is to and whether it succeeded.
+brief : Json -> String
+brief j =
+  let t = j |> J.get "type" |> M.andThen J.asString |> M.withDefault ""
+  in if t == "event"
+    then (let name = j |> J.get "event" |> M.andThen J.asString |> M.withDefault ""
+              reason =
+                M.withDefault "" (M.andThen J.asString (J.path (V.fromList #["body", "reason"]) j))
+          in if S.isEmpty reason then "event ${name}" else "event ${name} ${reason}")
+    else "${M.withDefault "" (M.andThen J.asString (J.get "command" j))} ${if M.andThen J.asBool (J.get "success" j) == Just True then "ok" else "refused"}"
+
+-- The first of an array at `path` in the `i`th message, and its `key`.
+firstAt : Vector Json -> Int -> List String -> String -> Maybe Json
+firstAt said i path key =
+  M.andThen (J.get key) (M.andThen (\(xs : Vector Json) ->
+    V.get xs 0) (M.andThen J.asArray (M.andThen (J.path (V.fromList path)) (V.get said i))))
+
+@test
+aProgramStopsAtItsBreakpointAndRunsToItsEnd : () -> () ! Test
+aProgramStopsAtItsBreakpointAndRunsToItsEnd u =
+  let said =
+        debugged (V.append (launching 5) (V.fromList #[
+          req 5 "stackTrace" Nil,
+          req 6 "variables" #[("variablesReference", J.jInt 1)],
+          req 7 "continue" Nil
+        ])) 100 toy
+      a =
+        assertEq (V.map brief said) (V.fromList #[
+          "initialize ok",
+          "launch ok",
+          "event initialized",
+          "setBreakpoints ok",
+          "configurationDone ok",
+          "event stopped breakpoint",
+          "stackTrace ok",
+          "variables ok",
+          "continue ok",
+          "event output",
+          "event exited",
+          "event terminated"
+        ]) "launched, stopped where it was asked to, looked at, and run on to its end"
+      b =
+        assertEq (firstAt said 6 #[
+          "body",
+          "stackFrames"
+        ] "line") (Just (J.jInt 3)) "on the line of the breakpoint"
+      c =
+        assertEq (firstAt said 7 #[
+          "body",
+          "variables"
+        ] "value") (Just (J.jString "3")) "holding what it holds there"
+  in assertEq (V.map (\(j : Json) -> M.andThen J.asInt (J.get "seq" j)) said) (V.map (\(i : Int) ->
+    Just (i + 1)) (V.range 0 (V.len said))) "each message numbered after the one before"
+
+@test
+aStepStopsAtTheNextLine : () -> () ! Test
+aStepStopsAtTheNextLine u =
+  let said =
+        debugged (V.append (launching 5) (V.fromList #[
+          req 5 "next" Nil,
+          req 6 "stackTrace" Nil
+        ])) 100 toy
+      a =
+        assertEq (V.map brief (V.drop said 5)) (V.fromList #[
+          "event stopped breakpoint",
+          "next ok",
+          "event stopped step",
+          "stackTrace ok"
+        ]) "a step, and a stop after it"
+  in assertEq (firstAt said 8 #["body", "stackFrames"] "line") (Just (J.jInt 4)) "one line on"
+
+@test
+aRunningProgramIsPaused : () -> () ! Test
+aRunningProgramIsPaused u =
+  -- A program with no end, and no breakpoint it reaches: only a pause stops it.
+  let said =
+        debugged (V.fromList #[
+          req 1 "initialize" Nil,
+          req 2 "launch" #[("program", J.jString "/p.toy"), ("lines", J.jInt 0)],
+          req 3 "configurationDone" Nil,
+          req 4 "pause" Nil,
+          req 5 "evaluate" #[("expression", J.jString "line")]
+        ]) 3 toy
+      a =
+        assertEq (V.map brief (V.drop said 3)) (V.fromList #[
+          "configurationDone ok",
+          "pause ok",
+          "event stopped pause",
+          "evaluate ok"
+        ]) "it ran, and stopped when it was asked to"
+  in assertEq (M.andThen (J.path (V.fromList #[
+    "body",
+    "result"
+  ])) (V.get said 6)) (Just (J.jString "60001")) "three slices on, where it was paused"
+
+@test
+whatCannotBeDoneIsRefused : () -> () ! Test
+whatCannotBeDoneIsRefused u =
+  let said =
+        debugged (V.fromList #[
+          req 1 "launch" #[("program", J.jString "/nowhere.toy")],
+          req 2 "continue" Nil,
+          req 3 "launch" Nil,
+          req 4 "restartFrame" Nil
+        ]) 1 toy
+  in assertEq (V.map brief said) (V.fromList #[
+    "event output",
+    "launch refused",
+    "continue refused",
+    "launch refused",
+    "restartFrame refused"
+  ]) "a program that is not there, said why; running nothing; a launch of nothing; a request it has not"
+
+@test
+linesAreCountedAsTheEditorCountsThem : () -> () ! Test
+linesAreCountedAsTheEditorCountsThem u =
+  let said =
+        debugged (V.fromList #[
+          req 1 "initialize" #[("linesStartAt1", J.jBool False)],
+          req 2 "launch" #[("program", J.jString "/p.toy")],
+          req 3 "setBreakpoints" #[
+            ("source", J.jObject (V.singleton ("path", J.jString "/p.toy"))),
+            ("breakpoints", V.singleton ("line", J.jInt 2) |> J.jObject |> V.singleton |> J.jArray)
+          ],
+          req 4 "configurationDone" Nil,
+          req 5 "stackTrace" Nil
+        ]) 100 toy
+  in assertEq (firstAt said 6 #[
+    "body",
+    "stackFrames"
+  ] "line") (Just (J.jInt 2)) "line 2 from 0 is line 3 from 1, and is said as 2"

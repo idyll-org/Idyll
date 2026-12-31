@@ -1,0 +1,8 @@
+-- spec: §12.4.6 R-Handle-Return
+-- expect: value 42
+effect Ask where
+  ask : () -> Int
+
+handle 20 + 1 with
+  return x -> x * 2
+  ask _ k -> k 0

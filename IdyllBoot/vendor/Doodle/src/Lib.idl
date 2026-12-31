@@ -1,0 +1,474 @@
+-- Doodle: drawing in a terminal, a cell at a time.
+--
+--   use Doodle
+--
+--   let b = blank 40 6
+--       b2 = border b (rect 0 0 40 6) style "found"
+--       b3 = list b2 (inside (rect 0 0 40 6)) (V.fromList #[("length", style), ("lines", style)]) 0 (bold style)
+--   in below b3      -- what to write to show it under the line the cursor is on
+--
+-- A **buffer** is a grid of cells, each a character and how it is styled.
+-- Everything that draws takes a buffer and answers one: text at a place, a
+-- border, a paragraph wrapped into a rectangle, a list with one item
+-- chosen. Nothing here reads a key or writes to a terminal; what is drawn is
+-- turned into the text that shows it -- all of it (`shown`, `below`), or
+-- what changed since the buffer before (`changed`) -- and whoever has the
+-- terminal writes that. So a thing drawn is a value, and a test reads it
+-- (`plain`).
+--
+-- A **rectangle** is where: a column and a row from the top left, which is
+-- (0, 0), and a width and a height. `inside` is what a border leaves;
+-- `columns` and `rows` divide one among sizes -- so many cells, so many
+-- hundredths, or a share of what is left.
+--
+-- A character is as wide as a terminal shows it (`UnicodeWidth`): one cell,
+-- or two -- and none for a mark that goes on the character before it. What
+-- would fall outside the buffer, or the rectangle it is drawn in, is not
+-- drawn. Styles are Bloom's (`Anstyle` here), and the ones a caller starts
+-- from are handed on from here: `style`, `bold`, `dimmed`, `withFg`, the
+-- colours.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+use Std.Char as C
+use Std.Maybe as M
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Std.Cmp (max, min)
+use Anstyle as A
+
+-- What a caller styles with, so that drawing needs only this package: the
+-- plain style, what changes it, and the colours.
+@pub use Anstyle (Style, style, bold, dimmed, italic, underlined, invert, withFg, withBg, on, onDefault)
+@pub use Anstyle (Color, AnsiColor)
+use UnicodeWidth as W
+
+-- --- where -------------------------------------------------------------------
+
+@pub
+record Rect = { x : Int, y : Int, w : Int, h : Int }
+
+instance PartialEq Rect where
+  a == b = a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
+
+instance Debug Rect where
+  debug r = "Rect(${showInt r.x}, ${showInt r.y}, ${showInt r.w}, ${showInt r.h})"
+
+@pub
+rect : Int -> Int -> Int -> Int -> Rect
+rect x y w h = Rect { x = x, y = y, w = max 0 w, h = max 0 h }
+
+-- What a border around `r` leaves: `r`, a cell in on every side.
+@pub
+inside : Rect -> Rect
+inside r = rect (r.x + 1) (r.y + 1) (r.w - 2) (r.h - 2)
+
+-- How much of a rectangle a part of it takes: so many cells, so many
+-- hundredths of it, or an equal share of what the others leave.
+@pub
+data Size = Cells Int | Percent Int | Share
+
+-- `r` divided left to right, a part a size.
+@pub
+columns : Rect -> Vector Size -> Vector Rect
+columns r sizes =
+  let ws = lengths r.w sizes
+  in fst (V.foldl (\(acc : (Vector Rect, Int)) w ->
+    case acc of { (out, x) -> (V.pushBack out (rect x r.y w r.h), x + w) }) (V.empty, r.x) ws)
+
+-- `r` divided top to bottom.
+@pub
+rows : Rect -> Vector Size -> Vector Rect
+rows r sizes =
+  let hs = lengths r.h sizes
+  in fst (V.foldl (\(acc : (Vector Rect, Int)) h ->
+    case acc of { (out, y) -> (V.pushBack out (rect r.x y r.w h), y + h) }) (V.empty, r.y) hs)
+
+fixedLength : Int -> Size -> Int
+fixedLength total s =
+  case s of
+    Size.Cells n -> max 0 n
+    Size.Percent p -> max 0 (total * p / 100)
+    Size.Share -> 0 - 1
+
+-- `total` among `sizes`: the fixed ones first, as far as it goes, and what
+-- is left shared out, the first shares a cell more when it does not divide.
+lengths : Int -> Vector Size -> Vector Int
+lengths total sizes =
+  let fixed = V.map (\s -> fixedLength total s) sizes
+      capped =
+        fst (V.foldl (\(acc : (Vector Int, Int)) n ->
+          case acc of {
+            (out, left) ->
+              if n < 0
+                then (V.pushBack out n, left)
+                else (V.pushBack out (min n left), left - min n left) }) (V.empty, total) fixed)
+      left = total - V.foldl (\acc n -> if n < 0 then acc else acc + n) 0 capped
+      shares = V.len (V.filter (\n -> n < 0) capped)
+  in if shares == 0
+    then capped
+    else let each = left / shares
+             extra = left - each * shares
+         in fst (V.foldl (\(acc : (Vector Int, Int)) n ->
+           case acc of {
+             (out, k) ->
+               if n < 0
+                 then (V.pushBack out (each + (if k < extra then 1 else 0)), k + 1)
+                 else (V.pushBack out n, k) }) (V.empty, 0) capped)
+
+-- --- a buffer ----------------------------------------------------------------
+
+-- A cell: what is in it -- nothing, for the second cell of a character two
+-- wide -- and the sequence that turns its style on.
+data Cell = Cell String String
+
+-- A grid of cells: how wide, how tall, and its rows.
+@pub
+data Buffer = Buffer Int Int (Vector (Vector Cell))
+
+empty : Cell
+empty = Cell " " ""
+
+-- A buffer of spaces.
+@pub
+blank : Int -> Int -> Buffer
+blank w h =
+  Buffer
+    (max 0 w)
+    (max 0 h)
+    (V.map (\y -> V.map (\x -> empty) (V.range 0 (max 0 w))) (V.range 0 (max 0 h)))
+
+@pub
+width : Buffer -> Int
+width b = case b of { Buffer w _ _ -> w }
+
+@pub
+height : Buffer -> Int
+height b = case b of { Buffer _ h _ -> h }
+
+-- The whole of a buffer, as a rectangle.
+@pub
+area : Buffer -> Rect
+area b = rect 0 0 (width b) (height b)
+
+rowsOf : Buffer -> Vector (Vector Cell)
+rowsOf b = case b of { Buffer _ _ rs -> rs }
+
+-- `text` on row `y` from column `x`, in `style`: as much of it as is in the
+-- buffer, and none of what a line's end in it would start.
+@pub
+write : Buffer -> Int -> Int -> Style -> String -> Buffer
+write b x y style text = writeWithin b (area b) x y style text
+
+-- The same, and nothing outside `r`.
+@pub
+writeIn : Buffer -> Rect -> Int -> Int -> Style -> String -> Buffer
+writeIn b r x y style text = writeWithin b (clipped b r) (r.x + x) (r.y + y) style text
+
+-- A line of pieces, each its own style, one after another.
+@pub
+writeSpans : Buffer -> Rect -> Int -> Int -> Vector (String, Style) -> Buffer
+writeSpans b r x y spans =
+  fst (V.foldl (\(acc : (Buffer, Int)) (sp : (String, Style)) ->
+    case acc of {
+      (buf, at) -> (writeIn buf r at y (snd sp) (fst sp), at + W.width (fst sp)) }) (b, x) spans)
+
+-- `r`, less what of it is outside `b`.
+clipped : Buffer -> Rect -> Rect
+clipped b r =
+  let x0 = max 0 r.x
+      y0 = max 0 r.y
+  in rect x0 y0 (min (width b) (r.x + r.w) - x0) (min (height b) (r.y + r.h) - y0)
+
+-- One character placed: the cells so far and the column it goes in.
+placeChar : Rect -> String -> (Vector Cell, Int) -> Char -> (Vector Cell, Int)
+placeChar r on acc c =
+  case acc of
+    (cells, at) ->
+      let w1 = M.withDefault 1 (W.charWidth c)
+      in if w1 == 0
+        then (joined cells (at - 1) r c, at)
+        else if at < r.x or at + w1 > r.x + r.w
+          then (cells, at + w1)
+          else let first = V.set cells at (Cell (C.toString c) on)
+               in (if w1 == 2 then V.set first (at + 1) (Cell "" on) else first, at + w1)
+
+writeWithin : Buffer -> Rect -> Int -> Int -> Style -> String -> Buffer
+writeWithin b r x y style text
+  | y < r.y or y >= r.y + r.h or r.w <= 0 = b
+  | otherwise =
+    case V.get (rowsOf b) y of
+      Nothing -> b
+      Just row ->
+        let on = A.render style
+            cs = text |> S.chars |> V.fromList |> V.takeWhile (\c -> C.code c != 10)
+            placed = V.foldl (\acc c -> placeChar r on acc c) (row, x) cs
+        in Buffer (width b) (height b) (V.set (rowsOf b) y (fst placed))
+
+-- A mark that goes on the character before it, put with it.
+joined : Vector Cell -> Int -> Rect -> Char -> Vector Cell
+joined cells at r c
+  | at < r.x or at >= r.x + r.w = cells
+  | otherwise =
+    case V.get cells at of
+      Just (Cell t on) ->
+        if S.isEmpty t then cells else V.set cells at (Cell (t ++ C.toString c) on)
+      Nothing -> cells
+
+-- Every cell of `r` set to `ch` in `style`.
+@pub
+fill : Buffer -> Rect -> Style -> String -> Buffer
+fill b r style ch =
+  let c = clipped b r
+  in V.foldl (\buf y -> writeWithin buf c c.x y style (S.repeat ch c.w)) b (V.range c.y (c.y + c.h))
+
+-- A border around `r`, its corners round, and `title` in its top edge.
+@pub
+border : Buffer -> Rect -> Style -> String -> Buffer
+border b r style title
+  | r.w < 2 or r.h < 2 = b
+  | otherwise =
+    let across = S.repeat "─" (r.w - 2)
+        top = writeIn b r 0 0 style ("╭" ++ across ++ "╮")
+        bottom = writeIn top r 0 (r.h - 1) style ("╰" ++ across ++ "╯")
+        sides =
+          V.foldl (\buf y ->
+            writeIn (writeIn buf r 0 y style "│") r (r.w - 1) y style "│") bottom (V.range 1 (r.h - 1))
+    in if S.isEmpty title or r.w < 6
+      then sides
+      else writeIn sides (rect (r.x + 2) r.y (r.w - 4) 1) 0 0 style (" " ++ title ++ " ")
+
+-- `text` in `r`, a line of it a row, each too long for `r` broken between
+-- words -- and inside a word longer than a row.
+@pub
+paragraph : Buffer -> Rect -> Style -> String -> Buffer
+paragraph b r style text =
+  let lines = text |> S.split "\n" |> V.fromList |> V.concatMap (\l -> wrapped r.w l)
+  in V.foldl (\buf i ->
+    writeIn buf r 0 i style (V.getOr "" lines i)) b (V.range 0 (min r.h (V.len lines)))
+
+-- One word added to the rows so far and the row being filled.
+wrapStep : Int -> (Vector String, String) -> String -> (Vector String, String)
+wrapStep w acc word =
+  case acc of
+    (out, cur) ->
+      let fits = if S.isEmpty cur then W.width word <= w else W.width cur + 1 + W.width word <= w
+      in if fits
+        then (out, if S.isEmpty cur then word else cur ++ " " ++ word)
+        else let out2 = if S.isEmpty cur then out else V.pushBack out cur
+                 pieces = chopped w word
+             in (V.append out2 (V.take pieces (V.len pieces - 1)), V.getOr "" pieces (V.len pieces - 1))
+
+-- A line as rows no wider than `w`.
+@pub
+wrapped : Int -> String -> Vector String
+wrapped w line
+  | w <= 0 = V.empty
+  | otherwise =
+    let words = line |> S.split " " |> V.fromList |> V.filter (\s -> not (S.isEmpty s))
+    in case V.foldl (\acc word -> wrapStep w acc word) (V.empty, "") words of
+      (out, cur) -> if S.isEmpty cur and not (V.isEmpty out) then out else V.pushBack out cur
+
+-- One character added to the pieces so far, the piece being filled and its width.
+chopStep : Int -> (Vector String, String, Int) -> Char -> (Vector String, String, Int)
+chopStep w acc c =
+  case acc of
+    (out, cur, at) ->
+      let cw = M.withDefault 1 (W.charWidth c)
+      in if at + cw > w and not (S.isEmpty cur)
+        then (V.pushBack out cur, C.toString c, cw)
+        else (out, cur ++ C.toString c, at + cw)
+
+-- A word as pieces no wider than `w`.
+chopped : Int -> String -> Vector String
+chopped w word =
+  case V.foldl (\acc c -> chopStep w acc c) (V.empty, "", 0) (V.fromList (S.chars word)) of
+    (out, cur, _) -> V.pushBack out cur
+
+-- `items` in `r`, a row each, the one chosen in `chosen`'s style across the
+-- whole row: as many as fit, scrolled so that the chosen one is among them.
+@pub
+list : Buffer -> Rect -> Vector (String, Style) -> Int -> Style -> Buffer
+list b r items selected chosen =
+  let first = firstShown r.h (V.len items) selected
+  in V.foldl (\buf i -> listRow r items selected chosen first buf i) b (V.range 0 r.h)
+
+listRow : Rect -> Vector (String, Style) -> Int -> Style -> Int -> Buffer -> Int -> Buffer
+listRow r items selected chosen first buf i =
+  case V.get items (first + i) of
+    Nothing -> buf
+    Just (text, style) ->
+      if first + i == selected
+        then writeIn (fill buf (rect r.x (r.y + i) r.w 1) chosen " ") r 0 i chosen text
+        else writeIn buf r 0 i style text
+
+-- The first of `count` items to show in `rows` rows so that `selected` is
+-- one of them: it is kept in the middle until the list's end is in sight.
+@pub
+firstShown : Int -> Int -> Int -> Int
+firstShown rows count selected
+  | count <= rows or rows <= 0 = 0
+  | otherwise = max 0 (min (count - rows) (selected - rows / 2))
+
+-- --- what shows it -----------------------------------------------------------
+
+cellText : Cell -> String
+cellText c = case c of { Cell t _ -> t }
+
+-- A buffer's rows as text alone: what a test compares.
+@pub
+plain : Buffer -> Vector String
+plain b = V.map (\row -> row |> V.map cellText |> V.toList |> S.join "") (rowsOf b)
+
+-- One cell added to a row's text so far and the style turned on.
+showStep : Vector Cell -> (String, String) -> Int -> (String, String)
+showStep row acc i =
+  case (acc, V.get row i) of
+    ((out, on), Just (Cell t style))
+      | S.isEmpty t -> (out, on)
+      | style == on -> (out ++ t, on)
+      | otherwise -> (out ++ (if S.isEmpty on then "" else A.reset) ++ style ++ t, style)
+    (same, Nothing) -> same
+
+-- A row as the text that shows it: each run of cells of one style, the style
+-- turned on before it and off after.
+rowShown : Vector Cell -> Int -> Int -> String
+rowShown row from to =
+  case V.foldl (\acc i -> showStep row acc i) ("", "") (V.range from to) of
+    (out, on) -> out ++ (if S.isEmpty on then "" else A.reset)
+
+-- Each row as the text that shows it.
+@pub
+lines : Buffer -> Vector String
+lines b = V.map (\row -> rowShown row 0 (V.len row)) (rowsOf b)
+
+-- The whole buffer from where the cursor is, its rows one under another:
+-- for a screen that is the buffer's.
+@pub
+shown : Buffer -> String
+shown b = b |> lines |> V.toList |> S.join "\r\n"
+
+-- The buffer in the lines below the one the cursor is on, and the cursor
+-- back where it was -- room made for it first, so that at the foot of the
+-- screen the lines above move up rather than the buffer being cut off. The
+-- cursor comes back to its line, at its first column: whoever drew that
+-- line puts it where it belongs.
+@pub
+below : Buffer -> String
+below b =
+  let h = height b
+  in if h == 0
+    then ""
+    else S.repeat "\n" h ++ up h ++ "\r" ++ S.join "" (V.toList (V.map (\l ->
+      "\n\r" ++ clearLine ++ l) (lines b))) ++ up h ++ "\r"
+
+-- The lines below the cursor's, cleared.
+@pub
+eraseBelow : String
+eraseBelow = "\x1b7\n\r\x1b[J\x1b8"
+
+-- The text that shows row `i` of `new` where it differs from `old`.
+rowChanged : Int -> Int -> Buffer -> Buffer -> Int -> String
+rowChanged x y old new i =
+  let a = V.getOr V.empty (rowsOf old) i
+      c = V.getOr V.empty (rowsOf new) i
+      cols = V.filter (\j -> not (sameCell (V.get a j) (V.get c j))) (V.range 0 (V.len c))
+  in case (V.get cols 0, V.last cols) of -- A character two cells wide is written from its first.
+    (Just from, Just to) ->
+      moveTo (x + wideStart c from) (y + i) ++ rowShown c (wideStart c from) (to + 1)
+    _ -> ""
+
+-- What turns the screen showing `old` at column `x`, row `y`, into one
+-- showing `new`: each run of cells that differs, written where it is. Rows
+-- and columns count from 0. A buffer of another size is written whole.
+@pub
+changed : Int -> Int -> Buffer -> Buffer -> String
+changed x y old new
+  | width old != width new or height old != height new =
+    V.range 0 (height new)
+      |> V.map (\i -> moveTo x (y + i) ++ V.getOr "" (lines new) i)
+      |> V.toList
+      |> S.join ""
+  | otherwise =
+    V.range 0 (height new) |> V.map (\i -> rowChanged x y old new i) |> V.toList |> S.join ""
+
+sameCell : Maybe Cell -> Maybe Cell -> Bool
+sameCell a b =
+  case (a, b) of
+    (Just (Cell t s), Just (Cell u v)) -> t == u and s == v
+    (Nothing, Nothing) -> True
+    _ -> False
+
+@terminating
+wideStart : Vector Cell -> Int -> Int
+wideStart row j =
+  case V.get row j of
+    Just (Cell t _) -> if S.isEmpty t and j > 0 then wideStart row (j - 1) else j
+    Nothing -> j
+
+-- --- the terminal's own words ------------------------------------------------
+
+-- The cursor to column `x` of row `y`, from 0.
+@pub
+moveTo : Int -> Int -> String
+moveTo x y = "\x1b[${y + 1};${x + 1}H"
+
+@pub
+up : Int -> String
+up n
+  | n <= 0 = ""
+  | otherwise = "\x1b[${n}A"
+
+@pub
+down : Int -> String
+down n
+  | n <= 0 = ""
+  | otherwise = "\x1b[${n}B"
+
+@pub
+right : Int -> String
+right n
+  | n <= 0 = ""
+  | otherwise = "\x1b[${n}C"
+
+@pub
+left : Int -> String
+left n
+  | n <= 0 = ""
+  | otherwise = "\x1b[${n}D"
+
+-- The cursor to column `x` of the line it is on.
+@pub
+toColumn : Int -> String
+toColumn x = "\x1b[${x + 1}G"
+
+-- From the cursor to the end of its line, cleared; and to the end of the screen.
+@pub
+clearLine : String
+clearLine = "\x1b[K"
+
+@pub
+clearDown : String
+clearDown = "\x1b[J"
+
+@pub
+clearScreen : String
+clearScreen = "\x1b[2J\x1b[H"
+
+@pub
+hideCursor : String
+hideCursor = "\x1b[?25l"
+
+@pub
+showCursor : String
+showCursor = "\x1b[?25h"
+
+-- A screen of the program's own, and the one that was there back.
+@pub
+enterScreen : String
+enterScreen = "\x1b[?1049h"
+
+@pub
+leaveScreen : String
+leaveScreen = "\x1b[?1049l"

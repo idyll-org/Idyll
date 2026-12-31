@@ -1,0 +1,534 @@
+-- A tree written from a tree: what a pass that goes from a grammar back to one
+-- builds its answer of.
+--
+-- A pass that changes little should copy little. So a piece of the new tree
+-- is either a slot of the old one, kept as it was, or a subtree made anew; a
+-- node none of whose children changed is kept too, and only what a case
+-- rebuilt, and the nodes above it, are made. The text never moves: a pass
+-- regroups what was written -- `a + b * c` into the nodes its fixities say --
+-- and the pieces of a node it builds are what the source had, in its order.
+-- So a node built of its fields gets, between them, the tokens the source had
+-- there, each the kind it was: the new tree is as lossless as the old.
+--
+-- The new tree may be of another language, whose kinds are its own: what is
+-- kept is converted, a kind at a time, when the tree is written.
+--
+-- And a pass that changes little should *do* little. A piece made anew is
+-- its kind and its pieces, and no tree until one is asked for (`green`): the
+-- whole of what a pass answers is then written once, a slot after another.
+-- And a pass says which kinds it has cases for, so that a subtree holding
+-- none of them is kept without being walked.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Maybe as M
+use Std.String as S
+use Std.Bool (not)
+use Std.Tuple (fst, snd)
+use Lingua.Internal.Green (Green, kindAt, startAt, endAt, isTokenAt, childSlots, subtree, slots)
+use Lingua.Internal.Green as G
+use Lingua.Internal.Buf as B
+use Lingua.Internal.Buf (Buf)
+use Lingua.Internal.Red (Syntax)
+use Lingua.Internal.Red.Syntax.*
+
+-- A piece of the new tree, and the bytes of the source it covers: a slot of
+-- the source, kept, or a node made anew -- its kind, and its pieces in order.
+@pub
+@derive(Debug, PartialEq)
+data Part j = Kept Int Int Int | Made j (Vector (Part j)) Int Int
+
+use Part.*
+
+-- The tree a pass reads: the tree, its tokens' slots in order, what each of
+-- its kinds is in the tree being written, and, for a pass that said which
+-- kinds it has cases for, how many slots of those kinds come before each
+-- slot: so that whether a subtree holds any is two reads.
+@pub
+record Origin k j = { oTree : Green k, oToks : Array Int, oConv : k -> j, oHot : Array Int }
+
+ai : Array Int -> Int -> Int
+ai xs i = arrayGetOr 0 xs i
+
+-- The tree it reads.
+@pub
+originTree : {k j : Type} -> Origin k j -> Green k
+originTree src = src.oTree
+
+-- A tree, read to write a tree of the same kinds.
+@pub
+source : {k : Type} -> Green k -> Origin k k
+source g = sourceWith (\(x : k) -> x) g
+
+-- A tree, read to write one whose kinds `conv` says.
+@pub
+sourceWith : {k j : Type} -> (k -> j) -> Green k -> Origin k j
+sourceWith conv g =
+  Origin {
+    oTree = g,
+    oToks = V.toArray (V.filter (\(i : Int) -> isTokenAt g i) (V.range 0 (slots g))),
+    oConv = conv,
+    oHot = #[;]
+  }
+
+-- The same, for a pass whose cases are for the kinds `cased` holds of: a
+-- subtree with no node of those kinds is kept as it is, unwalked.
+@pub
+sourceFor : {k j : Type} -> (k -> j) -> (k -> Bool) -> Green k -> Origin k j
+sourceFor conv cased g =
+  let n = slots g
+      src = sourceWith conv g
+  in { src | oHot = B.freeze (counted cased g n 0 0 (B.bufferFor (n + 1))) }
+
+@terminating
+counted : {k : Type} -> (k -> Bool) -> Green k -> Int -> Int -> Int -> Buf Int -> Buf Int
+counted cased g n i seen b =
+  let b2 = B.push b seen
+  in if i >= n
+    then b2
+    else counted cased g n (i + 1) (if cased (kindAt g i) then seen + 1 else seen) b2
+
+@pub
+sourceOfFor : {k j : Type} -> (k -> j) -> (k -> Bool) -> Syntax k -> Origin k j
+sourceOfFor conv cased (Syntax g _) = sourceFor conv cased g
+
+-- Whether nothing under slot `i`, or `i` itself, is of a kind the pass has a
+-- case for. Never, for a pass that did not say which those are.
+quiet : {k j : Type} -> Origin k j -> Int -> Bool
+quiet src i = arrayLen src.oHot > 0 and ai src.oHot (G.after src.oTree i) == ai src.oHot i
+
+-- The source a node of it is in.
+@pub
+sourceOf : {k : Type} -> Syntax k -> Origin k k
+sourceOf (Syntax g _) = source g
+
+@pub
+sourceOfWith : {k j : Type} -> (k -> j) -> Syntax k -> Origin k j
+sourceOfWith conv (Syntax g _) = sourceWith conv g
+
+-- A slot of the source, kept.
+@pub
+kept : {k j : Type} -> Syntax k -> Part j
+kept (Syntax g i) = Kept i (startAt g i) (endAt g i)
+
+@pub
+from : {j : Type} -> Part j -> Int
+from (Kept _ a _) = a
+from (Made _ _ a _) = a
+
+@pub
+to : {j : Type} -> Part j -> Int
+to (Kept _ _ b) = b
+to (Made _ _ _ b) = b
+
+-- The piece as a tree of its own: written once, a slot after another, when
+-- its pieces are the source's in the source's order -- which is what a pass
+-- that regroups makes -- and grafted together piece by piece when they are
+-- not.
+@pub
+green : {k j : Type} -> Origin k j -> Part j -> Green j
+green src (Kept i a b) = G.mapKinds src.oConv (subtree src.oTree i)
+green src (Made kd cs a b) =
+  case written src (Made kd cs a b) of
+    Just g -> g
+    Nothing -> grafted src (Made kd cs a b)
+
+@pub
+@terminating
+grafted : {k j : Type} -> Origin k j -> Part j -> Green j
+grafted src (Kept i _ _) = G.mapKinds src.oConv (subtree src.oTree i)
+grafted src (Made kd cs _ _) = G.node kd (V.map (\(c : Part j) -> grafted src c) cs)
+
+-- The tables a tree is written into, where the text written so far ends, and
+-- whether every piece so far began where the one before it ended.
+record Writing j = {
+  wKinds : Buf j,
+  wStarts : Buf Int,
+  wEnds : Buf Int,
+  wSizes : Buf Int,
+  wParents : Buf Int,
+  wFroms : Buf Int,
+  wTos : Buf Int,
+  wAt : Int,
+  wOk : Bool
+}
+
+-- The tree being written, as an effect, as the original wrote it in its
+-- `St`: `wrote` changes the tables, `seen` reads them. Each write is handed
+-- the tables and nothing else holds them, so a buffer grows where it is.
+effect Writes (j : Type) where
+  wrote : (Writing j -> Writing j) -> ()
+  seen : {a : Type} -> (Writing j -> a) -> a
+
+-- `body`, writing into `w`: what it answers, and the tables it leaves.
+writingFrom : {j a : Type} -> Writing j -> (() -> a ! {Writes j | e}) -> (a, Writing j) ! e
+writingFrom w body = writesThreaded body w
+
+writesThreaded : {j a : Type} -> (() -> a ! {Writes j | e}) -> (Writing j -> (a, Writing j) ! e) ! e
+writesThreaded body =
+  handle body () with
+    return x -> \(st : Writing j) -> (x, st)
+    wrote f k -> \(st : Writing j) -> k () (f st)
+    seen f k -> \(st : Writing j) -> k (f st) st
+
+-- `p` as a tree, if its pieces are the source's text in order: the text is
+-- then a slice of the source's, and every slot is written once.
+@pub
+written : {k j : Type} -> Origin k j -> Part j -> Maybe (Green j)
+written src p =
+  let base = from p
+  in if base < 0
+    then Nothing
+    else let g = src.oTree
+             n = slots g
+             w0 =
+               Writing {
+                 wKinds = B.bufferFor n,
+                 wStarts = B.bufferFor n,
+                 wEnds = B.bufferFor n,
+                 wSizes = B.bufferFor n,
+                 wParents = B.bufferFor n,
+                 wFroms = B.buffer,
+                 wTos = B.buffer,
+                 wAt = base,
+                 wOk = True
+               }
+             w = snd (writingFrom w0 (\(u : ()) -> write src base p (0 - 1)))
+         in if not w.wOk
+           then Nothing
+           else let text = S.slice (G.text g) base w.wAt
+                    ks = B.freeze w.wKinds
+                    r = arrayGetOr (src.oConv (G.kind g)) ks 0
+                in if G.isPlaced g
+                  then Just (G.fromTablesAt r text ks (B.freeze w.wStarts) (B.freeze w.wEnds) (B.freeze w.wSizes) (B.freeze w.wParents) (B.freeze w.wFroms) (B.freeze w.wTos))
+                  else Just (G.fromTables r text ks (B.freeze w.wStarts) (B.freeze w.wEnds) (B.freeze w.wSizes) (B.freeze w.wParents))
+
+-- How many slots are written.
+writtenSlots : {j : Type} -> () -> Int ! Writes j
+writtenSlots u = seen (\(w : Writing j) -> B.len w.wKinds)
+
+-- Piece `p` written under slot `parent`: a kept slot's rows copied, each
+-- kind converted; a made node's row, and then its pieces under it.
+@terminating
+write : {k j : Type} -> Origin k j -> Int -> Part j -> Int -> () ! Writes j
+write src base (Kept i a b) parent =
+  let _ = wrote (\(w : Writing j) -> { w | wOk = if a == w.wAt then w.wOk else False, wAt = b })
+      n = writtenSlots {j} ()
+  in copyGo src base (G.after src.oTree i) (n - i) parent i True
+write src base (Made kd cs _ _) parent =
+  let slot = writtenSlots {j} ()
+      here = seen (\(w : Writing j) -> w.wAt) - base
+      placed = G.isPlaced src.oTree
+      _ =
+        wrote (\(w : Writing j) ->
+          { w |
+            wKinds = B.push w.wKinds kd,
+              wStarts = B.push w.wStarts here,
+              wEnds = B.push w.wEnds here,
+              wSizes = B.push w.wSizes 1,
+              wParents = B.push w.wParents parent,
+              wFroms = if placed then B.push w.wFroms (0 - 1) else w.wFroms,
+              wTos = if placed then B.push w.wTos (0 - 1) else w.wTos
+            })
+      _ = writeAll src base cs slot 0
+  in wrote (\(w : Writing j) ->
+    { w | wEnds = B.put w.wEnds slot (w.wAt - base), wSizes = B.put w.wSizes slot (B.len w.wKinds - slot) })
+
+-- Pieces `i` on of `cs`, each under `slot`.
+@terminating
+writeAll : {k j : Type} -> Origin k j -> Int -> Vector (Part j) -> Int -> Int -> () ! Writes j
+writeAll src base cs slot i =
+  case V.get cs i of
+    Just c -> let _ = write src base c slot in writeAll src base cs slot (i + 1)
+    Nothing -> ()
+
+-- The source's slots `r` up to `stop`, written `shift` slots on: the first
+-- under `parent`, the rest under what they were under.
+@terminating
+copyGo : {k j : Type} -> Origin k j -> Int -> Int -> Int -> Int -> Int -> Bool -> () ! Writes j
+copyGo src base stop shift parent r first
+  | r >= stop = ()
+  | otherwise =
+    let g = src.oTree
+        placed = G.isPlaced g
+        _ =
+          wrote (\(w : Writing j) ->
+            { w |
+              wKinds = B.push w.wKinds (src.oConv (kindAt g r)),
+                wStarts = B.push w.wStarts (startAt g r - base),
+                wEnds = B.push w.wEnds (endAt g r - base),
+                wSizes = B.push w.wSizes (if isTokenAt g r then 0 else G.after g r - r),
+                wParents = B.push w.wParents (if first then parent else G.parentAt g r + shift),
+                wFroms = if placed
+                  then B.push w.wFroms (if G.isPlacedAt g r then G.fromAt g r else 0 - 1)
+                  else w.wFroms,
+                wTos = if placed
+                  then B.push w.wTos (if G.isPlacedAt g r then G.toAt g r else 0 - 1)
+                  else w.wTos
+              })
+    in copyGo src base stop shift parent (r + 1) False
+
+-- What kind of node or token a piece is.
+@pub
+kindOf : {k j : Type} -> Origin k j -> Part j -> j
+kindOf src (Kept i _ _) = src.oConv (kindAt src.oTree i)
+kindOf src (Made kd _ _ _) = kd
+
+-- The text a piece covers.
+@pub
+textOf : {k j : Type} -> Origin k j -> Part j -> String
+textOf src (Kept i a b) = G.textAt src.oTree i
+textOf src (Made kd cs a b) = G.text (green src (Made kd cs a b))
+
+-- A piece's children, tokens and all, each where it is in the source.
+@pub
+childrenOf : {k j : Type} -> Origin k j -> Part j -> Vector (Part j)
+childrenOf src (Kept i _ _) =
+  V.map (\(c : Int) -> Kept c (startAt src.oTree c) (endAt src.oTree c)) (childSlots src.oTree i)
+childrenOf src (Made _ cs _ _) = cs
+
+-- A field's pieces, as a node's children are listed: one, maybe one, or
+-- several.
+@pub
+one : {j : Type} -> Part j -> Vector (Part j)
+one p = V.singleton p
+
+@pub
+maybe : {j : Type} -> Maybe (Part j) -> Vector (Part j)
+maybe (Just x) = V.singleton x
+maybe Nothing = V.empty
+
+-- The source's tokens wholly between bytes `a` and `b`, kept.
+@pub
+tokensIn : {k j : Type} -> Origin k j -> Int -> Int -> Vector (Part j)
+tokensIn src a b
+  | b <= a = V.empty
+  | otherwise = let n = arrayLen src.oToks in takeToks src b n (firstTok src a 0 n) V.empty
+
+-- The first token starting at or after `a`.
+@terminating
+firstTok : {k j : Type} -> Origin k j -> Int -> Int -> Int -> Int
+firstTok src a lo hi
+  | lo >= hi = lo
+  | otherwise =
+    let mid = (lo + hi) / 2
+    in if startAt src.oTree (ai src.oToks mid) < a
+      then firstTok src a (mid + 1) hi
+      else firstTok src a lo mid
+
+@terminating
+takeToks : {k j : Type} -> Origin k j -> Int -> Int -> Int -> Vector (Part j) -> Vector (Part j)
+takeToks src b n j acc
+  | j >= n = acc
+  | otherwise =
+    let i = ai src.oToks j
+        g = src.oTree
+    in if endAt g i > b
+      then acc
+      else takeToks src b n (j + 1) (V.pushBack acc (Kept i (startAt g i) (endAt g i)))
+
+-- A node of kind `k` over `children`, in the order given, and between two of
+-- them the source's tokens there: a node a pass builds of its fields. A node
+-- of nothing covers nothing, and is nowhere: -1, until `cover` gives it the
+-- bytes of the node it stands for.
+@pub
+node : {k j : Type} -> Origin k j -> j -> Vector (Part j) -> Part j
+node src kd children =
+  let filled =
+        fst (V.foldl (\(acc : (Vector (Part j), Maybe (Part j))) (c : Part j) ->
+          fillStep src acc c) (V.empty, Nothing) children)
+      placed = V.filter (\(c : Part j) -> not (isEmpty c)) filled
+      a = M.withDefault (0 - 1) (M.map (\(p : Part j) -> from p) (V.get placed 0))
+      b = M.withDefault (0 - 1) (M.map (\(p : Part j) -> to p) (V.get placed (V.len placed - 1)))
+  in Made kd filled a b
+
+fillStep
+   : {k j : Type}
+  -> Origin k j
+  -> (Vector (Part j), Maybe (Part j))
+  -> Part j
+  -> (Vector (Part j), Maybe (Part j))
+fillStep src (done, last) c
+  | isEmpty c = (V.pushBack done c, last)
+  | otherwise =
+    case last of
+      Just before -> (V.pushBack (V.append done (tokensIn src (to before) (from c))) c, Just c)
+      Nothing -> (V.pushBack done c, Just c)
+
+-- Whether a piece covers nothing, and is nowhere.
+isEmpty : {j : Type} -> Part j -> Bool
+isEmpty p = from p < 0
+
+-- `p`, covering bytes `a` to `b`: the source's tokens before and after it
+-- there taken into its node, so that what a case answers for a node covers
+-- all the node did.
+@pub
+cover : {k j : Type} -> Origin k j -> Int -> Int -> Part j -> Part j
+cover src a b p
+  | not (isEmpty p) and from p <= a and to p >= b = p
+  | otherwise =
+    let before = tokensIn src a (if isEmpty p then b else from p)
+        after = if isEmpty p then V.empty else tokensIn src (to p) b
+    in if V.isEmpty before and V.isEmpty after
+      then p
+      else if isTokenPart src p
+        then p
+        else let whole =
+                   V.concat (V.fromList #[
+                     before,
+                     V.filter (\(c : Part j) -> not (isEmpty c)) (V.singleton p),
+                     after
+                   ])
+             in Made
+               (kindOf src p)
+               (V.concat (V.fromList #[before, childrenOf src p, after]))
+               (M.withDefault (0 - 1) (M.map (\(q : Part j) -> from q) (V.get whole 0)))
+               (M.withDefault (0 - 1) (M.map (\(q : Part j) ->
+                 to q) (V.get whole (V.len whole - 1))))
+
+-- Whether a piece is a token: only a kept one can be.
+isTokenPart : {k j : Type} -> Origin k j -> Part j -> Bool
+isTokenPart src (Kept i _ _) = isTokenAt src.oTree i
+isTokenPart src (Made _ _ _ _) = False
+
+-- Node `x` with each of its node children as `f` answers it, its tokens as
+-- they were: kept, if `f` kept every one -- and kept without asking, if the
+-- pass has no case for anything under it. Nothing is made for a node that is
+-- kept: its pieces are listed only from the first that changed.
+@pub
+rebuild : {k j : Type} -> Origin k j -> (Syntax k -> Part j ! e) -> Syntax k -> Part j ! e
+rebuild src f (Syntax g i)
+  | quiet src i = Kept i (startAt g i) (endAt g i)
+  | otherwise = rebuilt src g i (rebuildGo src f g i (G.firstChild g i) V.empty False)
+
+rebuilt : {k j : Type} -> Origin k j -> Green k -> Int -> (Vector (Part j), Bool) -> Part j
+rebuilt src g i (pieces, changed)
+  | changed = Made (src.oConv (kindAt g i)) pieces (startAt g i) (endAt g i)
+  | otherwise = Kept i (startAt g i) (endAt g i)
+
+@terminating
+rebuildGo
+   : {k j : Type}
+  -> Origin k j
+  -> (Syntax k -> Part j ! e)
+  -> Green k
+  -> Int
+  -> Int
+  -> Vector (Part j)
+  -> Bool
+  -> (Vector (Part j), Bool) ! e
+rebuildGo src f g i c pieces changed
+  | c < 0 = (pieces, changed)
+  | otherwise =
+    let p = if isTokenAt g c then Kept c (startAt g c) (endAt g c) else f (Syntax g c)
+        next = G.nextSibling g i c
+    in if changed
+      then rebuildGo src f g i next (V.pushBack pieces p) True
+      else if isSlot c p
+        then rebuildGo src f g i next pieces False
+        else rebuildGo src f g i next (V.pushBack (keptUpTo g i c) p) True
+
+-- Whether a piece is the source's slot `c`, kept.
+isSlot : {j : Type} -> Int -> Part j -> Bool
+isSlot c (Kept s _ _) = s == c
+isSlot c (Made _ _ _ _) = False
+
+-- The children of `i` before its child `c`, each kept.
+keptUpTo : {k j : Type} -> Green k -> Int -> Int -> Vector (Part j)
+keptUpTo g i c = keptGo g i c (G.firstChild g i) V.empty
+
+@terminating
+keptGo : {k j : Type} -> Green k -> Int -> Int -> Int -> Vector (Part j) -> Vector (Part j)
+keptGo g i c d acc
+  | d < 0 or d >= c = acc
+  | otherwise =
+    keptGo g i c (G.nextSibling g i d) (V.pushBack acc (Kept d (startAt g d) (endAt g d)))
+
+-- The fields of a node, read off its children: for each field, whether a
+-- child's kind is one it holds, and whether it holds several. Trivia are
+-- passed over, and so is a child no field -- this one or any after it -- could
+-- hold. What a tree language's patterns read a node with.
+@pub
+slotsOf
+   : {k : Type}
+  -> (k -> Bool)
+  -> Vector (k -> Bool, Bool)
+  -> Syntax k
+  -> Vector (Vector (Syntax k))
+slotsOf trivia wants (Syntax g i) =
+  fieldGo trivia wants g i 0 (solid trivia g i (G.firstChild g i)) V.empty
+
+-- Whether a field after `f` could hold a child of kind `k`.
+@terminating
+later : {k : Type} -> Vector (k -> Bool, Bool) -> Int -> k -> Bool
+later wants f kd
+  | f >= V.len wants = False
+  | otherwise =
+    case V.get wants f of
+      Just w -> if fst w kd then True else later wants (f + 1) kd
+      Nothing -> False
+
+-- The child at or after `c` that is not trivia: -1 if there is none.
+@terminating
+solid : {k : Type} -> (k -> Bool) -> Green k -> Int -> Int -> Int
+solid trivia g i c
+  | c < 0 = c
+  | trivia (kindAt g c) = solid trivia g i (G.nextSibling g i c)
+  | otherwise = c
+
+@terminating
+fieldGo
+   : {k : Type}
+  -> (k -> Bool)
+  -> Vector (k -> Bool, Bool)
+  -> Green k
+  -> Int
+  -> Int
+  -> Int
+  -> Vector (Vector (Syntax k))
+  -> Vector (Vector (Syntax k))
+fieldGo trivia wants g i f at acc =
+  case V.get wants f of
+    Nothing -> acc
+    Just (accepts, many) ->
+      fieldNext trivia wants g i f acc (takeGo trivia wants g i f accepts many at V.empty)
+
+@terminating
+fieldNext
+   : {k : Type}
+  -> (k -> Bool)
+  -> Vector (k -> Bool, Bool)
+  -> Green k
+  -> Int
+  -> Int
+  -> Vector (Vector (Syntax k))
+  -> (Vector (Syntax k), Int)
+  -> Vector (Vector (Syntax k))
+fieldNext trivia wants g i f acc (got, after) =
+  fieldGo trivia wants g i (f + 1) after (V.pushBack acc got)
+
+@terminating
+takeGo
+   : {k : Type}
+  -> (k -> Bool)
+  -> Vector (k -> Bool, Bool)
+  -> Green k
+  -> Int
+  -> Int
+  -> (k -> Bool)
+  -> Bool
+  -> Int
+  -> Vector (Syntax k)
+  -> (Vector (Syntax k), Int)
+takeGo trivia wants g i f accepts many c got
+  | c < 0 = (got, c)
+  | otherwise =
+    let kd = kindAt g c
+        nxt = solid trivia g i (G.nextSibling g i c)
+    in if accepts kd
+      then (if many
+        then takeGo trivia wants g i f accepts many nxt (V.pushBack got (Syntax g c))
+        else (V.pushBack got (Syntax g c), nxt))
+      else if later wants (f + 1) kd
+        then (got, c)
+        else takeGo trivia wants g i f accepts many nxt got

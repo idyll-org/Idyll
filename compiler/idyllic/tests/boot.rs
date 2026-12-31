@@ -4,13 +4,15 @@
 //! is written the same way, over every program of the corpora and
 //! `IdyllBoot/`'s own sources.
 //!
-//! `IdyllBoot/` is built once a run, as native code, by this compiler
-//! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
-//! none, the tests say so and pass, except on CI (`CI` set), where they fail.
-//! `IDYLL_BOOT_SKIP` says not to try, and `IDYLL_BOOT_BUILT` names one built
-//! already: CI builds it in one job for the several that run these tests.
+//! `IdyllBoot/` is built once a run, as native code, as the driver builds a
+//! package (`idyll build --release`), with what it depends on (Lingua and
+//! the packages it depends on, `IdyllBoot/vendor/`); Silo builds it (see
+//! `idyllic::runtime`), and with no `silo` the tests say so and pass, except
+//! on CI (`CI` set), where they fail. `IDYLL_BOOT_SKIP` says not to try, and
+//! `IDYLL_BOOT_BUILT` names one built already: CI builds it in one job for
+//! the several that run these tests ([`boot_is_built_as_the_driver_builds_it`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -27,8 +29,8 @@ use harness::*;
 #[allow(dead_code)]
 mod driver;
 
-/// `IdyllBoot/`, built natively by this compiler, once: its executable, or why
-/// there is none.
+/// `IdyllBoot/`, built natively as the driver builds it ([`build_boot`]),
+/// once: its executable, or why there is none.
 fn boot() -> Result<PathBuf, String> {
     static BUILT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILT
@@ -44,26 +46,48 @@ fn boot() -> Result<PathBuf, String> {
                 .arg("--version")
                 .output()
                 .map_err(|e| format!("no runtime to build IdyllBoot/ with: no `silo` ({e})"))?;
-            let dir = repo().join("IdyllBoot");
-            let target = dir.join("target");
+            let target = repo().join("IdyllBoot/target");
             std::fs::create_dir_all(&target).map_err(|e| format!("no {} for IdyllBoot/ ({e})", target.display()))?;
             let exe = target.join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
-            let out = Command::new(env!("CARGO_BIN_EXE_idyllic"))
-                .arg(&dir)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .map_err(|e| format!("idyllic did not start ({e})"))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "IdyllBoot/ did not build:\n{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
+            build_boot(&exe)?;
             Ok(exe)
         })
         .clone()
+}
+
+/// Build `IdyllBoot/` into `exe` as `idyll build --release IdyllBoot` does:
+/// the package graph found from its manifest, so that its `[dependencies]`
+/// (path dependencies on `IdyllBoot/vendor/`) are compiled, their macros
+/// and derives run, before it; the program lowered to Cut unmarked; and
+/// that built by Silo (`idyll::native`, whose directory is `silo/` beside
+/// `exe`). What was compiled is kept in the driver's incremental cache, under
+/// `IdyllBoot/target/`, for the next build to read back.
+fn build_boot(exe: &Path) -> Result<(), String> {
+    let dir = repo().join("IdyllBoot");
+    let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+    let (entry, config) = driver::build_config(&format!("entry {}\nrelease\n", dir.display()));
+    let out = idyll::pipeline::build(&entry, config, &opts);
+    if let Some(d) = &out.problem {
+        return Err(format!("IdyllBoot/ did not build: {} ({})", d.msg, d.filename));
+    }
+    if out.reported.iter().any(|r| r.errors() > 0) {
+        let said: String = out.reported.iter().map(|r| idyllic_diagnostics::render_map(&r.diagnostics, &r.sources, opts.style)).collect();
+        return Err(format!("IdyllBoot/ did not build:\n{said}"));
+    }
+    let linked = idyllic::pipeline::lower_compiled(&out.packages(), &opts, false);
+    let cut = idyll::native::cut(&linked).map_err(|why| format!("IdyllBoot/ did not build: {why}"))?;
+    idyll::native::compile(cut, exe, None).map_err(|why| format!("IdyllBoot/ did not build: {why}"))
+}
+
+/// What `scripts/boot-tests.sh build` runs, for CI's jobs that run these
+/// tests to be given (`IDYLL_BOOT_BUILT`): `IdyllBoot/` built, as [`boot`]
+/// builds it, into `IdyllBoot/target/`.
+#[test]
+#[ignore = "builds IdyllBoot/ for scripts/boot-tests.sh"]
+fn boot_is_built_as_the_driver_builds_it() {
+    if let Err(why) = boot() {
+        panic!("{why}");
+    }
 }
 
 /// The harness's `@cfg` configuration (`harness_cfg`), as IdyllBoot/ is told
@@ -73,8 +97,10 @@ fn cfg_key() -> &'static str {
     KEY.get_or_init(|| harness_cfg().key())
 }
 
-/// Every program of the corpora, and `IdyllBoot/`'s own sources; none if they
-/// are to be compared with nothing (`IDYLL_BOOT_SKIP`).
+/// Every program of the corpora, and `IdyllBoot/`'s own sources (not the
+/// packages of `IdyllBoot/vendor/`, which [`idl_files`] leaves out: Lingua is
+/// held by [`boot_builds_with_lingua_as_the_driver_does`]); none if they are
+/// to be compared with nothing (`IDYLL_BOOT_SKIP`).
 fn programs() -> Vec<(String, String)> {
     if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
         return Vec::new();
@@ -386,6 +412,17 @@ const PARSE_CORNERS: &[&str] = &[
     // guards with a `where`: an `if` chain inside it when the last guard is
     // `True`, and each guard inside it when the guards may all fail
     "f x | x > m = 1\n    | x < m = 2\n    | True = 0\n  where m = 3\ng x | x > m = 1\n    | x < m = 2\n  where m = 3\ng x = 0",
+    // a last `| otherwise` with a `where` stays, as the guard over the
+    // chain, unless the `where` binds `otherwise` (by a definition or in a
+    // pattern, not by a signature alone, nor inside a function it defines),
+    // when each guard is inside the `where`; a parameter called `otherwise`
+    // is still tested
+    "pick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7",
+    "pick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7",
+    "f n\n  | n < y = 0\n  | otherwise = n\n  where (otherwise, y) = (n > 5, 3)\ng n\n  | n < y = 0\n  | otherwise = n\n  where all@(otherwise, y) = (n > 5, 3)",
+    "f n\n  | otherwise = 1\n  | n < y = 2\n  where otherwise = n > 5\n        (y, z) = (3, 4)\ng n\n  | otherwise = 1\n  | n < y = 2\n  where (y, z) = (3, 4)",
+    "f n\n  | n < 0 = 0\n  | True = n\n  where otherwise = False\ng n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise : Bool",
+    "f n\n  | n < 0 = 0\n  | otherwise = n\n  where g otherwise = otherwise\n        h = let otherwise = False in otherwise",
     "x = [] \ny = [1..2]\nz = (+)\nw = (:: xs)\nv = (`div` 2)\nu = (a `div`)",
     "x : Int = 1",
     "f x",
@@ -2192,7 +2229,8 @@ fn boot_lowers_as_this_compiler_does() {
 /// indexed by a sum, shown (`typer.rs`'s `apart`); Std's pipes; and small
 /// functions of a trait at a known instance, made the calls they make and
 /// not (`lower/wrappers.rs`). With them, [`CODATA_CORNERS`]: codata
-/// (docs/CODATA-PORT.md), which the corpus has none of yet.
+/// (docs/CODATA-PORT.md), which the corpus has none of yet; and
+/// [`RUN_CORNERS`], which are run on Glade too.
 const LOWER_CORNERS: &[&str] = &[
     // a nested type indexed by a natural number written with an addition:
     // only `Zero` at the depth its index says (`nats_apart`)
@@ -2222,13 +2260,17 @@ const LOWER_CORNERS: &[&str] = &[
     // twice, or never: a method that does something before it is given all
     // its arguments, an argument it drops
     "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
+    // a local function's own variables, at the levels of the top-level
+    // definitions after the one it is in, which are not used for them
+    // (`prune.rs`)
+    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",
 ];
 
 #[test]
 fn boot_lowers_the_corners_as_this_compiler_does() {
     let files = std_files();
     let mut programs: Vec<(String, String)> =
-        LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+        LOWER_CORNERS.iter().chain(RUN_CORNERS).enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
     programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -2250,12 +2292,12 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
 /// running out of steps is something a program can be seen to do, each
 /// step is counted as `idyll_eval` counts it. With the corpus, `idyll-eval`'s
 /// own programs of codata (`tests/codata.rs`), [`CODATA_CORNERS`],
-/// [`LOWER_CORNERS`] and [`EVAL_CORNERS`].
+/// [`LOWER_CORNERS`], [`RUN_CORNERS`] and [`EVAL_CORNERS`].
 #[test]
 fn boot_evaluates_as_idyll_eval() {
     let files = std_files();
     let mut programs = programs();
-    let corners = EVAL_CORNERS.iter().chain(IDYLL_EVAL_CODATA).chain(CODATA_CORNERS).chain(LOWER_CORNERS);
+    let corners = EVAL_CORNERS.iter().chain(IDYLL_EVAL_CODATA).chain(CODATA_CORNERS).chain(LOWER_CORNERS).chain(RUN_CORNERS);
     programs.extend(corners.enumerate().map(|(i, src)| (format!("eval-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -2354,7 +2396,10 @@ const EVAL_CORNERS: &[&str] = &[
     // a recursive definition, evaluated again where it was defined, and a
     // run that never ends
     "sumTo : Int -> Int ! Div\nsumTo n = if n <= 0 then 0 else n + sumTo (n - 1)\n\nsumTo 100\n",
-    "loop : Int -> Int ! Div\nloop n = loop (n + 1)\n\nloop 0\n",
+    "loop : Int -> Int ! Div\nloop n = loop (n + 1)\n\nloop 0\n",    // `otherwise` under a `where`: a parameter called that, and what the
+    // `where` binds, are what the last guard tests
+    "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n",
+    "pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n",
 ];
 
 /// What the checks of Cut find of what each program is lowered to
@@ -2369,7 +2414,7 @@ fn boot_holds_cut_as_this_compiler_does() {
     let files = std_files();
     let mut programs = programs();
     programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
-    programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
+    programs.extend(LOWER_CORNERS.iter().chain(RUN_CORNERS).enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
     programs.extend(CODATA_CORNERS.iter().enumerate().map(|(i, src)| (format!("codata-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
@@ -3022,15 +3067,65 @@ fn expand_case(text: &str) -> String {
     out.join("\n")
 }
 
+/// A program that calls Lingua's `syntax!` (`tests/lingua/TinySyntax/`: a
+/// calculator's grammar, with a lexer Scythe wrote, and a `main` that draws
+/// the tree of a parse), built with Lingua and the packages it depends on
+/// from `IdyllBoot/vendor/` (IdyllBoot/vendor/README.md), path dependencies
+/// all: what its macros expand to, its Cut, and what it prints run on
+/// Glade, each held to the driver's. Lingua's runtime and all it depends
+/// on are compiled by each side, each time. (The program's modules are
+/// kept as text, as the corpus is: `idyll-driver/tests/tree.rs` holds every
+/// `.idl` file of the repository to be read with no error, and the parser
+/// alone cannot read a macro's call.)
+#[test]
+fn boot_builds_with_lingua_as_the_driver_does() {
+    let t = DriverTree::new("lingua");
+    let at = t.dir.join("lingua/TinySyntax");
+    let vendor = repo().join("IdyllBoot/vendor");
+    driver::write(
+        &at.join("Idyll.toml"),
+        &format!(
+            "[package]\nname = \"TinySyntax\"\nversion = \"0.1.0\"\n\n[dependencies]\nLingua = {{ path = \"{}\" }}\nScythe = {{ path = \"{}\" }}\n",
+            vendor.join("Lingua").display(),
+            vendor.join("Scythe").display()
+        ),
+    );
+    driver::write(&at.join("src/Main.idl"), include_str!("lingua/TinySyntax/Main.txt"));
+    driver::write(&at.join("src/Tokens.idl"), include_str!("lingua/TinySyntax/Tokens.txt"));
+    let cases = vec![("lingua-TinySyntax".to_string(), format!("entry {}\n", at.display()))];
+    agree_on(boot(), &["expand"], &[], &cases, expand_case, trimmed);
+    agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
+}
+
 /// What the derives written in Idyll of a build write and say, held to
 /// this compiler's (docs/ELAB.md): a build of each package of the tree's
 /// `derives/` (`driver::derive_cases`): `tests/derives.rs`'s programs, and
-/// corners, those whose derive runs out of steps, gives up, writes what is
-/// not Idyll or an expression, is not in scope or is no derive among them.
+/// corners, those whose derive gives up, writes what is not Idyll or an
+/// expression, is not in scope or is no derive among them. (One that runs out
+/// of steps is [`boot_stops_a_derive_that_never_ends_as_this_compiler_does`]'s.)
 #[test]
 fn boot_derives_as_this_compiler_does() {
     let t = DriverTree::new("derive");
     agree_on(boot(), &["derive"], &[], &driver::derive_cases(&t.dir), derive_case, trimmed);
+}
+
+/// A derive that never ends is stopped, and said to have run away, as this
+/// compiler's is. `IdyllBoot/` takes half an hour over the steps a derive may
+/// take, so this is run at night (`.github/workflows/properties.yml`).
+#[test]
+#[ignore = "takes half an hour: run at night"]
+fn boot_stops_a_derive_that_never_ends_as_this_compiler_does() {
+    let t = DriverTree::new("derive-spin");
+    agree_on(boot(), &["derive"], &[], &driver::derive_that_never_ends(&t.dir), derive_case, trimmed);
+}
+
+/// As many steps as this compiler gives a derive, `IdyllBoot/` does.
+#[test]
+fn boot_gives_a_derive_as_many_steps_as_this_compiler_does() {
+    let source = std::fs::read_to_string(repo().join("IdyllBoot/src/Derives.idl")).expect("IdyllBoot/'s derives");
+    let given = source.lines().find_map(|l| l.strip_prefix("deriveFuel = "));
+    assert_eq!(given, Some(idyllic::derive::FUEL.to_string().as_str()));
 }
 
 /// What `derive` writes of a case (see [`boot_derives_as_this_compiler_does`]):
@@ -3075,18 +3170,21 @@ fn derive_case(text: &str) -> String {
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for
 /// every example of the repository and every benchmark but `bytes`, which
-/// runs for minutes on Glade; and [`CODATA_RUNS`], which none of them has.
+/// runs for minutes on Glade; and [`CODATA_RUNS`] and [`RUN_CORNERS`], which
+/// none of them has.
 #[test]
 fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
     let mut cases = driver::tree_run_cases(&t.dir);
     cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
-    let codata = t.dir.join("repo/codata");
-    std::fs::create_dir_all(&codata).unwrap();
-    for (i, src) in CODATA_RUNS.iter().enumerate() {
-        let file = codata.join(format!("Run{i:02}.idl"));
-        std::fs::write(&file, src).unwrap();
-        cases.push((format!("run-codata-{i:02}"), format!("entry {}\n", file.display())));
+    for (kind, runs) in [("codata", CODATA_RUNS), ("corner", RUN_CORNERS)] {
+        let dir = t.dir.join("repo").join(kind);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, src) in runs.iter().enumerate() {
+            let file = dir.join(format!("Run{i:02}.idl"));
+            std::fs::write(&file, src).unwrap();
+            cases.push((format!("run-{kind}-{i:02}"), format!("entry {}\n", file.display())));
+        }
     }
     // (what the harness reads of IdyllBoot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
@@ -3107,6 +3205,28 @@ const CODATA_RUNS: &[&str] = &[
         codata_stream!(),
         "codata Job where\n  Run : Job -> Int ! Div\n\napp : (a -> b) -> a -> b\napp f x = f x\n\n@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\nslow : Job\nslow = cocase\n  Run -> 3\n\nlocal : Int -> Int\nlocal k = s.Tail.Head + s.Head\n  where\n    s : Stream Int\n    s.Head = k\n    s.Tail = nats 10\n\nrun : () -> Int ! Div\nrun u = app Stream.Head (nats 4) + slow.Run + local 7\n\nrun ()\n"
     ),
+];
+
+/// What was lowered wrong once, and so answered wrong or stopped Glade:
+/// lowered, evaluated and held as Cut with [`LOWER_CORNERS`], and run on
+/// Glade. A function defined in what a value is piped to, `x |> (let { m =
+/// n; g .. = .. m .. } in g)`, which is called as a copy defined under the
+/// `let` the pipe is made (`lower/pipes.rs`'s `under`), in another such and
+/// with a type that names what it is defined under; and a case whose
+/// alternatives are of a type that only says what it is in each
+/// (`typer.rs`'s `ty` of a `Core::Case`), the alternative that is no function
+/// first and last, under a pair and a local definition.
+const RUN_CORNERS: &[&str] = &[
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n; g : Int -> Int -> Int; g x 7 = x; g x y = m } in g 0)\n\n(f 5, f 2)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { (p, q) = (0, n); g : Int -> Int; g _ | p == 8 = 9 | True = q } in \\_ -> g 0)\n\nf 2\n",
+    "f : Bool -> Int -> Int\nf b n = (if n == 5 then 3 else 1) |> (let { c = b; g : Int -> Int -> Int; g x 7 = x; g x y = if c then x else y } in g 0)\n\n(f True 5, f False 5)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n; g : Int -> Int -> Int; g a 0 = m; g a k = a * 10 + m } in (if m == 5 then 2 else 1) |> (let { q = m + 1; h : Int -> Int -> Int -> Int; h a 0 z = q + z; h a k z = q * 100 + g a z } in h 6))\n\n(f 5, f 1)\n",
+    "f : Int -> Int\nf n = (if n == 5 then 3 else 1) |> (let { m = n * 100; g : Int -> Int -> Int; g a 0 = a; g a k = (if k > 2 then 1 else 0) |> (let { p = m + a; go : Int -> Int -> Int; go b 9 = b; go b j = b + p + m + j } in go k) } in g 7)\n\n(f 5, f 1)\n",
+    "f : Int -> String\nf n = (if n == 5 then 3 else 1) |> (let { m = n; h : {b : Type} -> b -> b -> Int -> b; h x z k = let { go : b -> Int -> b; go y 9 = y; go y j = if j == m then x else z } in go z k } in h \"a\" \"b\")\n\nf 1 ++ f 5\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T0 -> \\_ -> x; T1 -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T1 -> x; T0 -> \\_ -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let (a, _) = ((case t of { T0 -> (x, 1); T1 -> (x 0, 1) }) : (Int, Int)) in a\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
 ];
 
 /// The driver's cases and what the driver makes of each, written to
@@ -3136,4 +3256,108 @@ fn driver_cases_written() {
         }
     }
     eprintln!("the tree is at {}", dir.display());
+}
+
+// ---- the specification's conformance programs ----
+
+#[path = "support/conformance.rs"]
+#[allow(dead_code)]
+mod conformance;
+
+/// The specification's conformance programs (`spec/conformance/`, read by
+/// `support/conformance.rs`), named for their paths there, and whether each
+/// names a divergence (`-- divergence: D-N.k`); none if they are to be
+/// compared with nothing (`IDYLL_BOOT_SKIP`).
+fn spec_programs() -> (Vec<(String, String)>, Vec<bool>) {
+    if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
+        return (Vec::new(), Vec::new());
+    }
+    conformance::programs()
+        .into_iter()
+        .map(|p| {
+            let name = format!("spec-{}", p.name.trim_end_matches(".idl").replace(['/', '\\', '.'], "-"));
+            let diverges = p.header.as_ref().is_ok_and(|h| !h.divergences.is_empty());
+            ((name, p.source), diverges)
+        })
+        .unzip()
+}
+
+/// [`agree_on`], over the conformance programs: but one that names a
+/// divergence may differ, and is listed as an expected failure, not failed,
+/// since what it is known to differ by may be IdyllBoot/'s. (So a
+/// conformance program checks, is refused, and runs the same in both
+/// compilers, or says why not. One that names a divergence and agrees is
+/// not listed: its divergence may be the spec's with both.)
+fn spec_agree_on(args: &[&str], extra: &[(&str, &str)], ours: impl Fn(&str) -> String + Sync, canon: impl Fn(&str) -> String + Sync) {
+    let (programs, diverging) = spec_programs();
+    if programs.is_empty() {
+        eprintln!("{}: no conformance programs to compare", args[0]);
+        return;
+    }
+    // this compiler's dumps made while IdyllBoot/ makes its own, on a thread
+    // with the stack the compiler runs on
+    let (theirs, ours) = std::thread::scope(|s| {
+        let here = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(s, || programs.iter().map(|(_, src)| canon(&ours(src))).collect::<Vec<String>>())
+            .expect("a thread starts");
+        (dumps_of(boot(), args, extra, &programs), here.join().expect("this compiler's dumps"))
+    });
+    let theirs = match theirs {
+        Ok(d) => d,
+        // as `agree_with`: on CI the runtimes are installed
+        Err(why) if why.starts_with("no runtime") && std::env::var_os("CI").is_none() => {
+            eprintln!("{why}: nothing was compared");
+            return;
+        }
+        Err(why) => panic!("{why}"),
+    };
+    let (mut differ, mut expected, mut unsupported) = (Vec::new(), Vec::new(), 0);
+    for ((((name, _), theirs), ours), diverges) in programs.iter().zip(&theirs).zip(&ours).zip(&diverging) {
+        if theirs.starts_with("(unsupported") {
+            unsupported += 1;
+            continue;
+        }
+        let theirs = canon(theirs);
+        match (*ours == theirs, *diverges) {
+            (false, false) => differ.push(format!("{name}: {}", first_difference(ours, &theirs))),
+            (false, true) => expected.push(name.as_str()),
+            (true, _) => {}
+        }
+    }
+    let listed = if expected.is_empty() { String::new() } else { format!(": {}", expected.join(" ")) };
+    eprintln!(
+        "{}: {} conformance programs, {unsupported} not handled by IdyllBoot/ yet, {} differ and name a divergence (expected failures){listed}",
+        args[0],
+        programs.len(),
+        expected.len(),
+    );
+    assert!(differ.is_empty(), "{} of {} conformance programs differ:\n{}", differ.len(), programs.len(), differ.join("\n"));
+}
+
+/// Their tokens, laid out and not, and what they parse to.
+#[test]
+fn boot_reads_the_spec_programs_as_this_compiler_does() {
+    for pass in LEXICAL_PASSES {
+        let ours = if *pass == "kinds" { kinds } else { tokens };
+        spec_agree_on(&[pass], &[], ours, |d| d.to_string());
+    }
+    spec_agree_on(&["parse", "--cfg", cfg_key()], &[], parsed, |d| d.to_string());
+}
+
+/// What they rename to, with Std, and what checking them with Std makes of
+/// them: their types, or what is wrong with them.
+#[test]
+fn boot_checks_the_spec_programs_as_this_compiler_does() {
+    let files = std_files();
+    spec_agree_on(&["rename", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| renamed(src), renumbered);
+    spec_agree_on(&["types", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| typed(src), |d| renumbered_by(d, '?'));
+}
+
+/// What they come to on each compiler's reference interpreter, as
+/// [`boot_evaluates_as_idyll_eval`] runs a program.
+#[test]
+fn boot_evaluates_the_spec_programs_as_idyll_eval() {
+    let files = std_files();
+    spec_agree_on(&["evaluate", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| evaluated(src), |d| d.to_string());
 }

@@ -1,0 +1,4 @@
+-- Lingua.Cli: what a `cli!`'s command line answers when it was asked for
+-- something other than a command to run -- help, completions, or a mistake.
+
+@pub use Lingua.Internal.Cli (Asked)

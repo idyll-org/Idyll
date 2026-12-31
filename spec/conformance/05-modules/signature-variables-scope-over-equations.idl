@@ -1,0 +1,6 @@
+-- spec: §5.10.4
+-- expect: value 3
+id2 : a -> a
+id2 x = (x : a)
+
+id2 3

@@ -1,0 +1,6 @@
+-- spec: §13.3.1
+-- expect: value "mine: x" : String
+includeStr : String -> String
+includeStr path = "mine: " ++ path
+
+includeStr "x"

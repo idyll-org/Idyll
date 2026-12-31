@@ -220,12 +220,12 @@ declareNatives t ctx ((x, ty) :: rest) types =
                   (if native.nkType
                     then let _ =
                                setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
-                         in -- but only an array, which is never changed in place,
-                         -- holds what it is given as subtyping may widen it: a
-                         -- `Ref (() -> Int)` seen as a `Ref (() -> Int ! Abort)`
-                         -- could be set to what aborts and read back as what
-                         -- doesn't (see `Unify.subtype`)
-                         T.setCovariant t (M.insert (idUnique x) (copies arity (idText x == "Array")) (T.covariantOf t))
+                         in -- but only an array or a thunk, which are never changed
+                         -- in place as seen, hold what they are given as subtyping
+                         -- may widen it: a `Ref (() -> Int)` seen as a `Ref (() ->
+                         -- Int ! Abort)` could be set to what aborts and read back
+                         -- as what doesn't (see `Unify.subtype`)
+                         T.setCovariant t (M.insert (idUnique x) (copies arity (T.holdsAsSeen t (idUnique x))) (T.covariantOf t))
                     else ())
             in declareNatives t ctx2 rest types
 

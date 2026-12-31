@@ -124,12 +124,27 @@ pub enum Value {
     /// A mutable cell (`newRef`), which may be shared: every value that is
     /// it sees what is put in it.
     Ref(Rc<std::cell::RefCell<Rc<Value>>>),
+    /// A thunk (`delay`), which may be shared: what is put off until it is
+    /// forced, and from then on what that gave, kept.
+    Thunk(Rc<std::cell::RefCell<Thunk>>),
     /// A value in a compact region, and the region (`Std.Compact`).
     /// Nothing is copied here -- a value is shared as it is -- so a region
     /// is only what makes `compactSize` agree with the runtimes'.
     Compact(Rc<Value>, Rc<std::cell::RefCell<Region>>),
     /// A type, a grade, or something never used: nothing at run time.
     Erased,
+}
+
+/// What a thunk holds.
+#[derive(Clone, Debug)]
+pub enum Thunk {
+    /// the function of `()` it was made with, not yet run
+    Put(Rc<Value>),
+    /// the function of the thunk itself it was made with (`fix`), not yet
+    /// run
+    Tied(Rc<Value>),
+    /// what that gave, the first time it was forced
+    Kept(Rc<Value>),
 }
 
 /// What a compact region holds, as far as sizing it goes: every value put
@@ -190,6 +205,7 @@ fn compact_into(region: &std::cell::RefCell<Region>, v: &Rc<Value>) -> Result<()
             }
             Value::Box(inner) => stack.push(inner.clone()),
             Value::Ref(_) => return Err(refused("a Ref")),
+            Value::Thunk(_) => return Err(refused("a thunk")),
             Value::Closure { .. } | Value::Prim { .. } | Value::Ctor { .. } | Value::Op { .. } | Value::Native { .. } | Value::Resumption(_) => {
                 return Err(refused("a function"))
             }
@@ -320,7 +336,8 @@ impl Value {
             | Value::Erased
             | Value::Dtor { .. }
             | Value::Resumption(_)
-            | Value::Ref(_) => {}
+            | Value::Ref(_)
+            | Value::Thunk(_) => {}
             // (a region holds what was put in it, and is dropped with the
             // last compact of it, the ordinary way)
             Value::Compact(inner, _) => out.push(Garbage::Value(std::mem::replace(inner, hollow()))),
@@ -376,6 +393,9 @@ pub enum Frame {
     Unbox,
     /// What a destructor observes, by the unique of its name.
     Proj(usize),
+    /// What a thunk's function gives, the first time it is forced: kept
+    /// in the thunk, then given on.
+    Memo(Rc<std::cell::RefCell<Thunk>>),
 }
 
 /// The control: a term to evaluate, or a value to return.
@@ -388,6 +408,9 @@ enum Control {
     Resume(Rc<Vec<Frame>>, Rc<Value>),
     /// A goal, `?name`, reached: the program stops, saying so.
     Goal(String),
+    /// A thunk forced for the first time: its function applied to `()`, or
+    /// to the thunk, with what it gives to be kept.
+    Force(Rc<std::cell::RefCell<Thunk>>, Rc<Value>, Rc<Value>),
 }
 
 /// Why evaluation stopped without an answer.
@@ -534,6 +557,10 @@ impl Program<'_> {
                 Control::Resume(frames, value) => {
                     kont.extend(frames.iter().cloned());
                     Control::Return(value)
+                }
+                Control::Force(thunk, f, arg) => {
+                    kont.push(Frame::Memo(thunk));
+                    apply(&f, arg)?
                 }
                 // as a program that gives up does: said on standard error,
                 // then exit status 1
@@ -735,6 +762,10 @@ impl Program<'_> {
                 _ => stuck("unboxing something that is not a box"),
             },
             Frame::Proj(d) => observe(&v, d),
+            Frame::Memo(thunk) => {
+                *thunk.borrow_mut() = Thunk::Kept(v.clone());
+                Ok(Control::Return(v))
+            }
         }
     }
 }
@@ -867,6 +898,18 @@ fn apply(fun: &Value, arg: Rc<Value>) -> Result<Control, EvalError> {
                     return Ok(Control::Return(inner.clone()));
                 }
             }
+            // (a thunk forced runs its function, once: what it gives is kept
+            // on the way back, by a frame)
+            if let (Native::ThunkForce, [t]) = (info.native, args.as_slice()) {
+                return match &**t {
+                    Value::Thunk(cell) => match &*cell.borrow() {
+                        Thunk::Kept(v) => Ok(Control::Return(v.clone())),
+                        Thunk::Put(f) => Ok(Control::Force(cell.clone(), f.clone(), Rc::new(Value::Unit))),
+                        Thunk::Tied(f) => Ok(Control::Force(cell.clone(), f.clone(), t.clone())),
+                    },
+                    _ => stuck("force is given something that is not a thunk"),
+                };
+            }
             native(info.native, &args).map(|v| Control::Return(Rc::new(v)))
         }
         Value::Resumption(frames) => Ok(Control::Resume(frames.clone(), arg)),
@@ -924,7 +967,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 num::Answer::Text(s) => Value::Str(s.into()),
             }
         }
-        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact => {
+        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact | Native::Thunk => {
             Value::Erased
         }
         // threads, channels and transactions are Glade's and Silo's alone
@@ -991,6 +1034,9 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             Value::Compact(_, region) => Value::Int((region.borrow().slots * SLOT_BYTES) as i64),
             _ => return stuck("compactSize is given something that is not a compact"),
         },
+        Native::ThunkDelay => Value::Thunk(Rc::new(std::cell::RefCell::new(Thunk::Put(args[0].clone())))),
+        Native::ThunkFix => Value::Thunk(Rc::new(std::cell::RefCell::new(Thunk::Tied(args[0].clone())))),
+        Native::ThunkForce => unreachable!("forced in `apply`, which can run its function"),
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {
             Value::Ref(cell) => cell.borrow().as_ref().clone(),
@@ -1244,6 +1290,7 @@ pub fn show(v: &Value) -> Option<String> {
         | Value::Native { .. }
         | Value::Resumption(_)
         | Value::Ref(_)
+        | Value::Thunk(_)
         // (as a cell is not, a compact is not shown: what it holds is)
         | Value::Compact(..)
         | Value::Erased => None,

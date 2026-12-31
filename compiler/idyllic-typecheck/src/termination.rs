@@ -32,6 +32,17 @@
 //! `i + 2` from the largest less one, or `i + 1` from the largest where
 //! `i <= n`, goes round.
 //!
+//! A natural number has no end to wrap past, but `0 - 1` is `0` again, so
+//! `f (i - 1)` is smaller than `i` only where a test says `i` is not zero.
+//! What a test says is computed: of a variable of a type of natural numbers
+//! (a parameter's, from its lambda's note, or what a successor holds), it is
+//! tried at `0`, `1`, ... in turn, and where it gives one answer for each up
+//! to `k`, the other answer's branch knows the variable is at least `k`
+//! ([`Walk::nat_floors`]). Then an argument computed with the variable `k`
+//! more than a new one, that comes to the new one plus less than `k`, is
+//! smaller than it ([`Walk::nat_smaller`]): `S y - 1` is `y`. Nothing is
+//! trusted: whatever `==` and `-` are, they are computed.
+//!
 //! A definition by copatterns, or one that builds a `cocase`, need not end
 //! at all: it must be *productive*, each observation of what it gives
 //! answered in finitely many steps (docs/CODATA.md, Phase C). So each
@@ -84,13 +95,14 @@
 //! top-level groups are made transparent: one nested under a binder is
 //! identified by its binding site, so its instances could not be told apart.
 
-use super::core::{CaseAlt, Core, Head, Lvl};
+use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::follow::Graph;
 use super::judging::{after_term, Group};
-use super::value::{Elim, Env, Spine, Value};
+use super::value::{Elim, Env, NatSum, Spine, Value};
 use super::{Checker, Ctx};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use idyllic_builtins::Native;
 
 /// A recursive definition that may unfold.
 #[derive(Clone)]
@@ -249,6 +261,9 @@ pub enum Counted {
     Down,
     /// `f n = f (n + 1)`
     Up,
+    /// a natural number counted down, `f n = f (n - 1)`, with no test
+    /// around the call that it is not zero
+    NatDown,
     /// by a step that a test stops, but not before it may go past the
     /// largest or the smallest `Int`, and round: `if i < n then f (i + 2) n`
     Past,
@@ -313,21 +328,50 @@ impl Checker {
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =
             members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
-        let ended = self.all_end(ctx.lvl, &group);
+        let nats: Vec<Vec<Option<usize>>> = members.iter().map(|(_, core)| self.nat_params(core)).collect();
+        let ended = self.all_end(ctx.lvl, &group, &nats);
         let followed = !ended.ends && self.follow(ctx, judged, &written);
         Ends { ends: ended.ends || followed, unknown, followed, ..ended }
+    }
+
+    /// Of a definition's parameters, as its lambdas' notes say their types:
+    /// the data type of natural numbers each is of, if it is of one.
+    pub(super) fn nat_params(&self, core: &Rc<Core>) -> Vec<Option<usize>> {
+        let mut out = Vec::new();
+        let mut c = core;
+        loop {
+            match &**c {
+                Core::Runtime(Note::Binds { ty, .. }, inner) if matches!(**inner, Core::Lam(..)) => {
+                    let Core::Lam(_, body) = &**inner else { break };
+                    let nat = ty.as_deref().and_then(|t| match bare(t) {
+                        Core::Opaque(d, _) => self.nat_zero_succ(*d).map(|_| *d),
+                        _ => None,
+                    });
+                    out.push(nat);
+                    c = body;
+                }
+                Core::Runtime(_, inner) if matches!(**inner, Core::Lam(..)) => c = inner,
+                Core::Lam(_, body) => {
+                    out.push(None);
+                    c = body;
+                }
+                _ => break,
+            }
+        }
+        out
     }
 
     /// The same of their bodies, normal in a context of `base`, each with how
     /// many arguments it takes. They may share their parts (see
     /// [`Checker::quote_shared`]).
-    pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)]) -> Ends {
+    pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)], nats: &[Vec<Option<usize>>]) -> Ends {
         let index: HashMap<usize, usize> = group.iter().enumerate().map(|(i, (u, ..))| (*u, i)).collect();
         let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
         let mut found = Found::default();
         for (f, (_, body, _)) in group.iter().enumerate() {
             let (n, inner) = lambdas(body, arities[f]);
-            Walk::of(self, base, (f, n), Callees::Group(&index, &arities), &mut found).term(inner, base + n);
+            let known = nats.get(f).map_or(&[][..], |k| &k[..]);
+            Walk::of(self, base, (f, n), Callees::Group(&index, &arities), &mut found).knowing(known).term(inner, base + n);
         }
         let Found { calls, counted, corecursive, .. } = found;
         let sizes: Vec<usize> = arities.iter().map(|&n| slots(n)).collect();
@@ -649,6 +693,14 @@ pub(super) struct Walk<'a, 'f> {
     splits: Vec<(usize, Vec<Lvl>, Origin)>,
     /// what the tests around here say, each once
     facts: Vec<Fact>,
+    /// what they say of natural numbers: that the variable at a level, of
+    /// the data type of natural numbers, is at least a number (see
+    /// [`Walk::nat_floors`])
+    nat_facts: Vec<NatFact>,
+    /// for each variable from `base` on, as `origin`: the data type of
+    /// natural numbers it is of, where that is known (a parameter's, from
+    /// its type; what a successor holds, from the successor)
+    nat_of: Vec<Option<usize>>,
     pub(super) callees: Callees<'a>,
     pub(super) from: usize,
     pub(super) found: &'f mut Found,
@@ -673,7 +725,20 @@ pub(super) struct Walk<'a, 'f> {
 
 /// What a walk knows at a term, besides the term: its `origin`, `splits` and
 /// `facts`, and its `credit`.
-type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>, Option<i64>);
+type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>, Vec<NatFact>, Option<i64>);
+
+/// That the variable at a level, of the natural numbers of a data type, is
+/// at least a number: `(level, data, least)`.
+type NatFact = (Lvl, usize, u128);
+
+/// How far up a test of a natural number is tried, one number after
+/// another, to see where it stops giving the same answer: `i < 4` says, where
+/// it is false, that `i` is at least 4, and no further is looked.
+const NAT_TRIES: u128 = 4;
+
+/// How many methods [`Walk::methods_of_instances`] puts in place in one term,
+/// at most: one may be another's default, but never round for ever.
+const METHOD_FUEL: usize = 32;
 
 impl<'a, 'f> Walk<'a, 'f> {
     /// Of the definition `from`, of `n` parameters, the first at `base`.
@@ -684,6 +749,8 @@ impl<'a, 'f> Walk<'a, 'f> {
             origin: (0..n).map(|p| Some((p, Rel::Same))).collect(),
             splits: Vec::new(),
             facts: Vec::new(),
+            nat_facts: Vec::new(),
+            nat_of: vec![None; n],
             callees,
             from,
             found,
@@ -691,6 +758,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             chk,
             credit: Some(0),
         }
+    }
+
+    /// The same, knowing which of the parameters are natural numbers, and
+    /// of which data type.
+    pub(super) fn knowing(mut self, nats: &[Option<usize>]) -> Self {
+        for (slot, nat) in self.nat_of.iter_mut().zip(nats) {
+            *slot = *nat;
+        }
+        self
     }
 
     fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
@@ -901,6 +977,205 @@ impl<'a, 'f> Walk<'a, 'f> {
             })
     }
 
+    /// The environment of a term under `lvl` binders, each variable standing
+    /// for itself, but the one at `at`, which stands for `v`.
+    fn env_with(&self, lvl: Lvl, at: Option<(Lvl, Rc<Value>)>) -> Env {
+        (0..lvl).fold(Env::empty(), |env, l| match &at {
+            Some((a, v)) if *a == l => env.push(v.clone()),
+            _ => env.push(super::value::vvar(l, "_")),
+        })
+    }
+
+    /// What a test computes to where the variable at `at` is `v`: `True` or
+    /// `False`, or `None` where it does not come to one.
+    fn tried(&self, test: &Core, lvl: Lvl, at: Option<(Lvl, Rc<Value>)>) -> Option<bool> {
+        let env = self.env_with(lvl, at);
+        match &*self.chk.sharing(|| self.resolved(self.chk.eval(&env, test))) {
+            Value::Lit(idyllic_ast::Lit::Bool(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// The variables known to be natural numbers, by level, each with its
+    /// data type.
+    fn nat_levels(&self, below: Lvl) -> Vec<(Lvl, usize)> {
+        let base = self.base;
+        self.nat_of.iter().enumerate().filter_map(|(i, d)| Some((base + i, (*d)?))).filter(|(l, _)| *l < below).collect()
+    }
+
+    /// A term with each call of a trait's method at an instance that is a
+    /// record written out, `(==) @Nat @instance`, made the field of that
+    /// record, `equal`: what running it does. (A method stays a call where
+    /// it is evaluated in a type, see [`Checker::opened`], so a test of a
+    /// natural number written with `==` would compute to nothing there.)
+    fn methods_of_instances(&self, c: &Core) -> Rc<Core> {
+        // (a copy of the top alone: what is under it is shared)
+        self.methods_in(&Rc::new(c.clone()), &mut METHOD_FUEL.clone(), &mut HashMap::new())
+    }
+
+    /// [`Walk::methods_of_instances`], each shared part once, by its address,
+    /// and what has none left as it was.
+    fn methods_in(&self, c: &Rc<Core>, fuel: &mut usize, done: &mut HashMap<*const Core, Rc<Core>>) -> Rc<Core> {
+        if let Some(d) = done.get(&Rc::as_ptr(c)) {
+            return d.clone();
+        }
+        let out = self.methods_here(c, fuel, done);
+        done.insert(Rc::as_ptr(c), out.clone());
+        out
+    }
+
+    fn methods_here(&self, c: &Rc<Core>, fuel: &mut usize, done: &mut HashMap<*const Core, Rc<Core>>) -> Rc<Core> {
+        if *fuel > 0 {
+            let (head, args) = super::follow::spine(c);
+            if let Core::Opaque(m, _) = head {
+                if let Some(k) = self.chk.method_field(*m) {
+                    let n = self.chk.definition(*m).map_or(0, |d| lambdas_of(&d.core).0);
+                    if let Some(field) = args.get(n.wrapping_sub(1)).filter(|_| n > 0).and_then(|dict| self.instance_field(dict, k)) {
+                        *fuel -= 1;
+                        let applied = args[n..].iter().fold(field, |f, a| Rc::new(Core::App(f, a.clone())));
+                        return self.methods_in(&applied, fuel, done);
+                    }
+                }
+            }
+        }
+        match &**c {
+            Core::App(g, a) => {
+                let (g2, a2) = (self.methods_in(g, fuel, done), self.methods_in(a, fuel, done));
+                if Rc::ptr_eq(g, &g2) && Rc::ptr_eq(a, &a2) { c.clone() } else { Rc::new(Core::App(g2, a2)) }
+            }
+            Core::Runtime(note, inner) => {
+                let i2 = self.methods_in(inner, fuel, done);
+                if Rc::ptr_eq(inner, &i2) { c.clone() } else { Rc::new(Core::Runtime(note.clone(), i2)) }
+            }
+            Core::Case(scrutinee, alts) => {
+                let s2 = self.methods_in(scrutinee, fuel, done);
+                let bodies: Vec<Rc<Core>> = alts.iter().map(|a| self.methods_in(&a.body, fuel, done)).collect();
+                if Rc::ptr_eq(scrutinee, &s2) && alts.iter().zip(&bodies).all(|(a, b)| Rc::ptr_eq(&a.body, b)) {
+                    return c.clone();
+                }
+                let alts = alts.iter().zip(bodies).map(|(a, body)| CaseAlt { body, ..a.clone() }).collect();
+                Rc::new(Core::Case(s2, Rc::new(alts)))
+            }
+            _ => c.clone(),
+        }
+    }
+
+    /// A value forced, and where it is a call of a trait's method at an
+    /// instance that is a record written out, that method of it, applied
+    /// (see [`Walk::methods_of_instances`]): as a default method of the
+    /// instance's is, which calls another of the trait's methods at it.
+    fn resolved(&self, v: Rc<Value>) -> Rc<Value> {
+        let mut v = self.chk.force(v);
+        for _ in 0..METHOD_FUEL {
+            let Value::Opaque(m, _, sp) = &*v else { break };
+            let Some(k) = self.chk.method_field(*m) else { break };
+            let n = self.chk.definition(*m).map_or(0, |d| lambdas_of(&d.core).0);
+            let Some(Elim::App(dict)) = sp.get(n.wrapping_sub(1)).filter(|_| n > 0) else { break };
+            let Value::Opaque(inst, _, isp) = &*self.chk.force(dict.clone()) else { break };
+            let Some(field) = self.instance_field_of(*inst, k).filter(|_| isp.is_empty()) else { break };
+            let method = self.chk.eval(&Env::empty(), &field);
+            v = self.chk.force(self.chk.apply_spine(method, &sp[n..]));
+        }
+        v
+    }
+
+    /// The field `k` of an instance given as a constant whose definition is
+    /// a record written out, with nothing from around it.
+    fn instance_field(&self, dict: &Core, k: usize) -> Option<Rc<Core>> {
+        let Core::Opaque(inst, _) = bare(dict) else { return None };
+        self.instance_field_of(*inst, k)
+    }
+
+    fn instance_field_of(&self, inst: usize, k: usize) -> Option<Rc<Core>> {
+        let d = self.chk.definition(inst).filter(|d| d.local == 0 && d.around.is_empty() && d.arity == 0)?;
+        let (head, args) = super::follow::spine(&d.core);
+        let Core::Opaque(ctor, _) = head else { return None };
+        let info = self.chk.ctors.get(ctor).filter(|i| self.chk.traits.contains(&i.data) && args.len() == i.params + i.fields)?;
+        args.get(info.params + k).cloned()
+    }
+
+    /// The least a test around here says the variable at `l`, of the
+    /// natural numbers `data`, is.
+    fn nat_floor(&self, l: Lvl, data: usize) -> u128 {
+        self.nat_facts.iter().filter(|(v, d, _)| *v == l && *d == data).map(|(.., k)| *k).max().unwrap_or(0)
+    }
+
+    /// What a test says of a natural number, on the branch where it gives
+    /// one `Bool` or the other: whatever the test is, it is tried with the
+    /// variable at each number from the least known, `0` at first, and
+    /// where it gives the same answer for each up to `k` (or for
+    /// [`NAT_TRIES`] of them), the variable is at least `k` where it gives the
+    /// other. So `i == 0` says `i` is at least 1 where it is `False`, and
+    /// `i > 0` says so where it is `True`, as do `not (i == 0)`, `isZero i`
+    /// and any test of a definition of the program's own that is seen to end:
+    /// nothing is trusted, it is computed. One that gives the same however
+    /// the variable is says nothing of it.
+    fn nat_floors(&self, test: &Core, lvl: Lvl) -> Vec<(NatFact, bool)> {
+        let levels = self.nat_levels(lvl);
+        if levels.is_empty() {
+            return Vec::new();
+        }
+        let test = &*self.methods_of_instances(test);
+        if self.tried(test, lvl, None).is_some() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (l, data) in levels {
+            let from = self.nat_floor(l, data);
+            let at = |k: u128| Some((l, NatSum::number(data, k).into_value()));
+            let Some(first) = self.tried(test, lvl, at(from)) else { continue };
+            let mut k = from + 1;
+            while k < from + NAT_TRIES && self.tried(test, lvl, at(k)) == Some(first) {
+                k += 1;
+            }
+            out.push(((l, data, k), !first));
+        }
+        out
+    }
+
+    /// `a` with the variable at `l`, of the natural numbers `data`, made
+    /// `k` more than a new variable: whether it is that variable plus less
+    /// than `k`, and so smaller than the variable at `l` was.
+    fn less_than_given(&self, a: &Core, lvl: Lvl, (l, data, k): NatFact) -> bool {
+        let fresh = super::value::vvar(lvl, "_");
+        let mut given = self.chk.to_nat(data, fresh);
+        given.constant = k;
+        let env = self.env_with(lvl, Some((l, given.into_value())));
+        let a = self.methods_of_instances(a);
+        let got = self.chk.to_nat(data, self.chk.sharing(|| self.resolved(self.chk.eval(&env, &a))));
+        let [(_, atom, 1)] = &got.atoms[..] else { return false };
+        got.constant < k && matches!(&*self.chk.force(atom.clone()), Value::Rigid(v, _, sp) if *v == lvl && sp.is_empty())
+    }
+
+    /// Of an argument that is no variable split out of a parameter: whether
+    /// it is a natural number less than one that is, where a test around
+    /// here says that one is at least a number: `i - 1` where `i == 0` is
+    /// `False`. It is computed with that one that number more than a new
+    /// variable, `S k` for `i`, and it is smaller if what it comes to is
+    /// that variable plus less: `S k - 1` is `k`. (Whatever `-` is: it is
+    /// computed, not trusted.)
+    fn nat_smaller(&self, a: &Core, lvl: Lvl) -> Origin {
+        if self.nat_facts.is_empty() || self.is_closed(a) {
+            return None;
+        }
+        self.nat_facts.iter().filter(|(.., k)| *k >= 1).find_map(|&(l, data, k)| {
+            let (p, _) = self.origin.get(l.checked_sub(self.base)?).copied().flatten()?;
+            self.less_than_given(a, lvl, (l, data, k)).then_some((p, Rel::Smaller))
+        })
+    }
+
+    /// Whether an argument is a natural number counted down from a variable
+    /// a parameter is, or is a piece of: one less than it, where it is the
+    /// successor of something (see [`Walk::nat_smaller`]). What a test that it
+    /// is not zero would have made smaller.
+    fn nat_decrement(&self, a: &Core, lvl: Lvl) -> bool {
+        if self.is_closed(a) || matches!(settled(a), Core::Var(..)) {
+            return false;
+        }
+        let known = |l: Lvl| self.origin.get(l - self.base).copied().flatten().is_some();
+        self.nat_levels(lvl).into_iter().any(|(l, data)| known(l) && self.less_than_given(a, lvl, (l, data, 1)))
+    }
+
     /// The summary of a call of a definition of `m` parameters with `args`.
     pub(super) fn summary(&mut self, m: usize, args: &[Option<&Core>], lvl: Lvl) -> Summary {
         let n = self.params;
@@ -923,10 +1198,20 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             }
         }
+        if self.found.counted == Counted::No
+            && (0..m).any(|j| origins[j].is_none() && args.get(j).copied().flatten().is_some_and(|a| self.nat_decrement(a, lvl)))
+        {
+            // (that one is smaller than it came, where it is, is looked for
+            // below; one that is not counts down with nothing to stop it)
+            let smaller = (0..m).any(|j| origins[j].is_none() && args.get(j).copied().flatten().and_then(|a| self.nat_smaller(a, lvl)).is_some());
+            if !smaller {
+                self.found.counted = Counted::NatDown;
+            }
+        }
         let from = |s: Slot, rel: Rel| place(s, n).map(|i| (i, rel));
         (0..slots(m))
             .map(|c| match slot(c, m) {
-                Slot::Param(j) => origins[j],
+                Slot::Param(j) => origins[j].or_else(|| args.get(j).copied().flatten().and_then(|a| self.nat_smaller(a, lvl))),
                 Slot::Down(j) => match (params[j], steps[j]) {
                     (Some(p), _) => from(Slot::Down(p), Rel::Same),
                     (_, Some((p, k))) if k < 0 && self.below_by(p, -k) => from(Slot::Down(p), Rel::Smaller),
@@ -953,9 +1238,16 @@ impl<'a, 'f> Walk<'a, 'f> {
     }
 
     fn under(&mut self, n: usize, origin: Origin, body: &Core, lvl: Lvl) {
+        self.under_nat(n, origin, None, body, lvl);
+    }
+
+    /// The same, the variables of a data type of natural numbers, if `nat`.
+    fn under_nat(&mut self, n: usize, origin: Origin, nat: Option<usize>, body: &Core, lvl: Lvl) {
         self.origin.extend(std::iter::repeat_n(origin, n));
+        self.nat_of.extend(std::iter::repeat_n(nat, n));
         self.term(body, lvl + n);
         self.origin.truncate(self.origin.len() - n);
+        self.nat_of.truncate(self.nat_of.len() - n);
     }
 
     /// Whether a term mentions a member of the group, as only such a term
@@ -1010,7 +1302,9 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
         let mut facts = self.facts.clone();
         facts.sort_unstable();
-        let known = (self.origin.clone(), self.splits.clone(), facts, self.credit);
+        let mut nat_facts = self.nat_facts.clone();
+        nat_facts.sort_unstable();
+        let known = (self.origin.clone(), self.splits.clone(), facts, nat_facts, self.credit);
         if !self.walked.insert((c, lvl, known)) {
             return;
         }
@@ -1058,6 +1352,11 @@ impl<'a, 'f> Walk<'a, 'f> {
                 let whole = self.origin_of(scrutinee, lvl);
                 let o = whole.map(|(p, _)| (p, Rel::Smaller));
                 let test = self.condition(scrutinee, lvl);
+                let nat_tests = if alts.iter().any(|a| matches!(a.head, super::core::Head::Bool(_))) {
+                    self.nat_floors(scrutinee, lvl)
+                } else {
+                    Vec::new()
+                };
                 for alt in alts.iter() {
                     if let super::core::Head::Con(c) = alt.head {
                         self.splits.push((c, (lvl..lvl + alt.vars.len()).collect(), whole));
@@ -1069,7 +1368,20 @@ impl<'a, 'f> Walk<'a, 'f> {
                     }
                     .filter(|f| !self.facts.contains(f));
                     self.facts.extend(fact);
-                    self.under(alt.vars.len(), o, &alt.body, lvl);
+                    let before = self.nat_facts.len();
+                    if let super::core::Head::Bool(b) = alt.head {
+                        self.nat_facts.extend(nat_tests.iter().filter(|(.., on)| *on == b).map(|(f, _)| *f));
+                    }
+                    // (what a successor holds is of its type)
+                    let nat = match alt.head {
+                        super::core::Head::Con(c) if alt.vars.len() == 1 => match self.chk.nat_role(c) {
+                            super::nats::NatRole::Succ(d) => Some(d),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    self.under_nat(alt.vars.len(), o, nat, &alt.body, lvl);
+                    self.nat_facts.truncate(before);
                     if fact.is_some() {
                         self.facts.pop();
                     }
@@ -1090,6 +1402,28 @@ impl<'a, 'f> Walk<'a, 'f> {
                 // applied gives is what its body does, but what it is given
                 // it may observe as often as it likes)
                 let mut given = None;
+                // (a thunk is a `cocase` with one destructor, `force`: what
+                // `delay`'s function gives is observed once more than the
+                // thunk, and what `force` is given once more than what it
+                // gives)
+                if let Core::Opaque(u, _) = head {
+                    let native = self.chk.natives.get(u).map(|n| n.native);
+                    match (native, args.last().map(|f| bare(f))) {
+                        (Some(Native::ThunkDelay), Some(Core::Lam(_, body))) if args.len() == 2 => {
+                            self.term(args[0], lvl);
+                            self.found.corecursive |= credit.is_some();
+                            self.credit = credit.map(|k| k + 1);
+                            self.under(1, None, body, lvl);
+                            self.credit = credit;
+                            return;
+                        }
+                        (Some(Native::ThunkForce), Some(t)) if args.len() == 2 => {
+                            self.term(args[0], lvl);
+                            return self.term_at(credit.map(|k| k - 1), t, lvl);
+                        }
+                        _ => {}
+                    }
+                }
                 if let Core::Opaque(u, _) = head {
                     let member = match self.callees {
                         Callees::Group(index, arities) => index.get(u).map(|&to| (to, arities[to])),
@@ -1148,6 +1482,14 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Core::Error => {}
         }
     }
+}
+
+/// A term without the notes on it, which mean nothing here.
+fn bare(mut c: &Core) -> &Core {
+    while let Core::Runtime(Note::Binds { .. } | Note::At(_), inner) = c {
+        c = inner;
+    }
+    c
 }
 
 /// A term without what is run before it (see [`super::judging`]).

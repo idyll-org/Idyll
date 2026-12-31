@@ -1,0 +1,6 @@
+-- spec: §14.9.9 arraySet arrayPush arrayConcat
+-- expect: value (#[1; 20; 3], #[1; 2; 3], #[1; 2; 3; 4], #[1; 2; 3; 1; 2; 3]) : (Array Int, Array Int, Array Int, Array Int)
+xs : Array Int
+xs = arrayFromList (1 :: 2 :: 3 :: Nil)
+
+(arraySet xs 1 20, xs, arrayPush xs 4, arrayConcat xs xs)

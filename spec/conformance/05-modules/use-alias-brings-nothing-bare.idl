@@ -1,0 +1,9 @@
+-- spec: §5.6.1
+-- expect: reject rename
+module A where
+  x : Int
+  x = 1
+
+use A as B
+
+x

@@ -1,0 +1,6 @@
+-- spec: §9.8.3 E-Handle
+-- expect: value 6
+effect Ask where
+  ask : (n : [] Int) -> Int
+
+handle ask 3 with ask n k -> k (n + n)

@@ -119,6 +119,7 @@ const RENAMER: &[&str] = &[
     "x = includeStr \"../said\"",
     "x = includeStr \"latin-1.txt\"",
     "x = includeStr \"/dev/null\"",
+    "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = 0\n  | otherwise = n\npick _ n = 7",
 ];
 
 /// The passes, each with its programs, in the snapshot `read-<pass>`.

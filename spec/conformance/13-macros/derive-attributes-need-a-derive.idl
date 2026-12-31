@@ -1,0 +1,5 @@
+-- spec: §13.8.3
+-- expect: reject parse
+data Tok = @token("+") Plus
+
+0

@@ -213,6 +213,57 @@ fn codata_runs_as_native_code() {
     runs(src, "", "7");
 }
 
+/// What a `case` gives is of a type that an alternative may only say by what
+/// is matched there: `\_ -> x` is an `Int -> Of t` where `t` is `T0`, so an
+/// `Int -> Int`. A call at `T1` was taken to give the function it was given,
+/// and what came back, a number, was read as one.
+#[test]
+fn what_one_alternative_gives_is_said_where_it_is_so() {
+    let of = "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\n";
+    for f in [
+        "f t x = ((case t of { T0 -> \\_ -> x; T1 -> x }) : Int -> Int) 0",
+        "f t x = ((case t of { T1 -> x; T0 -> \\_ -> x }) : Int -> Int) 0",
+        "f t x = let (a, _) = ((case t of { T0 -> (x, 1); T1 -> (x 0, 1) }) : (Int, Int)) in a",
+        "f t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0",
+    ] {
+        runs(&format!("{of}f : (t : Tag) -> Of t -> Int\n{f}\n\n(f T1 (\\n -> n + 6), f T0 5)\n"), "", "(6, 5)");
+    }
+}
+
+/// A function defined in what a value is piped to finds what it is defined
+/// under where it is, though the value is computed first and is there too:
+/// `m` was the piped value, of whatever type it had.
+#[test]
+fn what_is_piped_to_a_local_function_is_not_what_it_is_defined_under() {
+    let piped = "(if n == 5 then 3 else 1) |> ";
+    for (f, calls, answer) in [
+        // (two equations, so that it is a recursive definition's)
+        ("f : Int -> Int\nf n = PIPED(let { m = n; g : Int -> Int -> Int; g x 7 = x; g x y = m } in g 0)", "(f 5, f 2)", "(5, 2)"),
+        // compared, which stopped the compiler: "this is the compiler's mistake"
+        ("f : Int -> Int\nf n = PIPED(let { (p, q) = (0, n); g : Int -> Int; g _ | p == 8 = 9 | True = q } in \\_ -> g 0)", "f 2", "2"),
+        ("f : Bool -> Int -> Int\nf b n = PIPED(let { c = b; g : Int -> Int -> Int; g x 7 = x; g x y = if c then x else y } in g 0)", "(f True 5, f False 5)", "(0, 3)"),
+        // one pipe in another, and in a function of it
+        (
+            "f : Int -> Int\nf n = PIPED(let { m = n; g : Int -> Int -> Int; g a 0 = m; g a k = a * 10 + m } in (if m == 5 then 2 else 1) |> (let { q = m + 1; h : Int -> Int -> Int -> Int; h a 0 z = q + z; h a k z = q * 100 + g a z } in h 6))",
+            "(f 5, f 1)",
+            "(665, 261)",
+        ),
+        (
+            "f : Int -> Int\nf n = PIPED(let { m = n * 100; g : Int -> Int -> Int; g a 0 = a; g a k = (if k > 2 then 1 else 0) |> (let { p = m + a; go : Int -> Int -> Int; go b 9 = b; go b j = b + p + m + j } in go k) } in g 7)",
+            "(f 5, f 1)",
+            "(1011, 208)",
+        ),
+        // whose type names what it is defined under
+        (
+            "f : Int -> String\nf n = PIPED(let { m = n; h : {b : Type} -> b -> b -> Int -> b; h x z k = let { go : b -> Int -> b; go y 9 = y; go y j = if j == m then x else z } in go z k } in h \"a\" \"b\")",
+            "f 1 ++ f 5",
+            "\"ab\"",
+        ),
+    ] {
+        runs(&format!("{}\n\n{calls}\n", f.replace("PIPED", piped)), "", answer);
+    }
+}
+
 // --- known bugs -------------------------------------------------------------------------
 
 /// The runner tells a program's answer from what it printed by a U+001E in

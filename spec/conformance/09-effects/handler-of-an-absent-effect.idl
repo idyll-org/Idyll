@@ -1,0 +1,6 @@
+-- spec: §9.8.2 H4
+-- expect: value 5
+effect Ask where
+  ask : () -> Int
+
+handle 5 with ask _ k -> k 2

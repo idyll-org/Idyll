@@ -1,0 +1,8 @@
+-- spec: §8.10.2 G-LinInst; §8.10.1 G-LinArg
+-- expect: value (#[1; 0], 7)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+wrap : (m : MArray Int) -> (MArray Int, Int)
+wrap m = (m, 7)
+
+case wrap (new 2 0) of (m, n) -> (freeze (write m 0 1), n)

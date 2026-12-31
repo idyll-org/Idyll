@@ -2323,6 +2323,8 @@ impl Checker {
         // (the function of an application is no call of its own)
         let head = std::mem::take(&mut self.in_head);
         let once_here = std::mem::take(&mut self.once_here);
+        // `a ++ b`: what is said of it from here, for a hint if it joins lists
+        let joining = joins_strings(t).then(|| self.errors.len());
         // headed by a name with several meanings: the one that fits
         if let Some(elaborated) = self.overloaded(ctx, t, None) {
             return self.placed_call(ctx, t, head, elaborated);
@@ -2738,8 +2740,26 @@ impl Checker {
                 (c, ty, Usage::none())
             }
         };
+        if let Some(said) = joining {
+            self.hint_join_lists(said);
+        }
         let result = self.placed_call(ctx, t, head, result);
         self.recorded(ctx, nid, result)
+    }
+
+    /// `++` is the strings' alone: where one of the mismatches said since
+    /// `said` is a list given it, say how lists are joined, once.
+    fn hint_join_lists(&mut self, said: usize) {
+        let Some(&list) = self.prelude.get("List") else { return };
+        let of_list = |ty: &Rc<Core>| matches!(&**head_of(ty), Core::Opaque(d, _) if *d == list);
+        let first = self.errors[said..].iter_mut().find(|e| matches!(&e.kind, TypeErrorKind::Mismatch { actual, .. } if of_list(actual)));
+        if let Some(e) = first {
+            e.notes.push(
+                "`++` joins strings: join two lists with `append` from `Std.Collections.List` \
+                 (`use Std.Collections.List as L`, then `L.append xs ys`), or a list of lists with `L.concat`"
+                    .into(),
+            );
+        }
     }
 
     /// An application elaborated, at where it was written if it is a call
@@ -2785,6 +2805,17 @@ impl Checker {
                 self.force(f.clone())
             }
             _ => f_ty,
+        };
+        // (a thunk of a function, forced to be applied)
+        let (f_c, f_ty) = match self.thunk_of(&f_ty) {
+            Some(inner) => match self.forced(ctx, f_c.clone(), &inner) {
+                Some(forced) => {
+                    self.thunked.insert(node, false);
+                    (forced, self.force(inner))
+                }
+                None => (f_c, f_ty),
+            },
+            None => (f_c, f_ty),
         };
         let param = match &*f_ty {
             Value::Pi { name, .. } => name.clone(),
@@ -3250,24 +3281,28 @@ impl Checker {
                     // (a function to be called once, where it may be called again)
                     self.error_in(ctx, nid, TypeErrorKind::CalledOnce { holds: None });
                     (Rc::new(Core::Error), usage)
-                } else if self.subtype(ctx.lvl, actual.clone(), expected.clone())
-                    || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
-                {
-                    if once {
-                        self.arg_once = true;
-                    }
-                    (core, usage)
-                } else if self.postpone(ctx, &actual, &expected, nid) {
-                    (core, usage)
                 } else {
-                    let e = self.quote(ctx.lvl, expected.clone());
-                    let a = self.quote(ctx.lvl, actual);
-                    self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
-                    // An ill-typed term is never evaluated.  A definition's
-                    // value is computed eagerly, and one that fails to check
-                    // may not terminate: a universe mismatch is exactly how
-                    // a looping term like Girard's paradox gets stopped.
-                    (Rc::new(Core::Error), usage)
+                    // (put off, or forced, where the two differ by a thunk)
+                    let (core, actual, usage) = self.thunked(ctx, nid, core, actual, &expected, usage);
+                    if self.subtype(ctx.lvl, actual.clone(), expected.clone())
+                        || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
+                    {
+                        if once {
+                            self.arg_once = true;
+                        }
+                        (core, usage)
+                    } else if self.postpone(ctx, &actual, &expected, nid) {
+                        (core, usage)
+                    } else {
+                        let e = self.quote(ctx.lvl, expected.clone());
+                        let a = self.quote(ctx.lvl, actual);
+                        self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
+                        // An ill-typed term is never evaluated.  A definition's
+                        // value is computed eagerly, and one that fails to check
+                        // may not terminate: a universe mismatch is exactly how
+                        // a looping term like Girard's paradox gets stopped.
+                        (Rc::new(Core::Error), usage)
+                    }
                 }
             }
         };
@@ -4037,6 +4072,13 @@ fn emptied_under(c: &Rc<Core>, lambdas: usize) -> Rc<Core> {
         Core::Lam(x, body) if lambdas > 0 => Rc::new(Core::Lam(x.clone(), emptied_under(body, lambdas - 1))),
         _ => Rc::new(Core::Lit(Lit::Unit)),
     }
+}
+
+/// Whether a term is `a ++ b`, of the primitive that joins strings.
+fn joins_strings(t: &hir::Term) -> bool {
+    let TermKind::App(f, _) = &t.kind else { return false };
+    let TermKind::App(op, _) = &f.kind else { return false };
+    matches!(&op.kind, TermKind::Var(x) if x.unique == Some(Prim::StrAppend.unique()))
 }
 
 /// What an application is of.

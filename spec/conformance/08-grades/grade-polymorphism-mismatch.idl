@@ -1,0 +1,8 @@
+-- spec: §8.2.4 G-FitsPoly
+-- expect: reject grade
+@linear
+
+once : {r : Grade} -> (Int [r] -> Int) [2] -> Int [r] -> Int
+once [f] [x] = f [x] + f [x]
+
+0

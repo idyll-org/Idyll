@@ -173,7 +173,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 
 | Keys | What they do |
 |---|---|
-| `j` `k`, `↓` `↑` | The next or the last line, in text or a cell. |
+| `j` `k`, `↓` `↑` | The next or the last line, in text or a cell. A cell gone into is shown whole, when it fits on the screen; past the last line, the notebook is scrolled to its end. |
 | `Ctrl-d` `Ctrl-u`, `PgDn` `PgUp` | Scroll half a screen, the cursor going with it. |
 | `i`, `a`, `o` | Type before or after the cursor, or on a new line below it, in text or a cell. |
 | `Esc` | Back to normal mode; in normal mode, drop what is selected. |
@@ -182,13 +182,17 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space c t` | New text after the cursor's paragraph or cell, its placeholder selected for `c` to change. |
 | `Space c k` | Keep the last entry at the prompt as a cell after the cursor's paragraph or cell: code if it declared something, `eval` if not. |
 | `Space c o` | Edit the cursor's cell in `$VISUAL` or `$EDITOR`. |
+| `Space c d`, `Space c u` | Delete the cursor's cell, its output with it; bring back the cell deleted last. |
 | `Space n` | A new notebook, in the notebooks folder. |
 | `Space e` | Show the file tree, and go to it, or hide it. |
-| `Space f` | Open a file by name, from a picker that floats over the notebook. |
+| `Space f` | Open a file by name, from a picker that floats over the notebook: beside the notebooks open already, as a buffer, as Helix opens one. |
+| `g n` `g p`, `:bn` `:bp` | The next or the last notebook open, each as it was left; the header says which of how many open it is. What `y` copied goes with you, for `p` there. |
+| `Space b` | Choose among the notebooks open, from a picker. |
+| `:bc` | Close this notebook (saved already), and show the next open. |
 | `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
 | `Space i` | The cursor's cell at each stage of the compiler, in the side pane. |
 | `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
-| `Space r` | Run the cursor's `eval` cell. |
+| `Space r` | Run the cursor's `eval` cell (elsewhere it says why nothing ran). |
 | `Space R` | Run every `eval` cell, in order. |
 | `Space g g` | The goals pane, beside the notebook, with the keys. |
 | `Space g p` | Proof search on the goal chosen in the goals pane (or the first in the cursor's cell), the terms the checker takes offered in a picker. |
@@ -249,6 +253,12 @@ prompt. What each came to, as the REPL prints it, is written into the file
 as the cell's ```` ```output HASH ```` block, `HASH` a short hash of the
 code cells, the `eval` cells before it and the cell itself.
 
+When the code has an error, the run and the prompt still see the rest of
+it: each top-level declaration an error is in (a function's signature and
+its equations together) is left out, again until what is left checks, and
+an `eval` cell that fails says which declarations were left out. The error
+itself is still shown where it is.
+
 The prompt has a session of its own over the same code, which keeps what is
 entered as `idyll repl` does.
 
@@ -269,7 +279,10 @@ selected, `c` does that and inserts, `y` copies, `p` `P` paste after and
 before, `u` `U` undo and redo, `i` `a` `I` `A` insert, `o` `O` open a line
 below or above, `K` says what the name at the cursor is, `gd` goes to its
 definition, `Space l` is the language menu, and `Esc` drops what is
-selected. In insert mode keys type, the arrows move (and cross into the
+selected. `v` is select mode, as Helix's: each move then takes the
+selection along (`j` `k` stay in the cell), `y` `d` `c` act on what is
+selected and go back to normal mode, and `v` or `Esc` go back too (`Esc`
+dropping the selection); the status line says `SELECT`. In insert mode keys type, the arrows move (and cross into the
 text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
 the last one (in a cell, two more after `=` or the word `where`, `of` or
 `let`), `Tab` is two
@@ -317,7 +330,7 @@ or else the first name the cell declares. The next key puts the card away;
 
 **Go to definition.** `gd` in a cell, in normal mode (or `Space l d`
 there), moves the cursor to where the name at it is defined: in this
-notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened; and
+notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened beside this one (`g p` comes back); and
 anywhere else, Std or the prelude say, the status line says where
 (`path:line`).
 
@@ -498,7 +511,9 @@ completion while typing, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the
 debugger, packaging and the GUI. The cursor edits one cell or stretch of
 text at a time, and what `u` would undo is forgotten when it moves into
-another (coming back too); what `y` copied goes with it. Hover and go to definition read a notebook in a package's folder
+another (coming back too); what `y` copied goes with it, and to another notebook open. What is
+selected stays selected after `y`, as in Helix, until `Esc`.
+Copying reaches the notebooks open here, not the system's clipboard. Hover and go to definition read a notebook in a package's folder
 on its own, with Std, as the language server reads a file that is none
 of the package's modules, so a name of the package's own is not found
 there yet; and going to a definition in another notebook

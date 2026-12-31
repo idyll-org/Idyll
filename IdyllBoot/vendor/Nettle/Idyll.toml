@@ -1,0 +1,6 @@
+[package]
+name = "Nettle"
+version = "0.2.1"
+
+[dependencies]
+UnicodeWidth = { path = "../UnicodeWidth" }

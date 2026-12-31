@@ -39,6 +39,7 @@ use Cfg.CfgAttr.*
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
+use Std.Bool (not)
 
 -- ---------------------------------------------------------------------------
 -- Parsers
@@ -61,12 +62,19 @@ data Fixity = Fixity Assoc Int
 -- `within` is put before the place a name is made from (an instance's, a
 -- section's): nothing in a module's own text, and `T:0:` in what a derive
 -- wrote, the first of type `T`'s (`parse_derived`'s `WITHIN`).
+--
+-- `place` says where in the module's file a token starting at a byte of
+-- `src` is, as such a name says it (`in_file`): the byte itself; but in a
+-- module macros wrote into, which is read from a text of its own (the
+-- expander's `readable`), where the compiler has the token, after where
+-- the module's file starts, whether the file has it or a macro wrote it.
 record Env = {
   src : String,
   toks : Vector Tok,
   fixities : List (String, Fixity),
   cfg : Cfg,
-  within : String
+  within : String,
+  place : Int -> Int
 }
 
 -- A parse: nothing, or what it made, where it stopped, and how many errors
@@ -224,17 +232,18 @@ end : P ()
 end = \e i n -> if i >= V.len e.toks then Yes () i n else No
 
 -- Where the next token starts, as a name made from it says it
--- (`in_file`): after `within`.
+-- (`in_file`): after `within`, where `place` says it is.
 @pub
 hereNamed : P String
 hereNamed =
-  \e i n -> case here e i n of { Yes at j m -> Yes (e.within ++ showInt at) j m; No -> No }
+  \e i n ->
+    case here e i n of { Yes at j m -> Yes (e.within ++ showInt (e.place at)) j m; No -> No }
 
 -- Where the next token starts, and what is put before it in a name made
 -- from it (`within`).
 @pub
 hereWithin : P (String, Int)
-hereWithin = \e i n -> case here e i n of { Yes at j m -> Yes (e.within, at) j m; No -> No }
+hereWithin = \e i n -> case here e i n of { Yes at j m -> Yes (e.within, e.place at) j m; No -> No }
 
 -- `p`, and where what it read starts and ends in the source.
 @pub
@@ -1181,31 +1190,77 @@ foldApps f (a :: rest) = foldApps (app f a) rest
 withWhere : Rhs -> Maybe (List Line) -> Rhs
 withWhere r Nothing = r
 withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
+withWhere (Guarded gs) (Just ls) = guardedWhere (anyList (lineBinds "otherwise") ls) gs ls
+withWhere Impossible (Just ls) = Impossible
+-- (a `with`'s equations have `where`s of their own)
+withWhere (With s cs) (Just ls) = With s cs
+
+-- Guards with what a `where` defines in scope; `own`: whether the `where`
+-- binds `otherwise`, a name, not a keyword: the prelude's holds, but one
+-- the `where` binds is whatever it says.
+--
 -- When the last guard always holds, the next equation is never tried, so
 -- the guards are an `if` chain, and the `where` is put around it once:
 -- what it binds is computed once, before the first guard, not again in
 -- each guard.
-withWhere (Guarded gs) (Just ls)
-  | lastGuardHolds gs = Plain (letLines Nil ls (guardChain gs))
+guardedWhere : Bool -> List (Term, Term) -> List Line -> Rhs
+guardedWhere own gs ls
+  | lastGuardHolds own gs =
+    -- `otherwise` stays, as the guard over the whole chain: the parser
+    -- can't tell that it is the prelude's, and where it is a parameter (or
+    -- any other local) that is false, the next equation is tried. The
+    -- prelude's is seen to hold, and costs nothing at run time.
+    let body = letLines Nil ls (guardChain gs)
+    in case lastGuard gs of
+      Just (Var x) -> Guarded ((Var x, body) :: Nil)
+      _ -> Plain body
   | otherwise =
     let binds = anyList isBindLine ls
     in Guarded (mapList (\(g : (Term, Term)) ->
       case g of {
         (c, b) ->
-          (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
-withWhere Impossible (Just ls) = Impossible
--- (a `with`'s equations have `where`s of their own)
-withWhere (With s cs) (Just ls) = With s cs
+          (if binds and alwaysHolds own c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
 
 isBindLine : Line -> Bool
 isBindLine (Line.Bind q v) = True
 isBindLine _ = False
 
--- Whether the last of some guards always holds.
-lastGuardHolds : List (Term, Term) -> Bool
-lastGuardHolds Nil = False
-lastGuardHolds ((c, b) :: Nil) = alwaysHolds c
-lastGuardHolds (g :: rest) = lastGuardHolds rest
+-- Whether a line of a `let` block or a `where` clause binds `x`.
+lineBinds : String -> Line -> Bool
+lineBinds x (Line.Decl (Def f ps ty r)) = f == x
+lineBinds x (Line.Decl (Sig f t)) = False
+lineBinds x (Line.Decl (Native f t)) = False
+lineBinds x (Line.Bind q v) = patBinds x q
+
+-- Whether a pattern binds `x`.
+patBinds : String -> Pat -> Bool
+patBinds x (Bind (Param n e g t)) = n == x
+patBinds x Wild = False
+patBinds x (Pat.Lit l) = False
+-- (a lower-case name with nothing after it is a variable)
+patBinds x (Con c Nil) = c == x
+patBinds x (Con c qs) = anyList (patBinds x) qs
+patBinds x (As n q) = n == x or patBinds x q
+patBinds x (Dot t) = False
+patBinds x (Seq qs) = anyList (patBinds x) qs
+patBinds x (Pat.Record r fs) =
+  anyList (\(f : (String, Pat)) -> case f of { (y, q) -> patBinds x q }) fs
+patBinds x (Pat.Implicit i q) = patBinds x q
+patBinds x (Pat.Proj d) = False
+
+-- Whether the last of some guards always holds, given whether the `where`
+-- binds `otherwise`.
+lastGuardHolds : Bool -> List (Term, Term) -> Bool
+lastGuardHolds own gs =
+  case lastGuard gs of
+    Just c -> alwaysHolds own c
+    Nothing -> False
+
+-- The last of some guards.
+lastGuard : List (Term, Term) -> Maybe Term
+lastGuard Nil = Nothing
+lastGuard ((c, b) :: Nil) = Just c
+lastGuard (g :: rest) = lastGuard rest
 
 -- Guards whose last one always holds, as the `if` chain they are:
 -- `| g = a | h = b | otherwise = c` is
@@ -1218,12 +1273,13 @@ guardChain ((c, b) :: rest) =
     c
     (Alt (Pat.Lit (Lit.Bool True)) (Plain b) :: Alt (Pat.Lit (Lit.Bool False)) (Plain (guardChain rest)) :: Nil)
 
--- A guard that always holds, `True` or `otherwise`: left as it is where a
--- pattern is bound, so that it is still seen to hold.
-alwaysHolds : Term -> Bool
-alwaysHolds (Term.Lit (Lit.Bool True)) = True
-alwaysHolds (Var "otherwise") = True
-alwaysHolds _ = False
+-- A guard that always holds, `True` or `otherwise` (unless the `where`
+-- binds `otherwise`, `own`): left as it is where a pattern is bound, so
+-- that it is still seen to hold.
+alwaysHolds : Bool -> Term -> Bool
+alwaysHolds own (Term.Lit (Lit.Bool True)) = True
+alwaysHolds own (Var x) = x == "otherwise" and not own
+alwaysHolds own _ = False
 
 -- `= e`, or guards, then perhaps `where` and a block.
 plainRhs : P Rhs

@@ -1,0 +1,13 @@
+-- spec: §12.3.4 evaluation contexts; §12.4.1 R-Beta
+-- expect: output
+-- | function
+-- | argument
+-- | 6
+say : String -> Int ! Console
+say s = let u = putStrLn s in 3
+
+double : () -> (Int -> Int) ! Console
+double u = let v = putStrLn "function" in \x -> x * 2
+
+main : () -> () ! Eff
+main () = printInt (double () (say "argument"))
