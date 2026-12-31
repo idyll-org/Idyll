@@ -716,7 +716,7 @@ fn a_std_value_only_a_solved_argument_carries_still_links_std() {
     let src = "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\n\n\
                data Is : Nat -> Type where\n  It : Is (S Z)\n\n\
                pick : {n : [] Nat} -> Is n -> Nat\npick {n} _ = n\n\npick Is.It\n";
-    assert_eq!(value(src), "S Z");
+    assert_eq!(value(src), "1");
 }
 
 /// Maps and sets, and an order other than the usual one, for `Int`.

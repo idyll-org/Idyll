@@ -24,7 +24,7 @@ use Value.Elim (App, Unbox)
 use Value as V
 use State (Tc, Checks, Ctx, CtorInfo, DtorInfo)
 use State as T
-use Eval (force, eval, quote, apply, constantOf)
+use Eval (force, eval, quote, apply, constantOf, natZeroSucc)
 use Unify (sortOf)
 use Elab (Signature, hiddenIn, holdsAny, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
 use Elab.Signature.*
@@ -155,8 +155,26 @@ ctorsOf t ctx (d :: rest) ((ks, indices) :: kinds) shapes =
           in case dtorsOfData t ctx params d ks d.hctors 0 shape0 of
             (ctx2, shape) -> ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
     else (case ctorsOfData t ctx params d ks indices d.hctors 0 shape0 of
-      (ctx2, shape) -> let _ = declareSeq t d in ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
+      (ctx2, shape) ->
+        let _ = markNat t (idUnique d.hname)
+            _ = declareSeq t d
+        in ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
 ctorsOf t ctx datas kinds shapes = (ctx, shapes)
+
+-- A type of natural numbers' zero and successor, known once every
+-- constructor is declared: what is made of them is shown as the number it
+-- counts (`ciNat`).
+markNat : Tc -> Int -> () ! Checks
+markNat t d =
+  case natZeroSucc t d of
+    Just (z, s) -> setRef t.ctors (natCtor z (natCtor s (getRef t.ctors)))
+    Nothing -> ()
+
+natCtor : Int -> Map Int CtorInfo -> Map Int CtorInfo
+natCtor u ctors =
+  case M.lookup u ctors of
+    Just info -> M.insert u { info | ciNat = True } ctors
+    Nothing -> ctors
 
 -- Whether a codata type's destructor binds a type after the value it
 -- observes, `Walk : Tree -> {a : Type} -> ..`: then the type is large.
@@ -315,7 +333,8 @@ ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
                 ciTag = tag,
                 ciParams = V.lengthL d.hparams + implicit,
                 ciFields = fields,
-                ciOpens = fieldOpens t shape2 c cshape fields
+                ciOpens = fieldOpens t shape2 c cshape fields,
+                ciNat = False
               }) (getRef t.ctors))
               else ())
       in ctorsOfData t ctx2 params d ks indices rest (tag + 1) shape2

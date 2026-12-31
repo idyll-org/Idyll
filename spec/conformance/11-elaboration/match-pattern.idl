@@ -1,5 +1,5 @@
 -- spec: §11.14 El-MatchPattern
--- expect: value ("two", "many", S (S (S (S Z)))) : (String, String, Nat)
+-- expect: value ("two", "many", 4) : (String, String, Nat)
 data Nat = Z | S Nat
 
 use Nat.*

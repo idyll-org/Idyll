@@ -4789,7 +4789,8 @@ ctorInfo t c =
         ciTag = 0,
         ciParams = 0,
         ciFields = 0,
-        ciOpens = Nil
+        ciOpens = Nil,
+        ciNat = False
       }
 
 -- The first problem has won: its right-hand side checked, its names bound.

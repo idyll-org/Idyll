@@ -826,7 +826,7 @@ the bytes it wrote to standard error, and its **ending**:
 
 | The run | Ending | Conformance header (§1.5) |
 | --- | --- | --- |
-| ends in `⟨v, σ⟩` | **returned** `v`; its answer is `v` as the REPL shows it (`show`, `lib.rs:1208–1297`; §14.8.5), or nothing for a function, a type, a cell, a thunk or a `cocase` | `value V`, `output` |
+| ends in `⟨v, σ⟩` | **returned** `v`; its answer is `v` as the REPL shows it (`show`, `lib.rs:1211–1312`; §14.8.5), or nothing for a function, a type, a cell, a thunk or a `cocase` | `value V`, `output` |
 | ends in `exit n` | **exited** with status `n` | `exit N` |
 | ends in `stop m` | **stopped** by an error of its own (division or remainder by zero, an index out of bounds, `arrayPop` of an empty array, `charFromCode` of a non-scalar, `Test.fail`, a refused operation, a second one-shot resumption [D-12.1], the stops of §14.11.2) | `stop` |
 | is infinite | **does not end** (divergence) | none: not testable |

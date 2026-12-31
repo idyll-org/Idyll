@@ -156,7 +156,9 @@ record Nested = {
 }
 
 -- What is known of a constructor: its name, data type, tag, how many
--- (erased) parameters come before its fields, and how many fields.
+-- (erased) parameters come before its fields, and how many fields; and
+-- whether it is the zero or the successor of a type of natural numbers,
+-- whose values are shown as the numbers they count (the Rust `nat`).
 @pub
 record CtorInfo = {
   ciName : String,
@@ -164,7 +166,8 @@ record CtorInfo = {
   ciTag : Int,
   ciParams : Int,
   ciFields : Int,
-  ciOpens : List Bool
+  ciOpens : List Bool,
+  ciNat : Bool
 }
 
 -- An elaborated recursive definition (the Rust `RecDef`): its unique, name,

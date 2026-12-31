@@ -154,7 +154,7 @@
       "kind": "fix",
       "name": "len",
       "want": "{n : [] Nat} -> {a : Type} -> Vec n a -> Nat",
-      "tests": [["len (Cons 1 (Cons 2 Nil))", "S (S Z) : Nat"], ["len (Cons True Nil)", "S Z : Nat"], ["len (Cons 1 (Cons 2 (Cons 3 Nil)))", "S (S (S Z)) : Nat"]],
+      "tests": [["len (Cons 1 (Cons 2 Nil))", "2 : Nat"], ["len (Cons True Nil)", "1 : Nat"], ["len (Cons 1 (Cons 2 (Cons 3 Nil)))", "3 : Nat"]],
       "hints": [
         "The error says `n` has grade 0 but is used once: erased, it isn't there to give back.",
         "Give the binder a grade that lets it be used: `{n : [] Nat}`. Keep `{a : Type}` written after it: `{n}` takes the first implicit argument."
@@ -267,7 +267,7 @@
       "kind": "define",
       "name": "filter",
       "want": "{n : Nat} -> {a : Type} -> (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)",
-      "tests": [["first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "S (S Z) : Nat"], ["first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "Z : Nat"], ["case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "2 :: 3 :: Nil : List Int"], ["case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "1 :: 2 :: Nil : List Int"]],
+      "tests": [["first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "2 : Nat"], ["first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "0 : Nat"], ["case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "2 :: 3 :: Nil : List Int"], ["case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "1 :: 2 :: Nil : List Int"]],
       "hints": [
         "Match the vector: `filter p Nil = ..` and `filter p (Cons x xs) = ..`. `filter p Nil` keeps nothing: the length `Z`, and `Nil`.",
         "For `Cons x xs`, filter `xs` first and take the result apart: `case filter p xs of`, then `Sigma k ys -> ..`. Then keep `x` or not: guards, `| p x -> ..` and `| otherwise -> ..`, choose."
@@ -299,7 +299,7 @@
       "kind": "define",
       "name": "minus",
       "want": "(n m : Nat) -> (p : [0] LTE m n) -> Nat",
-      "tests": [["minus (S (S (S Z))) (S Z) (Succ Zero)", "S (S Z) : Nat"], ["minus (S (S (S Z))) (S (S Z)) (Succ (Succ Zero))", "S Z : Nat"], ["minus (S (S Z)) Z Zero", "S (S Z) : Nat"], ["minus (S (S Z)) (S (S Z)) (Succ (Succ Zero))", "Z : Nat"]],
+      "tests": [["minus (S (S (S Z))) (S Z) (Succ Zero)", "2 : Nat"], ["minus (S (S (S Z))) (S (S Z)) (Succ (Succ Zero))", "1 : Nat"], ["minus (S (S Z)) Z Zero", "2 : Nat"], ["minus (S (S Z)) (S (S Z)) (Succ (Succ Zero))", "0 : Nat"]],
       "hints": [
         "Two equations: `minus n Z p = ..` and `minus (S n) (S m) p = ..`. Taking away `Z` leaves `n`. (`minus Z (S m) p` needs no equation: `LTE (S m) Z` is empty.)",
         "For `S n` and `S m`, take `m` from `n`; `lteDown p` turns `p : LTE (S m) (S n)` into the `LTE m n` that call wants."

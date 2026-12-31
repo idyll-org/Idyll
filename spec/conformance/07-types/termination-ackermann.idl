@@ -1,5 +1,5 @@
 -- spec: §7.10.4
--- expect: value S (S (S (S (S Z)))) : Nat
+-- expect: value 5 : Nat
 data Nat = Z | S Nat
 use Nat.*
 

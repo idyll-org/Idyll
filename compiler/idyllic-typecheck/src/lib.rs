@@ -1897,6 +1897,11 @@ pub struct CtorInfo {
     /// superclasses
     #[serde(default)]
     pub opens: Vec<bool>,
+    /// whether it is the zero or the successor of a type of natural numbers
+    /// (one made like Std's `Nat`, see `nats`): a value made of these is
+    /// shown as the number it counts, `3` and not `S (S (S Z))`
+    #[serde(default)]
+    pub nat: bool,
 }
 
 /// What is known about a destructor of a codata type: at run time a

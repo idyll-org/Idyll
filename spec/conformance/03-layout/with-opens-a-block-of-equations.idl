@@ -1,5 +1,5 @@
 -- spec: §3.3.2 Lay-Mark-With
--- expect: value S (S Z) : Nat
+-- expect: value 2 : Nat
 -- An equation's `with`: its scrutinee runs to the end of the line, and its
 -- equations are a block opened at the first token of the next.
 data Nat = Z | S Nat

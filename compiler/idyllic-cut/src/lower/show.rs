@@ -4,8 +4,9 @@
 //! `str`), so a program whose value is anything else is given code that
 //! turns it into one, in the form Idyll's REPL and reference interpreter
 //! show it: `42`, `True`, `()`, `"text"`, `[v]`, `#[1; 2]`,
-//! `(1, True)`, `x :: xs`, `Just (Ok 3)`. Then every implementation's answer
-//! can be compared as text.
+//! `(1, True)`, `x :: xs`, `Just (Ok 3)`, and a value of a type of natural
+//! numbers (one made like Std's `Nat`) as the number it counts, `55`. Then
+//! every implementation's answer can be compared as text.
 //!
 //! The answer's type is known when the program is lowered, so what shows it
 //! is monomorphic: a `def` for each data type it meets, named for the type
@@ -129,6 +130,11 @@ impl Lower<'_> {
                 Statement::Cut(x, Consumer::Case(vec![Arm { ctor: None, fields: vec![Binder { name: v, rep }], body }]))
             }
             Shown::Array(elem) => Statement::Call(self.array_show(s, ty, &elem)?, vec![x], vec![k]),
+            // a natural number, as the number it counts
+            Shown::Data { key, ctors } if self.counts(&ctors) => {
+                let key = self.shown_as(s, key, ty);
+                Statement::Call(self.nat_show(s, &key, &ctors)?, vec![x], vec![k])
+            }
             Shown::Data { key, ctors } => {
                 let key = self.shown_as(s, key, ty);
                 let defs = self.data_show(s, &key, ctors.clone())?;
@@ -212,6 +218,82 @@ impl Lower<'_> {
             self.shows.insert(key.to_string(), None);
         }
         made.map(|_| defs)
+    }
+
+    /// Whether these are a type of natural numbers' zero and successor (see
+    /// `CtorInfo::nat`), whose values are shown as numbers.
+    fn counts(&self, ctors: &[ShownCtor]) -> bool {
+        ctors.len() == 2 && ctors.iter().all(|c| self.ctors.get(&c.unique).is_some_and(|i| i.nat))
+    }
+
+    /// `55`, and not fifty-five `S`s round a `Z`: the successors counted
+    /// along the value, one call after another, so that a large number needs
+    /// no deeper a stack than a small one, then the count written as
+    /// `showInt` writes it. A number needs no parentheses as a field.
+    fn nat_show(&mut self, s: &Scope, key: &str, ctors: &[ShownCtor]) -> Option<Symbol> {
+        if let Some(known) = self.shows.get(key) {
+            return known.clone().map(|d| d.show);
+        }
+        let (show, count) = (named(&self.package, "show", key), named(&self.package, "count", key));
+        let defs = ShowDefs { show: show.clone(), atom: None, items: None };
+        self.shows.insert(key.to_string(), Some(defs));
+        let made = self.nat_defs(s, &show, &count, ctors);
+        if made.is_none() {
+            self.shows.insert(key.to_string(), None);
+        }
+        made.map(|_| show)
+    }
+
+    fn nat_defs(&mut self, s: &Scope, show: &Symbol, count: &Symbol, ctors: &[ShownCtor]) -> Option<()> {
+        let show_int = self.show_int.clone()?;
+        // `count x n`: `x`, with `n` successors already counted
+        let (x, n, k) = (self.name("x"), self.name("n"), self.name("k"));
+        let mut arms = Vec::new();
+        for c in ctors {
+            if let Some(info) = self.ctors.get(&c.unique) {
+                self.datas.insert(info.data);
+            }
+            let symbol = self.symbol(c.unique)?;
+            let (fields, vars) = self.shown_fields(s, c)?;
+            let kv = Consumer::Var(k.clone());
+            let body = match vars.as_slice() {
+                [] => Statement::Call(show_int.clone(), vec![Producer::Var(n.clone())], vec![kv]),
+                [f] => {
+                    let m = self.name("m");
+                    let again = Statement::Call(count.clone(), vec![f.clone(), Producer::Var(m.clone())], vec![kv]);
+                    prim_then("add", vec![Producer::Var(n.clone()), Producer::Int(1)], &m, Rep::I64, again)
+                }
+                _ => return None,
+            };
+            // (as a data type's field that may be in a box: see `data_defs`)
+            let nowhere = Env { slots: PVec::new(), scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+            let (mut body, mut held) = (body, Vec::new());
+            for (f, any) in fields {
+                if any && !same_as_any(&f.rep) {
+                    let b = self.name("b");
+                    body = self.taken_out(&nowhere, b.clone(), f, body);
+                    held.push(Binder { name: b, rep: Rep::Any });
+                } else {
+                    held.push(f);
+                }
+            }
+            arms.push(Arm { ctor: Some(symbol), fields: held, body });
+        }
+        self.show_defs.push(Def {
+            symbol: count.clone(),
+            rep_vars: Vec::new(),
+            effect_vars: Vec::new(),
+            params: vec![Binder { name: x.clone(), rep: Rep::Ptr }, Binder { name: n, rep: Rep::I64 }],
+            conts: vec![k],
+            // what shows a value performs nothing
+            row: Some(EffectRow::default()),
+            body: Statement::Cut(Producer::Var(x), Consumer::Case(arms)),
+        });
+        // the whole: counted from none
+        let (x, k) = (self.name("x"), self.name("k"));
+        let body = Statement::Call(count.clone(), vec![Producer::Var(x.clone()), Producer::Int(0)], vec![Consumer::Var(k.clone())]);
+        self.push_show(show, x, k, body);
+        Some(())
     }
 
     fn is_prelude(&self, u: usize) -> bool {
