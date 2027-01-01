@@ -115,8 +115,10 @@ function, an `Int` beside the number, one that adds the number it takes
 apart, a type variable's), literals (`0`, `1024`, `1025`, a function of an
 `Int`, one that prints, one that may not end), `case`s and successors in
 every place the rewrite looks, answers shown, and a hole solved to `100`
-kept to run; `RUN_CORNERS` has 2^100, fib 90 and 10^9 through Std's
-functions, run on Glade; `STD_VEC_CORNERS` has large numbers in types, one
+kept to run; `RUN_CORNERS` has 2^100, fib 90 (by matching the successor:
+the notebook's loop tests it against zero, which IdyllBoot/'s termination
+check does not follow yet, D-7.9) and 10^9 through Std's functions, run on
+Glade; `STD_VEC_CORNERS` has large numbers in types, one
 that does not hold and a hole, each read back by halves, and the shapes
 used while a group is judged; and `CUT_CORNERS` has `toBig` and the
 big-integer operands held to `check.rs`.
