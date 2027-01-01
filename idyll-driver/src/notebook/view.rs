@@ -493,7 +493,7 @@ impl View {
     /// the notebooks, in the package `package` (what its prompt sees).
     pub fn of_source(source: Source, package: Option<PathBuf>) -> View {
         let mut view = View::new(Notebook::stand_in(&source.path), package);
-        view.source = Some(source);
+        view.source = Some(source.with_keys(view.keys));
         view
     }
 
@@ -564,6 +564,9 @@ impl View {
         if let Some(e) = self.editor.as_mut() {
             e.set_keys(keys);
         }
+        if let Some(s) = self.source.as_mut() {
+            s.set_keys(keys);
+        }
     }
 
     /// The view with `keys` as the editor's keys.
@@ -572,10 +575,15 @@ impl View {
         self
     }
 
-    /// `config.toml` read again, after `:config`: its keys taken, and said
-    /// if they changed.
+    /// `config.toml` read again, when it changed: its keys taken, and
+    /// said if they changed.
     pub fn reload_keys(&mut self) {
-        let keys = Keys::from_config();
+        self.use_keys(Keys::from_config());
+    }
+
+    /// `keys` taken as the editor's keys, the editor open too, and said if
+    /// they changed.
+    pub fn use_keys(&mut self, keys: Keys) {
         if keys != self.keys {
             self.set_keys(keys);
             self.say(format!("the editor has {}'s keys now", keys.name()));
@@ -4513,6 +4521,22 @@ mod tests {
         // Space is no menu
         press(&mut v, "d ");
         assert!(v.space.is_none());
+    }
+
+    #[test]
+    fn keys_changed_in_the_config_apply_at_once_to_the_editor_open() {
+        let mut v = view();
+        press(&mut v, "x");
+        assert!(v.editing().is_some_and(|e| e.selection().is_some()), "Helix's x selects the line");
+        press(&mut v, "⎋");
+        v.use_keys(Keys::Vim);
+        assert!(v.message.contains("vim"), "said: {}", v.message);
+        assert_eq!(v.editing().map(CellEditor::position), Some((0, 8)), "on the line's last character, as vim's cursor is");
+        press(&mut v, "0x");
+        assert!(v.notebook.text.starts_with(" Collatz"), "vim's x deletes a character: {}", v.notebook.text);
+        v.message.clear();
+        v.use_keys(Keys::Vim);
+        assert!(v.message.is_empty(), "nothing said when nothing changed");
     }
 
     #[test]

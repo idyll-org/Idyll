@@ -266,6 +266,10 @@ impl CellEditor {
             self.keys = keys;
             self.vim = vim::State::default();
             self.pending = None;
+            // (vim's cursor is on a character, not past a line's last)
+            if keys == Keys::Vim && self.mode == Mode::Normal {
+                self.clamp();
+            }
         }
     }
 

@@ -64,8 +64,11 @@ time it is saved. `:w PATH` at the notebook's prompt moves it, and
 `keys = "vim"` (the default) or `keys = "helix"` in the same `config.toml`
 says whose keys the editor has (see Editing). `:config` at the notebook's
 prompt opens `config.toml` in `$VISUAL` or `$EDITOR` (`vi` without
-either), made with each setting explained if it is not there yet, and
-takes its keys again when the editor is closed.
+either), made with each setting explained if it is not there yet. A
+setting applies as soon as `config.toml` is saved, from that editor or any
+other: the editor open takes the new keys at once, the start screen lists
+the new notebooks folder, and the line REPL takes the new keys from its
+next line.
 
 ## A package as a project
 
@@ -215,7 +218,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
 | `Space T` | The tour's menu, in the tour (below, under The tour). |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and in the tour to its try box (under The tour); `:` still goes to the prompt. |
-| `:config` | Open `config.toml` (the editor's keys, where notebooks go) in `$EDITOR`; its keys are taken when it is closed. |
+| `:config` | Open `config.toml` (the editor's keys, where notebooks go) in `$EDITOR`; each setting applies as soon as it is saved. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,

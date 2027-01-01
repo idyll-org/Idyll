@@ -149,6 +149,41 @@ fn ready_to_edit(file: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A file watched for changes by when it last changed and how long it is,
+/// as the notebook watches its own file: `config.toml`, whose settings
+/// apply as soon as it is saved, from the notebook or from anywhere else.
+pub struct Watch {
+    path: Option<PathBuf>,
+    seen: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Watch {
+    /// A watch on the user's `config.toml`.
+    pub fn config() -> Watch {
+        Watch::at(config_file())
+    }
+
+    /// A watch on `path`, as it is now.
+    pub fn at(path: Option<PathBuf>) -> Watch {
+        let seen = path.as_deref().and_then(Watch::stamp);
+        Watch { path, seen }
+    }
+
+    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Whether the file changed (or was made, or went) since it was last
+    /// looked at.
+    pub fn changed(&mut self) -> bool {
+        let now = self.path.as_deref().and_then(Watch::stamp);
+        let changed = now != self.seen;
+        self.seen = now;
+        changed
+    }
+}
+
 /// A top-level `key = "value"` of a TOML file, before its first table.
 fn setting(toml: &str, key: &str) -> Option<String> {
     for line in toml.lines() {
@@ -189,6 +224,23 @@ fn home() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watch_sees_a_file_change_come_and_go() {
+        let dir = std::env::temp_dir().join(format!("IdyllWatch{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        let file = dir.join("config.toml");
+        let mut watch = Watch::at(Some(file.clone()));
+        assert!(!watch.changed(), "nothing there, nothing changed");
+        std::fs::write(&file, "keys = \"vim\"\n").expect("write");
+        assert!(watch.changed(), "made");
+        assert!(!watch.changed(), "once");
+        std::fs::write(&file, "keys = \"helix\"\n").expect("write");
+        assert!(watch.changed(), "saved again");
+        std::fs::remove_file(&file).expect("gone");
+        assert!(watch.changed(), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_config_to_edit_is_made_or_given_a_keys_line_and_otherwise_left_alone() {

@@ -114,7 +114,7 @@ impl CellEditor {
 
     /// In normal mode the cursor is on a character, not past the line's
     /// last.
-    fn clamp(&mut self) {
+    pub(super) fn clamp(&mut self) {
         let line = self.line();
         let (start, end) = (self.line_start(line), self.line_end(line));
         if end > start && self.cursor >= end {

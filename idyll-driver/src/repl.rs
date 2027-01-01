@@ -30,6 +30,7 @@ use rustyline::error::ReadlineError;
 use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::history::DefaultHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
+use rustyline::config::Configurer;
 use rustyline::{
     Cmd, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper, Hinter, KeyCode, KeyEvent,
     Modifiers, RepeatCount,
@@ -1228,6 +1229,7 @@ pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Op
         }
     };
     let mut repl = Repl::new(opts, cut, package);
+    let mut config = idyll::user_dirs::Watch::config();
     rl.set_helper(Some(ReplHelper {
         names: repl.names.clone(),
         colour: opts.style.color,
@@ -1278,6 +1280,10 @@ pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Op
         if let Some(h) = rl.helper_mut() {
             h.session = Some(std::mem::take(&mut repl.session));
             *h.seen.borrow_mut() = None;
+        }
+        // keys changed in `config.toml` since the last line apply to this one
+        if config.changed() {
+            rl.set_edit_mode(edit_mode());
         }
         let read = match repl.pending.take() {
             Some(text) => rl.readline_with_initial(PROMPT, (&text, "")),

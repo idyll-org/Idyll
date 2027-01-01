@@ -263,6 +263,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.path().to_path_buf()) } else { None };
         let mut seen = path_of(&screen).and_then(|p| stamp(&p));
         let mut looked = Instant::now();
+        // `config.toml`, whose settings apply as soon as it is saved, from
+        // `:config` or from anywhere else
+        let mut config = crate::user_dirs::Watch::config();
+        let mut config_looked = Instant::now();
         // the cursor's shape, as it was last set
         let mut shape = cursor::SetCursorStyle::DefaultUserShape;
         // whether the terminal sends what the mouse does: only on the start
@@ -318,6 +322,17 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                             }
                         } else if view.reload_file() {
                             let _ = to_worker.send(view.reloaded());
+                        }
+                    }
+                }
+            }
+            if config_looked.elapsed() >= WATCH {
+                config_looked = Instant::now();
+                if config.changed() {
+                    match &mut screen {
+                        Screen::Notebook(view) => view.reload_keys(),
+                        Screen::Start(start) => {
+                            start.refolder(crate::user_dirs::notebooks_dir(), library::recent());
                         }
                     }
                 }
