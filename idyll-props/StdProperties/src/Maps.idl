@@ -274,7 +274,7 @@ hashMapKeepsKeysThatClash u =
 
 -- What is in either order of `xs`, once each, smallest first.
 settled : List Int -> List Int
-settled xs = xs |> M.each (\x -> (x, 0)) |> sorted |> keysOf
+settled = M.each (\x -> (x, 0)) >> sorted >> keysOf
 
 some : () -> List Int ! Gen
 some u = V.toList (vector 40 (\v -> between 0 40))

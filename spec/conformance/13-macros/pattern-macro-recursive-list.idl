@@ -1,5 +1,5 @@
 -- spec: §13.5.3 M-Match-Var M-Match-Again §13.5.4 §13.7.3
--- expect: value 1 :: 5 :: 4 :: Nil : List Int
+-- expect: value #[1, 5, 4] : List Int
 macro list where
   () => Nil
   ($x:term) => $x :: Nil

@@ -29,7 +29,7 @@ choiceName Scissors = "scissors"
 
 -- Forgiving on purpose: case and the space around it are not answers.
 parseChoice : String -> Maybe Choice
-parseChoice s = s |> S.trim |> S.toLower |> choiceOf
+parseChoice = S.trim >> S.toLower >> choiceOf
 
 choiceOf : String -> Maybe Choice
 choiceOf w =

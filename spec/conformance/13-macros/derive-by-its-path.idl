@@ -1,5 +1,5 @@
 -- spec: §13.8.2
--- expect: value Tag "B" ((Int 1) :: Nil) : Datum
+-- expect: value Tag "B" #[Int 1] : Datum
 @derive(Std.Macro.Reflect)
 data T = A | B Int
 

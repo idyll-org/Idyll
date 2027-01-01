@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 110 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 5 soundness hole, 7 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 9 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -31,6 +31,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 
 | Id | Title | Kind | Needs Chris's decision |
 | --- | --- | --- | --- |
+| [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
 | [D-7.3](divergences/07.md#d-73-terminating-is-an-unchecked-promise-that-breaks-totality) | `@terminating` is an unchecked promise that breaks totality | soundness hole | yes |
 | [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable (latent: safe only while grade variables do not erase) | soundness hole | yes |
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
@@ -69,6 +70,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-4.4](divergences/04.md#d-44-which-modules-a-fixity-declaration-holds-in) | Which modules a fixity declaration holds in | undecided design | yes |
 | [D-4.5](divergences/04.md#d-45-an-annotation-cannot-carry-an-effect-row) | An annotation cannot carry an effect row | undecided design | yes |
 | [D-4.6](divergences/04.md#d-46-a-trailing-expression-in-a-module-other-than-the-root) | A trailing expression in a module other than the root | undecided design | yes |
+| [D-4.8](divergences/04.md#d-48-idyllboots-built-in-fixities-lack--and-) | IdyllBoot's built-in fixities lack `>>` and `<<` | IdyllBoot gap | no |
 
 ### §5 Modules and names ([divergences/05.md](divergences/05.md))
 
@@ -88,6 +90,8 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-6.1](divergences/06.md#d-61-idyllboots-core-and-values-are-not-exactly-the-rust-compilers) | IdyllBoot's Core and values are not exactly the Rust compiler's | IdyllBoot gap | no |
 | [D-6.2](divergences/06.md#d-62-comments-in-the-rust-compiler-say-recursive-definitions-never-unfold) | Comments in the Rust compiler say recursive definitions never unfold | docs out of date | no |
 | [D-6.3](divergences/06.md#d-63-docscodatamd-says-idyllboot-has-no-codata) | docs/CODATA.md says IdyllBoot has no codata | docs out of date | no |
+| [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
+| [D-6.5](divergences/06.md#d-65-idyllboot-refuses-a-natural-number-past-263--1-in-a-type) | IdyllBoot refuses a natural number past 2⁶³ − 1 in a type | IdyllBoot gap | no |
 
 ### §7 Typing ([divergences/07.md](divergences/07.md))
 

@@ -48,11 +48,14 @@ fn a_function_is_a_def_and_the_expression_the_entry() {
 
 #[test]
 fn data_is_declared_built_and_taken_apart() {
-    let nat = "data Nat = Z | S Nat\n\nuse Nat.*\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\n";
-    let text = lowered(&format!("{nat}plus (S Z) (S Z)\n"));
-    has(&text, "data idyll:Main/Nat { Z; S(ptr) }");
-    has(&text, "<x_N | case {\n    idyll:Main/Nat.Z =>\n      <m_N | k_N>;\n    idyll:Main/Nat.S(n_N: ptr) =>");
-    has(&text, "idyll:Main/plus(n_N, m_N; μ̃ v_N: ptr.\n        <idyll:Main/Nat.S(v_N) | k_N>)");
+    // (a list of words: a type of natural numbers, with no field beside
+    // the successor, is held as a number, see `counted.rs`)
+    let words = "data Words = Nil | Cons Int Words\n\nuse Words.*\n\n\
+                 append : Words -> Words -> Words\nappend Nil m = m\nappend (Cons w n) m = Cons w (append n m)\n\n";
+    let text = lowered(&format!("{words}append (Cons 1 Nil) (Cons 2 Nil)\n"));
+    has(&text, "data idyll:Main/Words { Nil; Cons(i64, ptr) }");
+    has(&text, "<x_N | case {\n    idyll:Main/Words.Nil =>\n      <m_N | k_N>;\n    idyll:Main/Words.Cons(w_N: i64, n_N: ptr) =>");
+    has(&text, "idyll:Main/append(n_N, m_N; μ̃ v_N: ptr.\n        <idyll:Main/Words.Cons(w_N, v_N) | k_N>)");
 }
 
 #[test]
@@ -506,20 +509,27 @@ fn every_program_in_the_corpora_lowers() {
 #[test]
 fn an_answer_is_written_out_as_the_repl_writes_it() {
     // the runtimes print only strings, so a program's value is shown in
-    // Cut, as the REPL shows it, and answered as a string
-    let text = lowered("Just (1, True)\n");
+    // Cut, as the REPL shows it, and answered as a string: a value of a type
+    // with no `Debug` instance by its constructors
+    let opt = "data Opt a = None | Some a\n\nuse Opt.*\n\n";
+    let text = lowered(&format!("{opt}Some (1, True)\n"));
     has(&text, "answer str");
-    has(&text, "def idyll:Main/\"#show Maybe (Int, Bool)\" (x_N: ptr; k_N: ptr) ! {} =");
-    has(&text, "prim concatStrings([\"Just\", \" \", s_N]; k_N)");
+    has(&text, "def idyll:Main/\"#show Opt (Int, Bool)\" (x_N: ptr; k_N: ptr) ! {} =");
+    has(&text, "prim concatStrings([\"Some\", \" \", s_N]; k_N)");
     // a tuple brings its own parentheses, and an integer is the prelude's
     // `showInt`
     has(&text, "prim concatStrings([\"(\", s_N, \")\"]; k_N)");
     has(&text, "def idyll:Prelude/showInt (");
-    // a field with fields of its own is parenthesised
-    let text = lowered("Just (1 :: Nil)\n");
-    has(&text, "def idyll:Main/\"#atom List Int\"");
+    // a field with fields of its own is parenthesised, but a list, written
+    // as its literal is, is not
+    let text = lowered(&format!("{opt}Some (Some 1)\n"));
+    has(&text, "def idyll:Main/\"#atom Opt Int\"");
+    let text = lowered(&format!("{opt}Some (1 :: Nil)\n"));
+    has(&text, "def idyll:Main/\"#items List Int\"");
+    has(&text, "prim concatStrings([\"#[\", s_N, \"]\"]; k_N)");
+    assert!(!text.contains("#atom List Int"), "{text}");
     // an array, a string and a box
-    let text = lowered("#[\"a\"; \"b\"]\n");
+    let text = lowered(&format!("{opt}Some #[\"a\"; \"b\"]\n"));
     has(&text, "def idyll:Main/\"#show Array String\"");
     has(&text, "prim concatStrings([\"\\\"\", e_N, \"\\\"\"]");
     // a string is escaped as the REPL escapes it, `\t` for a tab, byte by
@@ -528,6 +538,13 @@ fn an_answer_is_written_out_as_the_repl_writes_it() {
     has(&text, "def idyll:Main/\"#escape\" (s_N: str; k_N: ptr) ! {} =");
     has(&text, "prim stringByteAt(s_N, i_N;");
     has(&text, "<\"\\\\t\" | k_N>");
+    // a value of a type with a `Debug` instance is what the instance
+    // writes, the text handed on as it is
+    let text = lowered("Just (1, True)\n");
+    has(&text, "answer str");
+    has(&text, "idyll:Prelude/debug(");
+    has(&text, "μ̃ answer_N: str.\n");
+    assert!(!text.contains("#show"), "{text}");
     // a function has nothing to show
     has(&lowered("\\(x : Int) -> x\n"), "answer none");
     // and a run of `main` answers nothing
@@ -668,7 +685,10 @@ fn a_solved_implicit_argument_is_what_it_was_solved_with_not_a_closure() {
     );
     let text = lowered(&src);
     has(&text, "idyll:Main/toList(x_N, d_a_N, xs_N;");
-    assert!(!text.contains("cocase"), "{text}");
+    // (the answer is shown by `Debug (List Int)`, a record of a closure: the
+    // definition is what is looked into)
+    let def = text.split("\n\n").find(|d| d.starts_with("def idyll:Main/toList ")).expect("toList's def");
+    assert!(!def.contains("cocase"), "{text}");
 }
 
 #[test]

@@ -539,6 +539,41 @@ varType s lvl = slotTy s lvl
 typeOf : Typer -> Scope -> Core -> Maybe Value ! Checks
 typeOf ty s c = tyOf ty s c
 
+-- The largest literal `countedLiteral` works out.
+@pub
+countedMost : Int
+countedMost = 1024
+
+-- A number literal at a type of natural numbers (see `CtorInfo`'s
+-- `ciNat`), `fromInt 5` as the literal `5` elaborates there, as the number
+-- it computes to, where checking can tell: its instance's `fromInt` is
+-- worked out as checking works out a term in a type, which unfolds only
+-- what is seen to end. So it is what the program would compute, once, when
+-- compiled. Only a literal up to `countedMost`, which takes checking few
+-- steps to count out; a larger one is left to run.
+@pub
+countedLiteral : Typer -> Scope -> Core -> Maybe Int ! Checks
+countedLiteral ty s c =
+  case c of
+    Core.App f (Core.Lit (Lit.Int k))
+      | k < 0 or k > countedMost -> Nothing
+      | otherwise ->
+        case tyOf ty s c of
+          Nothing -> Nothing
+          Just t ->
+            (case force ty.tyTc t of
+              Opaque d n Nil ->
+                (case E.natZeroSucc ty.tyTc d of
+                  Nothing -> Nothing
+                  Just zs ->
+                    (case force ty.tyTc (eval ty.tyTc s.sCtx.env c) of
+                      Value.Nat sum
+                        | V.natData sum == d and not (V.natHasAtoms sum) -> Just (V.natConstant sum)
+                        | otherwise -> Nothing
+                      _ -> Nothing))
+              _ -> Nothing)
+    _ -> Nothing
+
 -- How a value of a term in `s` is represented.
 @pub
 repOf : Typer -> Scope -> Core -> TRep ! Checks

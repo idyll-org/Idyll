@@ -161,6 +161,11 @@ end, it imposes nothing, but says where a conforming Silo could go wrong.
 - **Values do not carry their kind.** A word taken for a pointer is followed:
   a program that breaks §14.6.3 can crash on Silo where it would not on
   Glade.
+- **Small words.** A constructor with no fields is the word `tag << 2 | 1`,
+  and a big integer (§14.9.1) between −2⁶¹ and 2⁶¹−1 the word `n << 2 | 3`:
+  neither is a block, so neither is counted. The arithmetic and comparisons
+  of two such words are emitted inline, with overflow checks, and go to the
+  runtime only for a block or an answer that does not fit.
 - **Threads** run M:N on one worker per core (`IDYLL_THREADS`), with a safe
   point at the entry of every definition and method, where a timer asks a
   thread to give way; a program that never spawns has no scheduler, no safe

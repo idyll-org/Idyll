@@ -87,6 +87,10 @@ pub struct CompiledPackage {
     /// whether that expression is `main ()`, the package having none of
     /// its own
     pub main: bool,
+    /// whether that expression is shown by its type's `Debug` instance
+    /// (see [`TypeCheckResult::answer_debug`](crate::TypeCheckResult))
+    #[serde(default)]
+    pub answer_debug: bool,
     /// whether that expression is `idyll test`'s program of its tests,
     /// which is run, and so exports nothing to C, whatever the packages it is
     /// linked with do
@@ -320,6 +324,7 @@ impl Checker {
                 .collect(),
             body: body.map(|(core, ty)| (self.without_around(&core), self.without_around(&ty))),
             main: false,
+            answer_debug: false,
             testing: false,
             symbols: Vec::new(),
             meta_solutions: meta_solutions.iter().map(|c| c.as_ref().map(|c| self.without_around(c))).collect(),
@@ -483,6 +488,7 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     root.body_type = Some(zonk(&own, ty));
     root.meta_solutions = Vec::new();
     root.ran_main = own.main;
+    root.answer_debug = own.answer_debug;
     // what C may call: the root's own, and every package's it is linked
     // with, as a program checked whole has them, kept whether it uses them
     // or not
@@ -553,6 +559,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             ops,
             natives,
             main,
+            answer_debug,
             testing,
             symbols,
             hints,
@@ -592,6 +599,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.rec_defs.extend(rec_defs);
         out.body = body;
         out.main = *main;
+        out.answer_debug = *answer_debug;
         out.testing = *testing;
         out.symbols.extend(symbols.iter().cloned());
         out.hints.extend(hints.iter().copied());

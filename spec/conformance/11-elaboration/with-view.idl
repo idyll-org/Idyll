@@ -1,5 +1,5 @@
 -- spec: §11.13 El-M-With; §11.12.3 (dot patterns)
--- expect: value (S (S Z), S Z) : (Nat, Nat)
+-- expect: value (2, 1) : (Nat, Nat)
 data Nat = Z | S Nat
 
 use Nat.*

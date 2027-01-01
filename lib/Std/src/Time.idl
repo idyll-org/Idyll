@@ -236,6 +236,7 @@ formatDuration ms =
 -- A date and time taken apart: `month` and `day` count from 1, and
 -- `weekday` is ISO's, 1 Monday and 7 Sunday.
 @pub
+@derive(Debug)
 record DateTime = {
   year : Int,
   month : Int,
