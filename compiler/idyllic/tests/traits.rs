@@ -148,7 +148,7 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     let shape = "@derive(Display, Debug, PartialEq, PartialOrd)\ndata Shape a = Dot | Circle Int | Box a a\n\nuse Shape.*\n\n\
                  dot : Shape Int\ndot = Dot\n\n";
     // a constructor and its fields, each by its own instance
-    assert_eq!(value(&format!("{shape}(display (Box \"a\" \"b\"), debug (Box \"a\" \"b\"), display dot)\n")), r#"("Box(a, b)", "Box(\"a\", \"b\")", "Dot")"#);
+    assert_eq!(value(&format!("{shape}(display (Box \"a\" \"b\"), debug (Box \"a\" \"b\"), display dot)\n")), r#"("Box(a, b)", "Box \"a\" \"b\"", "Dot")"#);
     // the same constructor with equal fields; by constructor, then fields
     assert_eq!(value(&format!("{shape}(dot == dot, (Circle 1 : Shape Int) == Circle 2, dot < Circle 0, Box 2 1 < Box 1 2, Box 1 2 < Box 1 3)\n")), "(True, False, True, False, True)");
     // a parameter's instance is wanted for the type's
@@ -176,7 +176,7 @@ fn derive_writes_a_records_instances_by_its_constructor() {
     let point = "@derive(Display, Debug, PartialEq, PartialOrd)\nrecord Point a = { x : a, y : Int }\n\n";
     assert_eq!(
         value(&format!("{point}let p = Point {{ x = \"a\", y = 2 }} in (display p, debug p, p == p, p == {{ p | y = 3 }}, p < {{ p | y = 3 }}, p.y)\n")),
-        r#"("Point(a, 2)", "Point(\"a\", 2)", True, False, True, 2)"#
+        r#"("Point(a, 2)", "Point { x = \"a\", y = 2 }", True, False, True, 2)"#
     );
     // its parameters want the trait as a data type's do
     assert_eq!(rejected(&format!("{point}data Color = Red\n\nuse Color.*\n\nPoint {{ x = Red, y = 1 }} == Point {{ x = Red, y = 1 }}\n")), ["nothing in scope gives a PartialEq (Point Color)"]);
@@ -196,7 +196,7 @@ fn an_associated_type_is_a_field_that_is_a_type() {
     // the instance they are of
     assert_eq!(
         value(&format!("{CONTAINER}(toList (insert 1 (insert 2 (empty : List Int))), toList (insert \"a\" (empty : Bag)))\n")),
-        "(1 :: 2 :: Nil, \"a\" :: Nil)"
+        "(#[1, 2], #[\"a\"])"
     );
     // `Elem c` is the type the instance for `c` gives
     assert_eq!(value(&format!("{CONTAINER}e : Elem Bag\ne = \"an element\"\n\ne\n")), "\"an element\"");
@@ -232,7 +232,7 @@ fn an_instance_may_give_its_own_parameter_as_an_associated_type() {
     // the instance's erased `a` may be it
     let generic = "trait Container (c : Type) where\n  Elem : Type\n  toList : c -> List Elem\n\n\
                    instance Container (List a) where\n  Elem = a\n  toList xs = xs\n\n";
-    assert_eq!(value(&format!("{generic}e : Elem (List String)\ne = \"s\"\n\n(toList (1 :: 2 :: Nil), e)\n")), "(1 :: 2 :: Nil, \"s\")");
+    assert_eq!(value(&format!("{generic}e : Elem (List String)\ne = \"s\"\n\n(toList (1 :: 2 :: Nil), e)\n")), "(#[1, 2], \"s\")");
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn an_instance_whose_type_is_in_error_is_no_hint() {
 fn an_instance_may_want_one_written_after_it() {
     // derived, and by hand: `A`'s wants `B`'s, which comes later
     let derived = "@derive(PartialEq, Debug)\ndata A = A B\n\n@derive(PartialEq, Debug)\ndata B = B Int\n\nuse A.*\nuse B.*\n\n";
-    assert_eq!(value(&format!("{derived}(A (B 1) == A (B 1), A (B 1) == A (B 2), debug (A (B 3)))\n")), "(True, False, \"A(B(3))\")");
+    assert_eq!(value(&format!("{derived}(A (B 1) == A (B 1), A (B 1) == A (B 2), debug (A (B 3)))\n")), "(True, False, \"A (B 3)\")");
     let by_hand = "data A = A B\ndata B = B Int\n\nuse A.*\nuse B.*\n\n\
                    instance PartialEq A where\n  (A x) == (A y) = x == y\n\n\
                    instance PartialEq B where\n  (B x) == (B y) = x == y\n\n";
@@ -304,14 +304,14 @@ fn instances_of_types_that_need_each_other_need_each_other() {
     let src = "@derive(PartialEq, Debug)\ndata Tree = Node Int Forest\n\n@derive(PartialEq, Debug)\ndata Forest = Empty | More Tree Forest\n\n\
                use Tree.*\nuse Forest.*\n\n\
                (Node 1 (More (Node 2 Empty) Empty) == Node 1 (More (Node 2 Empty) Empty), Node 1 Empty == Node 2 Empty, debug (Node 1 (More (Node 2 Empty) Empty)))\n";
-    assert_eq!(value(src), "(True, False, \"Node(1, More(Node(2, Empty), Empty))\")");
+    assert_eq!(value(src), "(True, False, \"Node 1 (More (Node 2 Empty) Empty)\")");
 }
 
 #[test]
 fn arrays_are_compared_and_shown() {
     assert_eq!(
         value("(debug #[1; 2], debug (arrayFromList Nil : Array Int), debug #[#[\"a\"; \"b\"]; #[\"c\"; \"d\"]])\n"),
-        "(\"#[1; 2]\", \"#[]\", \"#[#[\\\"a\\\"; \\\"b\\\"]; #[\\\"c\\\"; \\\"d\\\"]]\")"
+        "(\"#[1; 2]\", \"#[;]\", \"#[#[\\\"a\\\"; \\\"b\\\"]; #[\\\"c\\\"; \\\"d\\\"]]\")"
     );
     assert_eq!(value("(#[1; 2] == #[1; 2], #[1; 2] == #[1; 3], arrayFromList (1 :: Nil) == #[1; 2])\n"), "(True, False, False)");
     // a package cannot give an instance of the prelude's trait for the

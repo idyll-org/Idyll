@@ -87,8 +87,10 @@ record Package = {
 -- builtins), those definitions in order (each with its
 -- unique and name), its recursive ones (a local one with its type, closed
 -- over what is before its top-level definition), its trailing expression
--- with its type, whether that is `main ()`, its names by unique with their
--- packages and paths, and what its metavariables were solved with.
+-- with its type, whether that is `main ()`, whether it is shown by its
+-- type's `Debug` instance (the Rust `answer_debug`), its names by unique
+-- with their packages and paths, and what its metavariables were solved
+-- with.
 @pub
 record Code = {
   cdBase : Int,
@@ -96,6 +98,7 @@ record Code = {
   cdRecDefs : List RecDef,
   cdBody : Maybe (Core, Core),
   cdMain : Bool,
+  cdAnswerDebug : Bool,
   cdSymbols : List (Int, (String, String)),
   cdSolutions : Map Int Core
 }
@@ -109,6 +112,7 @@ noCode =
     cdRecDefs = Nil,
     cdBody = Nothing,
     cdMain = False,
+    cdAnswerDebug = False,
     cdSymbols = Nil,
     cdSolutions = M.empty
   }
@@ -117,7 +121,8 @@ noCode =
 -- what of it a lowering reads): the checker and its top-level context,
 -- kept to work out the types of the program's terms again; the program,
 -- its trailing expression under the top-level definitions as `let`s, with
--- its type and whether it is `main ()`; the
+-- its type, whether it is `main ()` and whether it is shown by its type's
+-- `Debug` instance, what it computes being the text to show; the
 -- recursive definitions; the unique of each top-level `let`; those whose
 -- values compute with no effects; those kept used or not; every name by
 -- unique, with its package and path; what the metavariables were solved
@@ -129,6 +134,7 @@ record Checked = {
   ckProgram : Maybe Core,
   ckBodyType : Maybe Core,
   ckRanMain : Bool,
+  ckAnswerDebug : Bool,
   ckRecDefs : List RecDef,
   ckToplevel : List Int,
   ckPure : Map Int Bool,
@@ -401,9 +407,10 @@ compilePackage
   -> List (Maybe (String, Core))
   -> Maybe (Core, Core)
   -> Bool
+  -> Bool
   -> List (Int, (String, String))
   -> Package ! Checks
-compilePackage t m ctx groups wraps0 body0 main symbols =
+compilePackage t m ctx groups wraps0 body0 main answerDebug symbols =
   -- (its code as it runs; what the types see of it says what is around a
   -- definition inside another: see `Around`)
   let sols = metaSolutions t
@@ -422,6 +429,7 @@ compilePackage t m ctx groups wraps0 body0 main symbols =
           cdRecDefs = ownRecDefs t ctx first next (getRef t.recDefs),
           cdBody = body,
           cdMain = main,
+          cdAnswerDebug = answerDebug,
           cdSymbols = ownSymbols first m.mnext symbols,
           cdSolutions = sols
         }
@@ -798,7 +806,8 @@ link ck deps =
               ckSymbols = symbolsOf packages ck.ckSymbols,
               ckBodyType = Just (zonked own.pkCode.cdSolutions ty),
               ckSolutions = M.empty,
-              ckRanMain = own.pkCode.cdMain })
+              ckRanMain = own.pkCode.cdMain,
+              ckAnswerDebug = own.pkCode.cdAnswerDebug })
 
 -- Whether a constant of a package's is one with no value the checker
 -- does not know.
@@ -1055,6 +1064,7 @@ mergeOnto out (p :: rest) =
                 cdRecDefs = V.appendL oc.cdRecDefs recs,
                 cdBody = body,
                 cdMain = code.cdMain,
+                cdAnswerDebug = code.cdAnswerDebug,
                 cdSymbols = V.appendL oc.cdSymbols code.cdSymbols } }
   in mergeOnto merged rest
 

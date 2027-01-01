@@ -112,7 +112,7 @@ fn a_lambda_takes_a_tuple_apart() {
 #[test]
 fn a_lambda_with_a_tuple_is_passed_where_its_type_is_not_known_yet() {
     // `map`'s `a` is worked out only from the list after the lambda
-    assert_eq!(result(&format!("{LISTS}map (\\(a, b) -> a * b) ((1, 2) :: (3, 4) :: Nil)\n")), "2 :: 12 :: Nil : List Int");
+    assert_eq!(result(&format!("{LISTS}map (\\(a, b) -> a * b) ((1, 2) :: (3, 4) :: Nil)\n")), "#[2, 12] : List Int");
     assert_eq!(result(&format!("{LISTS}foldl (\\acc (k, v) -> acc + k * v) 0 ((1, 2) :: (3, 4) :: Nil)\n")), "14 : Int");
 }
 

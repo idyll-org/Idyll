@@ -61,6 +61,15 @@ name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
 time it is saved. `:w PATH` at the notebook's prompt moves it, and
 `Space n` starts another.
 
+`keys = "vim"` (the default) or `keys = "helix"` in the same `config.toml`
+says whose keys the editor has (see Editing). `:config` at the notebook's
+prompt opens `config.toml` in `$VISUAL` or `$EDITOR` (`vi` without
+either), made with each setting explained if it is not there yet. A
+setting applies as soon as `config.toml` is saved, from that editor or any
+other: the editor open takes the new keys at once, the start screen lists
+the new notebooks folder, and the line REPL takes the new keys from its
+next line.
+
 ## A package as a project
 
 `idyll repl [path]`, when both its input and output are a terminal, opens
@@ -209,6 +218,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
 | `Space T` | The tour's menu, in the tour (below, under The tour). |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and in the tour to its try box (under The tour); `:` still goes to the prompt. |
+| `:config` | Open `config.toml` (the editor's keys, where notebooks go) in `$EDITOR`; each setting applies as soon as it is saved. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
@@ -280,8 +290,31 @@ waits on them. A notebook in a package's directory sees the package, as
 
 ## Editing
 
-The text and the cells are edited in place, with Helix's keys, by the one
-cursor; the mode is on the hints line, and in the cursor's shape. In normal
+The text and the cells are edited in place by the one cursor, with vim's
+keys, or with Helix's if `config.toml` says `keys = "helix"`; the mode is
+on the hints line, and in the cursor's shape.
+
+With vim's keys, in normal mode `h` `j` `k` `l` and the arrows move (`j`
+`k` going on into the text or cell above or below), `w` `b` `e` by words,
+`0` `^` `$` to the line's start, first character and end, `gg` `G` (`5G`)
+to lines and `%` to the matching bracket, a count before any of them
+moving that many times. `d` `c` `y` `>` `<` take a motion (`dw`, `c$`,
+`yj`, `dG`), a text object (`iw` `aw`, `i(` `a(` and the other brackets,
+`i"` `a"` and the other quotes), or themselves for the line (`dd`, `cc`,
+`yy`, `>>`, `<<`, `3dd`); `x` `X` delete a character, `s` `S` change one or
+the line, `D` `C` delete or change to the line's end, `Y` copies the line,
+`p` `P` paste, `r` replaces a character, `J` joins the next line on, `u`
+and `Ctrl-r` undo and redo, `.` does the last change again, and `i` `a` `I`
+`A` `o` `O` insert. `K`, `gd`, `gn` `gp` and `Space` are as below. `v` is
+visual mode and `V` visual mode by lines: moves take the selection along,
+`o` goes to its other end, `d` `c` `y` `>` `<` `J` act on it, and `v` `V`
+or `Esc` go back. `Esc` in insert mode goes back to normal mode a
+character back, as vim's does; in normal mode it drops a count or an
+operator, and otherwise does what it does with Helix's keys. The line REPL (`idyll repl`)
+has rustyline's vi keys with `keys = "vim"`, and its Emacs keys with
+`keys = "helix"`.
+
+With Helix's keys, in normal
 mode `h` `j` `k` `l` and the arrows move, `j` `k` going on into the text or
 cell above or below, `w` `b` `e` move by words and select the word moved
 over, `gh` `gl` go to the line's ends and `gg` `ge` to the first and last

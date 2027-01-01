@@ -981,13 +981,21 @@ it.
 ### 14.8.5 The answer
 
 A program whose `answer` is `str` writes its final value as the REPL does
-(numbers by §14.9.6, a value of a type of natural numbers (§6.6.4) as the
+(§12.5.4). A value whose type has an instance of the prelude's `Debug` is
+written by it: the checker makes the program's expression `debug e`, with the
+instance its search finds, and the text that computes is the answer, as it is
+(`Just (Ok 3)`, `Point { x = 1, y = 2 }`, a `BigInt` in decimal,
+`Map.fromList #[(1, "one")]`). The primitive types and the types of natural
+numbers (§6.6.4) are not: they, and a value of a type with no instance, are
+written by their constructors (numbers by §14.9.6, a natural number as the
 number it counts in decimal, `55` and not `S (S (...))`, strings quoted,
-constructors applied to their fields,
-lists infix, arrays as `#[a; b]`, a function or a type as nothing). That text
-is made by Idyll code the lowering adds (`show.rs`), not by the runtime's
-`show` primitive, so it is the same on every runtime. A front end may put a
-mark before the answer and before exiting (§14.13.5).
+constructors applied to their fields, a field in parentheses where it is an
+application itself, a list (a type whose constructors are `Nil` and `::`) as
+its literal, `#[1, 2]` and `#[]`, arrays as `#[a; b]`, `#[a;]` and `#[;]`, a
+function or a type as nothing). That text is made by Idyll code the lowering
+adds (`show.rs`), or by the instance, not by the runtime's `show` primitive,
+so it is the same on every runtime. A front end may put a mark before the
+answer and before exiting (§14.13.5).
 
 ### 14.8.6 Roles, natives and the operations of the world
 

@@ -6,7 +6,7 @@
 //! notebook IDE", docs/NOTEBOOK.md says what is built): reading a notebook,
 //! running its `idyll eval` cells against its code and writing what each
 //! came to into the file as its `output` block, and the prompt over the
-//! same module. A cell is edited in place with Helix's keys, or handed to
+//! same module. A cell is edited in place with vim's keys (or Helix's), or handed to
 //! `$EDITOR`, and the notebook is saved a moment after each change; it is
 //! read again when another editor changes the file.
 //!
@@ -263,6 +263,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
         let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.path().to_path_buf()) } else { None };
         let mut seen = path_of(&screen).and_then(|p| stamp(&p));
         let mut looked = Instant::now();
+        // `config.toml`, whose settings apply as soon as it is saved, from
+        // `:config` or from anywhere else
+        let mut config = crate::user_dirs::Watch::config();
+        let mut config_looked = Instant::now();
         // the cursor's shape, as it was last set
         let mut shape = cursor::SetCursorStyle::DefaultUserShape;
         // whether the terminal sends what the mouse does: only on the start
@@ -318,6 +322,17 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                             }
                         } else if view.reload_file() {
                             let _ = to_worker.send(view.reloaded());
+                        }
+                    }
+                }
+            }
+            if config_looked.elapsed() >= WATCH {
+                config_looked = Instant::now();
+                if config.changed() {
+                    match &mut screen {
+                        Screen::Notebook(view) => view.reload_keys(),
+                        Screen::Start(start) => {
+                            start.refolder(crate::user_dirs::notebooks_dir(), library::recent());
                         }
                     }
                 }
@@ -424,8 +439,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         terminal::enable_raw_mode()?;
                         execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
                         terminal.clear()?;
-                        if let Err(e) = edited {
-                            view.say(e);
+                        match edited {
+                            // (it may have been config.toml, from `:config`)
+                            Ok(()) => view.reload_keys(),
+                            Err(e) => view.say(e),
                         }
                     }
                     if let Some(to) = step.move_to
@@ -528,7 +545,7 @@ fn hand_on(old: &mut View, next: View, project: &Option<PathBuf>, trees: &mut Ha
         (None, None) => next,
     };
     next.give_register(register);
-    next
+    next.with_keys(old.keys())
 }
 
 /// The tree to show beside `file`: `tree` itself, if `file` is under its

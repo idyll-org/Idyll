@@ -1,5 +1,5 @@
 -- spec: §17.4 AX-WF-Subst; §17.7.3 AX-L-Share AX-L-Rename
--- expect: value (0 :: 1 :: 2 :: Nil, 3 :: 1 :: 2 :: Nil, 2)
+-- expect: value (#[0, 1, 2], #[3, 1, 2], 2)
 size : List Int -> Int
 size xs =
   case xs of
