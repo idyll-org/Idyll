@@ -28,12 +28,15 @@ pub const DEFAULT: Fixity = Fixity { assoc: Assoc::Left, level: 9 };
 /// The language's own operators' fixities: `*` `/` `%` (`infixl 7`), `+`
 /// `-` (`infixl 6`), `::` `++` (`infixr 5`), the comparisons (`infix 4`),
 /// `and` (`infixr 3`) and `or` (`infixr 2`), and the prelude's pipes, `|>`
-/// (`infixl 1`) and `<|` (`infixr 0`), which a file read alone groups as a
-/// program does.
+/// (`infixl 1`) and `<|` (`infixr 0`), and its composition, `>>` (`infixl
+/// 9`) and `<<` (`infixr 9`), which a file read alone groups as a program
+/// does.
 pub fn builtin(op: &str) -> Option<Fixity> {
     Some(match op {
         "|>" => Fixity::new(Assoc::Left, 1),
         "<|" => Fixity::new(Assoc::Right, 0),
+        ">>" => Fixity::new(Assoc::Left, 9),
+        "<<" => Fixity::new(Assoc::Right, 9),
         "or" => Fixity::new(Assoc::Right, 2),
         "and" => Fixity::new(Assoc::Right, 3),
         "*" | "/" | "%" => Fixity::new(Assoc::Left, 7),

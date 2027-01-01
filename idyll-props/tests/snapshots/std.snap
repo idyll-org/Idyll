@@ -10,11 +10,13 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 - : {a : Type} -> {auto self : Sub a} -> (_ : [1] a) -> (_ : [1] a) -> a
 / : {a : Type} -> {auto self : Divide a} -> (_ : [1] a) -> (_ : [1] a) -> a
 < : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
+<< : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] b -> c ! e) -> (a -> b ! e) -> a -> c ! e
 <= : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
 <| : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (_ : [1] (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
 == : {a : Type} -> {auto self : PartialEq a} -> a -> a -> Bool
 > : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
 >= : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
+>> : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b ! e) -> (_ : [1] b -> c ! e) -> a -> c ! e
 Array : (a : [1] Type) -> Type
 Channel : (a : [1] Type) -> Type
 Eff : Effect

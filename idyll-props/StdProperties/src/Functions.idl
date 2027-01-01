@@ -1,0 +1,17 @@
+-- `Std.Function`'s composition: `f >> g` and `g << f` are `g (f x)`.
+
+use StdProperties (forEvery)
+use Std.Test (assertEq)
+use Std.Test.Property (between)
+
+@test
+compositionIsCallingInTurn : () -> () ! {Test, Process}
+compositionIsCallingInTurn u =
+  forEvery 200 (\v -> between (-1000) 1000) (\x ->
+    let f = \n -> n * 3
+        g = \n -> n - 7
+        h = \n -> showInt n
+        _ = assertEq ((f >> g) x) (g (f x)) "`f >> g` is `f`, then `g`"
+        _ = assertEq ((g << f) x) (g (f x)) "`g << f` is `f`, then `g`"
+        _ = assertEq ((f >> g >> h) x) ((h << g << f) x) "both ways round, three long"
+    in assertEq ((f >> g >> h) x) (x |> f |> g |> h) "three long, as a pipe through them")
