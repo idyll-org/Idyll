@@ -503,6 +503,7 @@ fn take_view(screen: &mut Screen, next: View) -> Option<View> {
 fn shown(screen: &mut Screen, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
     if let Screen::Notebook(view) = screen {
         view.notebook.reload();
+        view.forget_completion();
         let _ = to_worker.send(view.load());
         *seen = stamp(&view.notebook.path);
     }

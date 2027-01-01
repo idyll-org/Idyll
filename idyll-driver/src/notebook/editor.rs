@@ -237,8 +237,13 @@ impl CellEditor {
         }
         let (line, _) = self.position();
         let before: String = self.text.slice(self.line_start(line)..self.cursor).chars().collect();
-        let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.');
-        before.chars().next_back().is_some_and(name) || before.trim_end().ends_with("|>")
+        // (a name starts with a letter or `_`: after a number there is
+        // nothing to complete)
+        let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '\'')).collect();
+        match word.chars().next_back() {
+            Some(first) => first.is_alphabetic() || first == '_',
+            None => before.ends_with('.') || before.trim_end().ends_with("|>"),
+        }
     }
 
     fn snapshot(&mut self) {
@@ -637,7 +642,7 @@ mod tests {
 
     #[test]
     fn tab_with_nothing_to_complete_is_two_spaces() {
-        for typed in ["", "x = 1 ", "f (", "  "] {
+        for typed in ["", "x = 1 ", "f (", "  ", "x = 12"] {
             let mut e = CellEditor::new(0, "", Mode::Insert);
             keys(&mut e, typed);
             assert_eq!(press(&mut e, KeyCode::Tab, KeyModifiers::NONE), Edit::Changed, "{typed:?}");

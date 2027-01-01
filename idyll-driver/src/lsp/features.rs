@@ -693,7 +693,20 @@ pub fn completion(at: &At) -> Value {
 /// only the last segment is replaced).
 pub fn completion_start(text: &str, offset: usize) -> usize {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let offset = text.floor_char_boundary(offset.min(text.len()));
     text[..offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(offset, |(i, _)| i)
+}
+
+#[cfg(test)]
+mod completion_start_tests {
+    #[test]
+    fn a_completions_start_is_found_from_any_byte() {
+        assert_eq!(super::completion_start("x = sho", 7), 4);
+        assert_eq!(super::completion_start("x = V.ma", 8), 6);
+        // (a byte inside a character, or past the end, is no panic)
+        assert_eq!(super::completion_start("x = é", 5), 4);
+        assert_eq!(super::completion_start("ab", 9), 0);
+    }
 }
 
 /// What may be derived, where `before` ends in a `@derive(` that is still
@@ -846,9 +859,9 @@ fn in_scope(at: &At) -> Vec<Offer> {
 ///   there (`id`, `show`);
 /// - where from: `0` the module that declares `x`'s type (Std's
 ///   `Collections.Vector` for a `Vector`), then the definition's locals, the
-///   file's own, what it imports, the prelude's; and last that module's
-///   functions the file has no shorter name for than the module's whole
-///   path.
+///   file's own, what it imports, the prelude's; and last, within the
+///   same fit, that module's functions the file has no shorter name for
+///   than the module's whole path.
 ///
 /// The type's module's functions are offered under the file's alias for
 /// that module (`V.map`), or its whole path, where they are not in scope
@@ -868,7 +881,8 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     // which has its code at the same bytes: the cut is made there)
     let own = &texts[at.module];
     let whole = if idyllic::literate::is_literate(&read.modules[at.module].disk) && own.len() == text.len() { own.as_str() } else { text };
-    texts[at.module] = format!("{}{}", &whole[..lhs_end], &whole[word_end..]);
+    let cut = |t: &str| Some(format!("{}{}", t.get(..lhs_end)?, t.get(word_end..)?));
+    texts[at.module] = cut(whole).or_else(|| cut(text))?;
     // (read as the answer it completes was: its part alone, if the
     // package is read in parts)
     let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();

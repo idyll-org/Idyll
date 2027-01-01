@@ -299,10 +299,12 @@ modules in a `use`'s path and what one gives in its `( )`, and after
 that take it as their only or last argument, then as their first of
 several, then those that take any type), what is in scope before what the
 type's module gives under its whole path. The offers float under the
-word, each with its type, and are narrowed by what is typed: `Tab` or
-`Enter` takes the one chosen, `Ctrl-n` `Ctrl-p` or the arrows choose, and
-`Esc` puts them away (a second `Esc` is normal mode). `Tab` after a name,
-or `Ctrl-n` anywhere, asks for them when they are not up.
+word, each with its type, and are narrowed by what is typed: `Tab` takes
+the one chosen, `Ctrl-n` `Ctrl-p` or the arrows choose, and `Enter` takes
+it once one is chosen that way (else it starts a line, as ever); `Esc`
+puts them away and is normal mode too, as Helix's does. `Tab` after a
+name, or `Ctrl-n` anywhere, asks for them when they are not up, and then
+`Enter` takes the first and `Esc` only puts them away.
 
 Typing a fence (```` ``` ````) in text makes a cell of what follows it, and
 changing a cell's fence changes where it ends: the notebook is read again,
