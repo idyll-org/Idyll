@@ -550,7 +550,15 @@ pub mod w {
             Term::Inf => "inf".into(),
             Term::Range(a, b) => sx(["range".into(), term(a), term(b)]),
             Term::LetBox(x, e, body) => sx(["letbox".into(), x.node.clone(), term(e), term(body)]),
-            Term::Let(ds, body) => sx(["let".into(), sx(ds.iter().map(decl)), term(body)]),
+            // (with the names `@terminating` is on only where there are
+            // any: IdyllBoot writes no such list)
+            Term::Let(ds, vouched, body) if vouched.is_empty() => sx(["let".into(), sx(ds.iter().map(decl)), term(body)]),
+            Term::Let(ds, vouched, body) => sx([
+                "let".into(),
+                sx(ds.iter().map(decl)),
+                sx(std::iter::once("terminating".to_string()).chain(vouched.iter().map(|x| x.node.clone()))),
+                term(body),
+            ]),
             Term::Case(e, alts) => with(["case".to_string(), term(e)], alts.iter().map(alt).collect()),
             Term::Eff(b, e) => sx(["eff".into(), term(b), term(e)]),
             Term::Row(ls, tail) => sx(["row".into(), sx(ls.iter().map(term)), opt(tail, |t| term(t))]),

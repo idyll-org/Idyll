@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 110 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 7 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
+**Counts**: 111 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 8 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
 
 ## Soundness holes
 
@@ -72,6 +72,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-4.4](divergences/04.md#d-44-which-modules-a-fixity-declaration-holds-in) | Which modules a fixity declaration holds in | undecided design | yes |
 | [D-4.5](divergences/04.md#d-45-an-annotation-cannot-carry-an-effect-row) | An annotation cannot carry an effect row | undecided design | yes |
 | [D-4.6](divergences/04.md#d-46-a-trailing-expression-in-a-module-other-than-the-root) | A trailing expression in a module other than the root | undecided design | yes |
+| [D-4.7](divergences/04.md#d-47-attributes-on-local-definitions) | Attributes on local definitions | IdyllBoot gap | no |
 
 ### §5 Modules and names ([divergences/05.md](divergences/05.md))
 

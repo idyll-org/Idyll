@@ -598,12 +598,14 @@ pub fn rename_part(
     r.next_unique = r.next_unique.max(first_unique);
     let first = r.next_unique;
     r.first_unique = first;
-    let parts: Vec<(&[ast::LDecl], Option<&LTerm>)> = modules
+    // (a program that is a `let` alone is its declarations, and those
+    // `@terminating` is on are vouched for as a top-level one is)
+    let parts: Vec<(&[ast::LDecl], &[ast::Ident], Option<&LTerm>)> = modules
         .iter()
         .enumerate()
         .map(|(i, m)| match (&m.program.decls[..], m.program.body.as_ref()) {
-            ([], Some(Spanned { node: ast::Term::Let(decls, body), .. })) if i == 0 && part.root => (&decls[..], Some(&**body)),
-            (decls, body) => (decls, body.filter(|_| i == 0 && part.root)),
+            ([], Some(Spanned { node: ast::Term::Let(decls, vouched, body), .. })) if i == 0 && part.root => (&decls[..], &vouched[..], Some(&**body)),
+            (decls, body) => (decls, &[][..], body.filter(|_| i == 0 && part.root)),
         })
         .collect();
     // 1. every module's names, so that any module can mention any other's
@@ -611,7 +613,7 @@ pub fn rename_part(
     for (i, m) in modules.iter().enumerate() {
         r.enter(i);
         r.linear = r.linear_package || m.program.linear;
-        let b = r.bind_program(m.program, parts[i].0);
+        let b = r.bind_program(m.program, parts[i].0, parts[i].1);
         r.export(i, m.program, &b);
         r.leave();
         bound.push(b);
@@ -661,7 +663,7 @@ pub fn rename_part(
         natives.extend(n);
         binds.extend(bs);
         if i == 0 && part.root {
-            body = parts[0].1.map(|b| r.rename_term(b));
+            body = parts[0].2.map(|b| r.rename_term(b));
             main = r.scopes.last().and_then(|own| own.get("main")).map(|&(u, _)| u);
         }
         r.leave();
@@ -923,7 +925,7 @@ impl Renamer {
     /// The names of a program's data types, constructors, effects,
     /// operations and definitions (`decls`, which may be a `let`'s), all in
     /// the innermost scope.
-    fn bind_program<'a>(&mut self, prog: &'a ast::Program, decls: &'a [ast::LDecl]) -> Bound<'a> {
+    fn bind_program<'a>(&mut self, prog: &'a ast::Program, decls: &'a [ast::LDecl], vouched: &[ast::Ident]) -> Bound<'a> {
         let effect_names: Vec<(Ident, Vec<Ident>)> = prog
             .effects
             .iter()
@@ -996,7 +998,7 @@ impl Renamer {
             }
         }
         for (_, name, _) in &defs {
-            if let (Some(u), true) = (name.unique, prog.terminating.iter().any(|x| x.node == name.text)) {
+            if let (Some(u), true) = (name.unique, prog.terminating.iter().chain(vouched).any(|x| x.node == name.text)) {
                 self.terminating.insert(u);
             }
             if let (Some(u), true) = (name.unique, prog.judged.iter().any(|x| x.node == name.text)) {
@@ -2364,8 +2366,14 @@ impl Renamer {
                     r.node(sp, H::LetBox(x, Box::new(e), Box::new(body)))
                 })
             }
-            A::Let(decls, body) => self.scoped(|r| {
+            A::Let(decls, vouched, body) => self.scoped(|r| {
                 let bs = r.rename_decls(decls);
+                // (what `@terminating` is on: see `Program::terminating`)
+                for b in &bs {
+                    if let (Some(u), true) = (b.name.unique, vouched.iter().any(|x| x.node == b.name.text)) {
+                        r.terminating.insert(u);
+                    }
+                }
                 let body = r.rename_term(body);
                 r.node(sp, H::Let(vec![hir::BindGroup::Rec(bs)], Box::new(body)))
             }),
@@ -3066,7 +3074,7 @@ fn free_variables(t: &LTerm, bound: &mut Vec<String>, known: &dyn Fn(&str) -> bo
         }
         // not what signatures are made of: only the body, with the names
         // the block defines bound
-        A::Let(decls, body) => {
+        A::Let(decls, _, body) => {
             let names: Vec<String> = decls
                 .iter()
                 .filter_map(|d| match &d.node {

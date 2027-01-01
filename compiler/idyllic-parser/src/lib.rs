@@ -1003,14 +1003,13 @@ where
         .map(|_| Item::Fixity)
 }
 
-/// The layout pass always wraps the input in a virtual block, so a program is
-/// a virtual-braced list of items.
-fn top<'t, I>() -> impl Parser<'t, I, Vec<Attributed>, Extra<'t>>
+/// An attribute, with where it is written, and the `;` after it if it is on
+/// a line of its own: on a top-level item, or on a local definition (see
+/// [`local_attributed`]).
+fn attribute<'t, I>() -> impl Parser<'t, I, (Attribute, Span), Extra<'t>> + Clone
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
-    let term = term();
-    let semi = just(Token::VSemi).or(just(Token::Semi));
     let native = attribute_word("native").to(Attribute::Native);
     let terminating =
         attribute_word("terminating").to(Attribute::Terminating);
@@ -1044,7 +1043,7 @@ where
     let extract = attribute_word("extract")
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Extract);
-    let attribute = choice((
+    choice((
         seq_attribute().map(Attribute::Seq),
         visibility().map(Attribute::Vis),
         cfg_attr().map(Attribute::Cfg),
@@ -1062,7 +1061,18 @@ where
         other_attribute().map(Attribute::Other),
     ))
         .map_with(|a, e| (a, span_of(e.span())))
-        .then_ignore(semi.clone().or_not());
+        .then_ignore(just(Token::VSemi).or(just(Token::Semi)).or_not())
+}
+
+/// The layout pass always wraps the input in a virtual block, so a program is
+/// a virtual-braced list of items.
+fn top<'t, I>() -> impl Parser<'t, I, Vec<Attributed>, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    let term = term();
+    let semi = just(Token::VSemi).or(just(Token::Semi));
+    let attribute = attribute();
     let item = recursive(|item| {
         // `module M where`, and a block of items
         let upper = select! { Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())) };
@@ -2218,12 +2228,128 @@ fn lambda_of(pats: Vec<LPat>, body: LTerm, span: Span) -> LTerm {
     })
 }
 
-/// A line of a `let` block or a `where` clause: a declaration, or a
-/// pattern bound to what a term is, `(a, b) = e`.
+/// A line of a `let` block or a `where` clause: a declaration, whether
+/// `@terminating` is on it, and the `@cfg`s on it; or a pattern bound to
+/// what a term is, `(a, b) = e`.
 #[derive(Clone)]
 enum Line {
-    Decl(LDecl),
+    Decl(LDecl, bool, Vec<cfg::CfgAttr>),
     Bind(LPat, LTerm, Span),
+}
+
+/// A line of a `let` block or a `where` clause, with the attributes written
+/// in front of it, each on a line of its own or before it on its line: the
+/// `attribute`s a top-level item may have, of which a local definition may
+/// have `@terminating`, `@cfg` and `@allow` (see [`local_attributed`]).
+fn local_line<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+    decl: impl Parser<'t, I, LDecl, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, Line, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    attribute()
+        .repeated()
+        .collect::<Vec<_>>()
+        .then(bound_line(term).or(decl.map(|d| Line::Decl(d, false, Vec::new()))))
+        .validate(|(attrs, line), _, emitter| match local_attributed(attrs, line) {
+            Ok(line) => line,
+            Err((at, why, line)) => {
+                emitter.emit(Rich::custom(SimpleSpan::from(at.range()), why));
+                line
+            }
+        })
+        .boxed()
+}
+
+/// A local definition with the attributes on it: `@terminating` on its
+/// signature, which vouches for it as it does for a top-level one; `@cfg`
+/// on its signature or its first equation, which leaves the definition out
+/// where it does not hold (see [`configured`]); and `@allow`, which is
+/// `idyll lint`'s. Any other says what is wrong with it, with the line
+/// as it is, to go on with.
+fn local_attributed(attrs: Vec<(Attribute, Span)>, line: Line) -> Result<Line, (Span, String, Line)> {
+    let Some(&(_, first)) = attrs.first() else { return Ok(line) };
+    let (d, mut cfgs) = match line {
+        Line::Decl(d, _, cfgs) => (d, cfgs),
+        Line::Bind(..) => {
+            return Err((first, "an attribute goes on a declaration; (a, b) = e binds a pattern".into(), line));
+        }
+    };
+    let mut terminating = None;
+    let mut wrong = None;
+    for (attr, at) in attrs {
+        let top_only = |what: &str| format!("@{what} goes on a top-level declaration: a local definition is seen only where it is bound");
+        let why = match attr {
+            Attribute::Cfg(c) => {
+                cfgs.push(c);
+                continue;
+            }
+            Attribute::Terminating if terminating.is_none() => {
+                terminating = Some(at);
+                continue;
+            }
+            Attribute::Terminating => "this attribute is given twice".to_string(),
+            // (`idyll lint`'s, read off the source, as at the top level)
+            Attribute::Other(a) if a.node.name.node == "allow" => {
+                if a.node.args.is_empty() || a.node.args.iter().any(|l| !matches!(l, Lit::Str(_))) {
+                    "@allow takes the names of lints, each a string: @allow(\"guards\")".to_string()
+                } else {
+                    continue;
+                }
+            }
+            Attribute::Other(a) => format!("@{} is not an attribute Idyll knows", a.node.name.node),
+            Attribute::Seq(_) => top_only("seq"),
+            Attribute::Vis(_) => top_only("pub"),
+            Attribute::Native => top_only("native"),
+            Attribute::Test => top_only("test"),
+            Attribute::Export(_) => top_only("export"),
+            Attribute::Extract(_) => top_only("extract"),
+            Attribute::Linear => top_only("linear"),
+            Attribute::Hint => top_only("hint"),
+            Attribute::MatchPattern => top_only("match_pattern"),
+            Attribute::Derive(_) => top_only("derive"),
+            Attribute::DeriveMacro(_) => top_only("derive_macro"),
+        };
+        wrong = wrong.or(Some((at, why)));
+    }
+    if wrong.is_none() && terminating.is_some() && !matches!(d.node, Decl::Sig(..)) {
+        wrong = terminating.map(|at| (at, "@terminating goes on a definition's signature, f : a".to_string()));
+    }
+    let line = Line::Decl(d, terminating.is_some(), cfgs);
+    match wrong {
+        Some((at, why)) => Err((at, why, line)),
+        None => Ok(line),
+    }
+}
+
+/// A block's lines without those a `@cfg` leaves out, as [`build`] leaves
+/// out top-level ones: a `@cfg` is written on a definition's signature, or
+/// its first equation, and is the whole definition's.
+fn configured(lines: Vec<Line>) -> Vec<Line> {
+    let mut left_out: Option<String> = None;
+    let mut kept = Vec::with_capacity(lines.len());
+    for line in lines {
+        let Line::Decl(d, terminating, cfgs) = line else {
+            left_out = None;
+            kept.push(line);
+            continue;
+        };
+        let name = match &d.node {
+            Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => x.node.clone(),
+        };
+        let equation = matches!(d.node, Decl::Def(..));
+        if cfgs.is_empty() && equation && left_out.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        if !cfg_holds(&cfgs) {
+            left_out = Some(name);
+            continue;
+        }
+        left_out = None;
+        kept.push(Line::Decl(d, terminating, Vec::new()));
+    }
+    kept
 }
 
 /// A pattern bound in a `let` block or a `where` clause: `(a, b) = e`, or
@@ -2260,25 +2386,34 @@ where
 fn let_lines(lines: Vec<Line>, body: LTerm, span: Span) -> LTerm {
     let mut acc = body;
     let mut decls: Vec<LDecl> = Vec::new();
-    let wrap = |decls: &mut Vec<LDecl>, acc: LTerm| {
+    let mut vouched: Vec<Ident> = Vec::new();
+    let wrap = |decls: &mut Vec<LDecl>, vouched: &mut Vec<Ident>, acc: LTerm| {
         if decls.is_empty() {
             return acc;
         }
         decls.reverse();
+        vouched.reverse();
         let at = decls[0].span.merge(acc.span);
-        Spanned::new(Term::Let(std::mem::take(decls), Box::new(acc)), at)
+        Spanned::new(Term::Let(std::mem::take(decls), std::mem::take(vouched), Box::new(acc)), at)
     };
-    for line in lines.into_iter().rev() {
+    for line in configured(lines).into_iter().rev() {
         match line {
-            Line::Decl(d) => decls.push(d),
+            Line::Decl(d, terminating, _) => {
+                if terminating {
+                    if let Decl::Sig(x, _) = &d.node {
+                        vouched.push(x.clone());
+                    }
+                }
+                decls.push(d);
+            }
             Line::Bind(pat, value, at) => {
-                acc = wrap(&mut decls, acc);
+                acc = wrap(&mut decls, &mut vouched, acc);
                 let whole = at.merge(acc.span);
                 acc = Spanned::new(Term::Case(Box::new(value), vec![Alt { pat, rhs: Rhs::Plain(acc) }]), whole);
             }
         }
     }
-    let rest = wrap(&mut decls, acc);
+    let rest = wrap(&mut decls, &mut vouched, acc);
     Spanned::new(rest.node, span)
 }
 
@@ -2509,6 +2644,7 @@ fn guard_chain(gs: Vec<(LTerm, LTerm)>) -> LTerm {
 /// scope: in its body, or in each guard and what the guard chooses.
 fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     let Some(local) = local else { return rhs };
+    let local = configured(local);
     let within = |e: LTerm| {
         let span = e.span;
         let_lines(local.clone(), e, span)
@@ -2559,7 +2695,7 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
 /// Whether a line of a `let` block or a `where` clause binds `x`.
 fn line_binds(line: &Line, x: &str) -> bool {
     match line {
-        Line::Decl(d) => matches!(&d.node, Decl::Def(f, ..) if f.node == x),
+        Line::Decl(d, ..) => matches!(&d.node, Decl::Def(f, ..) if f.node == x),
         Line::Bind(p, ..) => pat_binds(p, x),
     }
 }
@@ -2683,7 +2819,7 @@ where
     let guard = just(Token::Bar).ignore_then(term.clone()).then_ignore(just(Token::Eq)).then(term.clone());
     // `where`, and a block of declarations, as a `let` has
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let line = bound_line(term.clone()).or(decl.map(Line::Decl));
+    let line = local_line(term.clone(), decl);
     let local = line.separated_by(semi.clone()).allow_trailing().at_least(1).collect::<Vec<Line>>();
     let where_clause = just(Token::Where).ignore_then(choice((
         local.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
@@ -3136,8 +3272,7 @@ where
         // so a one-line `let a = ..; b = .. in ..` and a laid-out block both
         // work.
         let semi = just(Token::VSemi).or(just(Token::Semi));
-        let semi_sep = bound_line(term.clone())
-            .or(decl(term.clone()).map(Line::Decl))
+        let semi_sep = local_line(term.clone(), decl(term.clone()))
             .separated_by(semi.clone())
             .allow_trailing()
             .at_least(1)

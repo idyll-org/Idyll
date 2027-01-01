@@ -108,7 +108,7 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         Kind::WrittenSemi => &[TIGHT, Tok(";")],
         Kind::Plain => &[Tok("="), BODY],
         // guards a line each, a level in
-        Kind::Line => &[WHOLE, EFFECTS, RHS, Child(&[Kind::WhereClause], false)],
+        Kind::Line => &[Child(&[Kind::AttrLine], true), WHOLE, EFFECTS, RHS, Child(&[Kind::WhereClause], false)],
         // `with e`, and its equations under it a level in, a line each
         Kind::WithRhs => &[
             Tok("with"),

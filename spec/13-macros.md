@@ -298,7 +298,10 @@ A `@cfg` may stand on exactly these:
 4. a **data type's constructor**, in either form (`| @cfg(c) C fields`, or
    on the line before `C : t` in a `data T where` block), standing among
    the other attributes of the constructor (§13.8.3) in any order;
-5. an **effect's operation**, on the line before it.
+5. an **effect's operation**, on the line before it;
+6. a **local definition**, in a `where` or a `let` (§4.3, *Local
+   definitions*), on its signature or its first equation, with the meaning
+   it has at the top level: the definition is not in the block at all.
 
 A `@cfg` anywhere else is an error:
 
@@ -307,7 +310,8 @@ A `@cfg` anywhere else is an error:
 * on a fixity declaration: an error (fixities are collected before any
   condition is read, §13.1.1);
 * on a `macro name where` declaration: an error (§13.5.1);
-* on a local declaration (in `where` or `let`), on a trait's method
+* on a pattern binding in `where` or `let` (`an attribute goes on a
+  declaration; (a, b) = e binds a pattern`), on a trait's method
   signature, or on an instance's method: a parse error.
 
 **Definitions.** A definition is its signature and its equations. A
@@ -365,7 +369,7 @@ Each is an error at the `@cfg`, or at the part of the condition named:
 | a built-in key with a value it can never have; the error lists V(k) | M-Cfg-KeyValue |
 | `not` without exactly one argument | M-Cfg-NotArity |
 | a combinator other than `all`, `any`, `not` | M-Cfg-Combinator |
-| `@cfg` on an expression, fixity, macro, or local declaration | §13.2.4 |
+| `@cfg` on an expression, fixity, macro, or a `let`'s or `where`'s pattern binding | §13.2.4 |
 
 A flag that is not in F is not an error: it is off. A `feature = "x"` for
 a feature the package's manifest does not declare is not an error at the
