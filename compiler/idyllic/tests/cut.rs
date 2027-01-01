@@ -48,11 +48,14 @@ fn a_function_is_a_def_and_the_expression_the_entry() {
 
 #[test]
 fn data_is_declared_built_and_taken_apart() {
-    let nat = "data Nat = Z | S Nat\n\nuse Nat.*\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\n";
-    let text = lowered(&format!("{nat}plus (S Z) (S Z)\n"));
-    has(&text, "data idyll:Main/Nat { Z; S(ptr) }");
-    has(&text, "<x_N | case {\n    idyll:Main/Nat.Z =>\n      <m_N | k_N>;\n    idyll:Main/Nat.S(n_N: ptr) =>");
-    has(&text, "idyll:Main/plus(n_N, m_N; μ̃ v_N: ptr.\n        <idyll:Main/Nat.S(v_N) | k_N>)");
+    // (a list of words: a type of natural numbers, with no field beside
+    // the successor, is held as a number, see `counted.rs`)
+    let words = "data Words = Nil | Cons Int Words\n\nuse Words.*\n\n\
+                 append : Words -> Words -> Words\nappend Nil m = m\nappend (Cons w n) m = Cons w (append n m)\n\n";
+    let text = lowered(&format!("{words}append (Cons 1 Nil) (Cons 2 Nil)\n"));
+    has(&text, "data idyll:Main/Words { Nil; Cons(i64, ptr) }");
+    has(&text, "<x_N | case {\n    idyll:Main/Words.Nil =>\n      <m_N | k_N>;\n    idyll:Main/Words.Cons(w_N: i64, n_N: ptr) =>");
+    has(&text, "idyll:Main/append(n_N, m_N; μ̃ v_N: ptr.\n        <idyll:Main/Words.Cons(w_N, v_N) | k_N>)");
 }
 
 #[test]

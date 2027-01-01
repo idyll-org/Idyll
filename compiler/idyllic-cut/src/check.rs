@@ -627,15 +627,25 @@ impl<'p> Checker<'p> {
                 Rep::Unit
             }
             "add" | "sub" | "mul" | "div" | "mod" | "bitAnd" | "bitOr" | "bitXor" | "addF" | "subF" | "mulF" | "divF" => {
-                if let (Some(a), Some(_)) = (at(0), at(1)) {
-                    want(1, a);
+                // (a big integer, a `ptr`, may meet an `i64` beside it: see
+                // `lower::nats`)
+                if let (Some(a), Some(b)) = (at(0), at(1)) {
+                    if !(a == Rep::Ptr && b == Rep::I64) {
+                        want(1, a);
+                    }
                 }
                 return at(0);
             }
+            "toBig" => {
+                want(0, Rep::I64);
+                Rep::Ptr
+            }
             "bitNot" | "shl" | "shr" | "ushr" => return at(0),
             "eq" | "lt" | "ltF" => {
-                if let Some(a) = at(0) {
-                    want(1, a);
+                if let (Some(a), b) = (at(0), at(1)) {
+                    if !(a == Rep::Ptr && b == Some(Rep::I64)) {
+                        want(1, a);
+                    }
                 }
                 Rep::Bool
             }

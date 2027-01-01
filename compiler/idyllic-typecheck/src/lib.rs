@@ -107,6 +107,7 @@ mod auto;
 mod closing;
 mod compact;
 pub mod core;
+pub mod counting;
 pub mod grade;
 mod elab;
 mod eval;
@@ -1851,6 +1852,9 @@ pub struct Checker {
     /// each type of natural numbers' addition, by its unique and name, as
     /// they are found
     nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
+    /// which transparent definitions need not count, as worked out (see
+    /// [`counting`])
+    counted: std::cell::RefCell<HashMap<usize, Option<counting::Fast>>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -2278,6 +2282,7 @@ fn check_module_as(
         large: HashMap::new(),
         nat_roles: Default::default(),
         nat_plus: Default::default(),
+        counted: Default::default(),
         auto_given: false,
         unwritten: judge.then(unwritten::Unwritten::default),
     };

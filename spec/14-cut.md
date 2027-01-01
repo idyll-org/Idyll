@@ -952,11 +952,29 @@ Each binder's representation comes from its type:
 | `String` | `str` |
 | `()` | `unit` |
 | a data type, a record, a tuple, a function type, a box `[r] A` of a non-word, `Array a`, `MArray a`, `Ref a`, `Task a`, `Channel a`, `TVar a`, `Compact a`, `Thunk a` | `ptr` |
+| a type of natural numbers (§6.6.4: Std's `Nat`, or a program's own made like it) | `ptr`: a big integer, the number it counts |
 | a type parameter `a` | a representation variable `'a`, carried by a descriptor parameter |
 | a type that computes from a value (`Of b`, a type family applied to an unknown) | `any`, or a representation the lowering works out from a descriptor it passes |
 
 A box's grade has done its work by the time a program is lowered: a box is a
 heap object, `#tuple(v)`, or nothing, as the lowering chooses.
+
+**Requirement 14.8.2.1 (natural numbers).** A value of a type of natural
+numbers is held as the number it counts, a big integer that grows without
+limit (§14.9.1), and never as its constructors: its zero is `toBig(0)` (a
+top-level `val`, `#nat.zero`), its successor of `n` is `add(n, 1)`, and a
+`case` on one is `eq(n, 0)` and `if`, the successor's field being `sub(n,
+1)`. No `data` declaration is written for such a type. A literal at one,
+`fromInt k` (§11), that checking computes to a number `k ≤ 1024` is
+`toBig(k)`; a larger one calls its `fromInt`. What a program means is what it
+was (Requirement 17.8.2): only how its numbers are held differs.
+
+A recursive definition of either shape of §6.6.4 is lowered as a `def` that
+takes one step, beside its body as written, the `def` named with `#counted`
+after its own symbol: a definition down one argument calls that with zero
+for the argument and adds the product; one down two at once computes the
+smaller of the two, calls it with what is left of each, and adds that many.
+`compiler/idyllic-cut/src/lower/nats.rs` is this lowering.
 
 ### 14.8.3 Erasure
 
@@ -982,7 +1000,8 @@ it.
 
 A program whose `answer` is `str` writes its final value as the REPL does
 (numbers by §14.9.6, a value of a type of natural numbers (§6.6.4) as the
-number it counts in decimal, `55` and not `S (S (...))`, strings quoted,
+number it counts in decimal, `55` and not `S (S (...))`, by `display` of the
+big integer it is held as (Requirement 14.8.2.1), strings quoted,
 constructors applied to their fields,
 lists infix, arrays as `#[a; b]`, a function or a type as nothing). That text
 is made by Idyll code the lowering adds (`show.rs`), not by the runtime's
@@ -1060,6 +1079,14 @@ wrapped to the width: its low bits are kept.
 | `neg` | n → n | −x wrapped; never written by Idyll |
 | `pow` | n, n → n | x^y wrapped; y must fit in 32 unsigned bits, else stops; never written by Idyll |
 
+A **big integer** is a `ptr` to an integer that grows without limit. `add`,
+`sub`, `mul`, `div`, `mod`, `eq` and `lt` take two big integers, or a big
+integer and an `i64` after it, which is taken as the number it is; the answer
+is a big integer (a test's, a `bool`) and is never wrapped. Idyll writes them
+for the natural numbers (Requirement 14.8.2.1), always with a big integer
+first. A runtime may hold a small one however it likes: Glade and Silo hold
+one that fits in a word in the word, allocating nothing (§15.5, §16.4).
+
 So for `i64`: `9223372036854775807 + 1 = −9223372036854775808`;
 `MIN div −1 = MIN` and `MIN mod −1 = 0` (the wrapped answers, never an error
 and never undefined); `−7 div 2 = −3`, `−7 mod 2 = −1`, `7 mod −2 = 1`. For
@@ -1113,7 +1140,8 @@ program observe them. `−0.0` and `0.0` are equal and print differently
 
 | prim | takes → gives | meaning |
 | --- | --- | --- |
-| `toInt` | n → i64 | the number's low 64 bits, as an `i64` (a `u64` above 2⁶³−1 becomes negative) |
+| `toInt` | n → i64 | the number's low 64 bits, as an `i64` (a `u64` above 2⁶³−1 becomes negative; a big integer's low 64 bits in two's complement) |
+| `toBig` | i64 → ptr | the `i64` as a big integer (§14.9.1) |
 | `toInt8` .. `toUInt64` | n → the named width | the low bits of the number, read at that width: `toUInt8 (−1) = 255`, `toInt8 200 = −56` |
 | `toFloat` | n → f64; f32 → f64 | the integer's number rounded to the nearest `f64` (ties to even); an `f32` exactly |
 | `toFloat32` | f → f32 | an `f64` rounded to the nearest `f32` (ties to even; out of range gives ±∞) |

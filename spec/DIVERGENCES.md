@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 110 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 9 soundness hole (D-12.2 is D-8.3 seen at run time), 7 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
+**Counts**: 112 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 10 soundness hole (D-12.2 is D-8.3 seen at run time), 8 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
 
 ## Soundness holes
 
@@ -31,6 +31,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 
 | Id | Title | Kind | Needs Chris's decision |
 | --- | --- | --- | --- |
+| [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
 | [D-7.3](divergences/07.md#d-73-terminating-is-an-unchecked-promise-that-breaks-totality) | `@terminating` is an unchecked promise that breaks totality | soundness hole | yes |
 | [D-7.5](divergences/07.md#d-75-a-linear-value-captured-by-a-closure-is-used-more-than-once-cross-reference) | A linear value captured by a closure is used more than once (cross-reference) | soundness hole | yes |
 | [D-8.3](divergences/08.md#d-83-a-linear-value-captured-by-a-closure-or-a-partial-application) | A linear value captured by a closure or a partial application | soundness hole | yes |
@@ -91,6 +92,8 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-6.1](divergences/06.md#d-61-idyllboots-core-and-values-are-not-exactly-the-rust-compilers) | IdyllBoot's Core and values are not exactly the Rust compiler's | IdyllBoot gap | no |
 | [D-6.2](divergences/06.md#d-62-comments-in-the-rust-compiler-say-recursive-definitions-never-unfold) | Comments in the Rust compiler say recursive definitions never unfold | docs out of date | no |
 | [D-6.3](divergences/06.md#d-63-docscodatamd-says-idyllboot-has-no-codata) | docs/CODATA.md says IdyllBoot has no codata | docs out of date | no |
+| [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
+| [D-6.5](divergences/06.md#d-65-idyllboot-counts-natural-numbers-out) | IdyllBoot counts natural numbers out | IdyllBoot gap | no |
 
 ### §7 Typing ([divergences/07.md](divergences/07.md))
 
