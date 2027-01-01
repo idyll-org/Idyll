@@ -1497,10 +1497,11 @@ show v =
     -- longer one, `(1, 2, 3)`
     Con n name tag (a :: b :: Nil) nat
       | name == "Pair" -> tupled (a :: Nil) b
-      -- `x :: xs` is written the way it is read, along the list rather
-      -- than down it
+      -- a list as its literal is written, `#[1, 2]`, along the list
+      -- rather than down it
       | name == "::" -> listed (a :: Nil) b
       | otherwise -> applied name (a :: b :: Nil)
+    Con n "Nil" tag Nil nat -> Just "#[]"
     Con n name tag fields nat -> applied name fields
     -- `#[1; 2]`, as one is written
     Val.Array n items ->
@@ -1527,13 +1528,14 @@ allShown (v :: rest) acc =
     Just s -> allShown rest (s :: acc)
     Nothing -> Nothing
 
--- A field: one that is itself an application is parenthesised, and a list
--- is one, `Just ("a" :: Nil)`.
+-- A field: one that is itself an application is parenthesised, but for a
+-- tuple or a list, `Just (Ok 1)`, `Just #["a"]`.
 atom : Val -> Maybe String ! Div
 atom v =
   case v of
     Con n name tag (f :: fs) nat
-      | name != "Pair" and not nat -> mapShown (\(s : String) -> "(" ++ s ++ ")") (show v)
+      | name != "Pair" and name != "::" and not nat ->
+        mapShown (\(s : String) -> "(" ++ s ++ ")") (show v)
       | otherwise -> show v
     _ -> show v
 
@@ -1556,21 +1558,13 @@ listed items rest =
   case rest of
     Con n name tag (a :: b :: Nil) nat
       | name == "::" -> listed (a :: items) b
-      | otherwise -> listOf items rest
-    _ -> listOf items rest
-
-listOf : List Val -> Val -> Maybe String ! Div
-listOf items rest =
-  case (allAtoms (Li.reverse items) Nil, show rest) of
-    (Just shown, Just last) -> Just (S.join " :: " (Li.append shown (last :: Nil)))
+      | otherwise -> Nothing
+    Con n "Nil" tag Nil nat ->
+      (case allShown (Li.reverse items) Nil of
+        Just shown -> Just ("#[" ++ S.join ", " shown ++ "]")
+        Nothing -> Nothing)
+    -- (a list ended by something else has nothing to show)
     _ -> Nothing
-
-allAtoms : List Val -> List String -> Maybe (List String) ! Div
-allAtoms Nil acc = Just (Li.reverse acc)
-allAtoms (v :: rest) acc =
-  case atom v of
-    Just s -> allAtoms rest (s :: acc)
-    Nothing -> Nothing
 
 -- A constructor and its fields; what is not there at run time, as a
 -- pattern leaves it out, is `_`.
