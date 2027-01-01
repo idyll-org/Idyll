@@ -315,3 +315,28 @@ fn nearly_every_library_declaration_has_its_place() {
     let missing: Vec<_> = std.iter().filter(|d| d.location.is_none()).map(|d| d.name.as_str()).take(40).collect();
     assert!(placed * 100 >= std.len() * 99, "only {placed} of {}: {missing:?}", std.len());
 }
+
+#[test]
+fn ctrl_g_in_the_finder_goes_to_the_definition_of_the_name_chosen() {
+    let c = catalog("steps : Int -> Int\nsteps n = n\n");
+    // the line REPL's finder has nowhere to open a file
+    let mut plain = Picker::new(&c).plain();
+    typed(&mut plain, "List.length");
+    assert_eq!(plain.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)), Step::Continue);
+    assert!(!screen(|f| plain.draw(f)).contains("^g"));
+    let mut picker = Picker::new(&c).plain().jumps();
+    typed(&mut picker, "List.length");
+    let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    let Step::Jump(sought) = picker.key(ctrl_g) else { panic!("a jump to its definition") };
+    assert_eq!(sought.name, "Std.Collections.List.length");
+    assert_eq!(sought.module, "Std");
+    assert_eq!(sought.location.as_ref().map(|(f, _)| f.as_str()), Some("lib/Std/src/Collections/List.idl"));
+    // Alt-Enter too, as a terminal that sends no Ctrl-g has it
+    let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+    assert!(matches!(picker.key(alt_enter), Step::Jump(s) if s.name == "Std.Collections.List.length"));
+    // the finder says so
+    assert!(screen(|f| picker.draw(f)).contains("^g source"), "{}", screen(|f| picker.draw(f)));
+    // and with nothing chosen, nothing happens
+    typed(&mut picker, "qqqqqqqqqqzzzz");
+    assert_eq!(picker.key(ctrl_g), Step::Continue);
+}

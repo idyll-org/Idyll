@@ -39,6 +39,15 @@ pub fn modules(disk: &Path) -> Option<Vec<Module>> {
         .collect()
 }
 
+/// The directory Std's sources are written out to, if `disk` is in it:
+/// the root of the file tree beside one of them.
+pub fn root(disk: &Path) -> Option<PathBuf> {
+    let dir = dir()?;
+    let canonical = dir.canonicalize().ok()?;
+    let disk = disk.canonicalize().ok()?;
+    disk.starts_with(&canonical).then_some(canonical)
+}
+
 /// Whether `disk` is a module of the Std of another `idyll`, written out by
 /// it: an editor may still have it open once `idyll` is updated. This one
 /// cannot say what is wrong with it.
