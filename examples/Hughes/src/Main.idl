@@ -14,7 +14,7 @@ use Numeric (sqrt, relativeSqrt, differentiate, improve, super, integrate)
 use GameTree (evaluate, alphabeta, empty)
 
 floatShows : List Float -> String
-floatShows xs = xs |> L.map floatShow |> unwords
+floatShows = L.map floatShow >> unwords
 
 square : Int -> Int
 square x = x * x

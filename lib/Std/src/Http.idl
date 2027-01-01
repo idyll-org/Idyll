@@ -775,14 +775,13 @@ allOf name headers = V.map snd (V.filter (named (S.toLower name)) headers)
 -- The options of every `Connection` header, in lower case: a list, so that
 -- `keep-alive, close` says `close`.
 connectionOptions : Vector (String, String) -> Vector String
-connectionOptions headers =
-  headers |> allOf "Connection" |> V.concatMap optionsOf |> V.filter nonEmpty
+connectionOptions = allOf "Connection" >> V.concatMap optionsOf >> V.filter nonEmpty
 
 nonEmpty : String -> Bool
 nonEmpty t = not (S.isEmpty t)
 
 optionsOf : String -> Vector String
-optionsOf v = v |> S.split "," |> L.map lowerTrimmed |> V.fromList
+optionsOf = S.split "," >> L.map lowerTrimmed >> V.fromList
 
 lowerTrimmed : String -> String
 lowerTrimmed t = S.toLower (S.trim t)
@@ -994,7 +993,7 @@ bodiless method status = method == "HEAD" or status < 200 or status == 204 or st
 -- --- writing -----------------------------------------------------------------
 
 headLines : Vector (String, String) -> String
-headLines headers = headers |> V.map headLine |> V.toList |> S.concatAll
+headLines = V.map headLine >> V.toList >> S.concatAll
 
 headLine : (String, String) -> String
 headLine (n, v) = n ++ ": " ++ v ++ "\r\n"
@@ -1480,7 +1479,7 @@ requestHead method u headers body
     all = V.append own headers
 
 clients : (String, String) -> Bool
-clients h = h |> fst |> S.toLower |> hopByHop
+clients = fst >> S.toLower >> hopByHop
 
 sendRequest : Limits -> String -> Url -> String -> Array UInt8 -> Result String Response ! {Net | e}
 sendRequest lim method u head body =

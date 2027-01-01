@@ -811,6 +811,8 @@ operators, `infixl 6 <+>, <->`. The language's own operators have these:
 
 | Operators | Fixity |
 | --- | --- |
+| `>>` | `infixl 9` |
+| `<<` | `infixr 9` |
 | `*` `/` `%` | `infixl 7` |
 | `+` `-` | `infixl 6` |
 | `::` `++` | `infixr 5` |
@@ -852,6 +854,20 @@ through them as a linear one does:
 > use Std.Collections.List (filter, map, sum)
 > #[1, 2, 3, 4] |> filter (\n -> n % 2 == 0) |> map (\n -> n * n) |> sum
 20 : Int
+```
+
+`f >> g` is the function that calls `f`, then `g` on what `f` gave: `x
+|> f |> g` with `x` left out. `g << f` is the same function, written the
+other way round. A small function that only pipes its argument through is
+written that way (docs/STYLE.md):
+
+```idris
+> use Std.Collections.List (filter, sum)
+> evenSum = filter (\n -> n % 2 == 0) >> sum
+
+evenSum : List Int -> Int
+> evenSum (1 :: 2 :: 3 :: 4 :: Nil)
+6 : Int
 ```
 
 A **section** is an operator waiting for one of its operands: `(+ 1)` is
@@ -6018,6 +6034,7 @@ input can still be checked.
 | ``a `f` b`` | `f a b`: a name in backticks, written as an operator |
 | `a and b`, `a or b` | short-circuiting: `if a then b else False`, `if a then True else b` |
 | `x \|> f`, `f <\| x` | `f x`, in a pipeline |
+| `f >> g`, `g << f` | `\x -> g (f x)`: `f`, then `g` |
 | `x :: xs`, `Nil` | lists: `::` is an infix constructor, in expressions and patterns |
 | `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted, also as a pattern; or a type with a `Sequence` instance, a `Vector` |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
