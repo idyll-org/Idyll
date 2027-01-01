@@ -1278,7 +1278,7 @@ pub fn show(v: &Value) -> Option<String> {
                     _ => break,
                 }
             }
-            // (a list ended by something else: as a constructor is written)
+            // (a list ended by something else has no type, and nothing to show)
             None
         }
         Value::Con { name, fields, .. } => {
