@@ -959,12 +959,24 @@ belongs to an operator's **spelling**, not to a definition of it.
 | `or` | `infixr 2` |
 | `\|>` | `infixl 1` |
 | `<\|` | `infixr 0` |
+| `>>` | `infixl 9` |
+| `<<` | `infixr 9` |
 | any other `OP`, `CON_OP` or `BACKTICK` that no declaration names | `infixl 9` |
 
 The built-in fixities are fixed: a declaration may repeat one but not
 change it (`the fixity of + cannot change`). `|>` and `<|` are the
-prelude's functions (`x |> f` is `f x`, `f <| x` is `f x`); their fixity
-is built in so that a file read alone groups them as a program does.
+prelude's pipes (`x |> f` is `f x`, `f <| x` is `f x`), and `>>` and `<<`
+its composition (`f >> g` is `\x -> g (f x)`, and so is `g << f`;
+§11.3.4); their fixity is built in so that a file read alone groups them
+as a program does.
+
+**Example.** `>>` and `<<` are tighter than every other operator and
+looser only than application, so `3 |> inc >> double` is
+`3 |> (inc >> double)`, and `inc >> double 3` is `inc >> (double 3)`.
+Being of one level with different associativities, they do not chain:
+`f >> g << h` is refused (`>> is infixl 9 and << is infixr 9, which do not
+group the same way`), and so is either one beside an undeclared operator
+or a name in backticks (`infixl 9`) when it is `<<`.
 
 ### 4.9.2 Fixity declarations
 
