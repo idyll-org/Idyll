@@ -18,6 +18,7 @@ use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque,
 use Value.Elim.*
 use Value as V
 use Hir (HTerm)
+use Counting (Fast)
 use OrdMap as M
 use OrdMap (Map)
 
@@ -319,7 +320,9 @@ record Tc = {
 -- never another's. And what constants are to natural numbers, as far as
 -- that is known, and each type of natural numbers' addition, by its unique
 -- and name, as they are found (`Eval.natRole`, the Rust `nat_roles` and
--- `nat_plus`), which a trial's copy carries and puts back. And how many
+-- `nat_plus`), and which transparent definitions need not count, as
+-- worked out (`Eval.countedShape`, the Rust `counted`), which a trial's
+-- copy carries and puts back. And how many
 -- terms put off have had their meaning chosen (the Rust
 -- `Checker::settled_overloads`), which a copy carries and puts back: a
 -- top-level definition in which one has is checked again
@@ -334,6 +337,7 @@ record Aside = {
   aNextDelayed : Int,
   aNatRoles : Map Int NatRole,
   aNatPlus : Map Int (Int, String),
+  aCounted : Map Int (Maybe Fast),
   aSettled : Int,
   aLeft : List LeftOut,
   aAround : Map Int Int,
@@ -608,6 +612,14 @@ natPlusOf t = (getRef t.aside).aNatPlus
 setNatPlus : Tc -> Map Int (Int, String) -> () ! Checks
 setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
 
+@pub
+countedOf : Tc -> Map Int (Maybe Fast) ! Checks
+countedOf t = (getRef t.aside).aCounted
+
+@pub
+setCounted : Tc -> Map Int (Maybe Fast) -> () ! Checks
+setCounted t m = let a = getRef t.aside in setRef t.aside { a | aCounted = m }
+
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
 nextDelayed : Tc -> Int ! Checks
@@ -869,6 +881,7 @@ newTc prelude firstUnique =
       aNextDelayed = 0,
       aNatRoles = M.empty,
       aNatPlus = M.empty,
+      aCounted = M.empty,
       aSettled = 0,
       aLeft = Nil,
       aAround = M.empty,
@@ -960,6 +973,7 @@ copyTc t =
       aNextDelayed = (getRef t.aside).aNextDelayed,
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
+      aCounted = countedOf t,
       aSettled = (getRef t.aside).aSettled,
       aLeft = leftOf t,
       aAround = aroundOf t,
@@ -1052,6 +1066,7 @@ restoreTc t s =
           aNextDelayed = (getRef t.aside).aNextDelayed,
           aNatRoles = natRolesOf s,
           aNatPlus = natPlusOf s,
+          aCounted = countedOf s,
           aSettled = (getRef s.aside).aSettled,
           aLeft = leftOf s,
           aAround = aroundOf s,
