@@ -8,7 +8,7 @@
 //! Like the notebook's [`super::view::View`] it takes keys and draws into a
 //! frame and knows nothing of a terminal.
 
-use super::editor::{CellEditor, Edit, Mode};
+use super::editor::{CellEditor, Edit, Keys, Mode};
 use super::paint;
 use super::worker::Token;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -173,6 +173,17 @@ impl Source {
         self.editor.put_line_col(to, col);
     }
 
+    /// Take `keys` as the cursor's keys: vim's or Helix's.
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.editor.set_keys(keys);
+    }
+
+    /// The source with `keys` as the cursor's keys.
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.set_keys(keys);
+        self
+    }
+
     /// A key: moves go to the editor, and what would change the text is
     /// refused, the text kept as it was.
     pub fn key(&mut self, key: KeyEvent) -> SourceKey {
@@ -190,7 +201,7 @@ impl Source {
             // (never: but were it so, the text is put back as it was)
             let (line, col) = self.editor.position();
             let register = self.editor.take_register();
-            self.editor = CellEditor::new(0, &self.text, Mode::Normal).with_register(register);
+            self.editor = CellEditor::new(0, &self.text, Mode::Normal).with_keys(self.editor.keymap()).with_register(register);
             self.editor.put_line_col(line, col);
             return SourceKey::ReadOnly;
         }
@@ -354,7 +365,7 @@ mod tests {
 
     #[test]
     fn nothing_typed_or_deleted_changes_the_text() {
-        let mut s = Source::new(Path::new("List.idl"), text(), Some(30)).plain();
+        let mut s = Source::new(Path::new("List.idl"), text(), Some(30)).plain().with_keys(Keys::Helix);
         for c in ['i', 'a', 'o', 'd', 'c', 'p', 'u'] {
             assert_eq!(s.key(key(c)), SourceKey::ReadOnly, "{c}");
         }
@@ -371,7 +382,7 @@ mod tests {
 
     #[test]
     fn moves_are_the_editors_and_g_d_and_k_ask_about_the_cursors_byte() {
-        let mut s = Source::new(Path::new("List.idl"), text(), Some(30)).plain();
+        let mut s = Source::new(Path::new("List.idl"), text(), Some(30)).plain().with_keys(Keys::Helix);
         s.key(key('w'));
         s.key(key('w'));
         let (line, col) = s.position();
@@ -389,6 +400,27 @@ mod tests {
         s.key(key('g'));
         assert_eq!(s.key(key('e')), SourceKey::Moved);
         assert_eq!(s.position().0, 60, "g e goes to the last line");
+    }
+
+    #[test]
+    fn with_vims_keys_moves_are_vims_and_changes_are_refused() {
+        let mut s = Source::new(Path::new("List.idl"), text(), Some(30)).plain().with_keys(Keys::Vim);
+        s.key(key('G'));
+        assert_eq!(s.position().0, 60, "G goes to the last line");
+        s.key(key('g'));
+        s.key(key('g'));
+        assert_eq!(s.position().0, 1, "g g to the first (lines count from 1 here)");
+        // (on a line with text on it, for each of these to have something to
+        // change)
+        s.key(key('3'));
+        s.key(key('0'));
+        s.key(key('G'));
+        s.key(key('w'));
+        for c in ['D', 'x', 'X', 's', 'J'] {
+            assert_eq!(s.key(key(c)), SourceKey::ReadOnly, "{c}");
+        }
+        assert_eq!(s.text, text());
+        assert_eq!(s.editor.body(), text());
     }
 
     #[test]

@@ -32,7 +32,7 @@
 //! the notebook when the screen has no room for it beside.
 
 use super::doc::{Notebook, Piece};
-use super::editor::{CellEditor, Edit, Mode};
+use super::editor::{CellEditor, Edit, Keys, Mode};
 use super::learn::{self, Answer};
 use super::paint::{self, coloured};
 use super::prompt::{Prompt, Said};
@@ -250,6 +250,10 @@ pub struct View {
     /// what `y` copied in another notebook, for this one's `p`, until the
     /// cursor is in a piece here
     carried: Option<String>,
+    /// whose keys the editor has: `keys = "..."` in `config.toml`, vim's
+    /// unless it says Helix's (the tests here are in Helix's keys, which
+    /// they were written in, unless they say otherwise)
+    keys: Keys,
     /// the cells `Space c d` took out, the last last: where each was, and
     /// its text, for `Space c u` to put back
     deleted_cells: Vec<(usize, String)>,
@@ -445,6 +449,7 @@ impl View {
             to_top: false,
             buffers: (Vec::new(), 0),
             carried: None,
+            keys: if cfg!(test) { Keys::Helix } else { Keys::from_config() },
             deleted_cells: Vec::new(),
             scroll_to_end: false,
             note: None,
@@ -488,7 +493,7 @@ impl View {
     /// the notebooks, in the package `package` (what its prompt sees).
     pub fn of_source(source: Source, package: Option<PathBuf>) -> View {
         let mut view = View::new(Notebook::stand_in(&source.path), package);
-        view.source = Some(source);
+        view.source = Some(source.with_keys(view.keys));
         view
     }
 
@@ -546,6 +551,43 @@ impl View {
         }
         let here = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
         if here.is_empty() { self.carried.take().unwrap_or_default() } else { here }
+    }
+
+    /// Whose keys the editor has.
+    pub fn keys(&self) -> Keys {
+        self.keys
+    }
+
+    /// Take `keys` as the editor's keys.
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.keys = keys;
+        if let Some(e) = self.editor.as_mut() {
+            e.set_keys(keys);
+        }
+        if let Some(s) = self.source.as_mut() {
+            s.set_keys(keys);
+        }
+    }
+
+    /// The view with `keys` as the editor's keys.
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.set_keys(keys);
+        self
+    }
+
+    /// `config.toml` read again, when it changed: its keys taken, and
+    /// said if they changed.
+    pub fn reload_keys(&mut self) {
+        self.use_keys(Keys::from_config());
+    }
+
+    /// `keys` taken as the editor's keys, the editor open too, and said if
+    /// they changed.
+    pub fn use_keys(&mut self, keys: Keys) {
+        if keys != self.keys {
+            self.set_keys(keys);
+            self.say(format!("the editor has {}'s keys now", keys.name()));
+        }
     }
 
     /// What `y` copied in another notebook, for `p` here.
@@ -1004,6 +1046,7 @@ impl View {
             Piece::Cell(i) => CellEditor::new(i, text, mode),
             Piece::Prose(_) => CellEditor::new(usize::MAX, text, mode).prose(),
         }
+        .with_keys(self.keys)
         .with_register(register);
         match at {
             Where::First(column) => e.put_line_col(0, column),
@@ -1677,7 +1720,7 @@ impl View {
                 // the editor, if it is on the cell, has the text set out
                 if let Some(e) = self.editor.as_mut().filter(|e| e.cell == cell && !self.prose_edit) {
                     let (at, mode) = (e.cursor(), e.mode);
-                    let mut fresh = CellEditor::new(i, &out, mode).with_register(e.take_register());
+                    let mut fresh = CellEditor::new(i, &out, mode).with_keys(self.keys).with_register(e.take_register());
                     fresh.put_cursor(at);
                     *e = fresh;
                 }
@@ -2932,6 +2975,10 @@ impl View {
             Said::Entry(entry) if self.proof.is_some() && entry != ":q" && entry != ":quit" => self.tactic_entry(&entry, step),
             Said::Entry(entry) => match entry.as_str() {
                 ":q" | ":quit" => step.quit = true,
+                ":config" | ":settings" => match crate::user_dirs::config_to_edit() {
+                    Ok(file) => step.edit_file = Some(file),
+                    Err(why) => self.message = why,
+                },
                 ":bn" | ":bnext" | ":buffer-next" => step.buffer = Some(BufferMove::Next),
                 ":bp" | ":bprev" | ":buffer-previous" => step.buffer = Some(BufferMove::Previous),
                 ":bc" | ":bclose" | ":buffer-close" => step.buffer = Some(BufferMove::Close),
@@ -3953,6 +4000,10 @@ impl View {
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Select if self.keys == Keys::Vim => {
+                    let lines = self.editor.as_ref().is_some_and(CellEditor::line_visual);
+                    format!("{}  moves extend · d delete · y copy · c change · > < indent · o other end · Esc back", if lines { "VISUAL LINE" } else { "VISUAL" })
+                }
                 Mode::Select => "SELECT  h j k l w b e extend · x the line · y copy · d delete · c change · v or Esc back".into(),
                 Mode::Normal if self.tour.is_some() => "NORMAL  i insert · Space menu · Space r run · Tab the try box · Space T n next · : prompt · :q quit".into(),
                 Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
@@ -4451,6 +4502,41 @@ mod tests {
         // new prose after the first cell, its placeholder selected
         press(&mut v, "jj ctcA new paragraph.⎋⎋");
         assert!(v.notebook.text.contains("steps n = n\n```\n\nA new paragraph.\n\n27 is"), "{}", v.notebook.text);
+    }
+
+    #[test]
+    fn with_vims_keys_dd_deletes_a_line_and_v_is_visual_mode() {
+        let mut v = view().with_keys(Keys::Vim);
+        press(&mut v, "dd");
+        assert!(v.notebook.text.starts_with("\nHow many steps it takes:"), "{}", v.notebook.text);
+        press(&mut v, "u");
+        assert!(v.notebook.text.starts_with("# Collatz\n"), "{}", v.notebook.text);
+        press(&mut v, "Vj");
+        assert!(status(&mut v).starts_with("VISUAL LINE"), "{}", status(&mut v));
+        press(&mut v, "v");
+        assert!(status(&mut v).starts_with("VISUAL "), "{}", status(&mut v));
+        press(&mut v, "⎋");
+        assert!(status(&mut v).starts_with("NORMAL"), "{}", status(&mut v));
+        // a count or an operator keeps the next key the editor's: `d` then
+        // Space is no menu
+        press(&mut v, "d ");
+        assert!(v.space.is_none());
+    }
+
+    #[test]
+    fn keys_changed_in_the_config_apply_at_once_to_the_editor_open() {
+        let mut v = view();
+        press(&mut v, "x");
+        assert!(v.editing().is_some_and(|e| e.selection().is_some()), "Helix's x selects the line");
+        press(&mut v, "⎋");
+        v.use_keys(Keys::Vim);
+        assert!(v.message.contains("vim"), "said: {}", v.message);
+        assert_eq!(v.editing().map(CellEditor::position), Some((0, 8)), "on the line's last character, as vim's cursor is");
+        press(&mut v, "0x");
+        assert!(v.notebook.text.starts_with(" Collatz"), "vim's x deletes a character: {}", v.notebook.text);
+        v.message.clear();
+        v.use_keys(Keys::Vim);
+        assert!(v.message.is_empty(), "nothing said when nothing changed");
     }
 
     #[test]
