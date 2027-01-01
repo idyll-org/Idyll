@@ -3171,7 +3171,7 @@ fn the_prelude_gives_these_names() {
 }
 
 const PRELUDE: &str = "
-    != % * + - / :: < <= <| == > >= Abort Add Array Channel Console Debug Display Divide Eff Element
+    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff Element
     Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
     Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
     Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
