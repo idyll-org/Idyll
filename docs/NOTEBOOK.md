@@ -275,7 +275,9 @@ cell above or below, `w` `b` `e` move by words and select the word moved
 over, `gh` `gl` go to the line's ends and `gg` `ge` to the first and last
 lines of the cell, or of the stretch of text between cells, the cursor is
 in; `x` selects the line (again, the next too), `d` deletes what is
-selected, `c` does that and inserts, `y` copies, `p` `P` paste after and
+selected, and with nothing selected waits for a second `d`, as vim's does:
+`dd` deletes the line, copied for `p` to paste as a line (`v` `d` deletes
+the character under the cursor); `c` deletes what is selected and inserts, `y` copies, `p` `P` paste after and
 before, `u` `U` undo and redo, `i` `a` `I` `A` insert, `o` `O` open a line
 below or above, `K` says what the name at the cursor is, `gd` goes to its
 definition, `Space l` is the language menu, and `Esc` drops what is
