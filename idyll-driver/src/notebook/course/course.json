@@ -267,7 +267,7 @@
       "kind": "define",
       "name": "filter",
       "want": "{n : Nat} -> {a : Type} -> (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)",
-      "tests": [["first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "2 : Nat"], ["first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "0 : Nat"], ["case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "2 :: 3 :: Nil : List Int"], ["case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "1 :: 2 :: Nil : List Int"]],
+      "tests": [["first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "2 : Nat"], ["first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "0 : Nat"], ["case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "#[2, 3] : List Int"], ["case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "#[1, 2] : List Int"]],
       "hints": [
         "Match the vector: `filter p Nil = ..` and `filter p (Cons x xs) = ..`. `filter p Nil` keeps nothing: the length `Z`, and `Nil`.",
         "For `Cons x xs`, filter `xs` first and take the result apart: `case filter p xs of`, then `Sigma k ys -> ..`. Then keep `x` or not: guards, `| p x -> ..` and `| otherwise -> ..`, choose."
