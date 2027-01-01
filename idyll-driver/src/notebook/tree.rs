@@ -59,6 +59,20 @@ fn is_notebook(path: &Path) -> bool {
 
 /// A path as one, canonical where it can be, so that two spellings of a
 /// file are one.
+/// The folder whose files are around `file`, for a file tree beside it,
+/// and what to call it if not by its name: Std's sources written out (called
+/// `Std`), else the package `file` is in, else its own folder.
+pub fn surroundings(file: &Path) -> (PathBuf, Option<String>) {
+    if let Some(root) = crate::std_copy::root(file) {
+        return (root, Some(idyllic::stdlib::NAME.to_string()));
+    }
+    let dir = match file.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    (crate::live::find_root(&dir).unwrap_or(dir), None)
+}
+
 fn same(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -92,14 +106,28 @@ pub struct Tree {
     scroll: usize,
     /// how many rows the last frame had
     height: usize,
+    /// what the tree is called, when not by its root's name (Std's sources,
+    /// whose folder is named for their digest)
+    label: Option<String>,
 }
 
 impl Tree {
     /// The tree of `root`, its folders closed.
     pub fn new(root: &Path) -> Tree {
-        let mut tree = Tree { root: same(root), open: BTreeSet::new(), rows: Vec::new(), selected: 0, scroll: 0, height: 20 };
+        let mut tree = Tree { root: same(root), open: BTreeSet::new(), rows: Vec::new(), selected: 0, scroll: 0, height: 20, label: None };
         tree.refresh();
         tree
+    }
+
+    /// The tree called `label` rather than by its root's name, if given.
+    pub fn labelled(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// Whether `path` is under the tree's root.
+    pub fn holds(&self, path: &Path) -> bool {
+        same(path).starts_with(&self.root)
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -222,7 +250,7 @@ impl Tree {
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(if focused { accent } else { dim })
-            .title(Line::styled(format!(" {} ", name_of(&self.root)), style(Style::new().bold())));
+            .title(Line::styled(format!(" {} ", self.label.clone().unwrap_or_else(|| name_of(&self.root))), style(Style::new().bold())));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         self.height = inner.height as usize;
