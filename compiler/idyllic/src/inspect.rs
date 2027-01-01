@@ -163,7 +163,7 @@ pub fn inspect(earlier: &str, entry: &str, opts: &Options, wanted: &[&str]) -> I
 
 fn front(source: &str, opts: &Options) -> Result<Front, pipeline::Output> {
     pipeline::with_std("Main", Deps::default(), |deps| {
-        pipeline::front(&PackageSource::single("Main", "<interactive>", source), deps, opts, false)
+        pipeline::front(&PackageSource::single("Main", "<interactive>", source), deps, opts, false, false)
     })
 }
 

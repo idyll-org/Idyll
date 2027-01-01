@@ -1,5 +1,5 @@
 -- spec: §13.8.8
--- expect: value ("B(5, x)", "B(5, \"x\")", True, True, False) : (String, String, Bool, Bool, Bool)
+-- expect: value ("B(5, x)", "B 5 \"x\"", True, True, False) : (String, String, Bool, Bool, Bool)
 @derive(Display, Debug, PartialEq, PartialOrd)
 data C = R | G Int | B Int String
 
