@@ -73,7 +73,7 @@ use idyllic_typecheck::handlers::OpInfo;
 use idyllic_typecheck::natives::NativeInfo;
 use idyllic_typecheck::{CtorInfo, RecDef, TypeCheckResult};
 use idyllic_world::{Answer, Arg, Stop, World};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -94,8 +94,11 @@ pub enum Value {
     Unit,
     /// A constructor applied to all its fields. `nat` if it is a zero or a
     /// successor of a type of natural numbers (`CtorInfo::nat`), which is
-    /// shown as the number it counts.
-    Con { name: Rc<str>, tag: usize, fields: Vec<Rc<Value>>, nat: bool },
+    /// shown as the number it counts; `list` if it is a list's, `Nil` or
+    /// `::` of a type whose constructors are those two, which is shown as
+    /// its literal is written, `#[1, 2]` (a type of the program's own may
+    /// have a `Nil` of its own, which is not).
+    Con { name: Rc<str>, tag: usize, fields: Vec<Rc<Value>>, nat: bool, list: bool },
     /// A promoted value, `[v]`.
     Box(Rc<Value>),
     /// A lambda and the environment it was made in.
@@ -110,8 +113,9 @@ pub enum Value {
     /// A primitive operation, waiting for the rest of its arguments.
     Prim { prim: Prim, args: Vec<Rc<Value>> },
     /// A constructor still waiting for arguments: `seen` of them have come,
-    /// the first `info.params` of which are erased type parameters.
-    Ctor { info: Rc<CtorInfo>, seen: usize, fields: Vec<Rc<Value>> },
+    /// the first `info.params` of which are erased type parameters; `list`
+    /// as [`Value::Con`] has it.
+    Ctor { info: Rc<CtorInfo>, seen: usize, fields: Vec<Rc<Value>>, list: bool },
     /// An operation still waiting for arguments: `seen` of them have come,
     /// the first `info.erased` of which are erased, and the rest are `args`.
     /// It is performed once it has `info.arity` of those.
@@ -476,6 +480,9 @@ struct Program<'c> {
     /// whether the answer is the text to show, as it is: what its type's
     /// `Debug` instance wrote (`TypeCheckResult::answer_debug`)
     answer_text: bool,
+    /// the data types that are lists, whose constructors are `Nil` and `::`
+    /// (see [`Value::Con`])
+    lists: HashSet<usize>,
 }
 
 /// Evaluate a checked program's trailing expression, taking at most `fuel`
@@ -517,6 +524,7 @@ pub fn evaluate_watched(
         meta_solutions: &checked.meta_solutions,
         dtors: checked.dtors.iter().map(|(u, info)| (*u, info.params)).collect(),
         answer_text: checked.answer_debug,
+        lists: lists(&checked.ctors),
     };
     Some(program.run(term, initial_env(), fuel, world, watch))
 }
@@ -622,7 +630,7 @@ impl Program<'_> {
                     return value(Value::Erased);
                 }
                 if let Some(info) = self.ctors.get(unique) {
-                    return value(saturate(info.clone(), 0, Vec::new()));
+                    return value(saturate(info.clone(), 0, Vec::new(), self.lists.contains(&info.data)));
                 }
                 if let Some(info) = self.ops.get(unique) {
                     return value(Value::Op { op: *unique, info: info.clone(), seen: 0, args: Vec::new() });
@@ -816,7 +824,9 @@ fn answer_value(answer: Answer) -> Value {
         Answer::Bool(b) => Value::Bool(b),
         Answer::Str(s) => Value::Str(s),
         Answer::Con(name, tag, fields) => {
-            Value::Con { name: name.into(), tag, fields: fields.into_iter().map(|f| Rc::new(answer_value(f))).collect(), nat: false }
+            // (a list the world gives is the prelude's)
+            let list = matches!(name, "Nil" | "::");
+            Value::Con { name: name.into(), tag, fields: fields.into_iter().map(|f| Rc::new(answer_value(f))).collect(), nat: false, list }
         }
         Answer::Array(items) => Value::Array(items.into_iter().map(|x| Rc::new(answer_value(x))).collect()),
         Answer::Bytes(bytes) => Value::Array(
@@ -825,11 +835,28 @@ fn answer_value(answer: Answer) -> Value {
     }
 }
 
-fn saturate(info: Rc<CtorInfo>, seen: usize, fields: Vec<Rc<Value>>) -> Value {
+/// The data types whose constructors are a list's, `Nil` and `::` (as
+/// Cut's lowering tells them, `show::is_list`), among a program's.
+fn lists(ctors: &HashMap<usize, CtorInfo>) -> HashSet<usize> {
+    let mut by_data: HashMap<usize, Vec<&CtorInfo>> = HashMap::new();
+    for info in ctors.values() {
+        by_data.entry(info.data).or_default().push(info);
+    }
+    by_data
+        .into_iter()
+        .filter(|(_, cs)| {
+            let is = |name: &str, fields: usize| cs.iter().any(|c| c.name == name && c.fields == fields);
+            cs.len() == 2 && is("Nil", 0) && is("::", 2)
+        })
+        .map(|(d, _)| d)
+        .collect()
+}
+
+fn saturate(info: Rc<CtorInfo>, seen: usize, fields: Vec<Rc<Value>>, list: bool) -> Value {
     if seen == info.params + info.fields {
-        Value::Con { name: info.name.as_str().into(), tag: info.tag, fields, nat: info.nat }
+        Value::Con { name: info.name.as_str().into(), tag: info.tag, fields, nat: info.nat, list }
     } else {
-        Value::Ctor { info, seen, fields }
+        Value::Ctor { info, seen, fields, list }
     }
 }
 
@@ -869,12 +896,12 @@ fn apply(fun: &Value, arg: Rc<Value>) -> Result<Control, EvalError> {
                 None => return Err(EvalError::Stopped("division by zero".into())),
             })
         }
-        Value::Ctor { info, seen, fields } => {
+        Value::Ctor { info, seen, fields, list } => {
             let mut fields = fields.clone();
             if *seen >= info.params {
                 fields.push(arg);
             }
-            value(saturate(info.clone(), seen + 1, fields))
+            value(saturate(info.clone(), seen + 1, fields, *list))
         }
         Value::Op { op, info, seen, args } if *seen < info.erased => {
             value(Value::Op { op: *op, info: info.clone(), seen: seen + 1, args: args.clone() })
@@ -958,7 +985,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             .collect::<Result<Vec<u8>, _>>()
     };
     // `Pair [a] b`: how a native gives back two things, the first boxed
-    let pair = |a: Rc<Value>, b: Rc<Value>| Value::Con { name: "Pair".into(), tag: 0, fields: vec![Rc::new(Value::Box(a)), b], nat: false };
+    let pair = |a: Rc<Value>, b: Rc<Value>| Value::Con { name: "Pair".into(), tag: 0, fields: vec![Rc::new(Value::Box(a)), b], nat: false, list: false };
     Ok(match n {
         Native::Num(op, ty) => {
             let numbers = args
@@ -1117,8 +1144,8 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             Value::Array(items)
         }
         Native::ArrayToList => array(&args[0])?.into_iter().rev().fold(
-            Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false },
-            |tail, head| Value::Con { name: "::".into(), tag: 1, fields: vec![head, Rc::new(tail)], nat: false },
+            Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true },
+            |tail, head| Value::Con { name: "::".into(), tag: 1, fields: vec![head, Rc::new(tail)], nat: false, list: true },
         ),
         // as many as asked for, if there is room for them: a count no
         // memory holds stops the program, as an error of its own, rather
@@ -1195,8 +1222,9 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 tag: 1,
                 fields: vec![Rc::new(Value::Array(bs.into_iter().map(byte).collect()))],
                 nat: false,
+                list: false,
             },
-            None => Value::Con { name: "Nothing".into(), tag: 0, fields: Vec::new(), nat: false },
+            None => Value::Con { name: "Nothing".into(), tag: 0, fields: Vec::new(), nat: false, list: false },
         },
     })
 }
@@ -1220,7 +1248,7 @@ pub fn show(v: &Value) -> Option<String> {
     // a field that is itself an application is parenthesised, but for a
     // tuple or a list: `Just (Ok 1)`, `Just #["a"]`
     let atom = |v: &Value| {
-        let applied = matches!(v, Value::Con { name, fields, nat: false, .. } if !fields.is_empty() && &**name != "Pair" && &**name != "::");
+        let applied = matches!(v, Value::Con { name, fields, nat: false, list: false, .. } if !fields.is_empty() && &**name != "Pair");
         show(v).map(|s| if applied { format!("({s})") } else { s })
     };
     match v {
@@ -1265,10 +1293,10 @@ pub fn show(v: &Value) -> Option<String> {
         // a list as its literal is written, `#[1, 2]`; along the list rather
         // than down it, so that a long one needs no deeper a stack than a
         // short one
-        Value::Con { name, fields, .. } if (&**name == "::" && fields.len() == 2) || (&**name == "Nil" && fields.is_empty()) => {
+        Value::Con { list: true, .. } => {
             let mut items = Vec::new();
             let mut at = v;
-            while let Value::Con { name, fields, .. } = at {
+            while let Value::Con { name, fields, list: true, .. } = at {
                 match fields.as_slice() {
                     [head, rest] if &**name == "::" => {
                         items.push(show(head)?);
@@ -1329,19 +1357,19 @@ mod tests {
     #[test]
     fn a_natural_number_is_shown_as_a_number() {
         let nat = |n: usize| {
-            let mut v = Rc::new(Value::Con { name: "Z".into(), tag: 0, fields: Vec::new(), nat: true });
+            let mut v = Rc::new(Value::Con { name: "Z".into(), tag: 0, fields: Vec::new(), nat: true, list: false });
             for _ in 0..n {
-                v = Rc::new(Value::Con { name: "S".into(), tag: 1, fields: vec![v], nat: true });
+                v = Rc::new(Value::Con { name: "S".into(), tag: 1, fields: vec![v], nat: true, list: false });
             }
             v
         };
         assert_eq!(show(&nat(0)).as_deref(), Some("0"));
         assert_eq!(show(&nat(55)).as_deref(), Some("55"));
         assert_eq!(show(&nat(1_000_000)).as_deref(), Some("1000000"));
-        let just = Value::Con { name: "Just".into(), tag: 1, fields: vec![nat(3)], nat: false };
+        let just = Value::Con { name: "Just".into(), tag: 1, fields: vec![nat(3)], nat: false, list: false };
         assert_eq!(show(&just).as_deref(), Some("Just 3"));
-        let zero = Rc::new(Value::Con { name: "Z".into(), tag: 0, fields: Vec::new(), nat: false });
-        let other = Value::Con { name: "S".into(), tag: 1, fields: vec![zero], nat: false };
+        let zero = Rc::new(Value::Con { name: "Z".into(), tag: 0, fields: Vec::new(), nat: false, list: false });
+        let other = Value::Con { name: "S".into(), tag: 1, fields: vec![zero], nat: false, list: false };
         assert_eq!(show(&other).as_deref(), Some("S Z"));
     }
 
@@ -1349,11 +1377,11 @@ mod tests {
     /// dropped without recursing (the derived drop would overflow).
     #[test]
     fn deep_values_and_environments_drop_without_recursing() {
-        let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false });
+        let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true });
         let mut env = Env::default();
         for n in 0..1_000_000 {
             let head = Rc::new(Value::Int(n));
-            list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list], nat: false });
+            list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list], nat: false, list: true });
             env = env.push(Rc::new(Value::Box(Rc::new(Value::Unit))));
         }
         let closure = Value::Closure { env, body: Rc::new(Core::Type(0)) };
@@ -1369,10 +1397,10 @@ mod tests {
         let shown = std::thread::Builder::new()
             .stack_size(1 << 20)
             .spawn(|| {
-                let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false });
+                let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true });
                 for n in (0..1_000_000).rev() {
                     let head = Rc::new(Value::Int(n));
-                    list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list], nat: false });
+                    list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list], nat: false, list: true });
                 }
                 show(&list)
             })
@@ -1380,8 +1408,8 @@ mod tests {
             .join()
             .unwrap()
             .unwrap();
-        assert!(shown.starts_with("0 :: 1 :: 2 :: "), "{}", &shown[..20]);
-        assert!(shown.ends_with(":: 999999 :: Nil"));
+        assert!(shown.starts_with("#[0, 1, 2, "), "{}", &shown[..20]);
+        assert!(shown.ends_with(", 999999]"));
         let nested = Value::Con {
             name: "::".into(),
             tag: 1,
@@ -1389,14 +1417,22 @@ mod tests {
                 Rc::new(Value::Con {
                     name: "::".into(),
                     tag: 1,
-                    fields: vec![Rc::new(Value::Int(1)), Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false })],
+                    fields: vec![Rc::new(Value::Int(1)), Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true })],
                     nat: false,
+                    list: true,
                 }),
-                Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false }),
+                Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true }),
             ],
             nat: false,
+            list: true,
         };
-        assert_eq!(show(&nested).as_deref(), Some("(1 :: Nil) :: Nil"));
+        assert_eq!(show(&nested).as_deref(), Some("#[#[1]]"));
+        // a `Nil` of a type of the program's own is its constructor
+        let own = |name: &str, fields: Vec<Rc<Value>>| Rc::new(Value::Con { name: name.into(), tag: 0, fields, nat: false, list: false });
+        let vec = own("Cons", vec![Rc::new(Value::Int(1)), own("Nil", Vec::new())]);
+        assert_eq!(show(&vec).as_deref(), Some("Cons 1 Nil"));
+        let tagged = own("Tag", vec![Rc::new(Value::Str("C".into())), Rc::new(nested)]);
+        assert_eq!(show(&tagged).as_deref(), Some("Tag \"C\" #[#[1]]"));
     }
 
     /// An array too large for any memory stops the program; it does not
@@ -1417,10 +1453,10 @@ mod tests {
 
     #[test]
     fn a_shared_tail_survives_its_first_owner() {
-        let tail = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false });
+        let tail = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new(), nat: false, list: true });
         let one = Rc::new(Value::Int(1));
-        let list = Value::Con { name: "::".into(), tag: 1, fields: vec![one, tail.clone()], nat: false };
+        let list = Value::Con { name: "::".into(), tag: 1, fields: vec![one, tail.clone()], nat: false, list: true };
         drop(list);
-        assert_eq!(show(&tail).as_deref(), Some("Nil"));
+        assert_eq!(show(&tail).as_deref(), Some("#[]"));
     }
 }
