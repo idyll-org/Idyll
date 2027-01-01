@@ -1902,6 +1902,12 @@ pub struct CtorInfo {
     /// shown as the number it counts, `3` and not `S (S (S Z))`
     #[serde(default)]
     pub nat: bool,
+    /// whether it is the `Nil` or the `::` of a type of lists (one whose
+    /// constructors are those two, as Std's `List`): a value made of these
+    /// is shown as a list literal is written, `#[1, 2]`, and not as
+    /// `1 :: 2 :: Nil`
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// What is known about a destructor of a codata type: at run time a
