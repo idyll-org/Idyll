@@ -485,7 +485,7 @@ fn lower_once(
     let recs: HashMap<usize, RecDef> =
         tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d.clone())).collect();
     let toplevel = tc.toplevel.clone();
-    let (ran_main, body_type) = (tc.ran_main, tc.body_type.clone());
+    let (ran_main, body_type, answer_debug) = (tc.ran_main, tc.body_type.clone(), tc.answer_debug);
     let c_exports = c_exports(tc);
     let mut l = Lower {
         typer: &mut tc.typer,
@@ -627,7 +627,11 @@ fn lower_once(
                 }
                 None => Consumer::Var(k.clone()),
             };
-            l.show_answer(&env.scope, &ty, k_answer)
+            match answer_debug {
+                // already the text its `Debug` instance writes
+                true => Some(l.answer_text(k_answer)),
+                false => l.show_answer(&env.scope, &ty, k_answer),
+            }
         }
         _ => None,
     };

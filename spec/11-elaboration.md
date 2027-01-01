@@ -281,7 +281,7 @@ this section knows about infix syntax.
 **Fixity and grouping** are §4.9's: the language's own fixities (Table
 4.9.1: `*` `/` `%` `infixl 7`, `+` `-` `infixl 6`, `::` `++` `infixr 5`, the
 comparisons `infix 4`, `and` `infixr 3`, `or` `infixr 2`, `|>` `infixl 1`,
-`<|` `infixr 0`), declarations (`infixl 6 <+>`), the default `infixl 9`
+`<|` `infixr 0`, `>>` `infixl 9`, `<<` `infixr 9`), declarations (`infixl 6 <+>`), the default `infixl 9`
 (for a name in backticks too), and precedence climbing, which refuses two
 adjacent operators of one level that are both `infix` or that group
 differently. This section takes the grouped chain and rewrites each
@@ -311,7 +311,7 @@ then grouped by El-D-Op as written, with `e` already a whole term. `op` may
 be any chain operator, a name in backticks, `and` or `or`. A section of a
 tuple, `(a, b +)`, is refused.
 
-### 11.3.4 Pipes
+### 11.3.4 Pipes and composition
 
 `x |> f` and `f <| x` are ordinary applications of the prelude's `(|>)` and
 `(<|)` (`lib/Std/src/Function.idl`), whose types are
@@ -322,8 +322,31 @@ tuple, `(a, b +)`, is refused.
 ```
 
 so the argument is passed at whatever grade `f` takes it, and the call has
-`f`'s effects. They are not derived forms; they are in this chapter because
-their fixities are the language's (§4.9.1).
+`f`'s effects.
+
+`f >> g` ("`f`, then `g`") and `g << f` are likewise ordinary applications
+of the prelude's `(>>)` and `(<<)`, in the same module:
+
+```idris
+(>>) : {a b c : Type} -> (a -> b ! e) -> (b -> c ! e) -> a -> c ! e
+f >> g = \x -> g (f x)
+
+(<<) : {a b c : Type} -> (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
+g << f = \x -> g (f x)
+```
+
+Both are the function that a pipe through `f` and then `g` is, so
+`\x -> x |> f |> g` and `f >> g` compute the same for every `x`. Unlike the
+pipes they take no grade: the functions composed take their arguments
+at ω (`Std.Function` is not linear, §8.4.2), and both share one effect row `e`, which the composed
+function has when it is called. None of the four is a derived form; they
+are in this chapter because their fixities are the language's (§4.9.1).
+
+**Note.** `docs/STYLE.md` prefers the point-free form in a small function
+(`vertices = size >> below >> arrayToList` over
+`vertices g = g |> size |> below |> arrayToList`) and keeps the pipe where a
+name makes the chain clearer or is needed anyway. That is a rule of style:
+the two forms mean the same.
 
 ### 11.3.5 Tuples and constraint lists
 
@@ -2376,7 +2399,7 @@ IdyllBoot: `IdyllBoot/src/Elab.idl` (a port of the above: `elabGoal`,
 kinds, `seqThrough`, `settleFreeLiterals`), checked against the Rust compiler
 by `compiler/idyllic/tests/boot.rs`; read only where a divergence names it.
 
-Library: `lib/Std/src/Function.idl` (`|>`, `<|`), `lib/Std/src/Bool.idl`
+Library: `lib/Std/src/Function.idl` (`|>`, `<|`, `>>`, `<<`), `lib/Std/src/Bool.idl`
 (`otherwise`), `lib/Std/src/Prelude.idl`.
 
 Docs: TUTORIAL.md (*Functions*, *Operators*, *Implicit arguments*, *Auto

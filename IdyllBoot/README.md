@@ -744,7 +744,13 @@ the driver.
 
 What a program is lowered from (`idyllic::pipeline`'s `finish`): the
 program checked as the one to run (`Check.checkEntry`, `check_module`'s
-`entry`: a module with a `main` and no expression runs `main ()`), its
+`entry`: a module with a `main` and no expression runs `main ()`, and an
+expression whose type is neither a primitive's nor a natural number's,
+and has an instance of the prelude's `Debug`, is made `debug` of itself,
+`ckAnswerDebug`, `Elab.debugged`, so that its answer is shown as a user
+writes it; so is the expression of a package a build checks, entry or
+not, `HModule`'s `mshown`, the Rust `hir::Module::shown`, but not what a
+derive's or a macro's run checks, whose value is read), its
 elaborated Core kept as the Rust checker keeps it (`Packages.Checked`, the
 Rust `TypeCheckResult`: the program's top-level definitions as `let`s
 round its expression, the recursive ones apart, the
@@ -798,7 +804,10 @@ machine's own.
 `IdyllBoot link` has it, does run with a million steps (`--fuel N`, or a
 first line `-- fuel N`, for others): what it printed, and printed as
 errors, then its answer as the REPL shows it (`-` for one with nothing to
-show) and how many steps it took, or why it stopped; as
+show; as it is, where it is what its type's `Debug` instance wrote; a
+list as its literal, `#[1, 2]`, only if it is of a type of lists, whose
+constructors are `Nil` and `::`, `ciList`, so that a `Vec`'s `Nil` is
+`Nil`) and how many steps it took, or why it stopped; as
 `tests/support/differential.rs`'s `evaluated` does
 (`boot_evaluates_as_idyll_eval`, `boot_runs_out_of_fuel_as_idyll_eval`).
 Not ported, as nothing here can see it: Rust's tables of which
@@ -978,9 +987,11 @@ lifted, the rounds that learn what a part made a `def` of its own wants,
 given two values at once, partial applications, constructors, `case`,
 handlers and the resumptions of operations with types of their own, values
 put in and taken out of `any`, the natives that are the runtime's
-primitives, the answer shown (data, tuples, strings escaped, arrays, each
+primitives, the answer shown (data, tuples, lists as their literals,
+`#[1, 2]`, natural numbers as numbers, strings escaped, arrays, each
 known by its type written out with a metavariable in it as `_`,
-`Typer.shownKey`), and the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+`Typer.shownKey`), or handed on as it is where the checker made it what
+its type's `Debug` instance writes (`ckAnswerDebug`), and the table. Sized integer and `Float32` literals are an `Int` or a `Float`
 converted: a `Float32`'s the shortest text of the `f32`, widened to the
 `f64` it is (`float32ToFloat`) and printed as one. `Wrappers.idl` is
 `lower/wrappers.rs`: once the program is pruned, a call that gives a small

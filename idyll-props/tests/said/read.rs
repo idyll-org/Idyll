@@ -212,6 +212,7 @@ fn every_message_of_the_parser_is_said() {
         ("nested too deeply here", deep),
         ("every pass of the compiler walks a program's structure", deep),
         ("@derive writes Display, Debug, PartialEq and PartialOrd, not", "any other is a derive, which the pipeline looks for"),
+        ("{c} {{ ", "no message: how `@derive(Debug)` begins a record's text, `P { x = 1 }`"),
         ("a trait's methods are written as signatures, with no @native", lost),
         ("a trait's parameter is a name", lost),
         ("a trait is declared as `trait Name params where`", lost),

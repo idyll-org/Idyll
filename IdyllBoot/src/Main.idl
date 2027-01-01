@@ -466,21 +466,26 @@ evaluated fuel ck deps =
     Nothing -> "(no expression)"
     Just p ->
       let world = W.captured ()
-      in case evaluateIn (linked ck deps) fuel world of
+          program = linked ck deps
+      in case evaluateIn program fuel world of
         Nothing -> "(no expression)"
-        Just outcome -> outcomeDump world outcome
+        Just outcome -> outcomeDump world program.ckAnswerDebug outcome
 
--- How a run ended, after what it printed (read once it has ended).
-outcomeDump : W.World -> Evaluated -> String ! {Mut, Div}
-outcomeDump world outcome =
+-- How a run ended, after what it printed (read once it has ended); its
+-- answer the text to show, as it is, if `asText`.
+outcomeDump : W.World -> Bool -> Evaluated -> String ! {Mut, Div}
+outcomeDump world asText outcome =
   let printed = "printed " ++ D.quoted (W.output world) ++ "\nerrors " ++ D.quoted (W.errors world)
   in case outcome of
-    Answered v steps -> printed ++ "\nanswer " ++ answerText v ++ "\nsteps " ++ showInt steps
+    Answered v steps -> printed ++ "\nanswer " ++ answerText asText v ++ "\nsteps " ++ showInt steps
     Failed e -> printed ++ "\nstopped " ++ errorText e
 
--- An answer as the REPL shows it, `-` if it has nothing to show.
-answerText : Val -> String ! Div
-answerText v =
+-- An answer as the REPL shows it, `-` if it has nothing to show: what its
+-- type's `Debug` instance wrote, as it is, if `asText` (the Rust
+-- `answer_text`).
+answerText : Bool -> Val -> String ! Div
+answerText True (Val.Str s) = s
+answerText asText v =
   case show v of
     Just s -> s
     Nothing -> "-"

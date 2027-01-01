@@ -214,6 +214,13 @@ impl Search {
                 let mut each: Vec<Vec<String>> = Vec::new();
                 for a in &sig.args {
                     let a = loosen(&s.resolve(a));
+                    // a function the search knows nothing of, `_ -> _`:
+                    // every function fits it, so looking for one spends the
+                    // budget on guesses (`compose`'s and `>>`'s arguments,
+                    // for a goal that is not a function)
+                    if unknown_function(&a) {
+                        break;
+                    }
                     let mut found = self.terms(&a, locals, depth - 1);
                     found.truncate(PER_ARGUMENT);
                     if found.is_empty() {
@@ -243,6 +250,11 @@ fn loosen(t: &Ty) -> Ty {
         Ty::Fun(args, r) => Ty::Fun(args.iter().map(loosen).collect(), Box::new(loosen(r))),
         other => other.clone(),
     }
+}
+
+/// `_ -> _`, of any number of arguments: a function nothing is known of.
+fn unknown_function(t: &Ty) -> bool {
+    matches!(t, Ty::Fun(args, r) if **r == Ty::Any && args.iter().all(|a| *a == Ty::Any))
 }
 
 /// Literals of a builtin type, the simplest first.

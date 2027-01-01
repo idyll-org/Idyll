@@ -459,7 +459,7 @@ derived d (within, at) t k =
           entries =
             (case t of {
               "Display" -> Just (rendering con "display" "#display" cs); "Debug" ->
-                Just (rendering con "debug" "#debug" cs); "PartialEq" ->
+                Just (debugging con d.fields cs); "PartialEq" ->
                 Just (equality con cs); "PartialOrd" -> Just (ordering con cs 0 cs); _ -> Nothing })
       in case entries of
         Nothing -> Nothing
@@ -495,7 +495,38 @@ foldAuto : String -> List String -> Term -> Term
 foldAuto t Nil body = body
 foldAuto t (p :: rest) body = Pi Nothing Auto Nothing (app (var t) (var p)) (foldAuto t rest body)
 
--- `Display` and `Debug`: `C(a, b)`.
+-- `Debug`: as its literal is written, `Just 5`, `Just (Ok 3)`, a record
+-- `Point { x = 1, y = 2 }`; each field as an argument is, by
+-- `Std.Debug.debugArg`.
+debugging : (String -> List Pat -> Pat) -> Maybe (List String) -> List (String, Int) -> List Decl
+debugging con record Nil = Nil
+debugging con record ((c, n) :: rest) =
+  let xs = vars "a" n
+  in eqn "debug" (con c (mapList bindPat xs) :: Nil) (debugBody c xs record)
+    :: debugging con record rest
+
+-- What one constructor's value is written as, given its fields.
+debugBody : String -> List String -> Maybe (List String) -> Term
+debugBody c Nil record = str c
+debugBody c xs (Just names)
+  | lengthOf names == lengthOf xs =
+    rightAppend (str (c ++ " { ") :: appendList (recordFields xs names 0) (str " }" :: Nil))
+debugBody c xs record = rightAppend (str c :: argumentFields xs)
+
+-- `f = <#debug x>`, a field each, after a comma but for the first.
+recordFields : List String -> List String -> Int -> List Term
+recordFields (x :: xs) (f :: fs) i =
+  let sep = (if i == 0 then "" else ", ")
+  in str (sep ++ f ++ " = ") :: app (var "#debug") (var x) :: recordFields xs fs (i + 1)
+recordFields xs fs i = Nil
+
+-- ` <Std.Debug.debugArg (#debug x)>`, a field each.
+argumentFields : List String -> List Term
+argumentFields Nil = Nil
+argumentFields (x :: rest) =
+  str " " :: app (var "Std.Debug.debugArg") (app (var "#debug") (var x)) :: argumentFields rest
+
+-- `Display`: `C(a, b)`.
 rendering : (String -> List Pat -> Pat) -> String -> String -> List (String, Int) -> List Decl
 rendering con method render Nil = Nil
 rendering con method render ((c, n) :: rest) =

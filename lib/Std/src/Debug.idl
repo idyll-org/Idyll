@@ -1,7 +1,7 @@
 -- `Debug`: a value as text for whoever writes the program, as its literal
 -- is, `"hi"` with its quotes. It is what a hole of `"${x:?}"` is written
--- with, and what `@derive(Debug)` makes. (`Std.Display` writes one to be
--- read.)
+-- with, what `@derive(Debug)` makes, and what the REPL shows an answer
+-- with. (`Std.Display` writes one to be read.)
 
 @linear
 
@@ -12,11 +12,13 @@ trait Debug (a : Type) where
 instance Debug Int where
   debug n = showInt n
 
+-- quoted and escaped as the REPL shows a string
 instance Debug String where
-  debug s = "\"" ++ (s |> stringToChars |> arrayToList |> escapedChars) ++ "\""
+  debug s = "\"" ++ escapedChars 34 (charList s) ++ "\""
 
+-- in single quotes: a `'` is escaped there, and a `"` needs no escape
 instance Debug Char where
-  debug c = "'" ++ escaped c ++ "'"
+  debug c = "'" ++ escaped 39 c ++ "'"
 
 instance Debug Bool where
   debug b = if b then "True" else "False"
@@ -24,38 +26,147 @@ instance Debug Bool where
 instance Debug () where
   debug u = "()"
 
+-- `(1, True)`, and a pair nested to the right, as a longer tuple is made,
+-- as that tuple: `(1, 2, 3)`
 instance (Debug a, Debug b) => Debug (a, b) where
-  debug p = case p of (x, y) -> "(" ++ debug x ++ ", " ++ debug y ++ ")"
+  debug p = case p of (x, y) -> "(" ++ debug x ++ ", " ++ tupleItems (debug y) ++ ")"
 
 -- a list as its literal is written, `#[1, 2]`
 instance Debug a => Debug (List a) where
   debug xs = "#[" ++ debugItems xs ++ "]"
 
--- and an array as its literal is written, `#[1; 2]`
+-- and an array as its literal is written, `#[1; 2]`, `#[1;]`, `#[;]`
 instance Debug a => Debug (Array a) where
   debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
 
+-- A field's text, `debug x`, as an argument of a constructor is written:
+-- in parentheses if it has a space that is in no brackets or quotes, as an
+-- application has, `Just (Ok 3)`, and as it is if not, `Just 3`,
+-- `Just #[1, 2]`, `Just "a b"`. What `@derive(Debug)` writes a field with.
+@pub
+debugArg : (s : [] String) -> String
+debugArg s
+  | spaced (charList s) 0 0 = "(" ++ s ++ ")"
+  | otherwise = s
+
+-- Whether there is a space at the depth of brackets `depth` or none, in no
+-- quotes: `quote` is the code of the quote that `cs` is in (34 or 39), or 0
+spaced : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> Bool
+spaced Nil depth quote = False
+spaced (c :: rest) depth quote
+  | quote != 0 = inQuotes (c :: rest) depth quote
+  | charCode c == 32 = depth == 0 or spaced rest depth quote
+  | charCode c == 34 or charCode c == 39 = spaced rest depth (charCode c)
+  | opens c = spaced rest (depth + 1) quote
+  | closes c = spaced rest (depth - 1) quote
+  | otherwise = spaced rest depth quote
+
+inQuotes : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> Bool
+inQuotes Nil depth quote = False
+inQuotes (c :: Nil) depth quote = False
+inQuotes (c :: rest@(d :: more)) depth quote
+  | charCode c == 92 = spaced more depth quote
+  | charCode c == quote = spaced rest depth 0
+  | otherwise = spaced rest depth quote
+
+opens : (c : [] Char) -> Bool
+opens c = charCode c == 40 or charCode c == 91 or charCode c == 123
+
+closes : (c : [] Char) -> Bool
+closes c = charCode c == 41 or charCode c == 93 or charCode c == 125
+
+-- The second of a pair's items, written: a tuple's items without its
+-- parentheses, `2, 3` of `(2, 3)`, and anything else as it is
+tupleItems : (s : [] String) -> String
+tupleItems s
+  | isTuple (charList s) = stringSlice s 1 (stringByteLength s - 1)
+  | otherwise = s
+
+-- Whether text is a tuple's: in parentheses that close only at its end,
+-- with a comma in them that is in no other brackets or quotes
+isTuple : (cs : [] List Char) -> Bool
+isTuple Nil = False
+isTuple (c :: rest)
+  | charCode c == 40 = tupleRest rest 1 0 False
+  | otherwise = False
+
+-- the rest of what may be a tuple: at a depth of brackets `depth`, in the
+-- quote `quote` (0 for none), with a comma at depth 1 seen or not
+tupleRest : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> (comma : [] Bool) -> Bool
+tupleRest Nil depth quote comma = False
+tupleRest (c :: rest) depth quote comma
+  | quote != 0 = tupleQuoted (c :: rest) depth quote comma
+  | charCode c == 34 or charCode c == 39 = tupleRest rest depth (charCode c) comma
+  | charCode c == 44 = tupleRest rest depth quote (comma or depth == 1)
+  | opens c = tupleRest rest (depth + 1) quote comma
+  | closes c and depth == 1 = comma and isEmpty rest
+  | closes c = tupleRest rest (depth - 1) quote comma
+  | otherwise = tupleRest rest depth quote comma
+
+tupleQuoted
+   : (cs : [] List Char)
+  -> (depth : [] Int)
+  -> (quote : [] Int)
+  -> (comma : [] Bool)
+  -> Bool
+tupleQuoted Nil depth quote comma = False
+tupleQuoted (c :: Nil) depth quote comma = False
+tupleQuoted (c :: rest@(d :: more)) depth quote comma
+  | charCode c == 92 = tupleRest more depth quote comma
+  | charCode c == quote = tupleRest rest depth 0 comma
+  | otherwise = tupleRest rest depth quote comma
+
+isEmpty : (cs : [] List Char) -> Bool
+isEmpty Nil = True
+isEmpty (c :: rest) = False
+
 debugElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
-debugElements Nil = ""
-debugElements (x :: Nil) = debug x
-debugElements (x :: rest@(y :: more)) = debug x ++ "; " ++ debugElements rest
+debugElements Nil = ";"
+debugElements (x :: Nil) = debug x ++ ";"
+debugElements (x :: rest) = debug x ++ "; " ++ moreElements rest
+
+moreElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+moreElements Nil = ""
+moreElements (x :: Nil) = debug x
+moreElements (x :: rest@(y :: more)) = debug x ++ "; " ++ moreElements rest
 
 debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
 debugItems Nil = ""
 debugItems (x :: Nil) = debug x
 debugItems (x :: rest@(y :: more)) = debug x ++ ", " ++ debugItems rest
 
-escapedChars : (cs : [] List Char) -> String
-escapedChars Nil = ""
-escapedChars (c :: rest) = escaped c ++ escapedChars rest
+-- the characters of a string, as a list (`Std.String.chars`, which this
+-- module cannot use: `Std.String` uses what derives `Debug`)
+charList : (s : [] String) -> List Char
+charList s = arrayToList (stringToChars s)
 
-escaped : (c : [] Char) -> String
-escaped c
-  | charCode c == 34 = backslashed 34
+-- the characters of a string quoted with `q` (34 or 39), each escaped
+escapedChars : (q : [] Int) -> (cs : [] List Char) -> String
+escapedChars q Nil = ""
+escapedChars q (c :: rest) = escaped q c ++ escapedChars q rest
+
+-- A character in a literal quoted with `q`, as the REPL writes it (as
+-- Rust's `{:?}` does): the quote, `\` and the usual controls as `\"`,
+-- `\\`, `\n`, `\t`, `\r`, `\0`, and any other control as `\u{1b}`
+escaped : (q : [] Int) -> (c : [] Char) -> String
+escaped q c
+  | charCode c == q = backslashed q
   | charCode c == 92 = backslashed 92
   | charCode c == 10 = backslashed 110
   | charCode c == 9 = backslashed 116
+  | charCode c == 13 = backslashed 114
+  | charCode c == 0 = backslashed 48
+  | charCode c < 32 or charCode c == 127 = "\\u{" ++ hex (charCode c) ++ "}"
   | otherwise = charString c
 
 backslashed : (k : [] Int) -> String
 backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))
+
+-- a code below 256 in lower-case hexadecimal, without a leading zero
+hex : (n : [] Int) -> String
+hex n
+  | n < 16 = digit n
+  | otherwise = digit (n / 16) ++ digit (n % 16)
+
+digit : (n : [] Int) -> String
+digit n = stringSlice "0123456789abcdef" n (n + 1)

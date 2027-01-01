@@ -386,7 +386,9 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
 /// the `k`th it derives: each of its parameters given the trait too, and
 /// its methods by the constructors.
-/// `Display` and `Debug` render a constructor and its fields, `Just(5)`;
+/// `Debug` writes a value as its literal is, `Just 5`, `Just (Ok 3)`,
+/// `Point { x = 1, y = 2 }`; `Display` renders a constructor and its fields,
+/// `Just(5)`;
 /// `PartialEq` says two values are the same constructor with equal fields;
 /// `PartialOrd` orders them by constructor, in the order they are
 /// declared, and then by their fields, left to right.
@@ -435,8 +437,43 @@ fn derived(d: &LData, t: &Ident, k: usize) -> Result<Item, (Span, String)> {
     let vars = |p: &str, n: usize| (0..n).map(|i| format!("#{p}{i}")).collect::<Vec<String>>();
     let eq = |f: &str, pats: Vec<LPat>, body: LTerm| Spanned::new(Decl::Def(Spanned::new(f.to_string(), span), pats, None, Rhs::Plain(body)), span);
     let entries: Vec<LDecl> = match t.node.as_str() {
-        "Display" | "Debug" => {
-            let (method, render) = if t.node == "Display" { ("display", "#display") } else { ("debug", "#debug") };
+        // as its literal is written: `Just 5`, `Just (Ok 3)`, a record
+        // `Point { x = 1, y = 2 }`; each field as an argument is, by
+        // `Std.Debug.debugArg`
+        "Debug" => {
+            let record = d.node.fields.as_ref();
+            ctors
+                .iter()
+                .map(|(c, n)| {
+                    let xs = vars("a", *n);
+                    let shown = |x: &String| app(var("#debug"), var(x));
+                    let body = match record.filter(|fs| fs.len() == *n) {
+                        _ if *n == 0 => text(c.clone()),
+                        Some(names) => {
+                            let mut parts = vec![text(format!("{c} {{ "))];
+                            for (i, (x, f)) in xs.iter().zip(names).enumerate() {
+                                let sep = if i == 0 { "" } else { ", " };
+                                parts.push(text(format!("{sep}{} = ", f.node)));
+                                parts.push(shown(x));
+                            }
+                            parts.push(text(" }".into()));
+                            parts.into_iter().rev().reduce(|acc, p| append(p, acc)).expect("parts")
+                        }
+                        None => {
+                            let mut parts = vec![text(c.clone())];
+                            for x in &xs {
+                                parts.push(text(" ".into()));
+                                parts.push(app(var("Std.Debug.debugArg"), shown(x)));
+                            }
+                            parts.into_iter().rev().reduce(|acc, p| append(p, acc)).expect("parts")
+                        }
+                    };
+                    eq("debug", vec![con(c, xs.into_iter().map(bind).collect())], body)
+                })
+                .collect()
+        }
+        "Display" => {
+            let (method, render) = ("display", "#display");
             ctors
                 .iter()
                 .map(|(c, n)| {

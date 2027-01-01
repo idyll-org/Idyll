@@ -34,6 +34,7 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 
 @pub
+@derive(Debug)
 record BenchConfig = {
   -- run for about this many nanoseconds before measuring anything
   warmupNanos : Int,
@@ -55,6 +56,7 @@ quickConfig : BenchConfig
 quickConfig = BenchConfig { warmupNanos = 5000000, sampleNanos = 2000000, samples = 5 }
 
 @pub
+@derive(Debug)
 record Report = {
   name : String,
   -- calls per sample, chosen by calibration

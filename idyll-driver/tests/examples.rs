@@ -144,7 +144,7 @@ fn the_tour_runs() {
     let out = printed("Tour");
     for line in [
         "a triangle with area 6.0",
-        "degenerate: #[Just(\"a rectangle\")]",
+        "degenerate: #[Just \"a rectangle\"]",
         "distance from (0, 0) to (3, 4): 5.0",
         "factorial 30 as an Int, wrapping: -8764578968847253504",
         "factorial 30 as a BigInt, exact: 265252859812191058636308480000000",
