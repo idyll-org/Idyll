@@ -251,6 +251,72 @@ fn hover_and_go_to_definition_ask_the_language_server_in_process() {
     }
 }
 
+/// What the finder would find of `name`, after `code`, for `Ctrl-g` there.
+fn sought(code: &str, name: &str) -> idyll::finder::Sought {
+    let checked = idyllic::pipeline::check(code, &OPTS);
+    let decls = idyll::find::Decl::all(&checked.declarations, &|ty| idyll::find::bare(code, ty));
+    let d = decls.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("{name} is found"));
+    idyll::finder::Sought::of(d)
+}
+
+#[test]
+fn ctrl_g_in_the_finder_finds_where_a_declaration_is_defined() {
+    let (to, from) = worker::start(OPTS);
+    let text_at = |place: &worker::Place| std::fs::read_to_string(&place.path).unwrap_or_else(|e| panic!("{place:?}: {e}"));
+    // Std's, in its module written out, on the name
+    to.send(Request::Locate { ask: 1, path: "Language.lidl".into(), text: LANG.into(), sought: sought("", "Std.Collections.List.length") }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 1, place: Some(place), .. } => {
+            assert!(!place.here, "{place:?}");
+            assert!(place.path.ends_with("Collections/List.idl"), "{place:?}");
+            let text = text_at(&place);
+            assert!(text[place.at..].starts_with("length"), "{place:?}: {:?}", &text[place.at..(place.at + 30).min(text.len())]);
+            assert_eq!(text[..place.at].matches('\n').count() + 1, place.line);
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // the prelude's
+    to.send(Request::Locate { ask: 2, path: "Language.lidl".into(), text: LANG.into(), sought: sought("", "showInt") }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 2, place: Some(place), .. } => {
+            let text = text_at(&place);
+            assert!(text[place.at..].starts_with("showInt"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // the notebook's own, in the notebook
+    let mut own = sought("data Nat = Z | S Nat\n\nuse Nat.*\n\nnext : Nat -> Nat\nnext n = S n\n", "next");
+    own.location = Some(("Language.lidl".into(), 9));
+    to.send(Request::Locate { ask: 3, path: "Language.lidl".into(), text: LANG.into(), sought: own.clone() }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 3, place: Some(place), .. } => {
+            assert!(place.here, "{place:?}");
+            assert!(LANG[place.at..].starts_with("next : Nat"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // one entered at the prompt has no file
+    own.location = None;
+    to.send(Request::Locate { ask: 4, path: "Language.lidl".into(), text: LANG.into(), sought: own }).expect("sent");
+    assert!(matches!(next(&from), Reply::Definition { ask: 4, place: None, why } if why.contains("entered at the prompt")));
+    // one the finder has no place for is found as the language server
+    // finds a name: an operator, a trait's method
+    let divide = sought("", "Std.Ops.Divide./");
+    assert!(divide.location.is_none(), "the finder has a place for it now: {divide:?}");
+    to.send(Request::Locate { ask: 5, path: "Language.lidl".into(), text: LANG.into(), sought: divide }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 5, place: Some(place), .. } => {
+            assert!(place.path.ends_with("Ops.idl") || place.path.ends_with("Ops/Divide.idl"), "{place:?}");
+            assert!(text_at(&place)[place.at..].starts_with('/') || text_at(&place)[place.at..].starts_with("(/)"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+}
+
 #[test]
 fn proof_search_offers_every_term_the_checker_takes() {
     let nb = Notebook::new(Path::new("Language.lidl"), LANG.to_string());

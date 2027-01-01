@@ -14,6 +14,9 @@ pub struct Notebook {
     pub path: PathBuf,
     pub text: String,
     pub read: Literate,
+    /// stands in for a file that is not a notebook (a source buffer's): it
+    /// is never written to that file, nor read from it
+    read_only: bool,
 }
 
 /// What the screen shows, in order: a stretch of prose, or a cell (by its
@@ -35,7 +38,13 @@ pub fn starter(path: &Path) -> String {
 impl Notebook {
     pub fn new(path: &Path, text: String) -> Notebook {
         let read = literate::read(&text);
-        Notebook { path: path.to_path_buf(), text, read }
+        Notebook { path: path.to_path_buf(), text, read, read_only: false }
+    }
+
+    /// An empty notebook standing in for the file at `path`, which is not
+    /// a notebook: nothing is ever saved over it, or read from it.
+    pub fn stand_in(path: &Path) -> Notebook {
+        Notebook { read_only: true, ..Notebook::new(path, String::new()) }
     }
 
     /// The notebook in the file at `path`, which is made, with
@@ -62,6 +71,9 @@ impl Notebook {
     /// Read the file again, if it no longer says what the notebook does:
     /// whether it changed.
     pub fn reload(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         match std::fs::read_to_string(&self.path) {
             Ok(text) if text != self.text => {
                 self.replace(text);
@@ -72,6 +84,9 @@ impl Notebook {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        if self.read_only {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is open here to be read, not written"));
+        }
         std::fs::write(&self.path, &self.text)
     }
 
@@ -359,6 +374,18 @@ impl Fnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stand_in_is_never_saved_over_its_file_nor_read_from_it() {
+        let file = std::env::temp_dir().join(format!("idyll-stand-in-{}.idl", std::process::id()));
+        std::fs::write(&file, "x = 1\n").expect("written");
+        let mut n = Notebook::stand_in(&file);
+        n.replace("# Not this\n".to_string());
+        assert!(n.save().is_err());
+        assert!(!n.reload());
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), "x = 1\n");
+        let _ = std::fs::remove_file(&file);
+    }
 
     const COLLATZ: &str = "+++\ntitle = \"Collatz\"\n+++\n# Steps\n\nHow many steps:\n\n```idyll\nsteps : Int -> Int\nsteps n = n\n```\n\n27 is slow.\n\n```idyll eval id=slow\nsteps 27\n```\n\n```output 0000\n27 : Int\n```\n\nThe end.\n";
 

@@ -75,6 +75,10 @@ pub enum Request {
     /// Go to definition (`g d`, `Space l d`): where the name at byte `at`
     /// of `text` is defined.
     Definition { ask: u64, path: PathBuf, text: String, at: usize },
+    /// Go to the definition of a declaration the finder found (`Ctrl-g`
+    /// there), asked from the file at `path`, whose text is `text`: where
+    /// it is defined, as [`Request::Definition`] answers.
+    Locate { ask: u64, path: PathBuf, text: String, sought: crate::finder::Sought },
     /// Proof search (`Space g p`): every term the checker takes in the
     /// place of `goal` in `code`, tactic mode's `search` candidates first
     /// and then what proof search finds.
@@ -285,7 +289,7 @@ fn instead(request: &Request) -> Vec<Reply> {
         Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
         Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
         Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
-        Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Definition { ask, .. } | Request::Locate { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
         Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
         Request::Live { generation, input, .. } => Reply::Live { generation: *generation, input: input.clone(), verdict: Verdict::Unfinished(why.into()) },
         Request::Check { generation, .. } => Reply::Checked { generation: *generation, passed: false, said: vec![why.into()] },
@@ -399,6 +403,13 @@ impl State {
                 };
                 let _ = replies.send(Reply::Definition { ask, place, why });
             }
+            Request::Locate { ask, path, text, sought } => {
+                let (place, why) = match self.locate(&path, text, &sought) {
+                    Ok(place) => (Some(place), String::new()),
+                    Err(why) => (None, why),
+                };
+                let _ = replies.send(Reply::Definition { ask, place, why });
+            }
             Request::Search { generation, code, goal } => {
                 let (terms, why) = self.search(&code, &goal);
                 let _ = replies.send(Reply::Found { generation, goal: goal.name, terms, why });
@@ -454,6 +465,60 @@ impl State {
         let code = idyllic::literate::code(&disk.to_string_lossy(), &pkg.read.modules[m].text).into_owned();
         let at = crate::lsp::features::At { pkg, facts: &facts, module: m, text: &code, offset: at.min(code.len()), encoding: crate::lsp::text::Encoding::Utf8 };
         Some(f(&at))
+    }
+
+    /// Where the declaration the finder found is defined, asked from the
+    /// file at `path` (`text`): the notebook's own at its line in it; Std's
+    /// in its module written out, where the finder says it is; and any
+    /// other found as the language server finds what a name means.
+    fn locate(&mut self, path: &std::path::Path, text: String, sought: &crate::finder::Sought) -> Result<Place, String> {
+        use crate::lsp::features::Home;
+        let short = sought.name.rsplit_once('.').map_or(sought.name.as_str(), |(_, last)| last).trim_start_matches('(').trim_end_matches(')');
+        // the byte where `short` is, on the line `line` (one-based) of
+        // `text` or one of the few after it (past an attribute, `@pub`, or
+        // a signature's first line), or where the line's text starts
+        let place = |path: &std::path::Path, text: &str, line: usize, here: bool| {
+            let start: usize = text.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum();
+            let start = start.min(text.len());
+            let mut at = start;
+            for (n, l) in text[start..].split_inclusive('\n').take(6).enumerate() {
+                if let Some(col) = word_in(l, short) {
+                    return Place { path: path.to_path_buf(), at: at + col, line: line + n, here };
+                }
+                at += l.len();
+            }
+            let first = text[start..].lines().next().unwrap_or("");
+            Place { path: path.to_path_buf(), at: start + first.len() - first.trim_start().len(), line, here }
+        };
+        if sought.module.is_empty() {
+            return match &sought.location {
+                Some((_, line)) if idyllic::literate::is_literate(path) => Ok(place(path, &text, *line, true)),
+                _ => Err(format!("{} was entered at the prompt, so it has no file to go to", sought.name)),
+            };
+        }
+        // Std's, where the finder has it: `lib/Std/src/Collections/List.idl`
+        if let Some((file, line)) = &sought.location
+            && let Some(module) = std_module(file)
+            && let Some((disk, std_text)) = crate::std_copy::file(&module)
+        {
+            return Ok(place(&disk, &std_text, *line, false));
+        }
+        let home = sought.home().map(|(home, _)| home.to_string());
+        let found = self.at(path, text, 0, |at| {
+            let here = at.module;
+            crate::lsp::features::named_home(at, home.as_deref(), short).map(|h| match h {
+                Home::Module(m, (s, _)) => {
+                    let t = &at.facts.analysis.sources.file(m).text;
+                    Place { path: at.pkg.read.modules[m].disk.clone(), at: s, line: t[..s.min(t.len())].matches('\n').count() + 1, here: m == here }
+                }
+                Home::File(file, t, (s, _)) => Place { path: file, at: s, line: t[..s.min(t.len())].matches('\n').count() + 1, here: false },
+            })
+        });
+        match found {
+            Some(Some(place)) => Ok(place),
+            Some(None) => Err(format!("no source is known for {}: it is built into the compiler", sought.name)),
+            None => Err("the language server could not read this file".to_string()),
+        }
     }
 
     /// Proof search for `goal` in `code`: every term the checker takes in
@@ -1015,6 +1080,31 @@ pub fn explicit_arrows(ty: &str) -> usize {
         i += 1;
     }
     count
+}
+
+/// The module of Std whose file, in the repository, is `file`:
+/// `lib/Std/src/Collections/List.idl` is `Std.Collections.List`, and
+/// `lib/Std/src/Lib.idl` is `Std`.
+fn std_module(file: &str) -> Option<String> {
+    let path = file.strip_prefix("lib/Std/src/")?.strip_suffix(".idl")?;
+    let std = idyllic::stdlib::NAME;
+    Some(if path == "Lib" { std.to_string() } else { format!("{std}.{}", path.replace('/', ".")) })
+}
+
+/// Where `word` is in `line` as a whole word, as a byte.
+fn word_in(line: &str, word: &str) -> Option<usize> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let mut from = 0;
+    while let Some(i) = line[from..].find(word) {
+        let at = from + i;
+        let before = line[..at].chars().next_back().is_none_or(|c| !part(c));
+        let after = line[at + word.len()..].chars().next().is_none_or(|c| !part(c));
+        if word.is_empty() || (before && after) {
+            return Some(at);
+        }
+        from = at + word.len().max(1);
+    }
+    None
 }
 
 #[cfg(test)]
