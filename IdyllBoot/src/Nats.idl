@@ -1,0 +1,500 @@
+-- Natural numbers at run time, as numbers, as
+-- `compiler/idyllic-cut/src/lower/nats.rs` has them.
+--
+-- A type of natural numbers is a data type made like Std's `Nat`: one
+-- constructor with no fields, its zero, and one whose one field is the
+-- type itself, its successor (`CtorInfo`'s `ciNat`). Built as data, `1000`
+-- is a thousand cells, and adding two of them builds one cell for each
+-- unit of the first. So at run time a value of such a type is none of its
+-- constructors but the number it counts, as a runtime's own integer that
+-- grows without limit (a `ptr` to one, which the runtimes hold in a word
+-- while it is small): the zero is `toBig(0)`, a successor `add(n, 1)`, and
+-- a `case` on one asks whether it is `0`, giving the successor's field as
+-- `sub(n, 1)`. What a program means is what it was: only how its numbers
+-- are held is different, and so how long they take.
+--
+-- That alone makes matching and building cost what they cost on an `Int`,
+-- but a function that recurses down a number still takes as many steps as
+-- the number is large: Std's `plus` would count `n + m` out one successor
+-- at a time. So a recursive function whose case tree is seen to be one of
+-- two shapes is made to take one step, its body kept as a `def` beside it,
+-- its base, which it calls once with its arguments made small enough that
+-- the base takes no step more. Nothing is trusted: a function that does
+-- anything else runs as it is written, a step for each successor.
+--
+-- The shapes are `Counting`'s, which checking uses too.
+
+use Core (Core, Note)
+use Core.Core (Lam, Runtime)
+use Core.Note (Binds)
+use Grades as G
+use Core as C
+use State (Checks, CtorInfo, RecDef)
+use Packages (Checked)
+use Counting (Fast, Step, Asked, recognise, isAddition)
+use Counting.Fast (Down, Both)
+use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, Def, Val, Program, idyll, child, symbolText)
+use Cut.Rep (I64, Ptr)
+use Cut.Producer (Var, Con, Tuple, Mu, Cocase, Array)
+use Cut.Consumer (Halt, MuTilde, Case)
+use Cut.Statement (Call, Prim, Let, Handle, Perform, Error)
+use Value as V
+use OrdMap as M
+use OrdMap (Map)
+use Std.Bool (not)
+
+-- ---------------------------------------------------------------------------
+-- The definitions that need not count
+-- ---------------------------------------------------------------------------
+
+-- The recursive definitions of the program that need not count (see
+-- `Counting`), by their uniques, each with how many arguments it takes.
+@pub
+recognised : Checked -> Map Int Bool -> Map Int (Int, Fast) ! Checks
+recognised ck live =
+  let defs = nonLocal ck.ckRecDefs M.empty
+      plus = newRef M.empty
+      ctors = getRef ck.ckTc.ctors
+      us = liveOnes (M.keys defs) live
+  in recognisedFrom ck defs ctors plus us M.empty
+
+liveOnes : List Int -> Map Int Bool -> List Int
+liveOnes Nil live = Nil
+liveOnes (u :: rest) live
+  | M.member u live = u :: liveOnes rest live
+  | otherwise = liveOnes rest live
+
+nonLocal : List RecDef -> Map Int RecDef -> Map Int RecDef
+nonLocal Nil acc = acc
+nonLocal (d :: rest) acc = nonLocal rest (if d.rdLocal then acc else M.insert d.rdUnique d acc)
+
+recognisedFrom
+   : Checked
+  -> Map Int RecDef
+  -> Map Int CtorInfo
+  -> Ref (Map Int Bool)
+  -> List Int
+  -> Map Int (Int, Fast)
+  -> Map Int (Int, Fast) ! Checks
+recognisedFrom ck defs ctors plus Nil out = out
+recognisedFrom ck defs ctors plus (u :: rest) out =
+  case M.lookup u defs of
+    Nothing -> recognisedFrom ck defs ctors plus rest out
+    Just d ->
+      (case params ctors d.rdCore 0 of
+        Nothing -> recognisedFrom ck defs ctors plus rest out
+        Just (arity, body) ->
+          let lvl = d.rdLvl
+              asked =
+                Asked {
+                  askNat = natOf ctors,
+                  askPlus = (\(p : Int) -> addition defs ctors plus p),
+                  askIntAdd = (\(i : Int) -> lvl + arity + 1 - (1 + i) == C.primUnique 0)
+                }
+          in (case recognise u arity body asked of
+            Just f -> recognisedFrom ck defs ctors plus rest (M.insert u (arity, f) out)
+            Nothing -> recognisedFrom ck defs ctors plus rest out))
+
+-- Of a constructor, whether it is a type of natural numbers' zero or
+-- successor, and the type.
+natOf : Map Int CtorInfo -> Int -> Maybe (Int, Bool) ! {Mut, Div}
+natOf ctors c =
+  case M.lookup c ctors of
+    Just i
+      | i.ciNat -> Just (i.ciData, i.ciFields == 1)
+      | otherwise -> Nothing
+    Nothing -> Nothing
+
+-- Whether the definition `u` is an addition of natural numbers, as worked
+-- out (and not while it is being worked out: an addition is no function of
+-- itself).
+addition : Map Int RecDef -> Map Int CtorInfo -> Ref (Map Int Bool) -> Int -> Bool ! Checks
+addition defs ctors known u =
+  case M.lookup u (getRef known) of
+    Just k -> k
+    Nothing ->
+      let _ = setRef known (M.insert u False (getRef known))
+          yes =
+            (case M.lookup u defs of
+              Nothing -> False
+              Just d ->
+                (case params ctors d.rdCore 0 of
+                  Nothing -> False
+                  Just (arity, body) ->
+                    let no = (\(x : Int) -> False)
+                        asked = Asked { askNat = natOf ctors, askPlus = no, askIntAdd = no }
+                    in isAddition u arity body asked))
+          _ = setRef known (M.insert u yes (getRef known))
+      in yes
+
+-- A definition's parameters, if each is a natural number that is there at
+-- run time: how many, and the case tree under them.
+params : Map Int CtorInfo -> Core -> Int -> Maybe (Int, Core) ! Div
+params ctors c n =
+  case c of
+    Runtime (Binds g ty) (Lam x body) ->
+      (case (g, ty) of
+        (Just grade, _)
+          | G.isZero grade -> Nothing
+        (_, Just (Core.Opaque d dn))
+          | anyNat (M.values ctors) d -> params ctors body (n + 1)
+          | otherwise -> Nothing
+        _ -> Nothing)
+    Runtime note inner -> params ctors inner n
+    _ -> Just (n, c)
+
+anyNat : List CtorInfo -> Int -> Bool
+anyNat Nil d = False
+anyNat (i :: rest) d = (i.ciData == d and i.ciNat) or anyNat rest d
+
+-- ---------------------------------------------------------------------------
+-- The rewrite
+-- ---------------------------------------------------------------------------
+
+-- What the rewrite knows: the zeros and the successors, by their text; the
+-- number of the last name made; the value every zero is, once one is met;
+-- and the program's package.
+record Rw = {
+  rwZeros : Map String Bool,
+  rwSuccs : Map String Bool,
+  rwFresh : Ref Int,
+  rwZero : Ref (Maybe Symbol),
+  rwPackage : String
+}
+
+-- The program with every type of natural numbers held as a number (see
+-- the top of this module): `zeros` and `succs` are their constructors, and
+-- `fast` the definitions that need not count, by their symbols' text.
+-- `fresh` is above the number of every name the lowering made.
+@pub
+counted : Program -> List Symbol -> List Symbol -> Map String (Int, Fast) -> Int -> Program ! Checks
+counted p zeros succs fast fresh =
+  case zeros of
+    Nil -> p
+    _ ->
+      let r =
+            Rw {
+              rwZeros = textSet zeros M.empty,
+              rwSuccs = textSet succs M.empty,
+              rwFresh = newRef fresh,
+              rwZero = newRef Nothing,
+              rwPackage = (case p.pgEntry of { Just e -> e.symPackage; Nothing -> "" })
+            }
+          -- the definitions that need not count, each with its base beside
+          -- it
+          defs0 = fastDefs r fast p.pgDefs Nil
+          defs = defBodies r defs0
+          vals0 = valBodies r p.pgVals
+          vals =
+            (case getRef r.rwZero of
+              Just z0 ->
+                let z = name r "z"
+                in -- (computed first: anything may use it)
+                Val {
+                  vlSymbol = z0,
+                  vlRep = Ptr,
+                  vlBody = Prim
+                    "toBig"
+                    (Producer.Int 0 :: Nil)
+                    (MuTilde (ptr z) (Statement.Cut (Var z) Halt) :: Nil)
+                }
+                  :: vals0
+              Nothing -> vals0)
+      in -- (no value of them is data now)
+      { p |
+        pgDefs = defs,
+          pgVals = vals,
+          pgDatas = dataKept r p.pgDatas
+        }
+
+textSet : List Symbol -> Map String Bool -> Map String Bool ! Div
+textSet Nil acc = acc
+textSet (s :: rest) acc = textSet rest (M.insert (symbolText s) True acc)
+
+defBodies : Rw -> List Def -> List Def ! Checks
+defBodies r Nil = Nil
+defBodies r (d :: rest) =
+  let body = statement r d.dfBody in { d | dfBody = body } :: defBodies r rest
+
+valBodies : Rw -> List Val -> List Val ! Checks
+valBodies r Nil = Nil
+valBodies r (v :: rest) =
+  let body = statement r v.vlBody in { v | vlBody = body } :: valBodies r rest
+
+dataKept : Rw -> List DataDecl -> List DataDecl ! Div
+dataKept r Nil = Nil
+dataKept r (d :: rest)
+  | anyNatCtor r d.ddSymbol d.ddCtors = dataKept r rest
+  | otherwise = d :: dataKept r rest
+
+anyNatCtor : Rw -> Symbol -> List (String, List Rep) -> Bool ! Div
+anyNatCtor r s Nil = False
+anyNatCtor r s ((c, reps) :: rest) = isNatCtor r (child s c) or anyNatCtor r s rest
+
+isZero : Rw -> Symbol -> Bool ! Div
+isZero r s = M.member (symbolText s) r.rwZeros
+
+isSucc : Rw -> Symbol -> Bool ! Div
+isSucc r s = M.member (symbolText s) r.rwSuccs
+
+isNatCtor : Rw -> Symbol -> Bool ! Div
+isNatCtor r s = isZero r s or isSucc r s
+
+fastDefs : Rw -> Map String (Int, Fast) -> List Def -> List Def -> List Def ! Checks
+fastDefs r fast Nil acc = V.reverseL acc
+fastDefs r fast (d :: rest) acc =
+  case M.lookup (symbolText d.dfSymbol) fast of
+    Just (arity, how)
+      | V.lengthL d.dfParams == arity and allPtr d.dfParams and V.lengthL d.dfConts == 1 and V.lengthL d.dfRepVars == 0 ->
+        -- (its own names: a name is bound once in a program)
+        let ps = freshParams r d.dfParams
+            conts = name r "k" :: Nil
+            base = { d | dfSymbol = child d.dfSymbol "#counted" }
+            one = { d | dfParams = ps, dfConts = conts }
+            body = fastBody r base.dfSymbol one how
+        in fastDefs r fast rest (base :: { one | dfBody = body } :: acc)
+    _ -> fastDefs r fast rest (d :: acc)
+
+allPtr : List Bnd -> Bool
+allPtr Nil = True
+allPtr (b :: rest) = (case b.bnRep of { Ptr -> True; _ -> False }) and allPtr rest
+
+freshParams : Rw -> List Bnd -> List Bnd ! {Mut, Div}
+freshParams r Nil = Nil
+freshParams r (b :: rest) =
+  let x = name r "x" in Bnd { bnName = x, bnRep = b.bnRep } :: freshParams r rest
+
+nthName : List Bnd -> Int -> String ! Div
+nthName Nil i = ""
+nthName (b :: rest) i
+  | i == 0 = b.bnName
+  | otherwise = nthName rest (i - 1)
+
+firstOf : {a : Type} -> List a -> Maybe a
+firstOf Nil = Nothing
+firstOf (x :: rest) = Just x
+
+name : Rw -> String -> String ! {Mut, Div}
+name r hint =
+  let n = getRef r.rwFresh + 1
+      _ = setRef r.rwFresh n
+  in hint ++ "_" ++ showInt n
+
+zero : Rw -> Producer ! Checks
+zero r =
+  case getRef r.rwZero of
+    Just s -> Producer.Val s
+    Nothing ->
+      let s = idyll r.rwPackage "#nat.zero"
+          _ = setRef r.rwZero (Just s)
+      in Producer.Val s
+
+prim : String -> List Producer -> Bnd -> Statement -> Statement
+prim op args x body = Prim op args (MuTilde x body :: Nil)
+
+ptr : String -> Bnd
+ptr x = Bnd { bnName = x, bnRep = Ptr }
+
+unit : String -> Bnd
+unit x = Bnd { bnName = x, bnRep = Rep.Unit }
+
+-- The body of a definition that need not count, `d`, whose base is
+-- `base`.
+fastBody : Rw -> Symbol -> Def -> Fast -> Statement ! Checks
+fastBody r base d how =
+  let arg = (\(i : Int) -> Var (nthName d.dfParams i))
+      k = Consumer.Var (case d.dfConts of { c :: rest -> c; Nil -> "" })
+  in case how of
+    Down at step ->
+      let n = arg at
+          args = downArgs r d.dfParams at 0
+          rn = name r "r"
+      in (case step of
+        Step.Succ 0 -> Call base args (k :: Nil)
+        Step.Succ c ->
+          Call base args (MuTilde (ptr rn) (timesAdded r n (Producer.Int c) (Var rn) k) :: Nil)
+        Step.Plus j -> Call base args (MuTilde (ptr rn) (timesAdded r n (arg j) (Var rn) k) :: Nil)
+        Step.Int c ->
+          let t = name r "t"
+              u = name r "u"
+              add = Prim "add" (Var rn :: Var u :: Nil) (k :: Nil)
+              mul =
+                prim "mul" (Var t :: Producer.Int c :: Nil) (Bnd { bnName = u, bnRep = I64 }) add
+          in Call
+            base
+            args
+            (MuTilde (Bnd { bnName = rn, bnRep = I64 }) (prim "toInt" (n :: Nil) (Bnd {
+              bnName = t,
+              bnRep = I64
+            }) mul) :: Nil)
+        Step.Boxed c ->
+          let v = name r "v"
+              s = name r "s"
+              boxed = Statement.Cut (Tuple (Var s :: Nil)) k
+              sum = timesAdded r n (Producer.Int c) (Var v) (MuTilde (ptr s) boxed)
+              open =
+                Case (Arm { armCtor = Nothing, armFields = ptr v :: Nil, armBody = sum } :: Nil)
+          in Call base args (open :: Nil))
+    Both wrap ->
+      let a = arg 0
+          b = arg 1
+          j = name r "j"
+          m = name r "m"
+          u1 = name r "u"
+          u2 = name r "u"
+          c = name r "c"
+          a2 = name r "a"
+          b2 = name r "b"
+          -- the smaller
+          choose =
+            Prim
+              "if"
+              (Var c :: Nil)
+              (MuTilde (unit u1) (Statement.Cut b (Consumer.Var j)) :: MuTilde (unit u2) (Statement.Cut a (Consumer.Var j)) :: Nil)
+          smaller = prim "lt" (a :: b :: Nil) (Bnd { bnName = c, bnRep = Rep.Bool }) choose
+          call = (\(kk : Consumer) -> Call base (Var a2 :: Var b2 :: Nil) (kk :: Nil))
+          andThen =
+            (if wrap == 0
+              then call k
+              else let rn = name r "r"
+                   in call (MuTilde (ptr rn) (timesAdded r (Var m) (Producer.Int wrap) (Var rn) k)))
+          lowered =
+            prim "sub" (a :: Var m :: Nil) (ptr a2) (prim "sub" (b :: Var m :: Nil) (ptr b2) andThen)
+      in Statement.Cut (Mu j smaller) (MuTilde (ptr m) lowered)
+
+-- The arguments a definition's base is called with: its parameters, the
+-- one at `at` the zero.
+downArgs : Rw -> List Bnd -> Int -> Int -> List Producer ! Checks
+downArgs r Nil at i = Nil
+downArgs r (b :: rest) at i =
+  let here = (if i == at then zero r else Var b.bnName) in here :: downArgs r rest at (i + 1)
+
+-- `n * c + r`, a number each, to `k`; `c` is an `Int` literal or a number.
+timesAdded : Rw -> Producer -> Producer -> Producer -> Consumer -> Statement ! {Mut, Div}
+timesAdded r n c rp k =
+  case c of
+    Producer.Int 1 -> Prim "add" (rp :: n :: Nil) (k :: Nil)
+    _ ->
+      let t = name r "t"
+      in prim "mul" (n :: c :: Nil) (ptr t) (Prim "add" (rp :: Var t :: Nil) (k :: Nil))
+
+-- Each successor made before what it is in, the innermost first: `made`
+-- is the last made first.
+madeFirst : List (String, Producer) -> Statement -> Statement
+madeFirst Nil s = s
+madeFirst ((x, n) :: rest) s = madeFirst rest (prim "add" (n :: Producer.Int 1 :: Nil) (ptr x) s)
+
+madeRef : () -> Ref (List (String, Producer)) ! {Mut, Div}
+madeRef u = newRef Nil
+
+statement : Rw -> Statement -> Statement ! Checks
+statement r s =
+  let made = madeRef ()
+      out =
+        (case s of
+          Statement.Cut p c -> let p2 = producer r p made in Statement.Cut p2 (consumer r c)
+          Call f ps cs -> let ps2 = producers r ps made in Call f ps2 (consumers r cs)
+          Prim op ps cs -> let ps2 = producers r ps made in Prim op ps2 (consumers r cs)
+          Let x p body -> let p2 = producer r p made in Let x p2 (statement r body)
+          Handle h ->
+            let clauses = clauseBodies r h.hdClauses
+                ret = (case h.hdRet of { (x, k, body) -> (x, k, statement r body) })
+                body = statement r h.hdBody
+            in Handle { h | hdClauses = clauses, hdRet = ret, hdBody = body, hdCont = consumer r h.hdCont }
+          Perform op ps c -> let ps2 = producers r ps made in Perform op ps2 (consumer r c)
+          Error e -> Error e)
+  in madeFirst (getRef made) out
+
+producers : Rw -> List Producer -> Ref (List (String, Producer)) -> List Producer ! Checks
+producers r Nil made = Nil
+producers r (p :: rest) made = let p2 = producer r p made in p2 :: producers r rest made
+
+-- `p`, with each successor in it the variable it is computed into, kept in
+-- `made` with what it is the successor of, the last to be computed first.
+producer : Rw -> Producer -> Ref (List (String, Producer)) -> Producer ! Checks
+producer r p made =
+  case p of
+    Con c Nil
+      | isZero r c -> zero r
+    Con c (q :: Nil)
+      | isSucc r c ->
+        let n = producer r q made
+            x = name r "s"
+            _ = setRef made ((x, n) :: getRef made)
+        in Var x
+    Con c ps -> Con c (producers r ps made)
+    Tuple ps -> Tuple (producers r ps made)
+    Array ps -> Array (producers r ps made)
+    Mu k s -> Mu k (statement r s)
+    Cocase ms -> Cocase (methodBodies r ms)
+    _ -> p
+
+consumers : Rw -> List Consumer -> List Consumer ! Checks
+consumers r Nil = Nil
+consumers r (c :: rest) = let c2 = consumer r c in c2 :: consumers r rest
+
+consumer : Rw -> Consumer -> Consumer ! Checks
+consumer r c =
+  case c of
+    Case arms
+      | anyNatArm r arms -> natCase r arms Nothing Nothing
+      | otherwise -> Case (armBodies r arms)
+    MuTilde x s -> MuTilde x (statement r s)
+    Consumer.Method m ps cs ->
+      -- (what a method is given is values: any successor in it is computed
+      -- here, where it is)
+      let made = madeRef ()
+          ps2 = producers r ps made
+          cs2 = consumers r cs
+      in (case getRef made of
+        Nil -> Consumer.Method m ps2 cs2
+        ms ->
+          let o = name r "o"
+          in MuTilde (ptr o) (madeFirst ms (Statement.Cut (Var o) (Consumer.Method m ps2 cs2))))
+    _ -> c
+
+-- A `case` on a natural number: whether it is `0`.
+natCase : Rw -> List Arm -> Maybe Statement -> Maybe (Maybe Bnd, Statement) -> Consumer ! Checks
+natCase r (a :: rest) zeroArm succArm =
+  let body = statement r a.armBody
+  in case a.armCtor of
+    Just s
+      | isZero r s -> natCase r rest (Just body) succArm
+    _ -> natCase r rest zeroArm (Just (firstOf a.armFields, body))
+natCase r Nil zeroArm succArm =
+  let t = name r "n"
+      none = Error "no alternative for this"
+      onSucc =
+        (case succArm of
+          Just (Just x, body) -> prim "sub" (Var t :: Producer.Int 1 :: Nil) x body
+          Just (Nothing, body) -> body
+          Nothing -> none)
+      b = name r "b"
+      u1 = name r "u"
+      u2 = name r "u"
+      onZero = (case zeroArm of { Just z -> z; Nothing -> none })
+      branch =
+        Prim "if" (Var b :: Nil) (MuTilde (unit u1) onSucc :: MuTilde (unit u2) onZero :: Nil)
+      test =
+        prim "eq" (Var t :: Producer.Int 0 :: Nil) (Bnd { bnName = b, bnRep = Rep.Bool }) branch
+  in MuTilde (ptr t) test
+
+anyNatArm : Rw -> List Arm -> Bool ! Div
+anyNatArm r Nil = False
+anyNatArm r (a :: rest) =
+  (case a.armCtor of { Just s -> isNatCtor r s; Nothing -> False }) or anyNatArm r rest
+
+armBodies : Rw -> List Arm -> List Arm ! Checks
+armBodies r Nil = Nil
+armBodies r (a :: rest) =
+  let body = statement r a.armBody in { a | armBody = body } :: armBodies r rest
+
+clauseBodies : Rw -> List Clause -> List Clause ! Checks
+clauseBodies r Nil = Nil
+clauseBodies r (c :: rest) =
+  let body = statement r c.clBody in { c | clBody = body } :: clauseBodies r rest
+
+methodBodies : Rw -> List Method -> List Method ! Checks
+methodBodies r Nil = Nil
+methodBodies r (m :: rest) =
+  let body = statement r m.mtBody in { m | mtBody = body } :: methodBodies r rest

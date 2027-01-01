@@ -17,9 +17,9 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl`, `Depth.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); on 34 corners of codata, `cocase` and copatterns (docs/CODATA-PORT.md); on 15 programs nested deeper than it takes, each refused; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners, and the 34 of codata; the 83 of `@cfg` under each configuration; 35 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 138 corners, and the 34 of codata |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 34 of codata (docs/CODATA-PORT.md), and the 83 of `@cfg` under each configuration and the 35 of `includeStr`; none but those is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 95 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close, 35 those the audit's fixes close), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Counting.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Around.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (each with Std as its dependency) and the 689 refused before it, and 204 corners (36 of them views and match patterns, 21 natural numbers in types, 42 the holes `soundness.rs`, `soundness_ends.rs` and `soundness_nested.rs` close), and the 34 of codata (docs/CODATA-PORT.md), and the 83 of `@cfg` under each configuration and the 35 of `includeStr`; none but those is left `(unsupported ..)`; on Std itself, its 79 modules checked as one package; on 99 corners of programs with Std as their dependency (10 of them the holes `soundness_ends.rs` and `std.rs` close, 35 those the audit's fixes close, 4 large natural numbers in types worked out in one step and read back by halves), and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 79 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
-| Cut | `Typer.idl`, `Lower.idl`, `Wrappers.idl`, `Pipes.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum, 2 of Std's pipes and 3 of small functions of a trait at a known instance, shown (`LOWER_CORNERS`); and on the 34 corners of codata (`CODATA_CORNERS`), 17 lowered and 17 not; the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and the 34 of codata, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
+| Cut | `Typer.idl`, `Lower.idl`, `Wrappers.idl`, `Pipes.idl`, `Nats.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 36 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 10 lowered and 26 not, 2 of the natives only Std uses, a nested type indexed by a sum, 2 of Std's pipes, 3 of small functions of a trait at a known instance and 7 of natural numbers held as numbers (functions of each shape that need not count and of none, literals worked out, `case`s and successors, answers shown), shown (`LOWER_CORNERS`), and 3 run on Glade with numbers past 64 bits (`RUN_CORNERS`); and on the 34 corners of codata (`CODATA_CORNERS`), 17 lowered and 17 not; the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and the 34 of codata, and on 3782 programs of Cut read back (19 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | Evaluation | `Machine.idl`, `World.idl` | done: the reference interpreter (`idyll-eval`), the machine that runs a macro's call and a derive written in Idyll, ported step for step, frames, order, erasure, steps counted and all, with the captured world of `idyllic-world` (`World.idl`); what every program does run on it, linked as `Linking` has it, in a million steps (what it printed, and printed as errors, its answer as the REPL shows it and the steps it took, or why it stopped, in the same words), agrees with `idyll_eval::evaluate_in` on every program, the 4 programs of `idyll-eval`'s `tests/codata.rs`, the 34 corners of codata, the corners of `LOWER_CORNERS` and 25 of its own (`EVAL_CORNERS`: handlers, the world, the natives, what stops a run, what is shown); and on those 25 with one step, 300, as many as each takes and one fewer, the run stopped for want of steps at the same step; the macro expander and the derives written in Idyll call it (*Macros*, *Derives*) |
 | Macros | `Macros.idl` (and `Build.compileSource`, `Front.parsedLaid`, `Rename.renameSaying`) | done: the macro expander (`macros.rs`), calls, pattern macros, the tokens a call is given, its program checked, linked and run on `Machine.idl`, what it wrote laid out and put in place, rounds, budgets and every error in the compiler's words and places; what each of 49 builds expands to agrees with `idyllic::macros::expanded` (*Macros*), and packages that call macros are built and run |
 | Derives | `Derives.idl` (and `Rename.findDerives`, `Items.idl`'s `ForDerive`, `Build.derivesThen`) | done: derives written in Idyll (`derive.rs`, docs/ELAB.md), found as the renamer finds them, the declaration reflected, `Std.Elab.runDerive` checked, linked and run on `Machine.idl`, what it wrote read as a file of its own and added to the module, every error in the compiler's words and places; what each of 51 builds' derives write and say agrees with the compiler's (*Derives*), and packages that use derives are built and run |
@@ -396,7 +396,9 @@ none of the tests meets:
 
 - The Rust number is a `u128` that saturates, this one an `Int`: a number
   or a count past `2^63 - 1` makes the program `(unsupported a natural
-  number past Int)` rather than wrap.
+  number past Int)` rather than wrap. So does one that a function that
+  need not count (below) would make past it, where the Rust one computes
+  up to `2^128` and unfolds as written past that.
 - Two atoms are told apart by a key; where the Rust key has an address (a
   stuck `case` in an atom), this one has `\u{1}`, and two atoms taken to be
   the same by such a key make the program `(unsupported a natural number's
@@ -407,6 +409,17 @@ none of the tests meets:
   constructor or a definition that unfolds, a primitive or a `case` that
   computes. An atom whose own arguments had a metavariable solved since is
   kept, its key with it, by both.
+
+A function that need not count (`counting.rs`, here `Counting.idl`: a
+case tree that recurses down one natural number adding the same each
+time, or down two at once, such as Std's `plus`, `times`, `toInt`,
+`minus`, `compare` and `max`) is worked out in one step where it is given
+numbers (`Eval.unfoldCounted`, `termination.rs`'s `unfold_counted`), what
+shape each transparent definition is kept in `State.Aside` (`aCounted`), so
+that `Eq (N.times 1000 1000000) 1000000000` checks at once. A number above
+64 reads back by halves, `let h = .. in plus h h` (`Eval.halves`), which
+quoting, pattern unification's renaming and a literal in a data type's
+declaration all reach through `Eval.natCore`.
 
 **What is shared.** A few places work out much more than Rust's checker
 would, unless they keep what it keeps, and two of its fixes are the same
@@ -1008,6 +1021,18 @@ The natives the runtime has no primitive for (`lower/natives.rs`) are
 `arrayToList`, `arrayFromList`, the mutable arrays on the runtime's
 mutable ones, `stringByteAt`, `threadSpawn` told how the thread's answer
 is held, and the tuples `Std.Ffi` and `Std.Process` hand the runtime.
+
+A natural number is held as the number it counts (`Nats.idl`,
+`lower/nats.rs`): once a program is lowered, no type made like Std's `Nat`
+has a `data` declaration, its zero is the `val` `#nat.zero`, `toBig(0)`,
+put first, a successor is `add(n, 1)` computed before the statement it is
+in, and a `case` on one asks whether it is `0`; the fresh names go on from
+the lowering's, in the Rust order. A recursive definition of
+`Counting.idl`'s shapes (`Nats.recognised`, worked out once, before the
+rounds) becomes one that takes one step and calls its body as written,
+`.#counted`, once. A literal up to 1024 at such a type that checking works
+out to a number is `toBig(k)` (`Typer.countedLiteral`), and such an answer
+is shown by `display` (`natShow`).
 
 What the Rust lowering refuses, IdyllBoot/ refuses in the same words, `(not
 lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,

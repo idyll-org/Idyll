@@ -17,9 +17,34 @@ change.
 Glade and Silo `main` already run this well (small big integers are one
 word since Glade PR 12 and Silo PR 15).
 
-## What fails today
+## Where it stands
 
-On PR 353's CI, the Cut comparisons of `compiler/idyllic/tests/boot.rs`:
+IdyllBoot/ now does all of the list below, and agrees with the Rust
+compiler again (see *Tests to compare*):
+
+| Item | Rust | IdyllBoot/ |
+| --- | --- | --- |
+| 1–4, 7 | `lower/nats.rs`'s `counted` and `recognised` | `Nats.idl` (`counted`, `recognised`), called from `Lower.idl` (`loweredMarked`, `entryOf`) before `certain` |
+| 5 | `lower/show.rs`'s `nat_show` | `Lower.natShow` |
+| 6 | `Typer::counted_literal` | `Typer.countedLiteral`, used by `Lower.application` |
+| 7's shapes, 9 | `counting.rs`; `termination.rs`'s `unfold_counted` | `Counting.idl`; `Eval.unfoldCounted`, `Eval.countedShape` (kept in `State.Aside`'s `aCounted`) |
+| 8 | `check.rs` | `Certain.prim` (the reference interpreter's `i128`s have no port: IdyllBoot/ runs Cut on Glade and Silo) |
+| 10 | `nats.rs`'s `halves` | `Eval.halves`, through `Eval.natCore` |
+
+Fresh names go on from the lowering's in the Rust order (each fast
+definition's parameters, continuation and body, then every body, then the
+zero's `z`), so the Cut is the same byte for byte.
+
+One difference is left, beside the one IdyllBoot/ already had for natural
+numbers in types (its number is an `Int`, Rust's a `u128`): where a
+function that need not count would make a number past `2^63 - 1` in a
+type, IdyllBoot/ says `(unsupported a natural number past Int)`, as it does
+for any such number; Rust works it out up to `2^128`, and unfolds as
+written past that. No test meets it.
+
+## What failed
+
+Before this was done, on PR 353's CI, the Cut comparisons of `compiler/idyllic/tests/boot.rs`:
 
 - `boot_lowers_as_this_compiler_does`: 848 of 2047 programs differ
 - `boot_lowers_the_corners_as_this_compiler_does`: 34 of 53 differ
@@ -83,3 +108,15 @@ shape: 2^100, matching `Z`/`S`, a user's own Peano type, a function outside
 the shapes, 10^9 through the fast functions, the notebook's fib loop to
 fib 90, and big numbers in types. `tests/cut.rs`'s data test now uses a
 list type, since Nat is no longer data.
+
+`compiler/idyllic/tests/boot.rs` holds IdyllBoot/ to them: `LOWER_CORNERS`
+has a function of each shape, functions of none (an erased number, a local
+function, an `Int` beside the number, one that adds the number it takes
+apart, a type variable's), literals (`0`, `1024`, `1025`, a function of an
+`Int`, one that prints, one that may not end), `case`s and successors in
+every place the rewrite looks, answers shown, and a hole solved to `100`
+kept to run; `RUN_CORNERS` has 2^100, fib 90 and 10^9 through Std's
+functions, run on Glade; `STD_VEC_CORNERS` has large numbers in types, one
+that does not hold and a hole, each read back by halves, and the shapes
+used while a group is judged; and `CUT_CORNERS` has `toBig` and the
+big-integer operands held to `check.rs`.

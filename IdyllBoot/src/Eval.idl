@@ -28,6 +28,8 @@ use Value.Closure.*
 use Value.Row.*
 use Value.NatSum.*
 use Value as V
+use Counting (Fast, Step, Asked, recognise)
+use Counting.Fast (Down, Both)
 use State (Tc, Checks, MetaEntry, MetaInfo, MetaTy, Unfold, CtorInfo, Consing, Ctx, Info, NatRole, Definition, Group, RecDef)
 use State.Info.*
 use State.Unfold.*
@@ -609,6 +611,12 @@ anyBlocked t (e :: rest) = anyBlocked t rest
 -- right-hand side.
 unfoldDef : Tc -> Int -> List Elim -> Maybe Value ! Checks
 unfoldDef t u sp =
+  case unfoldCounted t u sp of
+    Just v -> Just v
+    Nothing -> unfoldWritten t u sp
+
+unfoldWritten : Tc -> Int -> List Elim -> Maybe Value ! Checks
+unfoldWritten t u sp =
   case M.lookup u (getRef t.transparent) of
     Nothing -> Nothing
     Just (Unfold env arity body onCase)
@@ -623,6 +631,130 @@ unfoldDef t u sp =
                 | otherwise -> Just th
               Nothing -> Nothing)
           Nothing -> Nothing
+
+-- A definition that need not count (see `Counting`), applied to natural
+-- numbers that are numbers, worked out in one step: `plus 1000000 m` is
+-- `m` and a million, and not a million unfoldings. `Nothing` where it is
+-- not one, or is given what is not a number, which it is unfolded as it is
+-- written for. (The Rust number is a `u128`, and a count past it is
+-- unfolded as written; this one past `Int` makes the program unsupported,
+-- as any natural number past `Int` does: `natPlus`.)
+unfoldCounted : Tc -> Int -> List Elim -> Maybe Value ! Checks
+unfoldCounted t u sp =
+  case M.lookup u (getRef t.transparent) of
+    Nothing -> Nothing
+    Just (Unfold env arity body onCase) -- (where what it is given is run before it, as it is written)
+      | judgingNow t -> Nothing
+      | onCase or V.lengthL sp < arity -> Nothing
+      | otherwise ->
+        case countedShape t u of
+          Nothing -> Nothing
+          Just fast ->
+            (case appsOf (takeL arity sp) of
+              Nothing -> Nothing
+              Just args ->
+                (case countedBy t u fast args of
+                  Just v -> Just (applySpine t v (dropL arity sp))
+                  Nothing -> Nothing))
+
+-- What a definition that need not count, `how`, gives applied to `args`.
+countedBy : Tc -> Int -> Fast -> List Value -> Maybe Value ! Checks
+countedBy t u how args =
+  case how of
+    Down at step ->
+      (case countedNumber t (nthV args at) of
+        Nothing -> Nothing
+        Just (d, n)
+          | n == 0 -> Nothing
+          | otherwise ->
+            case unfoldDef t u (argumentsAll (replaceAt args at (V.natValue (V.natNumber d 0)))) of
+              Nothing -> Nothing
+              Just base ->
+                (case step of
+                  Step.Succ c -> Just (moreBy t d base (natTimes t n c))
+                  Step.Plus j ->
+                    let other = toNat t d (nthV args j)
+                        times =
+                          timesAtoms t (V.natAtoms other) n (V.natNumber d (natTimes t (V.natConstant other) n))
+                    in Just (V.natValue (natAdd t (toNat t d base) times))
+                  -- (as `Int`s add, wrapping)
+                  Step.Int c ->
+                    (case force t base of
+                      Value.Lit (Lit.Int b) -> Just (Value.Lit (Lit.Int (b + n * c)))
+                      _ -> Nothing)
+                  Step.Boxed c -> Nothing))
+    Both wrap ->
+      (case (countedNumber t (nthV args 0), countedNumber t (nthV args 1)) of
+        (Just (d, a), Just (e, b)) ->
+          let k = (if a < b then a else b)
+          in (if k == 0
+            then Nothing
+            else (case unfoldDef t u (argumentsAll (V.natValue (V.natNumber d (a - k)) :: V.natValue (V.natNumber e (b - k)) :: Nil)) of
+              Nothing -> Nothing
+              Just base
+                | wrap == 0 -> Just base
+                | otherwise -> Just (moreBy t d base (natTimes t k wrap))))
+        _ -> Nothing)
+
+-- A natural number that is a number: its type and the number.
+countedNumber : Tc -> Value -> Maybe (Int, Int) ! Checks
+countedNumber t v =
+  case force t v of
+    Value.Nat s
+      | V.natHasAtoms s -> Nothing
+      | otherwise -> Just (V.natData s, V.natConstant s)
+    _ -> Nothing
+
+-- `v`, of the natural numbers `d`, with `by` more.
+moreBy : Tc -> Int -> Value -> Int -> Value ! Checks
+moreBy t d v by = case toNat t d v of NatSum e c as -> V.natValue (NatSum e (natPlus t c by) as)
+
+-- Each atom, `n` times as many times, added to `s`.
+timesAtoms : Tc -> List (String, Value, Int) -> Int -> NatSum -> NatSum ! Checks
+timesAtoms t Nil n s = s
+timesAtoms t ((key, a, k) :: rest) n s = timesAtoms t rest n (natAddAtom t s key a (natTimes t k n))
+
+nthV : List Value -> Int -> Value ! Div
+nthV vs i = V.envGet vs i
+
+replaceAt : List Value -> Int -> Value -> List Value ! Div
+replaceAt Nil i v = Nil
+replaceAt (x :: rest) i v
+  | i == 0 = v :: rest
+  | otherwise = x :: replaceAt rest (i - 1) v
+
+-- What a transparent definition is to `Counting`, worked out once.
+countedShape : Tc -> Int -> Maybe Fast ! Checks
+countedShape t u =
+  case M.lookup u (T.countedOf t) of
+    Just known -> known
+    Nothing ->
+      (case M.lookup u (getRef t.transparent) of
+        Nothing -> Nothing
+        Just (Unfold env arity body onCase) ->
+          let asked =
+                Asked {
+                  askNat =
+                    (\(c : Int) ->
+                      case natRole t c of
+                        NatRole.Zero d -> Just (d, False)
+                        NatRole.Succ d -> Just (d, True)
+                        _ -> Nothing),
+                  askPlus = (\(p : Int) ->
+                    case natRole t p of { NatRole.Plus d -> True; _ -> False }),
+                  -- (in the successor's alternative: its field, the
+                  -- parameters, then what it was defined in)
+                  askIntAdd =
+                    (\(i : Int) ->
+                      i - (1 + arity) >= 0
+                        and (i - (1 + arity) < V.lengthL env)
+                        and (case slotValue t env (i - (1 + arity)) of
+                          Prim p Nil -> p == 0
+                          _ -> False))
+                }
+              fast = recognise u arity body asked
+              _ = T.setCounted t (M.insert u fast (T.countedOf t))
+          in fast)
 
 -- `th`, with what a definition unfolded is given run before it, the first
 -- outermost, though the equation chosen throws it away, or what that gives
@@ -1486,9 +1618,39 @@ natCore t s atom =
         then Just Error
         else (case natSumOf t (V.natData s) (V.reverseL atoms) atom Nothing of
           Just sum ->
-            let zero = (case sum of { Just c -> c; Nothing -> Core.Opaque z (ctorName t z) })
-            in Just (succsOf (Core.Opaque sc (ctorName t sc)) (V.natConstant s) zero)
+            let zc = Core.Opaque z (ctorName t z)
+                sc2 = Core.Opaque sc (ctorName t sc)
+            in (case (V.natConstant s > spelled, plusOf t (V.natData s)) of
+              (True, Just (p, name)) ->
+                -- a large number by halves, each bound once: as many terms
+                -- as it has bits, and not one for each successor
+                let number = halves (V.natConstant s) zc sc2 p name
+                in (case sum of
+                  Nothing -> Just number
+                  Just rest -> Just (Core.App (Core.App (Core.Opaque p name) number) rest))
+              _ ->
+                let zero = (case sum of { Just c -> c; Nothing -> zc })
+                in Just (succsOf sc2 (V.natConstant s) zero))
           Nothing -> Nothing))
+
+-- How large a number is read back as successors round the zero: a larger
+-- one is read back by halves (`halves`).
+spelled : Int
+spelled = 64
+
+-- `k` read back by halves: `let h = .. in S (plus h h)` for an odd one,
+-- `.. in plus h h` for an even one, `h` being half of it, read back the
+-- same way, down to successors round the zero. (Bound by a `let`, and not
+-- the one term twice: what walks a term would walk it twice, and so on
+-- down, once for each successor after all.)
+halves : Int -> Core -> Core -> Int -> String -> Core ! Div
+halves k zero succ p name
+  | k <= spelled = succsOf succ k zero
+  | otherwise =
+    let h = halves (k / 2) zero succ p name
+        doubled = Core.App (Core.App (Core.Opaque p name) (Var 0 "h")) (Var 0 "h")
+        body = (if k % 2 == 0 then doubled else Core.App succ doubled)
+    in Let "h" h body
 
 isNothingP : Maybe (Int, String) -> Bool
 isNothingP Nothing = True

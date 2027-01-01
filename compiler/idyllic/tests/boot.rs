@@ -1632,7 +1632,14 @@ const STD_VEC_CORNERS: &[&str] = &[
     // Std's `Nat` with numbers and `n + 1`, and one that does not hold
     "three : Vec 3 Int\nthree = Cons 1 (Cons 2 (Cons 3 Nil))\n\nhead : {n : Nat} -> Vec (n + 1) a -> a\nhead (Cons x xs) = x\n\nfirst : {n : Nat} -> Vec (S n) a -> a\nfirst v = head v\n\nsnoc : {n : Nat} -> Vec n a -> a -> Vec (1 + n) a\nsnoc Nil y = Cons y Nil\nsnoc (Cons x xs) y = Cons x (snoc xs y)\n\nbig : Eq (500 + 500) 1000\nbig = Refl\n\nzero : (n : Nat) -> Eq (n + 0) n\nzero n = Refl\n\n()\n",
     "bad : (n : Nat) -> Eq (n + 1) n\nbad n = Refl\n\n()\n",
-    "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",
+    "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",    // large numbers in types, worked out in one step by the functions that
+    // need not count (`termination.rs`'s `unfold_counted`); one that does
+    // not hold, read back by halves; a hole solved to one; and Std's
+    // functions that need not count used while a group is judged
+    "use Std.Num.Nat as N\n\nbig : Eq (100000000 + 1 : Nat) 100000001\nbig = Refl\n\ntimes : Eq (N.times 1000 1000000) 1000000000\ntimes = Refl\n\nsmall : Eq (N.times 30 (N.plus 2 3)) 150\nsmall = Refl\n\n()\n",
+    "bad : Eq (100 : Nat) 101\nbad = Refl\n\n()\n",
+    "pick : (n : Nat) -> Eq n 100 -> Nat\npick n e = n\n\npick _ Refl\n",
+    "use Std.Num.Nat as N\n\ng : Nat -> Int\ng Z = 0\ng (S n) = N.toInt (N.times 30 30) + g n\n\nh : Nat -> Nat\nh Z = N.plus 40 2\nh (S n) = h n\n\n(g 2, h 3)\n",
 ];
 
 /// The holes in the checker `soundness_ends.rs` and `std.rs` close with
@@ -2263,7 +2270,34 @@ const LOWER_CORNERS: &[&str] = &[
     // a local function's own variables, at the levels of the top-level
     // definitions after the one it is in, which are not used for them
     // (`prune.rs`)
-    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",
+    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",    // natural numbers held as numbers (`lower/nats.rs`): a function of
+    // each shape that need not count (`counting.rs`), taking one step beside
+    // its body as written, `#counted`: down one argument by successors
+    // (none, one, two), by another argument added (on either side), by an
+    // `Int` (either side, one and two), inside a box; down both at once
+    // (wrapping none and one); down the second argument
+    "data P = Z | S P\n\nuse P.*\n\ndrop : P -> P -> P\ndrop Z m = m\ndrop (S n) m = drop n m\n\nplus : P -> P -> P\nplus Z m = m\nplus (S n) m = S (plus n m)\n\ndouble : P -> P\ndouble Z = Z\ndouble (S n) = S (S (double n))\n\ntimesL : P -> P -> P\ntimesL Z m = Z\ntimesL (S n) m = plus m (timesL n m)\n\ntimesR : P -> P -> P\ntimesR Z m = Z\ntimesR (S n) m = plus (timesR n m) m\n\ncount : P -> Int\ncount Z = 0\ncount (S n) = 1 + count n\n\ncount2 : P -> Int\ncount2 Z = 5\ncount2 (S n) = count2 n + 2\n\nminus : P -> P -> P\nminus Z m = Z\nminus (S n) Z = S n\nminus (S n) (S m) = minus n m\n\nsame : P -> P -> Bool\nsame Z Z = True\nsame Z (S m) = False\nsame (S n) Z = False\nsame (S n) (S m) = same n m\n\nmax : P -> P -> P\nmax Z m = m\nmax (S n) Z = S n\nmax (S n) (S m) = S (max n m)\n\naddR : P -> P -> P\naddR n Z = n\naddR n (S m) = S (addR n m)\n\ncopied : (m : [1] P) -> P []\ncopied Z = [Z]\ncopied (S m) = let [k] = copied m in [S k]\n\nthree : P\nthree = S (S (S Z))\n\n(count (drop three three), count (double three), count (timesL three three), count (timesR three (S Z)), count2 three, count (minus three (S Z)), same three three, count (max three (S Z)), count (addR three three), let [c] = copied three in count c)\n",
+    // and functions of no shape: on an erased number, a local one, one
+    // that takes an `Int` too, one that adds the number it takes apart,
+    // one whose number is a type variable's; and one whose type is a
+    // synonym of a type of natural numbers, which is one
+    "data P = Z | S P\n\nuse P.*\n\nplus : P -> P -> P\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nkeep : (e : [0] P) -> P -> P\nkeep e Z = Z\nkeep e (S n) = S (keep e n)\n\nouter : P -> P\nouter x = go x\n  where\n    go : P -> P\n    go Z = Z\n    go (S n) = S (go n)\n\nmixed : Int -> P -> P\nmixed k Z = Z\nmixed k (S n) = S (mixed k n)\n\nself : P -> P\nself x = case x of\n  Z -> Z\n  S n -> plus x (self n)\n\nQ : Type\nQ = P\n\nviaQ : Q -> P\nviaQ Z = Z\nviaQ (S n) = S (viaQ n)\n\ngen : {a : Type} -> a -> P -> P\ngen x Z = Z\ngen x (S n) = S (gen x n)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\n(toI (keep Z (S Z)), toI (outer (S (S Z))), toI (mixed 3 (S Z)), toI (self (S (S Z))), toI (viaQ (S Z)), toI (gen 1 (S Z)))\n",
+    // a literal at a type of natural numbers worked out when compiled
+    // (`Typer::counted_literal`): `0`, `1024`, and `1025`, which is not; a
+    // function of an `Int` to a type of them; one that prints; one that may
+    // not end
+    "use Std.Num.Nat as N\n\ndata P = Z | S P\n\nuse P.*\n\ng : Int -> P\ng n = if n <= 0 then Z else S Z\n\nh : Int -> Nat ! Console\nh n =\n  let\n    u = putStrLn \"h\"\n  in 2\n\nd : Int -> Nat ! Div\nd n = if n <= 0 then 0 else d (n - 1)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\nmain : () -> () ! {Console, Div}\nmain u =\n  let\n    a = (0 : Nat)\n    b = (1024 : Nat)\n    c = (1025 : Nat)\n  in putStrLn (showInt (toI (g 7)) ++ \" \" ++ showInt (N.toInt (N.plus (N.plus a b) (N.plus c (N.plus (h 3) (d 2))))))\n",
+    // a `case` on one with a wildcard, with the zero last, nested; a
+    // successor in a pair, a `let`, a handler's clause, what a function
+    // value is given and a `cocase`
+    "data P = Z | S P\n\nuse P.*\n\nisZ : P -> Bool\nisZ (S n) = False\nisZ _ = True\n\nlast : P -> Int\nlast (S n) = 1\nlast Z = 0\n\nhalf : P -> P\nhalf Z = Z\nhalf (S Z) = Z\nhalf (S (S n)) = S (half n)\n\neffect Ask where\n  ask : () -> P\n\nasked : () -> P ! Ask\nasked u = S (ask ())\n\nap : (P -> P) -> P -> P\nap f x = f (S x)\n\ncodata Box where\n  Get : Box -> P\n\nmk : P -> Box\nmk n = cocase\n  Get -> S n\n\n((S Z, S (S Z)), let x = S Z in S x, isZ Z, isZ (S Z), last (S Z), half (S (S (S Z))), handle asked () with\n  return x -> S x\n  ask u k -> k (S (S Z)), ap (\\y -> S y) Z, (mk Z).Get)\n",
+    // shown: inside `Just` and a list, and a program with nothing but a
+    // string to show
+    "(Just (3 : Nat), (1 :: 2 :: Nil : List Nat), \"hi\")\n",
+    "\"hi\"\n",
+    // a hole solved to a number above 64, read back by halves (`let h = ..
+    // in plus h h`), kept to run
+    "use Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\npick : (n : Nat) -> Eq n 100 -> Nat\npick n e = n\n\npick _ Refl\n",
 ];
 
 #[test]
@@ -2590,6 +2624,23 @@ def idyll:Main/"#entry" (; k_1: ptr) =
                       prim if(3; μ̃ u_5: unit.
                         <j_12 | k_1>, μ̃ u_13: unit.
                         <0 | k_1>)))))))))))
+"##,
+    // a natural number held as a big integer (`lower/nats.rs`): `toBig`
+    // given what is no `i64`, and an `i64` put first beside a `ptr`; a
+    // `ptr` put first beside an `i64`, which is how one is computed with
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  prim toBig(true; μ̃ a_2: ptr.
+    prim add(1, a_2; μ̃ b_3: i64.
+      prim add(a_2, 1; μ̃ c_4: ptr.
+        prim eq(c_4, 0; μ̃ d_5: bool.
+          prim sub(c_4, 1; μ̃ e_6: ptr.
+            prim mul(e_6, 2; μ̃ f_7: ptr.
+              prim lt(f_7, a_2; μ̃ g_8: bool.
+                <f_7 | k_1>)))))))
 "##,
     // a value at `'a` bound again, `any` taken out as what it is, a word
     // given at a representation variable a descriptor says
@@ -3226,7 +3277,12 @@ const RUN_CORNERS: &[&str] = &[
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T0 -> \\_ -> x; T1 -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T1 -> x; T0 -> \\_ -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let (a, _) = ((case t of { T0 -> (x, 1); T1 -> (x 0, 1) }) : (Int, Int)) in a\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
-    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",    // natural numbers held as numbers (`lower/nats.rs`, `tests/counted.rs`):
+    // 2^100, the notebook's loop to fib 90, and a thousand million through
+    // Std's functions that need not count
+    "use Std.Num.Nat as N\n\npow : Nat -> Nat -> Nat\npow b Nat.Z = 1\npow b (Nat.S e) = N.times b (pow b e)\n\nbig : Nat\nbig = pow 2 100\n\n(big, N.minus big 1, N.compare big (N.plus big 1), N.equal big big, N.toInt big)\n",
+    "fib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 90\n",
+    "use Std.Num.Nat as N\n\nn : Nat\nn = N.times 1000 1000000\n\n(N.plus n 1, N.minus n 1, N.lessThan n (N.plus n 1), N.compare (N.double n) n, N.max n 7, N.min n 7, N.toInt n)\n",
 ];
 
 /// The driver's cases and what the driver makes of each, written to
