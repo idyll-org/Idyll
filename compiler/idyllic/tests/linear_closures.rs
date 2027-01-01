@@ -98,6 +98,11 @@ fn a_local_function_over_an_array_from_outside_it_is_called_once() {
     let local = |body: &str| format!("f : M.Array Int -> Array Int\nf m =\n  let {{ get : () -> M.Array Int; get u = m }}\n  in {body}\n\nf (M.new 2 0)\n");
     assert_eq!(value(&local("M.freeze (M.write (get ()) 0 1)")), "#[1; 0]");
     refused_as(&local("let a = M.freeze (get ()) in M.freeze (get ())"), "a linear value used more than once");
+    // and the array it holds is said to be used twice, where it is, and the
+    // function is not said to be too (as IdyllBoot says it)
+    let said = rejected("f : (m : [1] M.Array Int) -> (Array Int, Array Int)\nf m = let g = \\(u : ()) -> m in (M.freeze (g ()), M.freeze (g ()))\n\nf (M.new 2 0)\n");
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].contains("m is of type"), "{said:#?}");
 }
 
 #[test]

@@ -1790,6 +1790,9 @@ pub struct Checker {
     /// Whether the ascription being inferred is given where a function to
     /// be called once may go, as one applied where it is written is.
     once_here: bool,
+    /// Local definitions to be called once that are charged a linear
+    /// variable they hold at each use (`linear.rs`).
+    once_charged: HashSet<usize>,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -2301,6 +2304,7 @@ fn check_module_as(
         given_once: false,
         arg_once: false,
         once_here: false,
+        once_charged: HashSet::new(),
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),

@@ -436,7 +436,12 @@ impl Checker {
                 if let Some(l) = (from..ctx.lvl).find(|&l| ctx.binders[l].key == Some(*key)) {
                     let (name, ty) = ctx.types[l].clone();
                     let used = usage.clone().take(Some(*key));
-                    self.linear_usage(ctx, node, &name, &ty, &used);
+                    // (a local function to be called once for a linear
+                    // variable it holds is said to be used more than once
+                    // where that variable is)
+                    if !self.once_charged.contains(key) {
+                        self.linear_usage(ctx, node, &name, &ty, &used);
+                    }
                 }
             }
             usage = Self::leave_groups(usage, vec![p.clone()]);
@@ -518,6 +523,21 @@ impl Checker {
             }
         }
         None
+    }
+
+    /// Whether `usage` uses a variable of `ctx` of a linear type: a local
+    /// definition made of it is charged it at each of its own uses.
+    pub(super) fn holds_linear_variable(&mut self, ctx: &Ctx, usage: &Usage) -> bool {
+        if usage.is_unknown() {
+            return false;
+        }
+        (0..ctx.lvl).any(|l| {
+            let used = ctx.binders[l].key.is_some_and(|key| usage.counts.get(&key).is_some_and(|c| !c.is_zero()));
+            used && {
+                let ty = ctx.types[l].1.clone();
+                self.is_linear(&ty)
+            }
+        })
     }
 
     /// The lambdas of a definition's right side `rhs` that are its own

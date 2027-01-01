@@ -1598,7 +1598,10 @@ impl Checker {
             if !in_type && !usage.is_unknown() {
                 self.note_held(ctx, node, Some(name), ty, usage);
             }
-            if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
+            // (a local function to be called once for a variable it holds is
+            // said to be used more than once where that variable is)
+            let charged = key.is_some_and(|k| self.once_charged.contains(&k));
+            if !in_type && !usage.is_unknown() && !charged && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
             }
         }
@@ -1873,6 +1876,7 @@ impl Checker {
                 if self.lets == 0 {
                     self.close_definition(ctx, &[], &[]);
                 }
+                let ty_bound = ty.clone();
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
                     // a local one's value, only if a type asks for it (a
@@ -1885,6 +1889,15 @@ impl Checker {
                         ctx.define_by(&b.name, ty, v, rhs.clone())
                     }
                 };
+                // a local function to be called once for a linear variable it
+                // holds: that variable is charged at each of its uses (G-Let),
+                // and said to be used more than once where it is, so the
+                // function is not said to be too (`linear.rs`)
+                if self.lets > 0 && matches!(&*self.force(ty_bound.clone()), Value::Once(_)) && self.holds_linear_variable(ctx, &usage) {
+                    if let Some(key) = bound.binders.last().and_then(|b| b.key) {
+                        self.once_charged.insert(key);
+                    }
+                }
                 (bound, Pending::NonRec { unique: b.name.unique, rhs: usage }, Some((b.name.text.clone(), rhs)))
             }
             hir::BindGroup::Rec(bs) => {
