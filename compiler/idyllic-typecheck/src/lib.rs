@@ -2441,9 +2441,10 @@ fn check_module_as(
             });
             uses = Some(usage.clone());
             // shown as its `Debug` instance writes it, where it has one
-            // (see [`TypeCheckResult::answer_debug`]): whether or not it is
-            // the entry, as the REPL's and a notebook's entries are not
-            let core = match !m.testing && shown_by_debug(&tc, &ty) {
+            // (see [`TypeCheckResult::answer_debug`]): the entry's, and one
+            // shown though it is not the entry, as the REPL's and a
+            // notebook's entries are (`hir::Module::shown`)
+            let core = match (entry || m.shown) && !m.testing && shown_by_debug(&tc, &ty) {
                 true => match tc.debugged(&ctx, body.id, &core, &ty) {
                     Some(called) => {
                         answer_debug = true;

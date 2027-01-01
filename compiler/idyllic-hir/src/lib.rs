@@ -362,6 +362,13 @@ pub struct Module {
     /// whether the package is checked for `idyllic --extract`, which makes C
     /// of `extracts`: a package with no `main` is then a program all the same
     pub extracting: bool,
+    /// whether its expression's value is shown, as the REPL's and a
+    /// notebook's entries are, though it is not a build's entry: then it is
+    /// shown by its type's `Debug`, as an entry's is (see the checker's
+    /// `TypeCheckResult::answer_debug`). Not so for an expression whose
+    /// value the compiler reads, a derive's or a macro's run. Set by whoever
+    /// compiles it
+    pub shown: bool,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: std::collections::HashSet<usize>,
     /// the definitions `@match_pattern` lets a pattern name, this package's
