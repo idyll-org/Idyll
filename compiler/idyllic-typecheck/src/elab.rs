@@ -3341,7 +3341,7 @@ impl Checker {
                 ctx = self.declare_constant(&ctx, &c.name, ty);
                 if let (Some(u), Some(data)) = (c.name.unique, d.name.unique) {
                     let opens = self.field_opens(&shape, c, fields);
-                    let info = CtorInfo { name: c.name.text.clone(), data, tag, params: n + implicit, fields, opens, nat: false };
+                    let info = CtorInfo { name: c.name.text.clone(), data, tag, params: n + implicit, fields, opens, nat: false, list: false };
                     self.ctors.insert(u, info);
                 }
             }
@@ -3350,6 +3350,19 @@ impl Checker {
                 for c in [zero, succ] {
                     if let Some(info) = self.ctors.get_mut(&c) {
                         info.nat = true;
+                    }
+                }
+            }
+            // (and a list's, `Nil` and `::`, the two in that order)
+            let ctors: Vec<usize> = d.ctors.iter().filter_map(|c| c.name.unique).collect();
+            let list = matches!(
+                ctors.iter().map(|u| self.ctors.get(u).map(|i| (i.name.as_str(), i.fields))).collect::<Option<Vec<_>>>().as_deref(),
+                Some([("Nil", 0), ("::", 2)])
+            );
+            if list {
+                for c in &ctors {
+                    if let Some(info) = self.ctors.get_mut(c) {
+                        info.list = true;
                     }
                 }
             }

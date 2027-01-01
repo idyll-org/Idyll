@@ -148,6 +148,11 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- path as read, with its text. And the instances of those `@terminating`
 -- (`terminating` in `mbinds`) that nothing vouches for, which are judged as
 -- any definition is (`hir::Module::judged`), which the dump does not write.
+-- And whether its expression's value is shown though it is not a build's
+-- entry (`hir::Module::shown`), as a package a build checks is, but not
+-- what a derive's or a macro's run checks, whose value is read: then it is
+-- shown by its type's `Debug`, as an entry's is (`Check.answerShown`). Set
+-- by whoever checks it; the dump does not write it either.
 @pub
 record HModule = {
   mdatas : List HData,
@@ -168,7 +173,8 @@ record HModule = {
   mexports : List (Int, String),
   membedded : List (String, String),
   mmatchPatterns : List Int,
-  mjudged : List Int
+  mjudged : List Int,
+  mshown : Bool
 }
 
 -- What a package gives the packages that depend on it, for their `use`s

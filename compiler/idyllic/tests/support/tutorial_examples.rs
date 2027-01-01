@@ -24,13 +24,13 @@ pub struct Example {
 /// `value : type`, as the REPL reports an expression that comes to plain
 /// data: a number, a string, `True`, `()`, or a box of one.
 fn value_report(line: &str) -> Option<(&str, &str)> {
-    // a number, a string, a character, a box, `()`, an array (`#[1; 2]`),
-    // or a constructor (`True`, `Just 3`, `1 :: Nil` starts with a digit).
-    // No line of *source* in the tutorial starts with a capital, or an
-    // array, and goes on to a ` : `.
+    // a number, a string, a character, a box, `()`, an array (`#[1; 2]`) or
+    // a list (`#[1, 2]`), or a constructor (`True`, `Just 3`). No line of
+    // *source* in the tutorial starts with a capital, or an array or a list,
+    // and goes on to a ` : `.
     let starts_a_value = line
         .starts_with(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase() || c == '"' || c == '\'' || c == '[' || c == '(')
-        || line.starts_with("#[") && line.contains(';')
+        || line.starts_with("#[")
         // a negative number, `-128 : Int8`
         || line.strip_prefix('-').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
     // a string may contain " : " itself; its report ends at the last quote

@@ -61,6 +61,15 @@ name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
 time it is saved. `:w PATH` at the notebook's prompt moves it, and
 `Space n` starts another.
 
+`keys = "vim"` (the default) or `keys = "helix"` in the same `config.toml`
+says whose keys the editor has (see Editing). `:config` at the notebook's
+prompt opens `config.toml` in `$VISUAL` or `$EDITOR` (`vi` without
+either), made with each setting explained if it is not there yet. A
+setting applies as soon as `config.toml` is saved, from that editor or any
+other: the editor open takes the new keys at once, the start screen lists
+the new notebooks folder, and the line REPL takes the new keys from its
+next line.
+
 ## A package as a project
 
 `idyll repl [path]`, when both its input and output are a terminal, opens
@@ -106,10 +115,18 @@ first, then in its path, then its letters in order), `↑` `↓` (or `Ctrl-n`
 `Ctrl-p`) choose, `Enter` opens, and `Esc` closes it. Notebooks come first
 when nothing is typed.
 
-A notebook opened from the tree or the picker opens in place of the one
-open, which is saved first, and the tree stays as it was. Only notebooks
-open here for now: anything else is said so on the status line, and `o` in
-the tree hands it to `$EDITOR`.
+A notebook opened from the tree or the picker opens beside the ones open,
+as a buffer, the one open saved first. A module of Idyll code (an `.idl`
+file) opens beside them too, to be read (below, under Source buffers).
+Anything else is said so on the status line, and `o` in the tree hands it
+to `$EDITOR`.
+
+The tree follows the buffer on the screen: while it shows a file that is
+not under the tree's root (Std's source, gone to from a name in the finder,
+say), the tree is of the files around it, its folders opened to it: Std's
+modules, in a tree called `Std`, or the package the file is in, or else its
+folder. Going back to a notebook of the project brings the project's tree
+back as it was left, and going again to that file brings its tree back.
 
 A notebook deleted from the tree goes where one deleted from the start
 screen does: the system's trash, or the notebooks folder's `.trash` where
@@ -189,7 +206,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `g n` `g p`, `:bn` `:bp` | The next or the last notebook open, each as it was left; the header says which of how many open it is. What `y` copied goes with you, for `p` there. |
 | `Space b` | Choose among the notebooks open, from a picker. |
 | `:bc` | Close this notebook (saved already), and show the next open. |
-| `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt. |
+| `Space F`, `Ctrl-f` | Find a declaration, by name or type, and put it on the prompt; in the finder, `Ctrl-g` (or `Alt-Enter`) opens its source instead. |
 | `Space i` | The cursor's cell at each stage of the compiler, in the side pane. |
 | `Ctrl-w h`, `Ctrl-w l`, `Ctrl-w w` | The pane to the left or the right (the file tree, the notebook, the side pane), or the next. |
 | `Space r` | Run the cursor's `eval` cell (elsewhere it says why nothing ran). |
@@ -201,6 +218,7 @@ are the notebook's in normal mode; the editor's own are under Editing.
 | `Space L` | The lesson's menu, in a lesson (below, under The course). |
 | `Space T` | The tour's menu, in the tour (below, under The tour). |
 | `Tab`, `:` | Type at the prompt; `Esc` goes back to the document. In a lesson that asks what the checker will do, `Tab` goes to its answer box instead (below, under The course), and in the tour to its try box (under The tour); `:` still goes to the prompt. |
+| `:config` | Open `config.toml` (the editor's keys, where notebooks go) in `$EDITOR`; each setting applies as soon as it is saved. |
 | `:q`, or `Ctrl-c` at an empty prompt (not in tactic mode) | Leave. |
 
 At the prompt, `Enter` runs the entry, `↑` `↓` go through earlier entries,
@@ -215,7 +233,11 @@ with nothing typed (in tactic mode it only leaves the prompt).
 REPL's finder (its `Ctrl-F`, `idyll-driver/src/finder.rs`) over the
 notebook: what the notebook's prompt sees, the module's code, its
 package's and the prelude's, by name or by type as Hoogle matches one, or
-`?` and a type for proof search. `Enter` puts the name chosen on the prompt
+`?` and a type for proof search. `Ctrl-g` (or `Alt-Enter`) goes to where
+the name chosen is defined, to read its source, as `gd` goes to a name's
+definition: one of the notebook's own at its line in the notebook, one of
+Std's or the prelude's in its module of Std (opened as a source buffer,
+below), and one of the package's in its module. `Enter` puts the name chosen on the prompt
 at its cursor, and the prompt has the keys; a name that needs a `use` is
 said so, and the `use` is entered before the line it was chosen for. The
 module's own declarations are found at their lines in the notebook. What
@@ -268,8 +290,31 @@ waits on them. A notebook in a package's directory sees the package, as
 
 ## Editing
 
-The text and the cells are edited in place, with Helix's keys, by the one
-cursor; the mode is on the hints line, and in the cursor's shape. In normal
+The text and the cells are edited in place by the one cursor, with vim's
+keys, or with Helix's if `config.toml` says `keys = "helix"`; the mode is
+on the hints line, and in the cursor's shape.
+
+With vim's keys, in normal mode `h` `j` `k` `l` and the arrows move (`j`
+`k` going on into the text or cell above or below), `w` `b` `e` by words,
+`0` `^` `$` to the line's start, first character and end, `gg` `G` (`5G`)
+to lines and `%` to the matching bracket, a count before any of them
+moving that many times. `d` `c` `y` `>` `<` take a motion (`dw`, `c$`,
+`yj`, `dG`), a text object (`iw` `aw`, `i(` `a(` and the other brackets,
+`i"` `a"` and the other quotes), or themselves for the line (`dd`, `cc`,
+`yy`, `>>`, `<<`, `3dd`); `x` `X` delete a character, `s` `S` change one or
+the line, `D` `C` delete or change to the line's end, `Y` copies the line,
+`p` `P` paste, `r` replaces a character, `J` joins the next line on, `u`
+and `Ctrl-r` undo and redo, `.` does the last change again, and `i` `a` `I`
+`A` `o` `O` insert. `K`, `gd`, `gn` `gp` and `Space` are as below. `v` is
+visual mode and `V` visual mode by lines: moves take the selection along,
+`o` goes to its other end, `d` `c` `y` `>` `<` `J` act on it, and `v` `V`
+or `Esc` go back. `Esc` in insert mode goes back to normal mode a
+character back, as vim's does; in normal mode it drops a count or an
+operator, and otherwise does what it does with Helix's keys. The line REPL (`idyll repl`)
+has rustyline's vi keys with `keys = "vim"`, and its Emacs keys with
+`keys = "helix"`.
+
+With Helix's keys, in normal
 mode `h` `j` `k` `l` and the arrows move, `j` `k` going on into the text or
 cell above or below, `w` `b` `e` move by words and select the word moved
 over, `gh` `gl` go to the line's ends and `gg` `ge` to the first and last
@@ -347,8 +392,25 @@ or else the first name the cell declares. The next key puts the card away;
 **Go to definition.** `gd` in a cell, in normal mode (or `Space l d`
 there), moves the cursor to where the name at it is defined: in this
 notebook, onto the name in the cell it is in; in another notebook (a `.lidl` file), that one is opened beside this one (`g p` comes back); and
-anywhere else, Std or the prelude say, the status line says where
-(`path:line`).
+in a module of code, Std's or the prelude's or one of the package's, that
+module is opened beside this one as a source buffer, on the line the name
+is defined on (below). Where there is no file to open, the status line
+says where (`path:line`).
+
+**Source buffers.** A module of code opened to be read (by `gd`, by
+`Ctrl-g` in the finder, or from the file tree or `Space f`) is a buffer
+beside the notebooks, gone through with `g n` `g p`, chosen with
+`Space b` and closed with `:bc` as they are. It is read-only: its lines
+are numbered, the line gone to is marked in the margin, and the header
+says the file, where it is from (`Std`, or the package) and where the
+cursor is. The cursor moves with the editor's keys (`h` `j` `k` `l`, `w`
+`b` `e`, `gg` `ge`, `gh` `gl`, `Ctrl-d` `Ctrl-u`, `v` to select and `y`
+to copy, for `p` in a notebook), `gd` goes on to the definition of the
+name at it (in this file, or in another opened beside it), and `K` says
+what that name is; a key that would type or delete says the file is only
+read here, and so do the cells', runs' and goals' keys. `Space F` and the
+prompt work from it as from a notebook. It is read again when another
+editor changes the file.
 
 **Formatting.** `Space l f` sets out the cursor's code cell with `idyll fmt`,
 as the formatter sets out each cell of a literate module, as a file of its
@@ -520,8 +582,9 @@ that checks, the `eval` cells run after it in order).
 
 ## Not built yet
 
-In the design's order: opening a file that is not a notebook (an `.idl`
-module is handed to `$EDITOR` for now), and other panes in the side pane;
+In the design's order: editing a file that is not a notebook (an `.idl`
+module opens only to be read, and `o` in the file tree hands it to
+`$EDITOR`), and other panes in the side pane;
 of the language features, references and rename (`Space l r`, `Space l n`),
 completion at the prompt and in the try box, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the

@@ -42,7 +42,7 @@ fn an_operator_groups_as_its_fixity_says() {
     // to the left, and looser than `*`
     assert_eq!(result(&format!("{OPS}(1 <+> 2 <+> 3, 1 <+> 2 * 3)\n")), "(123, 16) : (Int, Int)");
     // to the right
-    assert_eq!(result(&format!("{OPS}1 <:> 2 <:> Nil\n")), "1 :: 2 :: Nil : List Int");
+    assert_eq!(result(&format!("{OPS}1 <:> 2 <:> Nil\n")), "#[1, 2] : List Int");
 }
 
 #[test]
@@ -104,13 +104,13 @@ fn a_pipeline_takes_a_linear_value_through_and_finds_auto_arguments() {
                b = printInt (1 :: 2 :: 3 :: Nil |> size)\n  in putStrLn (shown <| Just 7)\n";
     let out = run(src);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", diags(&out));
-    assert_eq!(out.printed, "make 5\n3\nJust(7)\n");
+    assert_eq!(out.printed, "make 5\n3\nJust 7\n");
 }
 
 #[test]
 fn a_section_waits_for_the_operand_it_is_missing() {
     let src = "((+ 1) 2, (10 -) 3, (- 1) 10, (:: Nil) 7, (\"a\" ++) \"b\")\n";
-    assert_eq!(result(src), "(3, 7, 9, 7 :: Nil, \"ab\") : (Int, Int, Int, List Int, String)");
+    assert_eq!(result(src), "(3, 7, 9, #[7], \"ab\") : (Int, Int, Int, List Int, String)");
 }
 
 #[test]

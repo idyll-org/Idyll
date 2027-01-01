@@ -112,6 +112,24 @@ fn in_module(at: &At, module: &str, find: impl Fn(&str, bool) -> Option<(usize, 
     Some(Home::File(file, text, span))
 }
 
+/// Where the declaration `name` of the module `home` (`Std.Maybe`, or a
+/// module of the package) is, whatever kind of name it is; a member (a
+/// constructor, an operation) is under its type, in the module above it.
+/// Without a home, or where none declares it, where the prelude's comment
+/// on what is built in names it. What the finder's `Ctrl-g` goes to, as
+/// [`home_of`] is what `g d` goes to.
+pub fn named_home(at: &At, home: Option<&str>, name: &str) -> Option<Home> {
+    const KINDS: [Kind; 8] = [Kind::Value, Kind::Method, Kind::Constructor, Kind::Operation, Kind::Field, Kind::Type, Kind::Trait, Kind::Effect];
+    let word = name.trim_start_matches('(').trim_end_matches(')');
+    let modules = home.into_iter().flat_map(|h| std::iter::once(h).chain(h.rsplit_once('.').map(|(m, _)| m)));
+    for module in modules {
+        if let Some(found) = KINDS.iter().find_map(|&kind| in_module(at, module, |text, _| declared(text, word, kind))) {
+            return Some(found);
+        }
+    }
+    said_built_in(at, &[word])
+}
+
 /// Where `u`, if it is built in (`Int`, `intLt`), is said to be: its name in
 /// the prelude's comment that says what is.
 fn built_in(at: &At, u: usize) -> Option<Home> {

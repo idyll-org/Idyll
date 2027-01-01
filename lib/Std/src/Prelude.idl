@@ -26,8 +26,8 @@
 @pub use Std.Tuple (Pair)
 @pub use Std.Bool (otherwise)
 
--- `x |> f` and `f <| x`.
-@pub use Std.Function ((|>), (<|))
+-- `x |> f` and `f <| x`, and `f >> g` and `g << f`.
+@pub use Std.Function ((|>), (<|), (>>), (<<))
 
 -- --- operators, and what text is made with -----------------------------------
 

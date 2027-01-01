@@ -140,6 +140,7 @@ text most = S.fromChars (V.toList (vector most (\(u : ()) -> char ())))
 -- How a property is checked: how many cases, the number the first is made
 -- from, and how many smaller cases may be tried once one has failed.
 @pub
+@derive(Debug)
 record Config = { runs : Int, seed : Int, shrinks : Int }
 
 @pub

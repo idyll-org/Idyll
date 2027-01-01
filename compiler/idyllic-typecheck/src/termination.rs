@@ -405,6 +405,9 @@ impl Checker {
     /// A transparent definition applied to `sp`, if its case tree can choose
     /// a right-hand side.
     pub(super) fn unfold(&self, u: usize, sp: &Spine) -> Option<Rc<Value>> {
+        if let Some(v) = self.unfold_counted(u, sp) {
+            return Some(v);
+        }
         let f = self.transparent.get(&u)?;
         if sp.len() < f.arity || (f.on_case && !matches!(sp.get(f.arity), Some(Elim::Case(..)))) {
             return None;
@@ -424,6 +427,112 @@ impl Checker {
             Elim::App(a) => self.kept_first(a.clone(), then),
             _ => then,
         }))
+    }
+
+    /// A definition that need not count (see [`counting`](super::counting)),
+    /// applied to natural numbers that are numbers, worked out in one step:
+    /// `plus 1000000 m` is `m` and a million, and not a million unfoldings.
+    /// `None` where it is not one, or is given what is not a number, which
+    /// it is unfolded as it is written for.
+    fn unfold_counted(&self, u: usize, sp: &Spine) -> Option<Rc<Value>> {
+        use super::counting::{Fast, Step};
+        let f = self.transparent.get(&u)?;
+        // (where what it is given is run before it, as it is written)
+        if self.judged.get() {
+            return None;
+        }
+        if f.on_case || sp.len() < f.arity {
+            return None;
+        }
+        let fast = self.counted_shape(u)?;
+        let args = sp[..f.arity]
+            .iter()
+            .map(|e| match e {
+                Elim::App(a) => Some(a.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let rest = &sp[f.arity..];
+        let number = |v: &Rc<Value>| match &*self.force(v.clone()) {
+            Value::Nat(n) if n.atoms.is_empty() => Some((n.data, n.constant)),
+            _ => None,
+        };
+        let call = |given: Vec<Rc<Value>>| self.unfold(u, &given.into_iter().map(Elim::App).collect::<Spine>());
+        let more = |data: usize, v: Rc<Value>, by: u128| -> Option<Rc<Value>> {
+            let mut n = self.to_nat(data, v);
+            n.constant = n.constant.checked_add(by)?;
+            Some(n.into_value())
+        };
+        let v = match fast {
+            Fast::Down { split, step } => {
+                let (data, n) = number(&args[split])?;
+                if n == 0 {
+                    return None;
+                }
+                let mut given = args.clone();
+                given[split] = NatSum::number(data, 0).into_value();
+                let base = call(given)?;
+                match step {
+                    Step::Succ(c) => more(data, base, n.checked_mul(u128::from(c))?)?,
+                    Step::Plus(j) => {
+                        let other = self.to_nat(data, args[j].clone());
+                        let mut times = NatSum::number(data, other.constant.checked_mul(n)?);
+                        for (key, a, k) in other.atoms {
+                            times.add_atom(key, a, k.checked_mul(n)?);
+                        }
+                        self.nat_add(self.to_nat(data, base), times).into_value()
+                    }
+                    Step::Int(c) => match &*self.force(base) {
+                        // (as `Int`s add, wrapping: `n` as its low 64 bits)
+                        Value::Lit(idyllic_ast::Lit::Int(b)) => Rc::new(Value::Lit(idyllic_ast::Lit::Int(b.wrapping_add((n as u64 as i64).wrapping_mul(c))))),
+                        _ => return None,
+                    },
+                    Step::Boxed(_) => return None,
+                }
+            }
+            Fast::Both { wrap } => {
+                let ((d, a), (e, b)) = (number(&args[0])?, number(&args[1])?);
+                let k = a.min(b);
+                if k == 0 {
+                    return None;
+                }
+                let base = call(vec![NatSum::number(d, a - k).into_value(), NatSum::number(e, b - k).into_value()])?;
+                match wrap {
+                    0 => base,
+                    w => more(d, base, k.checked_mul(u128::from(w))?)?,
+                }
+            }
+        };
+        Some(self.apply_spine(v, rest))
+    }
+
+    /// What a transparent definition is to [`counting`](super::counting),
+    /// worked out once.
+    fn counted_shape(&self, u: usize) -> Option<super::counting::Fast> {
+        use super::counting::{self, Asked};
+        use super::nats::NatRole;
+        if let Some(known) = self.counted.borrow().get(&u) {
+            return *known;
+        }
+        let f = self.transparent.get(&u)?;
+        let nat = |c: usize| match self.nat_role(c) {
+            NatRole::Zero(d) => Some((d, false)),
+            NatRole::Succ(d) => Some((d, true)),
+            _ => None,
+        };
+        let plus = |p: usize| matches!(self.nat_role(p), NatRole::Plus(_));
+        // (in the successor's alternative: its field, the parameters, then
+        // what it was defined in)
+        let arity = f.arity;
+        let int_add = |i: usize| {
+            i.checked_sub(1 + arity)
+                .and_then(|i| f.env.get(i, self))
+                .is_some_and(|v| matches!(&*v, Value::Prim(idyllic_builtins::Prim::IntAdd, args) if args.is_empty()))
+        };
+        let asked = Asked { nat: &nat, plus: &plus, int_add: &int_add };
+        let fast = counting::recognise(u, f.arity, &f.body, &asked);
+        self.counted.borrow_mut().insert(u, fast);
+        fast
     }
 
     /// [`Checker::eval_tree`], then the rest of the spine applied; but a

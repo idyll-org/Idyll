@@ -1,0 +1,11 @@
+-- spec: §4.9.1, §4.9.3
+-- expect: value 5
+-- divergence: D-4.8 (IdyllBoot)
+-- `<<` is infixr 9: `inc << double << inc` is `inc << (double << inc)`.
+inc : Int -> Int
+inc x = x + 1
+
+double : Int -> Int
+double x = x * 2
+
+(inc << double << inc) 1

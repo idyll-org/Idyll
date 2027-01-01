@@ -157,6 +157,7 @@ ctorsOf t ctx (d :: rest) ((ks, indices) :: kinds) shapes =
     else (case ctorsOfData t ctx params d ks indices d.hctors 0 shape0 of
       (ctx2, shape) ->
         let _ = markNat t (idUnique d.hname)
+            _ = markList t d.hctors
             _ = declareSeq t d
         in ctorsOf t ctx2 rest kinds (V.snoc shapes shape))
 ctorsOf t ctx datas kinds shapes = (ctx, shapes)
@@ -174,6 +175,34 @@ natCtor : Int -> Map Int CtorInfo -> Map Int CtorInfo
 natCtor u ctors =
   case M.lookup u ctors of
     Just info -> M.insert u { info | ciNat = True } ctors
+    Nothing -> ctors
+
+-- And a type of lists' `Nil` and `::`, its constructors just those two, in
+-- that order (as Std's `List`): what is made of them is shown as a list
+-- literal is written, `#[1, 2]` (`ciList`). A type of the program's own
+-- may have a `Nil` of its own, which is not a list's.
+markList : Tc -> List (Id, HCtor) -> () ! Checks
+markList t cs =
+  case listCtors t (ctorUniques cs) of
+    Just (nil, cons) -> setRef t.ctors (listCtor nil (listCtor cons (getRef t.ctors)))
+    Nothing -> ()
+
+listCtors : Tc -> List Int -> Maybe (Int, Int) ! Checks
+listCtors t (nil :: cons :: Nil) =
+  case (M.lookup nil (getRef t.ctors), M.lookup cons (getRef t.ctors)) of
+    (Just n, Just c)
+      | isCtor n "Nil" 0 and isCtor c "::" 2 -> Just (nil, cons)
+      | otherwise -> Nothing
+    _ -> Nothing
+listCtors t us = Nothing
+
+isCtor : CtorInfo -> String -> Int -> Bool
+isCtor info name fields = info.ciName == name and info.ciFields == fields
+
+listCtor : Int -> Map Int CtorInfo -> Map Int CtorInfo
+listCtor u ctors =
+  case M.lookup u ctors of
+    Just info -> M.insert u { info | ciList = True } ctors
     Nothing -> ctors
 
 -- Whether a codata type's destructor binds a type after the value it
@@ -334,7 +363,8 @@ ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
                 ciParams = V.lengthL d.hparams + implicit,
                 ciFields = fields,
                 ciOpens = fieldOpens t shape2 c cshape fields,
-                ciNat = False
+                ciNat = False,
+                ciList = False
               }) (getRef t.ctors))
               else ())
       in ctorsOfData t ctx2 params d ks indices rest (tag + 1) shape2
