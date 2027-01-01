@@ -1,16 +1,18 @@
-//! The cell editor: a cell's text on a rope, edited in place with Helix's
-//! keys and a few of vim's, as the design's built-in modal editor. It is small on purpose:
-//! `Space c o` hands a cell to `$EDITOR` for anything heavier.
+//! The cell editor: a cell's text on a rope, edited in place, as the
+//! design's built-in modal editor, with vim's keys (the default, in
+//! [`vim`]) or Helix's (`keys = "helix"` in `config.toml`), which this
+//! module has. It is small on purpose: `Space c o` hands a cell to
+//! `$EDITOR` for anything heavier.
+//!
+//! Helix's keys:
 //!
 //! Two modes, as Helix has them. In **normal** mode keys move and act:
 //! `h` `j` `k` `l` (and the arrows), `w` `b` `e` by words, `gh` `gl` to
 //! the line's ends, `gg` `ge` to the cell's, `gn` `gp` to the next or the last
 //! notebook open, `gd` to the definition of the name at the cursor and `K` says what it is (the view asks the language
 //! server); `x` selects the line (again,
-//! the next too), `d` deletes what is selected, and with nothing selected
-//! waits for a second `d`, as vim's does: `dd` deletes the line (`v` `d`
-//! deletes the character under the cursor); `c` deletes what is selected, or
-//! the character under the cursor, and inserts, `y` copies and `p` `P` paste after
+//! the next too), `d` deletes what is selected, or the character under the
+//! cursor, `c` does that and inserts, `y` copies and `p` `P` paste after
 //! or before, `u` `U` undo and redo; `i` `a` `I` `A` `o` `O` insert, and
 //! `Esc` leaves the cell. `v` is Helix's select mode: from there each move
 //! (`h` `j` `k` `l`, `w` `b` `e`, `gh` `gl` `gg` `ge`) takes the selection
@@ -26,12 +28,47 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ropey::Rope;
 
+mod vim;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     Insert,
     /// `v`: Helix's select mode, where a move takes the selection with it
     Select,
+}
+
+/// Whose keys the editor has: `keys = "vim"` (the default) or
+/// `keys = "helix"` in `config.toml`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keys {
+    #[default]
+    Vim,
+    Helix,
+}
+
+impl Keys {
+    /// The keys `keys = "..."` in the user's `config.toml` names: vim's,
+    /// unless it says `"helix"`.
+    pub fn from_config() -> Keys {
+        Keys::named(crate::user_dirs::config_setting("keys").as_deref())
+    }
+
+    /// The keys a setting names: `"helix"` is Helix's, anything else
+    /// vim's.
+    pub fn named(setting: Option<&str>) -> Keys {
+        match setting.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("helix") | Some("hx") => Keys::Helix,
+            _ => Keys::Vim,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Keys::Vim => "vim",
+            Keys::Helix => "helix",
+        }
+    }
 }
 
 /// What a key did to the cell.
@@ -68,8 +105,12 @@ pub struct CellEditor {
     /// the cursor, both ends included, as Helix's is
     anchor: Option<usize>,
     pub mode: Mode,
-    /// `g`, or `d` with nothing selected, waiting for the key after it
+    /// `g` (or, with vim's keys, `r`), waiting for the key after it
     pending: Option<char>,
+    /// whose keys: vim's or Helix's
+    keys: Keys,
+    /// what vim's keys are in the middle of
+    vim: vim::State,
     /// the column `j` and `k` keep to across shorter lines
     column: Option<usize>,
     undo: Vec<(String, usize)>,
@@ -93,6 +134,8 @@ impl CellEditor {
             anchor: None,
             mode,
             pending: None,
+            keys: Keys::default(),
+            vim: vim::State::default(),
             column: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -191,18 +234,49 @@ impl CellEditor {
         self.position().0
     }
 
-    /// Whether the last key began a pair (`g`, or `d` with nothing
-    /// selected, and the key after it), so that the next key is the
-    /// editor's whatever it is.
+    /// Whether the last key began a pair (`g` and the key after it) or,
+    /// with vim's keys, a command not yet whole (a count, an operator
+    /// waiting for its motion), so that the next key is the editor's
+    /// whatever it is.
     pub fn waiting(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.vim.waiting()
     }
 
-    /// What is selected, as a range of characters, end excluded.
+    /// What is selected, as a range of characters, end excluded: with
+    /// vim's `V`, the whole lines.
     pub fn selection(&self) -> Option<(usize, usize)> {
         let a = self.anchor?;
         let (lo, hi) = (a.min(self.cursor), a.max(self.cursor));
+        if self.vim.lines {
+            let last = self.text.char_to_line(hi);
+            return Some((self.line_start(self.text.char_to_line(lo)), (self.line_end(last) + 1).min(self.text.len_chars())));
+        }
         Some((lo, (hi + 1).min(self.text.len_chars())))
+    }
+
+    /// The editor with `keys` as its keys.
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.set_keys(keys);
+        self
+    }
+
+    /// Take `keys` as the editor's keys, from the next key on.
+    pub fn set_keys(&mut self, keys: Keys) {
+        if keys != self.keys {
+            self.keys = keys;
+            self.vim = vim::State::default();
+            self.pending = None;
+        }
+    }
+
+    /// Whose keys the editor has.
+    pub fn keymap(&self) -> Keys {
+        self.keys
+    }
+
+    /// Whether what is selected is whole lines, as vim's `V` selects.
+    pub fn line_visual(&self) -> bool {
+        self.vim.lines
     }
 
     /// A character position's line and column.
@@ -212,6 +286,9 @@ impl CellEditor {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Edit {
+        if self.keys == Keys::Vim {
+            return self.vim_key(key);
+        }
         match self.mode {
             Mode::Insert => self.insert_key(key),
             Mode::Normal | Mode::Select => self.normal_key(key),
@@ -407,31 +484,6 @@ impl CellEditor {
         true
     }
 
-    /// `dd`: take the cursor's line out, with its line break (or the one
-    /// before it, on the last line), into the register as a line, and put
-    /// the cursor at the start of the line that takes its place.
-    fn delete_line(&mut self) -> bool {
-        let n = self.text.len_chars();
-        if n == 0 {
-            return false;
-        }
-        let line = self.line();
-        let (start, end) = (self.line_start(line), self.line_end(line));
-        let (lo, hi) = if end < n {
-            (start, end + 1)
-        } else {
-            (start.saturating_sub(1), end)
-        };
-        self.snapshot();
-        self.register = format!("{}\n", self.text.slice(start..end));
-        self.text.remove(lo..hi);
-        self.anchor = None;
-        self.column = None;
-        let to = if end < n { line } else { line.saturating_sub(1) };
-        self.cursor = self.line_start(to.min(self.lines() - 1));
-        true
-    }
-
     fn normal_key(&mut self, key: KeyEvent) -> Edit {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // (in select mode the selection starts where the cursor is, and a
@@ -439,12 +491,7 @@ impl CellEditor {
         if self.mode == Mode::Select && self.anchor.is_none() {
             self.anchor = Some(self.cursor);
         }
-        let pending = self.pending.take();
-        if pending == Some('d') {
-            // vim's `dd`; any other key after `d` does nothing
-            return if key.code == KeyCode::Char('d') && self.delete_line() { Edit::Changed } else { Edit::Moved };
-        }
-        if pending == Some('g') {
+        if self.pending.take() == Some('g') {
             let (line, _) = self.position();
             match key.code {
                 KeyCode::Char('g') => self.cursor = 0,
@@ -514,9 +561,6 @@ impl CellEditor {
                 let end = self.line_end(last);
                 self.cursor = if end < self.text.len_chars() { end } else { end.saturating_sub(1).max(start) };
             }
-            // with nothing selected, `d` is vim's and waits for a second
-            // `d`; with a selection it deletes it at once, as Helix's does
-            KeyCode::Char('d') if self.anchor.is_none() => self.pending = Some('d'),
             KeyCode::Char('d') => {
                 self.mode = Mode::Normal;
                 return if self.delete() { Edit::Changed } else { Edit::Moved };
@@ -532,26 +576,7 @@ impl CellEditor {
                 // (what is selected stays so, as in Helix, until `Esc`)
                 self.mode = Mode::Normal;
             }
-            KeyCode::Char(p @ ('p' | 'P')) if !self.register.is_empty() => {
-                self.snapshot();
-                let lines = self.register.ends_with('\n');
-                let at = match (p, lines) {
-                    ('p', true) => (self.line_end(line) + 1).min(self.text.len_chars()),
-                    ('P', true) => self.line_start(line),
-                    ('p', false) => (self.cursor + 1).min(self.text.len_chars()),
-                    _ => self.cursor,
-                };
-                let mut text = self.register.clone();
-                // a line pasted after the last line, which has no break
-                if lines && p == 'p' && at == self.text.len_chars() && !self.text.to_string().ends_with('\n') {
-                    text = format!("\n{}", text.trim_end_matches('\n'));
-                }
-                self.text.insert(at, &text);
-                self.cursor = at;
-                self.anchor = None;
-                self.mode = Mode::Normal;
-                return Edit::Changed;
-            }
+            KeyCode::Char(p @ ('p' | 'P')) if !self.register.is_empty() => return self.paste(p == 'p'),
             KeyCode::Char('u') => return self.travel(true),
             KeyCode::Char('U') => return self.travel(false),
             KeyCode::Char('i') => self.start_insert(None),
@@ -588,6 +613,34 @@ impl CellEditor {
             }
         }
         Edit::Moved
+    }
+
+    /// `p` (`after`) or `P`: what was copied put after or before the
+    /// cursor, or, if it is lines, below or above the cursor's line.
+    fn paste(&mut self, after: bool) -> Edit {
+        if self.register.is_empty() {
+            return Edit::Moved;
+        }
+        let line = self.line();
+        self.snapshot();
+        let lines = self.register.ends_with('\n');
+        let at = match (after, lines) {
+            (true, true) => (self.line_end(line) + 1).min(self.text.len_chars()),
+            (false, true) => self.line_start(line),
+            (true, false) => (self.cursor + 1).min(self.text.len_chars()),
+            (false, false) => self.cursor,
+        };
+        let mut text = self.register.clone();
+        // a line pasted after the last line, which has no break
+        if lines && after && at == self.text.len_chars() && !self.text.to_string().ends_with('\n') {
+            text = format!("\n{}", text.trim_end_matches('\n'));
+        }
+        self.text.insert(at, &text);
+        // (on the pasted line, where a break went before it)
+        self.cursor = if lines && text.starts_with('\n') { at + 1 } else { at };
+        self.anchor = None;
+        self.mode = Mode::Normal;
+        Edit::Changed
     }
 
     /// Into insert mode, at `at` (or where the cursor is), the text as it
@@ -631,7 +684,7 @@ mod tests {
 
     #[test]
     fn typing_in_insert_mode_and_back_to_normal() {
-        let mut e = CellEditor::new(0, "", Mode::Insert);
+        let mut e = CellEditor::new(0, "", Mode::Insert).with_keys(Keys::Helix);
         keys(&mut e, "steps : Int -> Int⏎steps n =⏎n⎋");
         assert_eq!(e.body(), "steps : Int -> Int\nsteps n =\n  n\n");
         assert_eq!(e.mode, Mode::Normal);
@@ -639,17 +692,17 @@ mod tests {
 
     #[test]
     fn enter_indents_after_a_keyword_only_as_a_whole_word() {
-        let mut e = CellEditor::new(0, "", Mode::Insert);
+        let mut e = CellEditor::new(0, "", Mode::Insert).with_keys(Keys::Helix);
         keys(&mut e, "go = proof⏎x⏎case n of⏎y");
         assert_eq!(e.body(), "go = proof\nx\ncase n of\n  y\n");
-        let mut e = CellEditor::new(0, "", Mode::Insert);
+        let mut e = CellEditor::new(0, "", Mode::Insert).with_keys(Keys::Helix);
         keys(&mut e, "outlet⏎a⏎  where⏎b⏎(let⏎c");
         assert_eq!(e.body(), "outlet\na\n  where\n    b\n    (let\n      c\n");
     }
 
     #[test]
     fn alt_and_a_key_in_insert_mode_is_esc_and_the_key() {
-        let mut e = CellEditor::new(0, "ab\ncd", Mode::Insert);
+        let mut e = CellEditor::new(0, "ab\ncd", Mode::Insert).with_keys(Keys::Helix);
         keys(&mut e, "x");
         assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)), Edit::Moved);
         assert_eq!(e.mode, Mode::Normal);
@@ -659,14 +712,14 @@ mod tests {
 
     #[test]
     fn enter_in_prose_keeps_only_the_indent() {
-        let mut e = CellEditor::new(0, "", Mode::Insert).prose();
+        let mut e = CellEditor::new(0, "", Mode::Insert).with_keys(Keys::Helix).prose();
         keys(&mut e, "Here is the proof of⏎next⏎  x =⏎y");
         assert_eq!(e.body(), "Here is the proof of\nnext\n  x =\n  y\n");
     }
 
     #[test]
     fn v_selects_as_the_cursor_moves_and_y_copies_the_lines_moved_over() {
-        let mut e = CellEditor::new(0, "one\ntwo\nthree\nfour\n", Mode::Normal);
+        let mut e = CellEditor::new(0, "one\ntwo\nthree\nfour\n", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "v");
         assert_eq!(e.mode, Mode::Select);
         // two lines down: from where v was pressed to the cursor
@@ -691,7 +744,7 @@ mod tests {
 
     #[test]
     fn v_then_d_deletes_what_was_moved_over_and_esc_leaves_select_mode_with_nothing_selected() {
-        let mut e = CellEditor::new(0, "steps n = 1 + steps n\n", Mode::Normal);
+        let mut e = CellEditor::new(0, "steps n = 1 + steps n\n", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "vww");
         keys(&mut e, "d");
         assert_eq!(e.mode, Mode::Normal);
@@ -714,7 +767,7 @@ mod tests {
 
     #[test]
     fn x_selects_lines_and_d_deletes_them_and_u_brings_them_back() {
-        let mut e = CellEditor::new(0, "one\ntwo\nthree\n", Mode::Normal);
+        let mut e = CellEditor::new(0, "one\ntwo\nthree\n", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "xd");
         assert_eq!(e.body(), "two\nthree\n");
         keys(&mut e, "xxd");
@@ -729,7 +782,7 @@ mod tests {
 
     #[test]
     fn words_and_line_ends_move_the_cursor() {
-        let mut e = CellEditor::new(0, "steps n = 1 + steps (n / 2)", Mode::Normal);
+        let mut e = CellEditor::new(0, "steps n = 1 + steps (n / 2)", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "w");
         assert_eq!(e.position(), (0, 5));
         assert_eq!(e.selection(), Some((0, 6)), "the word and the space after it");
@@ -747,17 +800,17 @@ mod tests {
 
     #[test]
     fn a_word_moved_over_is_changed_by_c() {
-        let mut e = CellEditor::new(0, "steps 9", Mode::Normal);
+        let mut e = CellEditor::new(0, "steps 9", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "glbc31⎋");
         assert_eq!(e.body(), "steps 31\n");
-        let mut e = CellEditor::new(0, "steps 9", Mode::Normal);
+        let mut e = CellEditor::new(0, "steps 9", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "ecwalk⎋");
         assert_eq!(e.body(), "walk 9\n");
     }
 
     #[test]
     fn o_opens_a_line_and_a_change_is_undone_whole() {
-        let mut e = CellEditor::new(0, "f x =\n  x", Mode::Normal);
+        let mut e = CellEditor::new(0, "f x =\n  x", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "jo+ 1⎋");
         assert_eq!(e.body(), "f x =\n  x\n  + 1\n");
         keys(&mut e, "u");
@@ -766,14 +819,14 @@ mod tests {
 
     #[test]
     fn a_yanked_line_is_pasted_below() {
-        let mut e = CellEditor::new(0, "a\nb", Mode::Normal);
+        let mut e = CellEditor::new(0, "a\nb", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "xyjp");
         assert_eq!(e.body(), "a\nb\na\n");
     }
 
     #[test]
     fn esc_leaves_the_cell_once_nothing_is_selected() {
-        let mut e = CellEditor::new(0, "a", Mode::Normal);
+        let mut e = CellEditor::new(0, "a", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "x");
         assert_eq!(e.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), Edit::Moved);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), Edit::Leave);
@@ -781,7 +834,7 @@ mod tests {
 
     #[test]
     fn j_on_the_last_line_says_below() {
-        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal);
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal).with_keys(Keys::Helix);
         e.put_line_col(1, 3);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)), Edit::Below { column: 3 });
         assert_eq!(e.position(), (1, 3), "the cursor does not move");
@@ -789,7 +842,7 @@ mod tests {
 
     #[test]
     fn k_on_the_first_line_says_above() {
-        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal);
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Normal).with_keys(Keys::Helix);
         e.put_line_col(0, 2);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)), Edit::Above { column: 2 });
         assert_eq!(e.position(), (0, 2), "the cursor does not move");
@@ -798,7 +851,7 @@ mod tests {
 
     #[test]
     fn down_in_insert_mode_on_the_last_line_says_below() {
-        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert);
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert).with_keys(Keys::Helix);
         e.put_line_col(1, 4);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)), Edit::Below { column: 4 });
         assert_eq!(e.position(), (1, 4), "the cursor does not move");
@@ -807,7 +860,7 @@ mod tests {
 
     #[test]
     fn the_column_kept_across_a_short_line_is_the_one_reported() {
-        let mut e = CellEditor::new(0, "three\na\nfour", Mode::Normal);
+        let mut e = CellEditor::new(0, "three\na\nfour", Mode::Normal).with_keys(Keys::Helix);
         e.put_line_col(0, 4);
         keys(&mut e, "jj");
         assert_eq!(e.position(), (2, 4));
@@ -816,7 +869,7 @@ mod tests {
 
     #[test]
     fn up_in_insert_mode_on_the_first_line_says_above() {
-        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert);
+        let mut e = CellEditor::new(0, "one\nthree", Mode::Insert).with_keys(Keys::Helix);
         e.put_line_col(0, 2);
         assert_eq!(e.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)), Edit::Above { column: 2 });
         assert_eq!(e.position(), (0, 2), "the cursor does not move");
@@ -825,7 +878,7 @@ mod tests {
 
     #[test]
     fn a_press_at_the_edge_keeps_no_column() {
-        let mut e = CellEditor::new(0, "one two\nab", Mode::Insert);
+        let mut e = CellEditor::new(0, "one two\nab", Mode::Insert).with_keys(Keys::Helix);
         e.put_cursor(e.body().len() - 1);
         assert_eq!(e.position(), (1, 2));
         assert_eq!(e.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)), Edit::Below { column: 2 });
@@ -836,57 +889,28 @@ mod tests {
 
     #[test]
     fn put_line_col_clamps() {
-        let mut e = CellEditor::new(0, "ab\ncde", Mode::Normal);
+        let mut e = CellEditor::new(0, "ab\ncde", Mode::Normal).with_keys(Keys::Helix);
         e.put_line_col(9, 99);
         assert_eq!(e.line(), 1);
         assert_eq!(e.position(), (1, 3));
     }
 
     #[test]
-    fn dd_deletes_the_line_and_p_puts_it_back_below() {
-        let mut e = CellEditor::new(0, "one\n  two\nthree", Mode::Normal);
-        e.put_line_col(1, 4);
-        keys(&mut e, "d");
-        assert!(e.waiting(), "a lone d with nothing selected waits for the key after it");
-        assert_eq!(e.body(), "one\n  two\nthree\n", "and deletes nothing yet");
+    fn helix_d_deletes_at_once_the_selection_or_the_character() {
+        let mut e = CellEditor::new(0, "steps n\nx", Mode::Normal).with_keys(Keys::Helix);
         keys(&mut e, "d");
         assert!(!e.waiting());
-        assert_eq!(e.body(), "one\nthree\n");
-        assert_eq!(e.register, "  two\n");
-        assert_eq!(e.position(), (1, 0), "on the line that took its place");
-        keys(&mut e, "p");
-        assert_eq!(e.body(), "one\nthree\n  two\n");
-        keys(&mut e, "uu");
-        assert_eq!(e.body(), "one\n  two\nthree\n", "u brings the line back");
+        assert_eq!(e.body(), "teps n\nx\n");
+        keys(&mut e, "xd");
+        assert_eq!(e.body(), "x\n");
     }
 
     #[test]
-    fn dd_on_the_last_line_takes_the_break_before_it() {
-        let mut e = CellEditor::new(0, "one\ntwo", Mode::Normal);
-        e.put_line_col(1, 0);
-        keys(&mut e, "dd");
-        assert_eq!(e.body(), "one\n");
-        assert_eq!(e.register, "two\n", "copied as a line, for p to paste as one");
-        assert_eq!(e.position(), (0, 0));
-        let mut e = CellEditor::new(0, "alone", Mode::Normal);
-        keys(&mut e, "dd");
-        assert_eq!(e.body(), "");
-        keys(&mut e, "dd");
-        assert_eq!(e.body(), "", "nothing left to delete");
-    }
-
-    #[test]
-    fn d_with_a_selection_deletes_at_once_and_d_then_another_key_does_nothing() {
-        let mut e = CellEditor::new(0, "steps n\nx", Mode::Normal);
-        keys(&mut e, "wd");
-        assert_eq!(e.body(), "n\nx\n", "the word w selected");
-        assert!(!e.waiting());
-        keys(&mut e, "dk");
-        assert_eq!(e.body(), "n\nx\n");
-        assert_eq!(e.position(), (0, 0), "the key after d is not a move");
-        assert!(!e.waiting());
-        // a character: v selects it, d deletes it
-        keys(&mut e, "vd");
-        assert_eq!(e.body(), "\nx\n");
+    fn a_keys_setting_names_vim_or_helix() {
+        assert_eq!(Keys::named(None), Keys::Vim, "vim's by default");
+        assert_eq!(Keys::named(Some("helix")), Keys::Helix);
+        assert_eq!(Keys::named(Some(" Helix ")), Keys::Helix);
+        assert_eq!(Keys::named(Some("vim")), Keys::Vim);
+        assert_eq!(Keys::named(Some("emacs")), Keys::Vim);
     }
 }

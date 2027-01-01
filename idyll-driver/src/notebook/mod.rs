@@ -6,7 +6,7 @@
 //! notebook IDE", docs/NOTEBOOK.md says what is built): reading a notebook,
 //! running its `idyll eval` cells against its code and writing what each
 //! came to into the file as its `output` block, and the prompt over the
-//! same module. A cell is edited in place with Helix's keys, or handed to
+//! same module. A cell is edited in place with vim's keys (or Helix's), or handed to
 //! `$EDITOR`, and the notebook is saved a moment after each change; it is
 //! read again when another editor changes the file.
 //!
@@ -392,8 +392,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         terminal::enable_raw_mode()?;
                         execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
                         terminal.clear()?;
-                        if let Err(e) = edited {
-                            view.say(e);
+                        match edited {
+                            // (it may have been config.toml, from `:config`)
+                            Ok(()) => view.reload_keys(),
+                            Err(e) => view.say(e),
                         }
                     }
                     if let Some(to) = step.move_to
@@ -486,7 +488,7 @@ fn hand_on(old: &mut View, next: View, project: &Option<PathBuf>) -> View {
         (None, None) => next,
     };
     next.give_register(register);
-    next
+    next.with_keys(old.keys())
 }
 
 /// `next` on the screen, and what was there, if anything, put in `next`'s
