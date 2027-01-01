@@ -304,3 +304,45 @@ fn an_error_in_one_declaration_leaves_the_rest_of_the_code_to_the_eval_cells_and
     to.send(Request::Prompt { entry: "fib 10".into() }).expect("sent");
     assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "55 : Int"));
 }
+
+const PIPED: &str = "# Piped\n\n```idyll\nuse Std.Collections.List (foldl, map)\n\nxs : List Int\nxs = #[1, 2]\n\nhalf : (n : Int) -> Int\nhalf n = n / 2\n\ndemo = xs |> fo\n```\n\nMore.\n\n```idyll\nuse Std.Ma\n\nother = ha\n```\n";
+
+/// Completion in a cell asks the language server in process, as hover
+/// does: after `xs |>`, what takes a list; in a `use`, the modules; and
+/// elsewhere the names in scope. Each offer replaces the word being
+/// written, from `start`.
+#[test]
+fn completion_asks_the_language_server_in_process() {
+    let (to, from) = worker::start(OPTS);
+    let labels = |items: &[worker::Offer]| -> Vec<String> { items.iter().map(|o| o.label.clone()).collect() };
+    // after a pipe: what takes a list, and not `half`, which takes an Int
+    let at = PIPED.find("|> fo").expect("there") + "|> fo".len();
+    to.send(Request::Complete { ask: 1, path: "Piped.lidl".into(), text: PIPED.into(), at }).expect("sent");
+    match next(&from) {
+        Reply::Completed { ask: 1, start, items } => {
+            assert_eq!(start, at - 2, "the word being written");
+            let l = labels(&items);
+            assert!(l.contains(&"foldl".to_string()) && !l.contains(&"half".to_string()), "{l:?}");
+            let foldl = items.iter().find(|o| o.label == "foldl").expect("foldl");
+            assert!(foldl.detail.as_deref().is_some_and(|d| d.contains("->")), "its type: {foldl:?}");
+        }
+        _ => panic!("a completion"),
+    }
+    // a `use`'s path, in a later cell
+    let at = PIPED.find("use Std.Ma").expect("there") + "use Std.Ma".len();
+    to.send(Request::Complete { ask: 2, path: "Piped.lidl".into(), text: PIPED.into(), at }).expect("sent");
+    match next(&from) {
+        Reply::Completed { ask: 2, start, items } => {
+            assert_eq!(start, at - 2);
+            assert!(labels(&items).contains(&"Maybe".to_string()), "{:?}", labels(&items));
+        }
+        _ => panic!("a completion"),
+    }
+    // a name of the notebook's own, from another cell
+    let at = PIPED.find("= ha").expect("there") + "= ha".len();
+    to.send(Request::Complete { ask: 3, path: "Piped.lidl".into(), text: PIPED.into(), at }).expect("sent");
+    match next(&from) {
+        Reply::Completed { ask: 3, items, .. } => assert!(labels(&items).contains(&"half".to_string()), "{:?}", labels(&items)),
+        _ => panic!("a completion"),
+    }
+}

@@ -628,7 +628,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
 pub fn completion(at: &At) -> Value {
     let text = at.text;
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-    let start = text[..at.offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(at.offset, |(i, _)| i);
+    let start = completion_start(text, at.offset);
     let lines = at.lines();
     let range = lines.range((start, at.offset));
     let finish = |items: Vec<Value>, incomplete: bool| -> Value {
@@ -686,6 +686,14 @@ pub fn completion(at: &At) -> Value {
     }
     let items = in_scope(at).into_iter().map(|c| c.item()).collect();
     finish(items, false)
+}
+
+/// Where the word a completion replaces starts, the cursor being at byte
+/// `offset`: back over what a name is made of, not over a `.` (after `Q.`,
+/// only the last segment is replaced).
+pub fn completion_start(text: &str, offset: usize) -> usize {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    text[..offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(offset, |(i, _)| i)
 }
 
 /// What may be derived, where `before` ends in a `@derive(` that is still
@@ -852,10 +860,13 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'' || c == '.';
     let word_end = text[start..].char_indices().find(|(_, c)| !word(*c)).map_or(text.len(), |(i, _)| start + i);
     let lhs_end = text[..pipe_at].trim_end().len();
-    let repaired = format!("{}{}", &text[..lhs_end], &text[word_end..]);
     let read = &at.pkg.read;
     let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
-    texts[at.module] = repaired;
+    // (a literate module is read from its file, prose and fences and all,
+    // which has its code at the same bytes: the cut is made there)
+    let own = &texts[at.module];
+    let whole = if idyllic::literate::is_literate(&read.modules[at.module].disk) && own.len() == text.len() { own.as_str() } else { text };
+    texts[at.module] = format!("{}{}", &whole[..lhs_end], &whole[word_end..]);
     // (read as the answer it completes was: its part alone, if the
     // package is read in parts)
     let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();

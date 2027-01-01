@@ -75,6 +75,10 @@ pub enum Request {
     /// Go to definition (`g d`, `Space l d`): where the name at byte `at`
     /// of `text` is defined.
     Definition { ask: u64, path: PathBuf, text: String, at: usize },
+    /// Completion (typing in a cell, `Tab`): what may be written at byte
+    /// `at` of `text`, as the language server offers it: after `x |>`, what
+    /// takes the type of `x`; in a `use`, the modules; else what is in scope.
+    Complete { ask: u64, path: PathBuf, text: String, at: usize },
     /// Proof search (`Space g p`): every term the checker takes in the
     /// place of `goal` in `code`, tactic mode's `search` candidates first
     /// and then what proof search finds.
@@ -110,6 +114,15 @@ pub struct Place {
     pub line: usize,
     /// whether it is in the notebook asked about
     pub here: bool,
+}
+
+/// A name completion offers: what is written in its place, its type, and
+/// what is matched against what is typed (the last segment of `V.map`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub label: String,
+    pub detail: Option<String>,
+    pub filter: String,
 }
 
 /// A goal, `?name`, left in the code: where it is, the type it wants, and
@@ -208,6 +221,10 @@ pub enum Reply {
     Hover { ask: u64, said: Option<String> },
     /// Where go to definition found the name defined, or why it did not.
     Definition { ask: u64, place: Option<Place>, why: String },
+    /// What completion offers, best first, each to replace the file's text
+    /// from byte `start` to the cursor; nothing when the notebook could not
+    /// be read.
+    Completed { ask: u64, start: usize, items: Vec<Offer> },
     /// What proof search found for the goal `?goal`: the terms the checker
     /// takes in its place, or why there are none.
     Found { generation: u64, goal: String, terms: Vec<String>, why: String },
@@ -286,6 +303,7 @@ fn instead(request: &Request) -> Vec<Reply> {
         Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
         Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
         Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Complete { ask, at, .. } => Reply::Completed { ask: *ask, start: *at, items: Vec::new() },
         Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
         Request::Live { generation, input, .. } => Reply::Live { generation: *generation, input: input.clone(), verdict: Verdict::Unfinished(why.into()) },
         Request::Check { generation, .. } => Reply::Checked { generation: *generation, passed: false, said: vec![why.into()] },
@@ -382,6 +400,11 @@ impl State {
                     v.pointer("/contents/value").and_then(|v| v.as_str()).map(str::to_string)
                 });
                 let _ = replies.send(Reply::Hover { ask, said: said.flatten() });
+            }
+            Request::Complete { ask, path, text, at } => {
+                let items = self.at(&path, text.clone(), at, |at| offers(&crate::lsp::features::completion(at))).unwrap_or_default();
+                let start = crate::lsp::features::completion_start(&text, at.min(text.len()));
+                let _ = replies.send(Reply::Completed { ask, start, items });
             }
             Request::Definition { ask, path, text, at } => {
                 let found = self.at(&path, text, at, |at| {
@@ -1015,6 +1038,22 @@ pub fn explicit_arrows(ty: &str) -> usize {
         i += 1;
     }
     count
+}
+
+/// The language server's completion items as offers, in the order of
+/// their `sortText` (best first).
+fn offers(v: &serde_json::Value) -> Vec<Offer> {
+    let mut items: Vec<&serde_json::Value> = v["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let key = |i: &serde_json::Value| i["sortText"].as_str().or(i["label"].as_str()).unwrap_or("").to_string();
+    items.sort_by_key(|i| key(i));
+    items
+        .into_iter()
+        .filter_map(|i| {
+            let label = i["label"].as_str()?.to_string();
+            let filter = i["filterText"].as_str().unwrap_or(&label).to_string();
+            Some(Offer { label, detail: i["detail"].as_str().map(str::to_string), filter })
+        })
+        .collect()
 }
 
 #[cfg(test)]
