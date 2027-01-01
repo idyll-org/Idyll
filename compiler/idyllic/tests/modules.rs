@@ -83,8 +83,8 @@ fn two_types_may_share_a_constructor_name() {
 
 #[test]
 fn the_preludes_constructors_are_in_scope() {
-    assert_eq!(value("Just (1 :: Nil)\n"), "Just (1 :: Nil)");
-    assert_eq!(value("List.Nil : List Int\n").as_str(), "Nil");
+    assert_eq!(value("Just (1 :: Nil)\n"), "Just #[1]");
+    assert_eq!(value("List.Nil : List Int\n").as_str(), "#[]");
     // and a program's own `use` puts its constructors ahead of them
     let maybe = "data Maybe a = Nothing | Just a\n\nuse Maybe.*\n\n";
     let out = pipeline::run(&format!("{maybe}Just 3\n"), &OPTIONS);

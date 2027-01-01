@@ -25,15 +25,15 @@ fn value(e: &str, runtime: Runtime) -> String {
 /// Every check in the file: those that fail say which, and what they got.
 #[test]
 fn graphs_answer_as_the_plainest_way_does() {
-    assert_eq!(value("checks ()", Runtime::Glade), "Nil");
+    assert_eq!(value("checks ()", Runtime::Glade), "#[]");
 }
 
 /// On Silo, whose build of all of them takes longer than a test may: the
 /// strongly connected components, and sorting.
 #[test]
 fn graphs_answer_so_on_silo_too() {
-    assert_eq!(value("run \"components\" componentsComeDependenciesFirst", Runtime::Silo), "Nil");
-    assert_eq!(value("run \"sorting\" sortingWhatHasNoCycle", Runtime::Silo), "Nil");
+    assert_eq!(value("run \"components\" componentsComeDependenciesFirst", Runtime::Silo), "#[]");
+    assert_eq!(value("run \"sorting\" sortingWhatHasNoCycle", Runtime::Silo), "#[]");
 }
 
 /// A chain, a ring and a star of 100,000 vertices: a search as deep as the
