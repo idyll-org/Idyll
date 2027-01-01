@@ -14,7 +14,7 @@ instance Debug Int where
 
 -- quoted and escaped as the REPL shows a string
 instance Debug String where
-  debug s = "\"" ++ (s |> stringToChars |> arrayToList |> escapedChars 34) ++ "\""
+  debug s = "\"" ++ escapedChars 34 (charList s) ++ "\""
 
 -- in single quotes: a `'` is escaped there, and a `"` needs no escape
 instance Debug Char where
@@ -46,7 +46,7 @@ instance Debug a => Debug (Array a) where
 @pub
 debugArg : (s : [] String) -> String
 debugArg s
-  | spaced (s |> stringToChars |> arrayToList) 0 0 = "(" ++ s ++ ")"
+  | spaced (charList s) 0 0 = "(" ++ s ++ ")"
   | otherwise = s
 
 -- Whether there is a space at the depth of brackets `depth` or none, in no
@@ -79,7 +79,7 @@ closes c = charCode c == 41 or charCode c == 93 or charCode c == 125
 -- parentheses, `2, 3` of `(2, 3)`, and anything else as it is
 tupleItems : (s : [] String) -> String
 tupleItems s
-  | isTuple (s |> stringToChars |> arrayToList) = stringSlice s 1 (stringByteLength s - 1)
+  | isTuple (charList s) = stringSlice s 1 (stringByteLength s - 1)
   | otherwise = s
 
 -- Whether text is a tuple's: in parentheses that close only at its end,
@@ -103,7 +103,12 @@ tupleRest (c :: rest) depth quote comma
   | closes c = tupleRest rest (depth - 1) quote comma
   | otherwise = tupleRest rest depth quote comma
 
-tupleQuoted : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> (comma : [] Bool) -> Bool
+tupleQuoted
+   : (cs : [] List Char)
+  -> (depth : [] Int)
+  -> (quote : [] Int)
+  -> (comma : [] Bool)
+  -> Bool
 tupleQuoted Nil depth quote comma = False
 tupleQuoted (c :: Nil) depth quote comma = False
 tupleQuoted (c :: rest@(d :: more)) depth quote comma
@@ -129,6 +134,11 @@ debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
 debugItems Nil = ""
 debugItems (x :: Nil) = debug x
 debugItems (x :: rest@(y :: more)) = debug x ++ ", " ++ debugItems rest
+
+-- the characters of a string, as a list (`Std.String.chars`, which this
+-- module cannot use: `Std.String` uses what derives `Debug`)
+charList : (s : [] String) -> List Char
+charList s = arrayToList (stringToChars s)
 
 -- the characters of a string quoted with `q` (34 or 39), each escaped
 escapedChars : (q : [] Int) -> (cs : [] List Char) -> String
