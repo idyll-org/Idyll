@@ -4,7 +4,7 @@
 //! `str`), so a program whose value is anything else is given code that
 //! turns it into one, in the form Idyll's REPL and reference interpreter
 //! show it: `42`, `True`, `()`, `"text"`, `[v]`, `#[1; 2]`,
-//! `(1, True)`, `x :: xs`, `Just (Ok 3)`, and a value of a type of natural
+//! `(1, True)`, `#[1, 2]`, `Just (Ok 3)`, and a value of a type of natural
 //! numbers (one made like Std's `Nat`) as the number it counts, `55`. Then
 //! every implementation's answer can be compared as text.
 //!
@@ -51,6 +51,20 @@ fn is_pair(c: &ShownCtor) -> bool {
     c.name == PAIR && c.fields.len() == 2
 }
 
+/// Whether a type's constructors are a list's, `Nil` and `::`, whose values
+/// are shown as a list literal is written, `#[1, 2]`.
+fn is_list(ctors: &[ShownCtor]) -> bool {
+    matches!(ctors, [nil, cons] if nil.name == "Nil" && nil.fields.is_empty() && cons.name == "::" && cons.fields.len() == 2)
+}
+
+/// The type of a field that has a value.
+fn field_ty(f: &ShownField) -> Option<Rc<Value>> {
+    match f {
+        ShownField::Value(ty) => Some(ty.clone()),
+        _ => None,
+    }
+}
+
 impl Lower<'_> {
     /// The entry's statement, given what computes its value: the value
     /// shown, and handed to `k` as a string; `None` if it has nothing to
@@ -60,6 +74,14 @@ impl Lower<'_> {
         let body = self.show(s, ty, Producer::Var(v.clone()), k, false)?;
         let rep = self.flat_rep(s, ty)?;
         Some((rep.clone(), Consumer::MuTilde(Binder { name: v, rep }, Box::new(body))))
+    }
+
+    /// The entry's statement when what computes its value computes the text
+    /// to show (the checker's `answer_debug`): that text, handed to `k` as
+    /// it is.
+    pub(super) fn answer_text(&mut self, k: Consumer) -> (Rep, Consumer) {
+        let v = self.name("answer");
+        (Rep::Str, Consumer::MuTilde(Binder { name: v.clone(), rep: Rep::Str }, Box::new(Statement::Cut(Producer::Var(v), k))))
     }
 
     /// A representation for a closed type: there are no type variables
@@ -200,12 +222,13 @@ impl Lower<'_> {
             return None;
         }
         let tuple = ctors.len() == 1 && is_pair(&ctors[0]) && self.is_prelude(ctors[0].unique);
-        let compound = !tuple && ctors.iter().any(|c| !c.fields.is_empty());
+        let list = is_list(&ctors);
+        let compound = !tuple && !list && ctors.iter().any(|c| !c.fields.is_empty());
         let named = |what: &str| named(&self.package, what, key);
         let defs = ShowDefs {
             show: named("show"),
             atom: compound.then(|| named("atom")),
-            items: tuple.then(|| named("items")),
+            items: (tuple || list).then(|| named("items")),
         };
         // known before its body is made: a type may contain itself
         self.shows.insert(key.to_string(), Some(defs.clone()));
@@ -300,31 +323,20 @@ impl Lower<'_> {
         self.symbols.get(&u).is_some_and(|(p, _)| p == "Prelude")
     }
 
-    /// `Just (Ok 3)`, `x :: xs`: a case on the constructor.
+    /// `Just (Ok 3)`: a case on the constructor, each field shown as an
+    /// argument is. A list is shown as its literal is, `#[1, 2]` (see
+    /// [`Self::list_defs`]).
     fn data_defs(&mut self, s: &Scope, defs: &ShowDefs, ctors: &[ShownCtor]) -> Option<()> {
-        let (x, k) = (self.name("x"), self.name("k"));
-        let mut arms = Vec::new();
-        for c in ctors {
-            if let Some(info) = self.ctors.get(&c.unique) {
-                self.datas.insert(info.data);
-            }
-            let symbol = self.symbol(c.unique)?;
-            let (fields, vars) = self.shown_fields(s, c)?;
-            let kv = Consumer::Var(k.clone());
-            let body = match (c.name.as_str(), c.fields.as_slice()) {
-                (name, []) => Statement::Cut(Producer::Str(name.to_string()), kv),
-                // `x :: xs`, written as it is read: the head parenthesised
-                // if it is compound, the tail as it is
-                ("::", [head, tail]) => {
-                    let items = VecDeque::from([(head.clone(), vars[0].clone(), true), (tail.clone(), vars[1].clone(), false)]);
-                    self.show_all(s, items, Vec::new(), &mut |_, ss| {
-                        concat(vec![ss[0].clone(), Producer::Str(" :: ".into()), ss[1].clone()], kv.clone())
-                    })?
-                }
-                (name, tys) => {
+        if let Some(items) = &defs.items {
+            return self.list_defs(s, &defs.show, items, ctors);
+        }
+        self.case_def(s, &defs.show, ctors, &mut |this, c, vars, kv| {
+            Some(match c.fields.as_slice() {
+                [] => Statement::Cut(Producer::Str(c.name.clone()), kv),
+                tys => {
                     let items: VecDeque<_> = tys.iter().cloned().zip(vars.iter().cloned()).map(|(t, v)| (t, v, true)).collect();
-                    let name = name.to_string();
-                    self.show_all(s, items, Vec::new(), &mut |_, ss| {
+                    let name = c.name.clone();
+                    this.show_all(s, items, Vec::new(), &mut |_, ss| {
                         let mut parts = vec![Producer::Str(name.clone())];
                         for p in ss {
                             parts.push(Producer::Str(" ".into()));
@@ -333,7 +345,55 @@ impl Lower<'_> {
                         concat(parts, kv.clone())
                     })?
                 }
-            };
+            })
+        })
+    }
+
+    /// `#[1, 2]`, `#[]`: a list as its literal is written. `items` writes
+    /// what is between the brackets, `1, 2`, a cons cell at a time: the
+    /// head, then the rest's items after a comma, if there are any.
+    fn list_defs(&mut self, s: &Scope, show: &Symbol, items: &Symbol, ctors: &[ShownCtor]) -> Option<()> {
+        let items_again = items.clone();
+        self.case_def(s, items, ctors, &mut |this, c, vars, kv| {
+            let [head, _] = c.fields.as_slice() else { return Some(Statement::Cut(Producer::Str(String::new()), kv)) };
+            let (sh, st, n) = (this.name("s"), this.name("s"), this.name("n"));
+            let var = |x: &String| Producer::Var(x.clone());
+            let joined = concat(vec![var(&sh), Producer::Str(", ".into()), var(&st)], kv.clone());
+            let last = Statement::Cut(var(&sh), kv.clone());
+            let which = test_eq(this, var(&n), Producer::Int(0), joined, last);
+            let rest = Statement::Call(
+                items_again.clone(),
+                vec![vars[1].clone()],
+                vec![str_binder(st.clone(), prim_then("stringByteLength", vec![var(&st)], &n, Rep::I64, which))],
+            );
+            this.show(s, &field_ty(head)?, vars[0].clone(), str_binder(sh, rest), false)
+        })?;
+        let (x, k, t) = (self.name("x"), self.name("k"), self.name("s"));
+        let wrap = concat(vec![Producer::Str("#[".into()), Producer::Var(t.clone()), Producer::Str("]".into())], Consumer::Var(k.clone()));
+        let body = Statement::Call(items.clone(), vec![Producer::Var(x.clone())], vec![str_binder(t, wrap)]);
+        self.push_show(show, x, k, body);
+        Some(())
+    }
+
+    /// A `def` of one value, `x`, and a continuation, `k`: a case on its
+    /// constructor, each arm's body what `arm` makes of the constructor,
+    /// what stands for each of its fields, and `k`.
+    fn case_def(
+        &mut self,
+        s: &Scope,
+        symbol: &Symbol,
+        ctors: &[ShownCtor],
+        arm: &mut dyn FnMut(&mut Self, &ShownCtor, &[Producer], Consumer) -> Option<Statement>,
+    ) -> Option<()> {
+        let (x, k) = (self.name("x"), self.name("k"));
+        let mut arms = Vec::new();
+        for c in ctors {
+            if let Some(info) = self.ctors.get(&c.unique) {
+                self.datas.insert(info.data);
+            }
+            let ctor = self.symbol(c.unique)?;
+            let (fields, vars) = self.shown_fields(s, c)?;
+            let body = arm(self, c, &vars, Consumer::Var(k.clone()))?;
             // (a word of a type that depends on another field comes in a box)
             let nowhere = Env { slots: PVec::new(), scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
             let (mut body, mut held) = (body, Vec::new());
@@ -346,11 +406,10 @@ impl Lower<'_> {
                     held.push(f);
                 }
             }
-            let fields = held;
-            arms.push(Arm { ctor: Some(symbol), fields, body });
+            arms.push(Arm { ctor: Some(ctor), fields: held, body });
         }
         let body = Statement::Cut(Producer::Var(x.clone()), Consumer::Case(arms));
-        self.push_show(&defs.show, x, k, body);
+        self.push_show(symbol, x, k, body);
         Some(())
     }
 

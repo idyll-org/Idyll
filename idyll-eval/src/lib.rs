@@ -473,6 +473,9 @@ struct Program<'c> {
     /// each destructor, by unique: how many type parameters it is given
     /// before what it observes
     dtors: HashMap<usize, usize>,
+    /// whether the answer is the text to show, as it is: what its type's
+    /// `Debug` instance wrote (`TypeCheckResult::answer_debug`)
+    answer_text: bool,
 }
 
 /// Evaluate a checked program's trailing expression, taking at most `fuel`
@@ -513,6 +516,7 @@ pub fn evaluate_watched(
         type_constructors: checked.type_constructors.clone(),
         meta_solutions: &checked.meta_solutions,
         dtors: checked.dtors.iter().map(|(u, info)| (*u, info.params)).collect(),
+        answer_text: checked.answer_debug,
     };
     Some(program.run(term, initial_env(), fuel, world, watch))
 }
@@ -551,7 +555,10 @@ impl Program<'_> {
                 Control::Eval(term, env) => self.eval(&term, env, &mut kont)?,
                 Control::Return(value) => match kont.pop() {
                     None => {
-                        let answer = show(&value);
+                        let answer = match (&*value, self.answer_text) {
+                            (Value::Str(s), true) => Some(s.to_string()),
+                            _ => show(&value),
+                        };
                         return Ok(Outcome { value, answer, steps, output: String::new() });
                     }
                     Some(frame) => self.ret(value, frame, &mut kont)?,
@@ -1210,10 +1217,10 @@ fn under_lambda(c: &Rc<Core>) -> Result<Rc<Core>, EvalError> {
 /// A value as the REPL shows it, if it is plain data: a function or a type
 /// has nothing worth showing, and neither has anything that contains one.
 pub fn show(v: &Value) -> Option<String> {
-    // a field that is itself an application is parenthesised, and a list is
-    // one: `Just ("a" :: Nil)`
+    // a field that is itself an application is parenthesised, but for a
+    // tuple or a list: `Just (Ok 1)`, `Just #["a"]`
     let atom = |v: &Value| {
-        let applied = matches!(v, Value::Con { name, fields, nat: false, .. } if !fields.is_empty() && &**name != "Pair");
+        let applied = matches!(v, Value::Con { name, fields, nat: false, .. } if !fields.is_empty() && &**name != "Pair" && &**name != "::");
         show(v).map(|s| if applied { format!("({s})") } else { s })
     };
     match v {
@@ -1255,24 +1262,24 @@ pub fn show(v: &Value) -> Option<String> {
             items.push(show(&rest)?);
             Some(format!("({})", items.join(", ")))
         }
-        // `x :: xs` is written the way it is read; along the list rather
+        // a list as its literal is written, `#[1, 2]`; along the list rather
         // than down it, so that a long one needs no deeper a stack than a
         // short one
-        Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
-            let mut items = vec![atom(&fields[0])?];
-            let mut rest = fields[1].clone();
-            loop {
-                let next = match &*rest {
-                    Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
-                        items.push(atom(&fields[0])?);
-                        fields[1].clone()
+        Value::Con { name, fields, .. } if (&**name == "::" && fields.len() == 2) || (&**name == "Nil" && fields.is_empty()) => {
+            let mut items = Vec::new();
+            let mut at = v;
+            while let Value::Con { name, fields, .. } = at {
+                match fields.as_slice() {
+                    [head, rest] if &**name == "::" => {
+                        items.push(show(head)?);
+                        at = rest;
                     }
+                    [] if &**name == "Nil" => return Some(format!("#[{}]", items.join(", "))),
                     _ => break,
-                };
-                rest = next;
+                }
             }
-            items.push(show(&rest)?);
-            Some(items.join(" :: "))
+            // (a list ended by something else: as a constructor is written)
+            None
         }
         Value::Con { name, fields, .. } => {
             let mut out = name.to_string();
