@@ -171,6 +171,50 @@ impl Checker {
         }
     }
 
+    /// The program's expression `core`, of type `ty`, as its `Debug`
+    /// instance writes it, `debug core`, if the prelude's `Debug` has one
+    /// there: what the REPL shows of the answer, as `"${x:?}"` would. `None`
+    /// (and the checker as it was) if there is none, or the type is not
+    /// known, or the call would be wrong for another reason.
+    pub(super) fn debugged(&mut self, ctx: &Ctx, node: NodeId, core: &Rc<Core>, ty: &VTy) -> Option<Rc<Core>> {
+        if !self.known(ctx, ty) {
+            return None;
+        }
+        let saved = self.clone();
+        let before = self.errors.len();
+        let made = self.debug_call(ctx, node, core, ty);
+        match made {
+            Some(c) if self.errors.len() == before => Some(c),
+            _ => {
+                *self = saved;
+                None
+            }
+        }
+    }
+
+    fn debug_call(&mut self, ctx: &Ctx, node: NodeId, core: &Rc<Core>, ty: &VTy) -> Option<Rc<Core>> {
+        let x = hir::Ident { unique: self.prelude.get("debug").copied(), text: "debug".into() };
+        let (f, f_ty, _) = ctx.lookup(&x)?;
+        // `{a : Type} -> {auto self : Debug a} -> (x : [] a) -> String`
+        let forced = self.force(f_ty);
+        let Value::Pi { icit: Icit::Implicit, grade, cod, .. } = &*forced else { return None };
+        let t = self.quote(ctx.lvl, ty.clone());
+        let f = Rc::new(Core::App(f, self.argument(grade, t)));
+        let f_ty = self.split_comp(self.apply(cod, ty.clone())).0;
+        let forced = self.force(f_ty);
+        let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*forced else { return None };
+        let instance = self.search(ctx, node, dom, 0).ok()?;
+        if matches!(&*instance, Core::Error) {
+            return None;
+        }
+        let instance_v = self.eval(&ctx.env, &instance);
+        let f = Rc::new(Core::App(f, self.argument(grade, instance)));
+        let f_ty = self.split_comp(self.apply(cod, instance_v)).0;
+        let forced = self.force(f_ty);
+        let Value::Pi { icit: Icit::Explicit, grade, .. } = &*forced else { return None };
+        Some(Rc::new(Core::App(f, self.argument(grade, core.clone()))))
+    }
+
     /// Whether a type is known enough to search for: no meta left in it.
     fn known(&self, ctx: &Ctx, ty: &VTy) -> bool {
         self.unknowns(ctx, ty).is_empty()

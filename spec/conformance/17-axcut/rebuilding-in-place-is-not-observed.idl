@@ -1,5 +1,5 @@
 -- spec: §17.7.3 AX-L-Let AX-L-DropReuse (reuse); Requirement 16.4.1
--- expect: value (2 :: 3 :: 4 :: Nil, 1 :: 2 :: 3 :: Nil)
+-- expect: value (#[2, 3, 4], #[1, 2, 3])
 bump : List Int -> List Int
 bump xs =
   case xs of

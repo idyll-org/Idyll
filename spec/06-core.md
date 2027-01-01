@@ -426,7 +426,32 @@ normalised: other functions (`times`) compute as their case trees say. A
 `case` on a sum with constant `k > 0` takes the successor alternative with
 the sum of constant `k − 1`; on constant `0` and no atoms, the zero
 alternative; a sum of atoms alone is stuck. Read back, a sum is
-constructors and calls again.
+constructors and calls again: a constant of at most 64 as that many
+successors round the zero, a larger one by halves, `let h = … in S (plus h h)`
+or `let h = … in plus h h` with `h` half of it read back the same way, so a
+number takes as many terms as it has bits. A constant is held exactly up to
+2¹²⁸; past that a sum's constant saturates [D-6.4]. IdyllBoot computes none
+of this in one step [D-6.5].
+
+Besides addition, a definition of either shape below is computed in one
+step when it is given numbers (sums with no atoms), and as its case tree
+says otherwise (`compiler/idyllic-typecheck/src/counting.rs`; nothing else is
+trusted):
+
+- *down one argument*: a case on one parameter, whose successor alternative
+  is the same function of the field, every other argument unchanged, with the
+  same thing added each time: the successor some number of times (`double`),
+  another parameter by the type's addition (`times`), an `Int` literal by
+  `Int`'s `+` (`toInt`), or the successor inside a box (`copied`). Given `n`,
+  it is the function given zero, with `n` times that added;
+- *down two at once*: of two parameters, a case on one and, in its successor
+  alternative, a case on the other, whose successor alternative is the same
+  function of the two fields with the successor some number of times round
+  it (`equal`, `lessThan`, `compare`, `minus`, `max`, `min`). Given `a` and
+  `b`, it is the function given `a − k` and `b − k`, `k` the smaller, with
+  that many successors round it.
+
+The same shapes make a program's run take one step (§14.8.2).
 
 **6.6.5 Rows and grades.** An effect row in normal form is a *set* of
 effects and a set of row variables (§9): order and repetition do not

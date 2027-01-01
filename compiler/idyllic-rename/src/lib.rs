@@ -746,6 +746,7 @@ pub fn rename_part(
         extracts: r.extracts,
         testing: false,
         extracting: false,
+        shown: false,
         hints: r.hints,
         match_patterns: r.match_patterns,
         supers: r.supers,

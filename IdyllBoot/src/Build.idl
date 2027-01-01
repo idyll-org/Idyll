@@ -359,7 +359,7 @@ compileRead fr src all direct first entry parallel files mods =
                    in (case renamePart src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
                      Nothing -> Failed 0
                      Just m0 ->
-                       (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
+                       (case checkedPackage fr { m0 | mversion = src.soVersion, mshown = True } all entry of
                          Compiled.Done pk -> Compiled.Done { pk | pkFixities = own }
                          other -> other))))
 
@@ -432,7 +432,9 @@ ownFixities ((op, f) :: rest) acc
 
 -- A module renamed, put in order and checked against `all` (`ordered_and_checked`):
 -- what it compiled to; or, if it has anything wrong, how far its uniques
--- went.
+-- went. (What a build checks, its expression is shown, entry or not:
+-- `mshown`, set by whoever calls this, as the driver's build sets
+-- `hir::Module::shown`.)
 checkedPackage : Prep -> HModule -> List Package -> Bool -> Compiled ! Compiles
 checkedPackage fr m all entry =
   case m.mexports of
@@ -520,7 +522,11 @@ checkPart fr src all directNames entry part imported paths asts dirs vis next =
     p.pkNames) imported) of
     Nothing -> Failed 0
     Just m0 ->
-      checkedPackage fr { m0 | mversion = src.soVersion } (L.append all imported) (entry and part.ptRoot)
+      checkedPackage
+        fr
+        { m0 | mversion = src.soVersion, mshown = True }
+        (L.append all imported)
+        (entry and part.ptRoot)
 
 -- The parts from the `k`th on, each in its window (`parted_at_once`): with
 -- what each before it came to (`Nothing` for one that did not check, or

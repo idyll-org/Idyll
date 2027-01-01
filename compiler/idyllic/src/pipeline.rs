@@ -914,7 +914,10 @@ pub(crate) fn to_link<'a>(checked: &typecheck::TypeCheckResult, deps: &[&'a Comp
 }
 
 fn build_with(package: &PackageSource, deps: Deps<'_>, opts: &Options, entry: bool, stage: Stage) -> Output {
-    let Front { diagnostics, sources, module, mut checked, decls, mut declarations, parted, .. } = match front(package, deps, opts, entry) {
+    // (what a compile-time run, a derive's or a macro's, links is read, not
+    // shown)
+    let shown = !matches!(stage, Stage::Link);
+    let Front { diagnostics, sources, module, mut checked, decls, mut declarations, parted, .. } = match front(package, deps, opts, entry, shown) {
         Ok(front) => front,
         Err(unread) => return unread,
     };
@@ -951,8 +954,9 @@ pub(crate) struct Front {
 }
 
 /// Read, rename and check a package; or, if it cannot be read, what there
-/// is to say about it.
-pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, entry: bool) -> Result<Front, Output> {
+/// is to say about it. With `shown`, its expression's value is shown, though
+/// it is not the entry (see [`idyllic_hir::Module::shown`]).
+pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, entry: bool, shown: bool) -> Result<Front, Output> {
     let _ = opts;
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
@@ -1041,6 +1045,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     );
     let prepare = |module: &mut idyllic_hir::Module| {
         module.extracting = deps.extracting;
+        module.shown = shown;
         // `idyll test`: the tests asked for are the program
         if let Some(selection) = deps.tests {
             module.testing = true;

@@ -119,6 +119,13 @@ result is printed as `<value> : <type>`, or just `: <type>` for a function or
 a type, which have nothing to show. Any problems are printed above it, and
 only a program with no errors is run.
 
+A value is written as source would write it. One whose type has a `Debug`
+instance is written by it, as `"${x:?}"` would write it: `Just (Ok 3)`, a
+`BigInt` as its digits, a map as `Map.fromList #[(1, "one")]`. Numbers,
+characters, strings and natural numbers are written as their literals, a
+list as `#[1, 2]`, and a value of a type with no `Debug` by its
+constructors, `Bag #[1, 2] "b"`.
+
 An entry can also be [declarations](#declarations). Those are remembered:
 later entries can use them, until you `:reset` or leave. Each entry is
 compiled on its own, as a small package that depends on the entries kept
@@ -811,6 +818,8 @@ operators, `infixl 6 <+>, <->`. The language's own operators have these:
 
 | Operators | Fixity |
 | --- | --- |
+| `>>` | `infixl 9` |
+| `<<` | `infixr 9` |
 | `*` `/` `%` | `infixl 7` |
 | `+` `-` | `infixl 6` |
 | `::` `++` | `infixr 5` |
@@ -854,6 +863,20 @@ through them as a linear one does:
 20 : Int
 ```
 
+`f >> g` is the function that calls `f`, then `g` on what `f` gave: `x
+|> f |> g` with `x` left out. `g << f` is the same function, written the
+other way round. A small function that only pipes its argument through is
+written that way (docs/STYLE.md):
+
+```idris
+> use Std.Collections.List (filter, sum)
+> evenSum = filter (\n -> n % 2 == 0) >> sum
+
+evenSum : List Int -> Int
+> evenSum (1 :: 2 :: 3 :: 4 :: Nil)
+6 : Int
+```
+
 A **section** is an operator waiting for one of its operands: `(+ 1)` is
 `\x -> x + 1`, and `(10 -)` is `\x -> 10 - x`. The operand a section has
 is everything on its side of the operator, so `(* 2 + 3)` is `\x -> x *
@@ -861,7 +884,7 @@ is everything on its side of the operator, so `(* 2 + 3)` is `\x -> x *
 
 ```idris
 > ((+ 1) 2, (10 -) 3, (* 2 + 3) 4, (:: Nil) 7)
-(3, 7, 20, 7 :: Nil) : (Int, Int, Int, List Int)
+(3, 7, 20, #[7]) : (Int, Int, Int, List Int)
 ```
 
 ## Type annotations
@@ -1391,7 +1414,7 @@ Sorted : (a : Type) -> (o : Ord a) -> Type
 Sorted.Sorted : {a : Type} -> {o : Ord a} -> (_ : [1] List a) -> Sorted a o
 SortedBy : (a : Type) -> {auto o : Ord a} -> Type
 > (Sorted.Sorted (1 :: 2 :: Nil) : SortedBy Int)
-Sorted (1 :: 2 :: Nil) : Sorted Int (instance Ord Int)
+Sorted #[1, 2] : Sorted Int (instance Ord Int)
 ```
 
 An instance with no name of its own is shown by what it is an instance of.
@@ -1616,15 +1639,16 @@ compares asks for `Ord a`, and code that needs the laws for both,
 `{auto o : Ord a} -> {auto l : LawfulOrd a o} -> ..`.
 
 An instance that only follows the type's shape can be written for you,
-with `@derive`. `Display` and `Debug` render a
-constructor and its fields, each by its own instance, `Box(a, b)`;
-`PartialEq` says two values are the same constructor with equal fields;
-`PartialOrd` orders them by constructor, in the order they are declared,
-then by their fields, left to right. Each parameter of the type that is a
-type, and that a field's type mentions, wants the trait too (`Proxy a`,
-whose `a` no field mentions, is equal to itself whatever `a` is). A record
-is derived as its constructor, `Point(1, 2)`. The prelude's `Maybe` and
-`Result` are derived:
+with `@derive`. `Debug` writes a value as source writes it, each field by
+its own instance and in parentheses where it is an application itself:
+`Box "a" "b"`, `Just (Ok 3)`, a record `Point { x = 1, y = 2 }`. `Display`
+renders a constructor and its fields, `Box(a, b)`, and a record as its
+constructor, `Point(1, 2)`. `PartialEq` says two values are the same
+constructor with equal fields; `PartialOrd` orders them by constructor, in
+the order they are declared, then by their fields, left to right. Each
+parameter of the type that is a type, and that a field's type mentions,
+wants the trait too (`Proxy a`, whose `a` no field mentions, is equal to
+itself whatever `a` is). The prelude's `Maybe` and `Result` are derived:
 
 ```idris
 @derive(Display, Debug, PartialEq, PartialOrd)
@@ -1633,7 +1657,7 @@ data Shape a = Dot | Circle Int | Box a a
 use Shape.*
 
 (display (Box "a" "b"), debug (Box "a" "b"), Box 1 2 < Box 1 3, "${Just 4}")
--- ("Box(a, b)", "Box(\"a\", \"b\")", True, "Just(4)")
+-- ("Box(a, b)", "Box \"a\" \"b\"", True, "Just(4)")
 ```
 
 Those four are the compiler's, and always in scope. A package may have
@@ -2241,7 +2265,7 @@ and pairs, `data Pair a b = Pair a b`, which are written as
 
 ```idris
 > 1 :: 2 :: 3 :: Nil
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > sum : List Int -> Int
 sum xs =
   case xs of
@@ -2257,13 +2281,14 @@ sum : (_ : [1] List Int) -> Int
 nothing else holds a cell, so a runtime can free each as it is matched.
 
 A list can also be written out: `#[1, 2, 3]` is `1 :: 2 :: 3 :: Nil`. (The
-`#` is there because bare brackets are the grades'.)
+`#` is there because bare brackets are the grades'.) That is how the REPL
+shows a list, too, however it was made:
 
 ```idris
 > #[1, 2, 3]
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > #[#[1], #[]]
-(1 :: Nil) :: Nil :: Nil : List (List Int)
+#[#[1], #[]] : List (List Int)
 ```
 
 The same form is a pattern, and it isn't only for lists: see
@@ -2849,7 +2874,7 @@ if the type wanted doesn't say:
 > use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 > V.toList (#[1, 2, 3] : Vector Int)
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > V.len (V.append #[1] #[2, 3])
 3 : Int
 ```
@@ -3170,7 +3195,7 @@ take n s
   | n <= 0 = Nil
   | otherwise = s.Head :: take (n - 1) s.Tail
 
-take 3 (nats 5)          -- 5 :: 6 :: 7 :: Nil
+take 3 (nats 5)          -- #[5, 6, 7]
 (nats 3).Tail.Tail.Head  -- 5
 ```
 
@@ -5523,7 +5548,7 @@ map f (x :: xs) = f x :: map f xs
 
 map : {a : Type} -> {b : Type} -> {r : Grade} -> (f : (x : [r] a) -> b) -> (xs : [r] List a) -> List b
 > map (\x -> x + x) #[1, 2, 3]
-2 :: 4 :: 6 :: Nil : List Int
+#[2, 4, 6] : List Int
 ```
 
 `r` is settled at each use, by the function passed: a linear one makes
@@ -6034,6 +6059,7 @@ input can still be checked.
 | ``a `f` b`` | `f a b`: a name in backticks, written as an operator |
 | `a and b`, `a or b` | short-circuiting: `if a then b else False`, `if a then True else b` |
 | `x \|> f`, `f <\| x` | `f x`, in a pipeline |
+| `f >> g`, `g << f` | `\x -> g (f x)`: `f`, then `g` |
 | `x :: xs`, `Nil` | lists: `::` is an infix constructor, in expressions and patterns |
 | `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted, also as a pattern; or a type with a `Sequence` instance, a `Vector` |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
@@ -6119,9 +6145,7 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of sequences.** A sequence literal builds a type with `@seq`
   constructors, or one with a `Sequence` instance (Std's `Vector`), but only
   the first can be matched: there are no vector patterns, and no array
-  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`). A
-  value is shown with its constructors, `1 :: 2 :: Nil`, not as the literal
-  that built it.
+  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`).
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
   where a test bounds what it counts by a number or, counting up by 1, by a
   parameter passed on as it is, and the step can't take it past the end of

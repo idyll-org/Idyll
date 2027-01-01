@@ -871,7 +871,7 @@ fn the_implicit_arguments_no_pattern_takes_keep_the_signatures_names() {
     // `a` comes after the matched `{n}`, and is still the signature's `a`
     let to_list = "toList : {n : [] Nat} -> {a : Type} -> Vec n a -> List a\n\
                    toList {Z} _ = (Nil : List a)\ntoList {S _} (VCons x xs) = x :: toList xs\n\n";
-    assert_eq!(result(&format!("{NAT}{VECTOR}{to_list}toList (VCons 1 (VCons 2 VNil))\n")), "1 :: 2 :: Nil : List Int");
+    assert_eq!(result(&format!("{NAT}{VECTOR}{to_list}toList (VCons 1 (VCons 2 VNil))\n")), "#[1, 2] : List Int");
 }
 
 #[test]
@@ -920,15 +920,15 @@ fn a_lambda_matches_its_argument_before_its_type_is_known() {
                  ms : List (Maybe Int)\nms = #[Just 1, Nothing, Just 3]\n\n\
                  shs : List Shape\nshs = #[Circle 1, Square 2]\n\n";
     let cases = [
-        ("L.map (\\p -> case p of (a, b) -> a + b) xs", "3 :: 7 :: Nil : List Int"),
-        ("L.filter (\\m -> case m of Just _ -> True; Nothing -> False) ms", "(Just 1) :: (Just 3) :: Nil : List (Maybe Int)"),
-        ("L.map (\\m -> case m of Nothing -> 0; v@(Just x) -> x) ms", "1 :: 0 :: 3 :: Nil : List Int"),
-        ("L.map (\\s -> case s of Circle r -> r; Square w -> w * w) shs", "1 :: 4 :: Nil : List Int"),
+        ("L.map (\\p -> case p of (a, b) -> a + b) xs", "#[3, 7] : List Int"),
+        ("L.filter (\\m -> case m of Just _ -> True; Nothing -> False) ms", "#[Just 1, Just 3] : List (Maybe Int)"),
+        ("L.map (\\m -> case m of Nothing -> 0; v@(Just x) -> x) ms", "#[1, 0, 3] : List Int"),
+        ("L.map (\\s -> case s of Circle r -> r; Square w -> w * w) shs", "#[1, 4] : List Int"),
         ("L.foldl (\\acc p -> case p of (a, b) -> acc + a * b) 0 xs", "14 : Int"),
         // a tuple of the lambda's arguments: each part of it is worked out
-        ("L.zipWith (\\a b -> case (a, b) of (Just x, Just y) -> x + y; _ -> 0) ms ms", "2 :: 0 :: 6 :: Nil : List Int"),
-        ("L.zipWith (\\a b -> case (a, b) of (_, Nothing) -> 0; (Just x, Just y) -> x * y; (Nothing, Just y) -> y) ms ms", "1 :: 0 :: 9 :: Nil : List Int"),
-        ("L.map (\\s -> case (s, 1) of (Circle r, k) -> r + k; (Square w, k) -> w) shs", "2 :: 2 :: Nil : List Int"),
+        ("L.zipWith (\\a b -> case (a, b) of (Just x, Just y) -> x + y; _ -> 0) ms ms", "#[2, 0, 6] : List Int"),
+        ("L.zipWith (\\a b -> case (a, b) of (_, Nothing) -> 0; (Just x, Just y) -> x * y; (Nothing, Just y) -> y) ms ms", "#[1, 0, 9] : List Int"),
+        ("L.map (\\s -> case (s, 1) of (Circle r, k) -> r + k; (Square w, k) -> w) shs", "#[2, 2] : List Int"),
     ];
     for (body, want) in cases {
         assert_eq!(result(&format!("{lists}{body}\n")), want, "{body}");

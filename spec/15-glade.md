@@ -174,7 +174,11 @@ keep frames; a wrong row is the front end's error.
 at the wrong representation (§14.6.3) goes unnoticed rather than crashing.
 Memory is managed by a low-pause generational collector (a copying nursery,
 an old generation marked concurrently with a snapshot-at-the-beginning
-barrier); `--gc copying` selects a simpler copying collector.
+barrier); `--gc copying` selects a simpler copying collector. A big
+integer (§14.9.1) between −2⁶² and 2⁶²−1 is held in its word (a word with its
+top bit set, which no address has), not on the heap, and its arithmetic and
+comparisons are done in place, in the interpreter and in the machine code
+the JIT makes, until an answer outgrows the word.
 
 **Requirement 15.5.1.** Glade's threads are the green threads of §14.14. A
 thread has a heap of its own; what crosses between threads is copied, and a

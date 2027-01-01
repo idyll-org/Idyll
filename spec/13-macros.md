@@ -1315,13 +1315,20 @@ given the same trait as an auto argument (§11):
 
 * `Display`: a constructor without fields as its name; with fields as
   `C(f₁, …, fₙ)`, each field by `display`;
-* `Debug`: the same, each field by `debug` (so strings are quoted);
+* `Debug`: the value as its literal is written: a constructor without
+  fields as its name; with fields as `C a₁ … aₙ`, each field by
+  `Std.Debug.debugArg (debug fᵢ)`, which puts it in parentheses where its
+  text has a space outside brackets and quotes, as an application has
+  (`Just (Ok 3)`, but `Just #[1, 2]`, `Just "a b"`); a record's constructor
+  as `R { f₁ = v₁, …, fₙ = vₙ }`, each field by `debug` (so strings are
+  quoted);
 * `PartialEq`: equal exactly when the constructors are the same and their
   fields are equal, left to right;
 * `PartialOrd`: ordered by constructor in the order declared, then by the
   fields, left to right.
 
-A record with a derive is derived as the data type of its constructor.
+A record with a derive is derived as the data type of its constructor
+(`Display` writes it `R(v₁, …, vₙ)`).
 These instances are taken to terminate. **Note.** They are to move to Std
 as derives written in Idyll once compile-time evaluation is fast enough.
 

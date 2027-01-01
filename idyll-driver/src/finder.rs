@@ -228,7 +228,36 @@ pub enum Step {
     Continue,
     /// this goes on the prompt, at the cursor
     Choose(Choice),
+    /// go to where this is defined, to read its source (`Ctrl-g`)
+    Jump(Sought),
     Cancel,
+}
+
+/// A declaration whose definition is sought: what the finder knows of where
+/// it is, for whoever opens its source to find it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sought {
+    /// as a program writes it from outside: `Std.Collections.List.length`
+    pub name: String,
+    /// `Prelude`, a dependency's name, or empty for the session's own
+    pub module: String,
+    pub kind: Kind,
+    /// where it was written, if that is known: the file and its line
+    pub location: Option<(String, usize)>,
+}
+
+impl Sought {
+    pub fn of(d: &Decl) -> Sought {
+        Sought { name: d.name.clone(), module: d.module.clone(), kind: d.kind, location: d.location.clone() }
+    }
+
+    /// What declares it and its last name, for a dependency's:
+    /// `Std.Collections.List` and `length` (a constructor's is its type,
+    /// `Std.Either.Either` and `Left`, in the module above it).
+    pub fn home(&self) -> Option<(&str, &str)> {
+        self.name.strip_prefix(&self.module)?.strip_prefix('.')?;
+        self.name.rsplit_once('.')
+    }
 }
 
 /// What a proof search found, for the query it was run for.
@@ -248,6 +277,9 @@ pub struct Picker<'a> {
     list: ListState,
     /// no colour: `NO_COLOR` is set, or a test is reading the text
     plain: bool,
+    /// whether `Ctrl-g` goes to a definition: the notebook opens one, and
+    /// the line REPL has nowhere to
+    jumps: bool,
 }
 
 /// A picker apart from its catalog: what a screen that owns the catalog
@@ -260,20 +292,21 @@ pub struct Held {
     proofs: Option<Proofs>,
     list: ListState,
     plain: bool,
+    jumps: bool,
 }
 
 impl<'a> Picker<'a> {
     /// The picker, apart from its catalog, until it is resumed over the
     /// same one: what it lists are places in that catalog.
     pub fn hold(self) -> Held {
-        Held { query: self.query, cursor: self.cursor, hits: self.hits, proofs: self.proofs, list: self.list, plain: self.plain }
+        Held { query: self.query, cursor: self.cursor, hits: self.hits, proofs: self.proofs, list: self.list, plain: self.plain, jumps: self.jumps }
     }
 
     /// The picker `held` was, over `catalog`, which has to be the one it
     /// was held from.
     pub fn resume(catalog: &'a Catalog, held: Held) -> Picker<'a> {
-        let Held { query, cursor, hits, proofs, list, plain } = held;
-        Picker { catalog, query, cursor, hits, proofs, list, plain }
+        let Held { query, cursor, hits, proofs, list, plain, jumps } = held;
+        Picker { catalog, query, cursor, hits, proofs, list, plain, jumps }
     }
 
     pub fn new(catalog: &'a Catalog) -> Picker<'a> {
@@ -285,6 +318,7 @@ impl<'a> Picker<'a> {
             proofs: None,
             list: ListState::default(),
             plain: std::env::var_os("NO_COLOR").is_some(),
+            jumps: false,
         };
         p.refresh();
         p
@@ -294,6 +328,21 @@ impl<'a> Picker<'a> {
     pub fn plain(mut self) -> Self {
         self.plain = true;
         self
+    }
+
+    /// With `Ctrl-g` (or `Alt-Enter`) going to the definition of the name
+    /// chosen, as [`Step::Jump`].
+    pub fn jumps(mut self) -> Self {
+        self.jumps = true;
+        self
+    }
+
+    /// The definition of the one chosen, if `Ctrl-g` goes to one here.
+    fn jump(&self) -> Step {
+        match self.selected().filter(|_| self.jumps && self.goal().is_none()) {
+            Some(d) => Step::Jump(Sought::of(d)),
+            None => Step::Continue,
+        }
     }
 
     pub fn query(&self) -> &str {
@@ -405,6 +454,9 @@ impl<'a> Picker<'a> {
         match key.code {
             KeyCode::Esc => return Step::Cancel,
             KeyCode::Char('c' | 'f') if ctrl => return Step::Cancel,
+            // the definition of the one chosen, as `g d` goes to one
+            KeyCode::Char('g') if ctrl => return self.jump(),
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => return self.jump(),
             KeyCode::Enter if self.goal().is_some() => {
                 // the first Enter searches; once it has, Enter chooses
                 match (self.proofs(), self.list.selected()) {
@@ -519,6 +571,8 @@ impl<'a> Picker<'a> {
         };
         let keys = if proving && self.proofs().is_none() {
             " ↵ search · esc close "
+        } else if self.jumps {
+            " ↵ insert · ^g source · ↑↓ move · esc close "
         } else {
             " ↵ insert · ↑↓ move · esc close "
         };
@@ -765,6 +819,8 @@ pub fn pick(catalog: &Catalog) -> std::io::Result<Option<Choice>> {
             Step::Continue => None,
             Step::Choose(c) => Some(Some(c)),
             Step::Cancel => Some(None),
+            // (not made to jump: the line REPL has nowhere to open a file)
+            Step::Jump(_) => None,
         },
     )
 }

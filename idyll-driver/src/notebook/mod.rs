@@ -6,7 +6,7 @@
 //! notebook IDE", docs/NOTEBOOK.md says what is built): reading a notebook,
 //! running its `idyll eval` cells against its code and writing what each
 //! came to into the file as its `output` block, and the prompt over the
-//! same module. A cell is edited in place with Helix's keys, or handed to
+//! same module. A cell is edited in place with vim's keys (or Helix's), or handed to
 //! `$EDITOR`, and the notebook is saved a moment after each change; it is
 //! read again when another editor changes the file.
 //!
@@ -22,6 +22,7 @@
 //! - [`library`]: where notebooks are kept, and what a new one is called;
 //! - [`places`]: where the start screen's parts go;
 //! - [`prompt`]: the REPL's line, at the bottom;
+//! - [`source`]: a module of code, open to be read beside the notebooks;
 //! - [`start`]: the start screen;
 //! - [`tactic`]: tactic mode's steps, as text put in a goal's place;
 //! - [`tour`]: the tour, a notebook a section;
@@ -37,6 +38,7 @@ pub mod library;
 pub mod paint;
 pub mod places;
 pub mod prompt;
+pub mod source;
 pub mod start;
 pub mod tactic;
 pub mod tour;
@@ -50,6 +52,7 @@ use idyllic::pipeline::Options;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use start::{Item, Start};
 use std::io::IsTerminal;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
@@ -170,6 +173,20 @@ fn open(opts: &Options, path: &Path) -> Result<View, String> {
     Ok(if opts.style.color { view } else { view.plain() })
 }
 
+/// The file at `path`, a module of code, opened to be read beside the
+/// notebooks, on line `line` (one-based) if one is given.
+fn open_source(opts: &Options, path: &Path, line: Option<usize>) -> Result<View, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let source = source::Source::new(path, text, line);
+    // what its prompt sees: the package it is in, if it is a package's
+    let package = match tree::surroundings(path) {
+        (_, Some(_)) => None,
+        (root, None) => crate::live::find_root(&root).map(|_| root),
+    };
+    let view = View::of_source(source, package);
+    Ok(if opts.style.color { view } else { view.plain() })
+}
+
 /// The start screen, without colour if the command has none.
 fn plain_if(opts: &Options, start: Start) -> Start {
     if opts.style.color { start } else { start.plain() }
@@ -231,6 +248,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
     });
     // the notebooks open, the one on the screen with them
     let mut buffers: Buffers<View> = Buffers::default();
+    // the file trees of the folders another buffer's file was in, by root,
+    // each as it was left, for the tree to go back to as the buffers change
+    let mut trees: HashMap<PathBuf, Tree> = HashMap::new();
     if matches!(screen, Screen::Notebook(_)) {
         buffers.opened(None);
     }
@@ -240,9 +260,13 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
     let result = (|| {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
         terminal.clear()?;
-        let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.notebook.path.clone()) } else { None };
+        let path_of = |s: &Screen| if let Screen::Notebook(v) = s { Some(v.path().to_path_buf()) } else { None };
         let mut seen = path_of(&screen).and_then(|p| stamp(&p));
         let mut looked = Instant::now();
+        // `config.toml`, whose settings apply as soon as it is saved, from
+        // `:config` or from anywhere else
+        let mut config = crate::user_dirs::Watch::config();
+        let mut config_looked = Instant::now();
         // the cursor's shape, as it was last set
         let mut shape = cursor::SetCursorStyle::DefaultUserShape;
         // whether the terminal sends what the mouse does: only on the start
@@ -257,41 +281,64 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                             let _ = to_worker.send(request);
                         }
                         // (what the notebook wrote itself is not a change to read)
-                        seen = stamp(&v.notebook.path);
+                        seen = stamp(v.path());
                     }
                 }
             }
-            // a notebook go to definition found, in place of this one
+            // a file go to definition found, beside this one: a notebook, or
+            // a module of code to read, on the line the name is defined on
             if let Screen::Notebook(view) = &mut screen
-                && let Some(path) = view.take_open()
+                && let Some((path, line)) = view.take_open()
             {
                 let _ = view.save_now();
-                match open(opts, &path) {
-                    Ok(next) => go_to(&mut screen, &mut buffers, next, &project, &to_worker, &mut seen),
+                let next = if idyllic::literate::is_literate(&path) { open(opts, &path) } else { open_source(opts, &path, line) };
+                match next {
+                    Ok(next) => {
+                        go_to(&mut screen, &mut buffers, &mut trees, next, &project, &to_worker, &mut seen);
+                        // (one open already is gone back to: it goes to the line too)
+                        if let (Screen::Notebook(v), Some(line)) = (&mut screen, line) {
+                            v.go_to_line(line);
+                        }
+                    }
                     Err(e) => view.say(e),
                 }
             }
             if let Screen::Notebook(view) = &mut screen {
                 if let Some(load) = view.tick(Instant::now()) {
                     let _ = to_worker.send(load);
-                    seen = stamp(&view.notebook.path);
+                    seen = stamp(view.path());
                 }
                 if looked.elapsed() >= WATCH {
                     looked = Instant::now();
-                    let now = stamp(&view.notebook.path);
+                    let now = stamp(view.path());
                     if now != seen {
                         seen = now;
                         if view.unsaved() {
                             // the notebook's changes are saved over it in a moment
                             view.say("the file changed elsewhere too; the notebook's changes are kept");
-                        } else if view.notebook.reload() {
+                        } else if view.is_source() {
+                            if view.reload_file() {
+                                view.say("read again: the file changed");
+                            }
+                        } else if view.reload_file() {
                             let _ = to_worker.send(view.reloaded());
                         }
                     }
                 }
             }
+            if config_looked.elapsed() >= WATCH {
+                config_looked = Instant::now();
+                if config.changed() {
+                    match &mut screen {
+                        Screen::Notebook(view) => view.reload_keys(),
+                        Screen::Start(start) => {
+                            start.refolder(crate::user_dirs::notebooks_dir(), library::recent());
+                        }
+                    }
+                }
+            }
             if let Screen::Notebook(view) = &mut screen {
-                let paths = buffers.paths(Some(&view.notebook.path), |v| &v.notebook.path);
+                let paths = buffers.paths(Some(view.path()), |v| v.path());
                 view.set_buffers(paths, buffers.at().unwrap_or(0));
             }
             terminal.draw(|f| match &mut screen {
@@ -392,8 +439,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         terminal::enable_raw_mode()?;
                         execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
                         terminal.clear()?;
-                        if let Err(e) = edited {
-                            view.say(e);
+                        match edited {
+                            // (it may have been config.toml, from `:config`)
+                            Ok(()) => view.reload_keys(),
+                            Err(e) => view.say(e),
                         }
                     }
                     if let Some(to) = step.move_to
@@ -441,10 +490,10 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                 }
             }
             if let Some(m) = moved {
-                move_among(&mut screen, &mut buffers, m, &project, &to_worker, &mut seen);
+                move_among(&mut screen, &mut buffers, &mut trees, m, &project, &to_worker, &mut seen);
             }
             match next {
-                Some(Ok(view)) => go_to(&mut screen, &mut buffers, view, &project, &to_worker, &mut seen),
+                Some(Ok(view)) => go_to(&mut screen, &mut buffers, &mut trees, view, &project, &to_worker, &mut seen),
                 Some(Err(e)) => match &mut screen {
                     Screen::Start(s) => s.say(e),
                     Screen::Notebook(v) => v.say(e),
@@ -477,16 +526,41 @@ fn shape_of(screen: &Screen) -> ratatui::crossterm::cursor::SetCursorStyle {
 }
 
 /// What one notebook hands on to the next shown in its place: the file
-/// tree, as it was, and what `y` copied, for `p` there.
-fn hand_on(old: &mut View, next: View, project: &Option<PathBuf>) -> View {
+/// tree, as it was, and what `y` copied, for `p` there. The tree follows
+/// the next one's file: where that is not under the tree's root, the tree
+/// is of the folder around it (see [`tree::surroundings`], or the project
+/// for a notebook in it), as it was left there, and the one left is kept in
+/// `trees` to come back to.
+fn hand_on(old: &mut View, next: View, project: &Option<PathBuf>, trees: &mut HashMap<PathBuf, Tree>) -> View {
     let register = old.take_register();
     let mut next = match (old.take_tree(), project) {
-        (Some((tree, shown)), _) => next.with_tree(tree, shown),
-        (None, Some(root)) => next.with_tree(Tree::new(root), true),
+        (Some((tree, shown)), _) => {
+            let tree = follow(tree, next.path(), project, trees);
+            next.with_tree(tree, shown)
+        }
+        (None, Some(root)) => {
+            let tree = follow(Tree::new(root), next.path(), project, trees);
+            next.with_tree(tree, true)
+        }
         (None, None) => next,
     };
     next.give_register(register);
-    next
+    next.with_keys(old.keys())
+}
+
+/// The tree to show beside `file`: `tree` itself, if `file` is under its
+/// root, or else the tree of the folder around `file`, as it was left.
+fn follow(tree: Tree, file: &Path, project: &Option<PathBuf>, trees: &mut HashMap<PathBuf, Tree>) -> Tree {
+    if tree.holds(file) {
+        return tree;
+    }
+    let (root, label) = match project {
+        Some(p) if Tree::new(p).holds(file) => (p.clone(), None),
+        _ => tree::surroundings(file),
+    };
+    let root = root.canonicalize().unwrap_or(root);
+    trees.insert(tree.root.clone(), tree);
+    trees.remove(&root).unwrap_or_else(|| Tree::new(&root).labelled(label))
 }
 
 /// `next` on the screen, and what was there, if anything, put in `next`'s
@@ -502,23 +576,29 @@ fn take_view(screen: &mut Screen, next: View) -> Option<View> {
 /// another was shown, sent to the worker, and when its file last changed.
 fn shown(screen: &mut Screen, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
     if let Screen::Notebook(view) = screen {
-        view.notebook.reload();
+        view.reload_file();
         let _ = to_worker.send(view.load());
-        *seen = stamp(&view.notebook.path);
+        *seen = stamp(view.path());
     }
 }
 
 /// `next` on the screen, opened beside what was there (or in its place,
 /// in a lesson or the tour, whose notebooks follow one another); a
 /// notebook open already is gone back to as it was left.
-fn go_to(screen: &mut Screen, buffers: &mut Buffers<View>, next: View, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
-    if let Some(i) = buffers.find(&next.notebook.path, |v| &v.notebook.path) {
-        switch_to(screen, buffers, i, project, to_worker, seen);
+#[allow(clippy::too_many_arguments)]
+fn go_to(screen: &mut Screen, buffers: &mut Buffers<View>, trees: &mut HashMap<PathBuf, Tree>, next: View, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+    if let Some(i) = buffers.find(next.path(), |v| v.path()) {
+        switch_to(screen, buffers, trees, i, project, to_worker, seen);
         return;
     }
-    let guided = matches!(screen, Screen::Notebook(v) if v.guided());
+    // (going to the file on the screen already: only its line, if any)
+    if matches!(screen, Screen::Notebook(v) if buffers::same_file(v.path(), next.path())) {
+        return;
+    }
+    // (a source buffer opens beside a lesson or the tour, to go back from)
+    let guided = matches!(screen, Screen::Notebook(v) if v.guided()) && !next.is_source();
     let next = match screen {
-        Screen::Notebook(old) => hand_on(old, next, project),
+        Screen::Notebook(old) => hand_on(old, next, project, trees),
         Screen::Start(_) => match project {
             Some(root) => next.with_tree(Tree::new(root), true),
             None => next,
@@ -534,7 +614,8 @@ fn go_to(screen: &mut Screen, buffers: &mut Buffers<View>, next: View, project: 
 }
 
 /// The notebook open at place `to` on the screen, what was there kept.
-fn switch_to(screen: &mut Screen, buffers: &mut Buffers<View>, to: usize, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+#[allow(clippy::too_many_arguments)]
+fn switch_to(screen: &mut Screen, buffers: &mut Buffers<View>, trees: &mut HashMap<PathBuf, Tree>, to: usize, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
     if let Screen::Notebook(v) = screen {
         if v.running() {
             v.say("cells are running here: go to another notebook once the run is done");
@@ -545,7 +626,7 @@ fn switch_to(screen: &mut Screen, buffers: &mut Buffers<View>, to: usize, projec
     let at = buffers.at();
     let Some(next) = buffers.switch(to, None) else { return };
     let next = match screen {
-        Screen::Notebook(old) => hand_on(old, next, project),
+        Screen::Notebook(old) => hand_on(old, next, project, trees),
         Screen::Start(_) => next,
     };
     if let (Some(at), Some(old)) = (at, take_view(screen, next)) {
@@ -556,7 +637,8 @@ fn switch_to(screen: &mut Screen, buffers: &mut Buffers<View>, to: usize, projec
 
 /// `g n`, `g p` and `:bc`: the next or the last notebook open, or this one
 /// closed and the next shown.
-fn move_among(screen: &mut Screen, buffers: &mut Buffers<View>, to: BufferMove, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
+#[allow(clippy::too_many_arguments)]
+fn move_among(screen: &mut Screen, buffers: &mut Buffers<View>, trees: &mut HashMap<PathBuf, Tree>, to: BufferMove, project: &Option<PathBuf>, to_worker: &crossbeam_channel::Sender<worker::Request>, seen: &mut Option<(SystemTime, u64)>) {
     let Screen::Notebook(view) = screen else { return };
     if buffers.len() < 2 {
         view.say(match to {
@@ -568,7 +650,7 @@ fn move_among(screen: &mut Screen, buffers: &mut Buffers<View>, to: BufferMove, 
     match to {
         BufferMove::Next | BufferMove::Previous => {
             if let Some(i) = buffers.step(if to == BufferMove::Next { 1 } else { -1 }) {
-                switch_to(screen, buffers, i, project, to_worker, seen);
+                switch_to(screen, buffers, trees, i, project, to_worker, seen);
             }
         }
         BufferMove::Close => {
@@ -577,9 +659,9 @@ fn move_among(screen: &mut Screen, buffers: &mut Buffers<View>, to: BufferMove, 
                 return;
             }
             let _ = view.save_now();
-            let name = view.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let name = view.path().file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let Some(next) = buffers.close() else { return };
-            let next = hand_on(view, next, project);
+            let next = hand_on(view, next, project, trees);
             *screen = Screen::Notebook(next);
             shown(screen, to_worker, seen);
             if let Screen::Notebook(v) = screen {
@@ -632,6 +714,55 @@ mod tests {
     use super::*;
     use ratatui::crossterm::cursor::SetCursorStyle;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn the_tree_follows_a_buffer_to_the_folder_around_its_file_and_back() {
+        let dir = std::env::temp_dir().join(format!("idyll-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (project, other) = (dir.join("project"), dir.join("other"));
+        std::fs::create_dir_all(project.join("notes")).expect("a folder");
+        std::fs::create_dir_all(other.join("src")).expect("a folder");
+        std::fs::write(project.join("notes/A.lidl"), "# A\n").expect("written");
+        std::fs::write(other.join("src/M.idl"), "x = 1\n").expect("written");
+        let home = Some(project.canonicalize().expect("there"));
+        let mut trees = HashMap::new();
+        let mut tree = Tree::new(&project);
+        tree.reveal(&project.join("notes/A.lidl"));
+        // a file under the tree's root keeps the tree
+        let tree = follow(tree, &project.join("notes/A.lidl"), &home, &mut trees);
+        assert_eq!(tree.root, project.canonicalize().expect("there"));
+        // a file elsewhere: the tree of the package around it (a folder
+        // with `src/` is one)
+        let mut tree = follow(tree, &other.join("src/M.idl"), &home, &mut trees);
+        assert_eq!(tree.root, other.canonicalize().expect("there"));
+        tree.reveal(&other.join("src/M.idl"));
+        assert!(tree.selected().is_some_and(|r| r.path.ends_with("M.idl")));
+        // and back: the project's, as it was left, its folder still open
+        let tree = follow(tree, &project.join("notes/A.lidl"), &home, &mut trees);
+        assert_eq!(tree.root, project.canonicalize().expect("there"));
+        assert!(tree.rows().iter().any(|r| r.path.ends_with("A.lidl")), "notes/ is still open");
+        assert!(trees.contains_key(&other.canonicalize().expect("there")), "the other is kept to go back to");
+        // Std's sources, written out, are called Std
+        let (disk, _) = crate::std_copy::file("Std.Collections.List").expect("written out");
+        let (root, label) = tree::surroundings(&disk);
+        assert_eq!(label.as_deref(), Some("Std"));
+        assert!(disk.canonicalize().expect("there").starts_with(&root));
+        let std_tree = follow(tree, &disk, &home, &mut trees);
+        assert_eq!(std_tree.root, root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_module_of_code_opens_to_be_read_on_its_line() {
+        let file = std::env::temp_dir().join(format!("idyll-open-source-{}.idl", std::process::id()));
+        std::fs::write(&file, "x = 1\ny = 2\n").expect("written");
+        let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
+        let v = open_source(&opts, &file, Some(2)).expect("opened");
+        assert!(v.is_source());
+        assert_eq!(v.path(), file.as_path());
+        assert!(open_source(&opts, &file.with_extension("missing"), None).is_err());
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn the_cursor_is_a_block_in_normal_mode_and_a_bar_in_insert_mode() {
