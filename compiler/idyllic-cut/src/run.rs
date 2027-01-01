@@ -577,6 +577,10 @@ impl<'p> Machine<'p> {
                 "mod" => Some(int(if b == 0 { return Err(zero()) } else { a.wrapping_rem(b) })),
                 "eq" => Some(Bool(a == b)),
                 "lt" => Some(Bool(a < b)),
+                // what the prelude's `intNe`, `intLe` and `intGe` lower to
+                "ne" => Some(Bool(a != b)),
+                "le" => Some(Bool(a <= b)),
+                "ge" => Some(Bool(a >= b)),
                 _ => None,
             };
             if let Some(v) = got {
