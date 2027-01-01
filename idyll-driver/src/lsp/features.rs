@@ -846,7 +846,9 @@ fn in_scope(at: &At) -> Vec<Offer> {
 ///   there (`id`, `show`);
 /// - where from: `0` the module that declares `x`'s type (Std's
 ///   `Collections.Vector` for a `Vector`), then the definition's locals, the
-///   file's own, what it imports, the prelude's.
+///   file's own, what it imports, the prelude's; and last that module's
+///   functions the file has no shorter name for than the module's whole
+///   path.
 ///
 /// The type's module's functions are offered under the file's alias for
 /// that module (`V.map`), or its whole path, where they are not in scope
@@ -975,7 +977,8 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
                 let alias = aliases.iter().filter(|(a, p)| *p == module && *a != module).map(|(a, _)| a.as_str()).min_by_key(|a| a.len());
                 let label = format!("{}.{name}", alias.unwrap_or(module));
                 let detail = names::type_of(read, analysis, index, *u);
-                push(rank, "0", label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
+                // (under the module's whole path, after all that is in scope)
+                push(rank, if alias.is_some() { "0" } else { "9" }, label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
             }
         }
     }

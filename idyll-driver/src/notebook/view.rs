@@ -3144,7 +3144,7 @@ impl View {
             .map(|(i, o)| {
                 let label = finder::truncate(&o.label, label_w);
                 let room = most_w.saturating_sub(label_w + 6);
-                let detail = o.detail.as_deref().map(|d| finder::truncate(d, room)).unwrap_or_default();
+                let detail = o.detail.as_deref().map(|d| finder::truncate(without_implicits(d), room)).unwrap_or_default();
                 let row = format!(" {label:<label_w$}  {detail}");
                 if i == c.chosen {
                     Line::styled(row, self.accent().bold().add_modifier(Modifier::REVERSED))
@@ -3991,6 +3991,29 @@ impl View {
             frame.render_widget(Paragraph::new(Line::styled(format!("running eval cell {at} "), self.accent())).right_aligned(), area);
         }
     }
+}
+
+/// A type as completion's pop-up shows it: without the implicit and `auto`
+/// binders it starts with (`{a : Type} -> `), which are never written and
+/// would push what is out of the narrow room there.
+fn without_implicits(ty: &str) -> &str {
+    let mut rest = ty.trim_start();
+    while rest.starts_with('{') {
+        let mut depth = 0;
+        let Some(end) = rest.char_indices().find_map(|(i, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(i)
+        }) else {
+            break;
+        };
+        let Some(after) = rest[end + 1..].trim_start().strip_prefix("->") else { break };
+        rest = after.trim_start();
+    }
+    rest
 }
 
 /// Where the first name `text` (a cell's code) declares is, as a byte: the
@@ -5210,6 +5233,14 @@ mod tests {
 
     fn completions(requests: &[Request]) -> Vec<(u64, usize)> {
         requests.iter().filter_map(|r| if let Request::Complete { ask, at, .. } = r { Some((*ask, *at)) } else { None }).collect()
+    }
+
+    #[test]
+    fn an_offers_type_is_shown_without_its_implicit_binders() {
+        assert_eq!(without_implicits("{e : Effect} -> {a : Type} -> (p : a -> Bool) -> List a -> Bool"), "(p : a -> Bool) -> List a -> Bool");
+        assert_eq!(without_implicits("{a : Type} -> {auto d : Display {x : a} a} -> (x : a) -> String"), "(x : a) -> String");
+        assert_eq!(without_implicits("Int -> Int"), "Int -> Int");
+        assert_eq!(without_implicits("{a : Type} -> a"), "a");
     }
 
     #[test]
