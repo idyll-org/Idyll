@@ -504,7 +504,8 @@ checkEntry (Base base ctx00) deps o entry =
           -- expression's uses, or `main`, used once
           uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
           -- whether the expression is shown by its `Debug` instance (see
-          -- `answerShown`)
+          -- `answerShown`): the entry's, and one shown though it is not the
+          -- entry (`mshown`)
           answerDebug = newRef False
           body =
             (case m.mbody of
@@ -517,7 +518,8 @@ checkEntry (Base base ctx00) deps o entry =
                     (c00, ty0, u0) -> let _ = settleDeferred t in (c00, ty0, u0))) of
                   (c00, ty, u) ->
                     let _ = setRef uses (Just u)
-                        c0 = (if entry then answerShown t ctx answerDebug c00 ty else c00)
+                        c0 =
+                          (if entry or m.mshown then answerShown t ctx answerDebug c00 ty else c00)
                         c1 = resolve t c0 ctx.lvl
                         _ = resolveRecDefs t mark
                         c = specialize t ctx c1 ctx.lvl

@@ -735,7 +735,9 @@ program checked as the one to run (`Check.checkEntry`, `check_module`'s
 expression whose type is neither a primitive's nor a natural number's,
 and has an instance of the prelude's `Debug`, is made `debug` of itself,
 `ckAnswerDebug`, `Elab.debugged`, so that its answer is shown as a user
-writes it), its
+writes it; so is the expression of a package a build checks, entry or
+not, `HModule`'s `mshown`, the Rust `hir::Module::shown`, but not what a
+derive's or a macro's run checks, whose value is read), its
 elaborated Core kept as the Rust checker keeps it (`Packages.Checked`, the
 Rust `TypeCheckResult`: the program's top-level definitions as `let`s
 round its expression, the recursive ones apart, the
@@ -789,8 +791,10 @@ machine's own.
 `IdyllBoot link` has it, does run with a million steps (`--fuel N`, or a
 first line `-- fuel N`, for others): what it printed, and printed as
 errors, then its answer as the REPL shows it (`-` for one with nothing to
-show; as it is, where it is what its type's `Debug` instance wrote) and
-how many steps it took, or why it stopped; as
+show; as it is, where it is what its type's `Debug` instance wrote; a
+list as its literal, `#[1, 2]`, only if it is of a type of lists, whose
+constructors are `Nil` and `::`, `ciList`, so that a `Vec`'s `Nil` is
+`Nil`) and how many steps it took, or why it stopped; as
 `tests/support/differential.rs`'s `evaluated` does
 (`boot_evaluates_as_idyll_eval`, `boot_runs_out_of_fuel_as_idyll_eval`).
 Not ported, as nothing here can see it: Rust's tables of which
