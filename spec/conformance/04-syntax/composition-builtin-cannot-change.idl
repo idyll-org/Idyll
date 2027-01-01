@@ -1,0 +1,8 @@
+-- spec: §4.9.1
+-- expect: reject parse
+infixr 9 >>
+
+inc : Int -> Int
+inc x = x + 1
+
+(inc >> inc) 1
