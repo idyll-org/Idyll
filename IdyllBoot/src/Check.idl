@@ -39,7 +39,7 @@ use Eval (force, eval, quote, splitComp, apply, row, rowParts)
 use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
-use Elab (Usage, Pending, checkedAgain, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, debugged, checkedAgain, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
 use Scc (Ordered)
@@ -503,6 +503,9 @@ checkEntry (Base base ctx00) deps o entry =
           -- what the program uses of its top-level definitions: its
           -- expression's uses, or `main`, used once
           uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
+          -- whether the expression is shown by its `Debug` instance (see
+          -- `answerShown`)
+          answerDebug = newRef False
           body =
             (case m.mbody of
               Just body ->
@@ -512,8 +515,9 @@ checkEntry (Base base ctx00) deps o entry =
                 in (case checkedAgain t (\(x : ()) ->
                   (case infer t ctx body of
                     (c00, ty0, u0) -> let _ = settleDeferred t in (c00, ty0, u0))) of
-                  (c0, ty, u) ->
+                  (c00, ty, u) ->
                     let _ = setRef uses (Just u)
+                        c0 = (if entry then answerShown t ctx answerDebug c00 ty else c00)
                         c1 = resolve t c0 ctx.lvl
                         _ = resolveRecDefs t mark
                         c = specialize t ctx c1 ctx.lvl
@@ -557,7 +561,8 @@ checkEntry (Base base ctx00) deps o entry =
           instances =
             instanceNames t m.mqualifiers (symbolPath declared deps) (allBinds o.oGroups) M.empty
           symbols = renamedInstances instances declared
-          compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain symbols
+          compiled =
+            compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (getRef answerDebug) symbols
           ahead = t |> T.aheadUses |> V.reverseL |> aheadOf
           toplevel = toplevelOf (plainGroups o.oGroups) wraps
           ck =
@@ -570,6 +575,7 @@ checkEntry (Base base ctx00) deps o entry =
               ckBodyType = (case body of {
                 Just (c, q) -> Just (withoutAround t q); Nothing -> Nothing }),
               ckRanMain = ranMain,
+              ckAnswerDebug = getRef answerDebug,
               ckRecDefs = recsWithoutAround t (getRef t.recDefs),
               ckToplevel = toplevel,
               ckPure = pureIn ctx toplevel M.empty,
@@ -582,6 +588,38 @@ checkEntry (Base base ctx00) deps o entry =
       in (case getRef t.unsup of
         Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
         Nothing -> (dump t o bodyType instances, ck, ahead))
+
+-- The program's expression, `core` of type `ty`, as it is shown: by its
+-- type's `Debug` instance where it has one, `debug core`, which `shown` is
+-- set to say (the Rust `answer_debug`); as it is if not. A primitive's
+-- value and a natural number are shown as the runtime's printer writes
+-- them, as their literals are.
+answerShown : Tc -> Ctx -> Ref Bool -> Core -> Value -> Core ! Checks
+answerShown t ctx shown core ty
+  | shownByDebug t ty =
+    case debugged t ctx core ty of
+      Just called -> let _ = setRef shown True in called
+      Nothing -> core
+  | otherwise = core
+
+-- Whether an answer of type `ty` is shown by its `Debug` instance, where it
+-- has one (`shown_by_debug`): not a primitive's, nor a natural number's.
+shownByDebug : Tc -> Value -> Bool ! Checks
+shownByDebug t ty =
+  case force t ty of
+    LitTy b -> False
+    V.Value.Opaque u n sp -> noNat t (M.getOr Nil u (getRef t.datas))
+    _ -> True
+
+-- Whether none of these constructors is a natural number's (`ciNat`).
+noNat : Tc -> List Int -> Bool ! Checks
+noNat t Nil = True
+noNat t (c :: rest) =
+  case M.lookup c (getRef t.ctors) of
+    Just info
+      | info.ciNat -> False
+      | otherwise -> noNat t rest
+    Nothing -> noNat t rest
 
 -- (what is left of them is to run, or to show: see `Around`)
 recsWithoutAround : Tc -> List RecDef -> List RecDef ! Checks
