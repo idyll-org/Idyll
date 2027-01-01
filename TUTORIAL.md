@@ -861,7 +861,7 @@ is everything on its side of the operator, so `(* 2 + 3)` is `\x -> x *
 
 ```idris
 > ((+ 1) 2, (10 -) 3, (* 2 + 3) 4, (:: Nil) 7)
-(3, 7, 20, 7 :: Nil) : (Int, Int, Int, List Int)
+(3, 7, 20, #[7]) : (Int, Int, Int, List Int)
 ```
 
 ## Type annotations
@@ -1391,7 +1391,7 @@ Sorted : (a : Type) -> (o : Ord a) -> Type
 Sorted.Sorted : {a : Type} -> {o : Ord a} -> (_ : [1] List a) -> Sorted a o
 SortedBy : (a : Type) -> {auto o : Ord a} -> Type
 > (Sorted.Sorted (1 :: 2 :: Nil) : SortedBy Int)
-Sorted (1 :: 2 :: Nil) : Sorted Int (instance Ord Int)
+Sorted #[1, 2] : Sorted Int (instance Ord Int)
 ```
 
 An instance with no name of its own is shown by what it is an instance of.
@@ -1616,14 +1616,16 @@ compares asks for `Ord a`, and code that needs the laws for both,
 `{auto o : Ord a} -> {auto l : LawfulOrd a o} -> ..`.
 
 An instance that only follows the type's shape can be written for you,
-with `@derive`. `Display` and `Debug` render a
-constructor and its fields, each by its own instance, `Box(a, b)`;
+with `@derive`. `Display` renders a constructor and its fields, each by
+its own instance, `Box(a, b)`; `Debug` writes a value as its literal is
+written, `Box "a" "b"`, `Just (Ok 3)`;
 `PartialEq` says two values are the same constructor with equal fields;
 `PartialOrd` orders them by constructor, in the order they are declared,
 then by their fields, left to right. Each parameter of the type that is a
 type, and that a field's type mentions, wants the trait too (`Proxy a`,
 whose `a` no field mentions, is equal to itself whatever `a` is). A record
-is derived as its constructor, `Point(1, 2)`. The prelude's `Maybe` and
+is derived as its constructor, `Point(1, 2)` by `Display` and
+`Point { x = 1, y = 2 }` by `Debug`. The prelude's `Maybe` and
 `Result` are derived:
 
 ```idris
@@ -1633,7 +1635,7 @@ data Shape a = Dot | Circle Int | Box a a
 use Shape.*
 
 (display (Box "a" "b"), debug (Box "a" "b"), Box 1 2 < Box 1 3, "${Just 4}")
--- ("Box(a, b)", "Box(\"a\", \"b\")", True, "Just(4)")
+-- ("Box(a, b)", "Box \"a\" \"b\"", True, "Just(4)")
 ```
 
 Those four are the compiler's, and always in scope. A package may have
@@ -2226,7 +2228,7 @@ and pairs, `data Pair a b = Pair a b`, which are written as
 
 ```idris
 > 1 :: 2 :: 3 :: Nil
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > sum : List Int -> Int
 sum xs =
   case xs of
@@ -2246,9 +2248,9 @@ A list can also be written out: `#[1, 2, 3]` is `1 :: 2 :: 3 :: Nil`. (The
 
 ```idris
 > #[1, 2, 3]
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > #[#[1], #[]]
-(1 :: Nil) :: Nil :: Nil : List (List Int)
+#[#[1], #[]] : List (List Int)
 ```
 
 The same form is a pattern, and it isn't only for lists: see
@@ -2834,7 +2836,7 @@ if the type wanted doesn't say:
 > use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 > V.toList (#[1, 2, 3] : Vector Int)
-1 :: 2 :: 3 :: Nil : List Int
+#[1, 2, 3] : List Int
 > V.len (V.append #[1] #[2, 3])
 3 : Int
 ```
@@ -5507,7 +5509,7 @@ map f (x :: xs) = f x :: map f xs
 
 map : {a : Type} -> {b : Type} -> {r : Grade} -> (f : (x : [r] a) -> b) -> (xs : [r] List a) -> List b
 > map (\x -> x + x) #[1, 2, 3]
-2 :: 4 :: 6 :: Nil : List Int
+#[2, 4, 6] : List Int
 ```
 
 `r` is settled at each use, by the function passed: a linear one makes

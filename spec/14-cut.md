@@ -980,13 +980,18 @@ it.
 
 ### 14.8.5 The answer
 
-A program whose `answer` is `str` writes its final value as the REPL does
-(numbers by §14.9.6, a value of a type of natural numbers (§6.6.4) as the
-number it counts in decimal, `55` and not `S (S (...))`, strings quoted,
-constructors applied to their fields,
-lists infix, arrays as `#[a; b]`, a function or a type as nothing). That text
-is made by Idyll code the lowering adds (`show.rs`), not by the runtime's
-`show` primitive, so it is the same on every runtime. A front end may put a
+A program whose `answer` is `str` writes its final value as the REPL does.
+A value whose type has a `Debug` instance, other than a primitive's or a
+natural number's, is written by that instance, `debug e`, the checker
+wrapping the program's expression in the call (`answer_debug`): the text it
+computes is the answer as it is. Any other value is written by its
+constructors (numbers by §14.9.6, a value of a type of natural numbers
+(§6.6.4) as the number it counts in decimal, `55` and not `S (S (...))`,
+strings quoted, constructors applied to their fields, lists as their
+literals are, `#[1, 2]`, and not parenthesised as a field, `Just #[1]`,
+arrays as `#[a; b]`, a function or a type as nothing). That text is made by
+Idyll code (the instance's, or what the lowering adds, `show.rs`), not by
+the runtime's `show` primitive, so it is the same on every runtime. A front end may put a
 mark before the answer and before exiting (§14.13.5).
 
 ### 14.8.6 Roles, natives and the operations of the world
