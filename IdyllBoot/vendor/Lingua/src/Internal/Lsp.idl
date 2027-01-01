@@ -1377,14 +1377,19 @@ request id method params =
 toldAsSent : Vector Json -> (() -> () ! {Wire | e}) -> Vector Json ! e
 toldAsSent messages server = snd (fed server messages 0 V.empty)
 
-fed : (() -> () ! {Wire | e}) -> (Vector Json -> Int -> Vector Json -> ((), Vector Json) ! e) ! e
-fed body =
-  handle body () with
+fed : (() -> () ! {Wire | e}) -> Vector Json -> Int -> Vector Json -> ((), Vector Json) ! e
+fed body next i out =
+  ((handle body () with
     return x -> \(next : Vector Json) (i : Int) (out : Vector Json) -> (x, out)
     receive u k ->
       \(next : Vector Json) (i : Int) (out : Vector Json) -> k (V.get next i) next (i + 1) out
     transmit j k ->
-      \(next : Vector Json) (i : Int) (out : Vector Json) -> k () next i (V.pushBack out j)
+      \(next : Vector Json) (i : Int) (out : Vector Json) -> k () next i (V.pushBack out j))
+     : Vector Json
+    -> Int
+    -> Vector Json
+    -> ((), Vector Json) ! e)
+    next i out
 
 -- --- what `lsp!` writes calls ----------------------------------------------
 
