@@ -968,7 +968,7 @@ change it (`the fixity of + cannot change`). `|>` and `<|` are the
 prelude's pipes (`x |> f` is `f x`, `f <| x` is `f x`), and `>>` and `<<`
 its composition (`f >> g` is `\x -> g (f x)`, and so is `g << f`;
 §11.3.4); their fixity is built in so that a file read alone groups them
-as a program does.
+as a program does **[D-4.8]**.
 
 **Example.** `>>` and `<<` are tighter than every other operator and
 looser only than application, so `3 |> inc >> double` is

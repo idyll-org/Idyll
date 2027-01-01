@@ -1,5 +1,6 @@
 -- spec: §4.9.1
 -- expect: reject parse
+-- divergence: D-4.8 (IdyllBoot)
 infixr 9 >>
 
 inc : Int -> Int
