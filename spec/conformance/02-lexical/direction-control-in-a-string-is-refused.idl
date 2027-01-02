@@ -1,0 +1,5 @@
+-- spec: §2.1.4, §2.13
+-- expect: reject lex
+-- U+202E, which turns the text around, is refused in a string.
+s : String
+s = "a‮b"

@@ -1,0 +1,7 @@
+-- spec: §7.4.1 T-Pi
+-- expect: reject type
+t : Type 1
+t = (a : [0] Type) -> a -> a
+
+u : Type
+u = (a : [0] Type) -> a -> a

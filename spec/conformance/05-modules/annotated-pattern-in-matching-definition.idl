@@ -1,0 +1,7 @@
+-- spec: §5.10.2, §5.12
+-- expect: reject rename
+f : Int -> Int
+f 0 = 0
+f (n : Int) = n
+
+f 1

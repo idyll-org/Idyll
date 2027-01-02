@@ -1,0 +1,8 @@
+-- spec: §11.3.2 El-D-Op, El-D-Backtick; §11.3.3 El-D-SectL, El-D-SectR
+-- expect: value (7, 50, 9, 7, 20) : (Int, Int, Int, Int, Int)
+infixl 7 `times`
+
+times : Int -> Int -> Int
+a `times` b = a * b
+
+(2 `times` 3 + 1, (`times` 10) 5, (- 1) 10, (10 -) 3, (* 2 + 3) 4)

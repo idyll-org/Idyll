@@ -1,0 +1,4 @@
+-- spec: §13.2.4
+-- expect: reject parse
+@cfg(all())
+1 + 1

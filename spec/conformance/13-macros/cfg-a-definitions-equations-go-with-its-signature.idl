@@ -1,0 +1,11 @@
+-- spec: §13.2.4
+-- expect: value "kept" : String
+@cfg(any())
+label : String
+label = "never"
+
+@cfg(not(any()))
+label : String
+label = "kept"
+
+label

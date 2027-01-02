@@ -1,0 +1,6 @@
+-- spec: §3.4 Lay-In
+-- expect: value 2 : Int
+x : Int
+x = let a = 1; b = 2 in b
+
+x

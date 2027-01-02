@@ -1,0 +1,10 @@
+-- spec: §17.6 AX-Switch; §17.7.3 AX-L-Switch (an arm that keeps its scrutinee)
+-- expect: value (Just 3, Just 0)
+orZero : Maybe Int -> Maybe Int
+orZero o =
+  case o of
+    Just x
+      | x > 0 -> o
+    _ -> Just 0
+
+(orZero (Just 3), orZero (Just (0 - 3)))

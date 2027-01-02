@@ -1,0 +1,7 @@
+-- spec: §9.13.2 E-Main
+-- expect: reject effect
+effect Ask where
+  ask : () -> Int
+
+main : () -> () ! Eff
+main () = printInt (ask ())

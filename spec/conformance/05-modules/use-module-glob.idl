@@ -1,0 +1,12 @@
+-- spec: §5.6.1
+-- expect: value 3
+module A where
+  x : Int
+  x = 1
+
+  y : Int
+  y = 2
+
+use A.*
+
+x + y

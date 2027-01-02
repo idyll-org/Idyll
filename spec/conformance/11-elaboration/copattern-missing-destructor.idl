@@ -1,0 +1,10 @@
+-- spec: §11.12.3 El-M-Result
+-- expect: reject coverage
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+ones : Stream Int
+ones.Head = 1
+
+ones.Head

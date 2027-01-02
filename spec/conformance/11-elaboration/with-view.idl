@@ -1,0 +1,29 @@
+-- spec: §11.13 El-M-With; §11.12.3 (dot patterns)
+-- expect: value (2, 1) : (Nat, Nat)
+data Nat = Z | S Nat
+
+use Nat.*
+
+double : Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
+
+data Parity : Nat -> Type where
+  Even : (k : Nat) -> Parity (double k)
+  Odd : (k : Nat) -> Parity (S (double k))
+
+use Parity.*
+
+parity : (n : Nat) -> Parity n
+parity Z = Even Z
+parity (S Z) = Odd Z
+parity (S (S n)) with parity n
+  ... | Even k = Even (S k)
+  ... | Odd k = Odd (S k)
+
+half : Nat -> Nat
+half n with parity n
+  half .(double k) | Even k = k
+  ... | Odd k = k
+
+(half (S (S (S (S Z)))), half (S (S (S Z))))

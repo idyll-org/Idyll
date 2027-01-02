@@ -1,0 +1,10 @@
+-- spec: §10.1.1
+-- expect: value 3
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk, delay, force)
+use Std.Collections.Mut.Array (MArray, marrayNew, marrayFreeze)
+
+one : Thunk (MArray Int) -> Array Int
+one t = marrayFreeze (force t)
+
+arrayLen (one (delay (\u -> marrayNew 3 0)))

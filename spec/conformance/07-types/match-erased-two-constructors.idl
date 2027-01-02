@@ -1,0 +1,5 @@
+-- spec: §7.7.4
+-- expect: reject grade
+choose : (b : [0] Bool) -> Int
+choose True = 1
+choose False = 0

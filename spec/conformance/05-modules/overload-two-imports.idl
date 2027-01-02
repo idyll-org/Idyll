@@ -1,0 +1,14 @@
+-- spec: §5.7
+-- expect: value (3, 2, 3)
+use Maybe.*
+use Box.*
+use Std.Collections.List (length)
+use Std.Collections.Array (length)
+
+data Box = Just Int | Empty
+
+unbox : Box -> Int
+unbox (Just n) = n
+unbox Empty = 0
+
+(unbox (Just 3), length #[1, 2], length #[4; 5; 6])

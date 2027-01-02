@@ -67,8 +67,13 @@ data Val
   | Char Int
   | Bool Bool
   | Unit
-  -- a constructor applied to all its fields: its number, name, tag, fields
-  | Con Int String Int (List Val)
+  -- a constructor applied to all its fields: its number, name, tag, fields,
+  -- whether it is a zero or a successor of a type of natural numbers
+  -- (`ciNat`), which is shown as the number it counts, and whether it is a
+  -- list's `Nil` or `::` (`ciList`), which is shown as its literal is
+  -- written, `#[1, 2]` (a type of the program's own may have a `Nil` of its
+  -- own, which is not)
+  | Con Int String Int (List Val) Bool Bool
   -- a promoted value, `[v]`
   | Box Val
   -- a lambda and the environment it was made in
@@ -317,7 +322,7 @@ fresh p =
 -- A copy of `v` made anew (`idyll-eval`'s `v.as_ref().clone()`): what
 -- holds its own number gets a new one.
 anew : Prog -> Val -> Val ! Mut
-anew p (Con n name tag fields) = Con (fresh p) name tag fields
+anew p (Con n name tag fields nat list) = Con (fresh p) name tag fields nat list
 anew p (Val.Array n items) = Val.Array (fresh p) items
 anew p (Compact n inner region) = Compact (fresh p) inner region
 anew p v = v
@@ -510,7 +515,8 @@ noted p note inner env kont =
 -- (latest first): the value itself once it has them all.
 saturate : Prog -> CtorInfo -> Int -> List Val -> Val ! Mut
 saturate p info seen fields
-  | seen == info.ciParams + info.ciFields = Con (fresh p) info.ciName info.ciTag (Li.reverse fields)
+  | seen == info.ciParams + info.ciFields =
+    Con (fresh p) info.ciName info.ciTag (Li.reverse fields) info.ciNat info.ciList
   | otherwise = Ctor info seen fields
 
 -- Hand a value to the frame that was waiting for it: the handled
@@ -553,7 +559,7 @@ fieldsIf : Prog -> Head -> Val -> Maybe (List Val)
 fieldsIf p (Head.Bool b) (Val.Bool c)
   | b == c = Just Nil
   | otherwise = Nothing
-fieldsIf p (Head.Con u) (Con n name tag fields) =
+fieldsIf p (Head.Con u) (Con n name tag fields nat list) =
   case M.lookup u p.pgCtors of
     Just info
       | info.ciTag == tag -> Just fields
@@ -720,7 +726,7 @@ worldArg v =
     Val.Array n items -> W.Arg.Seq (Li.map worldArg (A.toList items))
     -- a byte, of `writeBytes`'s array
     Word b bits -> W.Arg.Int bits
-    Con n name tag fields ->
+    Con n name tag fields nat list ->
       (case (name, fields) of
         ("Nothing", Nil) -> W.Arg.Opt Nothing
         ("Just", f :: Nil) -> W.Arg.Opt (Just (worldArg f))
@@ -736,7 +742,14 @@ answerValue p answer =
     Answer.Int n -> Val.Int n
     Answer.Bool b -> Val.Bool b
     Answer.Str s -> Str s
-    Answer.Con name tag fields -> Con (fresh p) name tag (Li.map (answerValue p) fields)
+    Answer.Con name tag fields ->
+      -- (the world's answers are Std's data, whose lists are `List`)
+      let list =
+            (case (name, fields) of
+              ("Nil", Nil) -> True
+              ("::", a :: b :: Nil) -> True
+              _ -> False)
+      in Con (fresh p) name tag (Li.map (answerValue p) fields) False list
     Answer.Array items -> Val.Array (fresh p) (A.fromList (Li.map (answerValue p) items))
     Answer.Bytes bytes -> Val.Array (fresh p) (A.fromList (Li.map byte bytes))
 
@@ -756,10 +769,10 @@ stuckIn why = Err (Stuck why)
 
 -- `Pair [a] b`: how a native gives back two things, the first boxed.
 pair : Prog -> Val -> Val -> Val ! Mut
-pair p a b = Con (fresh p) "Pair" 0 (Box a :: b :: Nil)
+pair p a b = Con (fresh p) "Pair" 0 (Box a :: b :: Nil) False False
 
 nothingVal : Prog -> Val ! Mut
-nothingVal p = Con (fresh p) "Nothing" 0 Nil
+nothingVal p = Con (fresh p) "Nothing" 0 Nil False False
 
 -- Where `i` is in an array of `len`, or the error that it is not.
 at : Int -> Int -> Result EvalError Int
@@ -924,7 +937,7 @@ arrayNative p n args =
                     else if n == "arrayToList"
                       then (case arrayOf n a0 of
                         Ok items ->
-                          Ok (toList p (Li.reverse (A.toList items)) (Con (fresh p) "Nil" 0 Nil))
+                          Ok (toList p (Li.reverse (A.toList items)) (Con (fresh p) "Nil" 0 Nil False True))
                         Err e -> Err e)
                       else textNative p n args
 
@@ -960,7 +973,7 @@ clamp lo hi x
 fromList : Prog -> Val -> List Val -> Result EvalError Val ! {Mut, Div}
 fromList p list acc =
   case list of
-    Con n name tag fields
+    Con n name tag fields nat list
       | tag == 0 -> Ok (Val.Array (fresh p) (A.fromList (Li.reverse acc)))
       | tag == 1 ->
         (case fields of
@@ -971,7 +984,7 @@ fromList p list acc =
 -- The elements, last first, put on the front of `tail` one by one.
 toList : Prog -> List Val -> Val -> Val ! {Mut, Div}
 toList p Nil tail = tail
-toList p (x :: rest) tail = toList p rest (Con (fresh p) "::" 1 (x :: tail :: Nil))
+toList p (x :: rest) tail = toList p rest (Con (fresh p) "::" 1 (x :: tail :: Nil) False True)
 
 -- (a count no memory holds stops the program, as an error of its own)
 mostElements : Int
@@ -1117,7 +1130,7 @@ bytesNative p n a0
     case textOf n a0 of
       Ok s ->
         (case bytesFromHex s of
-          Just bs -> Ok (Con (fresh p) "Just" 1 (byteArray p bs :: Nil))
+          Just bs -> Ok (Con (fresh p) "Just" 1 (byteArray p bs :: Nil) False False)
           Nothing -> Ok (nothingVal p))
       Err e -> Err e
   | otherwise = stuckIn ("no native " ++ n)
@@ -1436,7 +1449,7 @@ counted seen new slots stack =
     Nil -> Ok (new, slots)
     v :: rest ->
       (case v of
-        Con n name tag fields
+        Con n name tag fields nat list
           | first seen new n ->
             let held = Li.filter (\(f : Val) -> not (isErased f)) fields
             in counted seen (M.insert n True new) (slots + objectSlots False (Li.length held)) (reversedOnto held rest)
@@ -1487,15 +1500,19 @@ show v =
     Val.Bool b -> Just (if b then "True" else "False")
     Unit -> Just "()"
     Box inner -> mapShown (\(s : String) -> "[" ++ s ++ "]") (show inner)
+    -- a natural number, `55`: its successors counted along it, so that a
+    -- large one needs no deeper a stack than a small one
+    Con n name tag fields True list -> Just (showInt (natCount v 0))
+    -- a list as its literal is written, `#[1, 2]`, as a value of a type of
+    -- lists (`ciList`) and not of another with a `Nil`, as a `Vec`; along
+    -- the list rather than down it
+    Con n name tag fields nat True -> listed Nil v
     -- a pair is a tuple, `(1, True)`, and one nested to the right a
     -- longer one, `(1, 2, 3)`
-    Con n name tag (a :: b :: Nil)
+    Con n name tag (a :: b :: Nil) nat list
       | name == "Pair" -> tupled (a :: Nil) b
-      -- `x :: xs` is written the way it is read, along the list rather
-      -- than down it
-      | name == "::" -> listed (a :: Nil) b
       | otherwise -> applied name (a :: b :: Nil)
-    Con n name tag fields -> applied name fields
+    Con n name tag fields nat list -> applied name fields
     -- `#[1; 2]`, as one is written
     Val.Array n items ->
       (case allShown (A.toList items) Nil of
@@ -1504,6 +1521,11 @@ show v =
         Just shown -> Just ("#[" ++ S.join "; " shown ++ "]")
         Nothing -> Nothing)
     _ -> Nothing
+
+-- How many successors a natural number is, counted from `k`.
+natCount : Val -> Int -> Int ! Div
+natCount (Con n name tag (pred :: Nil) True list) k = natCount pred (k + 1)
+natCount v k = k
 
 mapShown : (String -> String) -> Maybe String -> Maybe String
 mapShown f (Just s) = Just (f s)
@@ -1516,20 +1538,21 @@ allShown (v :: rest) acc =
     Just s -> allShown rest (s :: acc)
     Nothing -> Nothing
 
--- A field: one that is itself an application is parenthesised, and a list
--- is one, `Just ("a" :: Nil)`.
+-- A field: one that is itself an application is parenthesised, but for a
+-- tuple or a list, `Just (Ok 1)`, `Just #["a"]`.
 atom : Val -> Maybe String ! Div
 atom v =
   case v of
-    Con n name tag (f :: fs)
-      | name != "Pair" -> mapShown (\(s : String) -> "(" ++ s ++ ")") (show v)
+    Con n name tag (f :: fs) nat list
+      | name != "Pair" and not nat and not list ->
+        mapShown (\(s : String) -> "(" ++ s ++ ")") (show v)
       | otherwise -> show v
     _ -> show v
 
 tupled : List Val -> Val -> Maybe String ! Div
 tupled items rest =
   case rest of
-    Con n name tag (a :: b :: Nil)
+    Con n name tag (a :: b :: Nil) nat list
       | name == "Pair" -> tupled (a :: items) b
       | otherwise -> tupleOf (rest :: items)
     _ -> tupleOf (rest :: items)
@@ -1543,23 +1566,13 @@ tupleOf items =
 listed : List Val -> Val -> Maybe String ! Div
 listed items rest =
   case rest of
-    Con n name tag (a :: b :: Nil)
-      | name == "::" -> listed (a :: items) b
-      | otherwise -> listOf items rest
-    _ -> listOf items rest
-
-listOf : List Val -> Val -> Maybe String ! Div
-listOf items rest =
-  case (allAtoms (Li.reverse items) Nil, show rest) of
-    (Just shown, Just last) -> Just (S.join " :: " (Li.append shown (last :: Nil)))
+    Con n name tag (a :: b :: Nil) nat True -> listed (a :: items) b
+    Con n name tag Nil nat True ->
+      (case allShown (Li.reverse items) Nil of
+        Just shown -> Just ("#[" ++ S.join ", " shown ++ "]")
+        Nothing -> Nothing)
+    -- (a list ended by something else has nothing to show)
     _ -> Nothing
-
-allAtoms : List Val -> List String -> Maybe (List String) ! Div
-allAtoms Nil acc = Just (Li.reverse acc)
-allAtoms (v :: rest) acc =
-  case atom v of
-    Just s -> allAtoms rest (s :: acc)
-    Nothing -> Nothing
 
 -- A constructor and its fields; what is not there at run time, as a
 -- pattern leaves it out, is `_`.

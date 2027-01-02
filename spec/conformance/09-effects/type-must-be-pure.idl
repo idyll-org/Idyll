@@ -1,0 +1,13 @@
+-- spec: §9.11.3 E-PureType
+-- expect: reject effect
+count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+
+use IEq.*
+
+(IRefl : IEq (count 1) 0)

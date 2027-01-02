@@ -72,6 +72,10 @@ fn run_here(p: &Program, fuel: usize) -> (String, Outcome) {
 #[derive(Clone)]
 enum V<'p> {
     Num(Number),
+    /// a big integer, held as a `ptr`: the runtimes' grows without limit,
+    /// this one as far as an `i128` goes, and a run that goes past stops,
+    /// saying so (see `lower::nats`)
+    Big(i128),
     Bool(bool),
     Char(char),
     Unit,
@@ -135,7 +139,8 @@ impl<'p> V<'p> {
                 }
                 V::Cell(_) => return Err(refused("a Ref")),
                 V::Object(..) | V::Resume(_) => return Err(refused("a function")),
-                V::Num(_) | V::Bool(_) | V::Char(_) | V::Unit | V::Str(_) | V::Desc(_) => {}
+                // (a big integer as small as this one's is held in a word)
+                V::Num(_) | V::Big(_) | V::Bool(_) | V::Char(_) | V::Unit | V::Str(_) | V::Desc(_) => {}
             }
         }
         r.seen.extend(new);
@@ -564,6 +569,40 @@ impl<'p> Machine<'p> {
             Ok(Gave::Text(t)) => Ok(Str(t.into())),
             Err(why) => Err(Outcome::Stopped(why)),
         };
+        // a big integer, beside another or an `Int`
+        let big = |v: &V<'p>| match v {
+            Big(n) => Some(*n),
+            Num(Number::Int(n)) => Some(i128::from(*n)),
+            _ => None,
+        };
+        if op == "toBig" {
+            return match args.as_slice() {
+                [Num(Number::Int(n))] => Ok(Big(i128::from(*n))),
+                _ => Err(bad()),
+            };
+        }
+        if let (true, [a, b]) = (args.iter().any(|a| matches!(a, Big(_))), args.as_slice()) {
+            let (Some(a), Some(b)) = (big(a), big(b)) else { return Err(bad()) };
+            let past = || Outcome::Unsupported(format!("`{op}` of big integers past an i128"));
+            let zero = |what: &str| Outcome::Stopped(format!("{what} by zero"));
+            return match op {
+                "add" => a.checked_add(b).map(Big).ok_or_else(past),
+                "sub" => a.checked_sub(b).map(Big).ok_or_else(past),
+                "mul" => a.checked_mul(b).map(Big).ok_or_else(past),
+                "div" if b == 0 => Err(zero("division")),
+                "mod" if b == 0 => Err(zero("modulo")),
+                "div" => a.checked_div(b).map(Big).ok_or_else(past),
+                "mod" => a.checked_rem(b).map(Big).ok_or_else(past),
+                "eq" => Ok(Bool(a == b)),
+                "lt" => Ok(Bool(a < b)),
+                _ => Err(bad()),
+            };
+        }
+        match (op, args.as_slice()) {
+            ("toInt", [Big(n)]) => return Ok(int(*n as i64)),
+            ("display", [Big(n)]) => return Ok(Str(n.to_string().into())),
+            _ => {}
+        }
         // (an `Int`'s arithmetic is the machine's, which `num` leaves to
         // whoever has it)
         if let Some([Number::Int(a), Number::Int(b)]) = numbers.as_deref() {
@@ -577,6 +616,11 @@ impl<'p> Machine<'p> {
                 "mod" => Some(int(if b == 0 { return Err(zero()) } else { a.wrapping_rem(b) })),
                 "eq" => Some(Bool(a == b)),
                 "lt" => Some(Bool(a < b)),
+                // (the prelude's `intNe`, `intLe` and `intGe`, which the
+                // lowering makes these, `int_comparison`)
+                "ne" => Some(Bool(a != b)),
+                "le" => Some(Bool(a <= b)),
+                "ge" => Some(Bool(a >= b)),
                 _ => None,
             };
             if let Some(v) = got {

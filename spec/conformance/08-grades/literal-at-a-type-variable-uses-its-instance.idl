@@ -1,0 +1,6 @@
+-- spec: §8.11
+-- expect: reject grade
+zero : {n : Type} -> {auto d : [0] Integer n} -> n
+zero = 0
+
+(zero : Int)

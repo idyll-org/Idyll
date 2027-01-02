@@ -1,0 +1,8 @@
+-- spec: §11.13 El-M-With (the equations under a `with` cover its cases among themselves)
+-- expect: reject coverage
+f : Bool -> Int
+f b with b
+  ... | True = 1
+f b = 0
+
+f True

@@ -1,0 +1,6 @@
+-- spec: §11.6.2 (size)
+-- expect: reject type
+id : {a : Type} -> a -> a
+id x = x
+
+id Type

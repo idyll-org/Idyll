@@ -1,0 +1,8 @@
+-- spec: §8.10.2 G-LinDefault
+-- expect: reject grade
+use Std.Collections.Mut.Array (MArray, new, freeze)
+
+drop : (m : MArray Int) -> Int
+drop m = 0
+
+0

@@ -1,0 +1,5 @@
+-- spec: §13.6.4 §13.6.1
+-- expect: value "f (x + 1)" : String
+use Std.Macro (quote, spaced)
+
+spaced quote! { f (x + 1) }

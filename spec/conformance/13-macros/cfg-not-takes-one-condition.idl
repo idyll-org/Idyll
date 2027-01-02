@@ -1,0 +1,7 @@
+-- spec: §13.2.3 M-Cfg-NotArity
+-- expect: reject parse
+@cfg(not(all(), any()))
+x : Int
+x = 1
+
+0

@@ -1,0 +1,14 @@
+-- spec: §12.5.2 R-Let (top-level definitions); §12.7.5 steps
+-- expect: value 21
+-- (`big` costs about three million steps: computed three times it would
+-- not finish within the reference interpreter's 5 000 000)
+@terminating
+spin : Int -> Int
+spin n
+  | n == 0 = 7
+  | otherwise = spin (n - 1)
+
+big : Int
+big = spin 100000
+
+big + big + big

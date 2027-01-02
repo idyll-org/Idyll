@@ -1,0 +1,9 @@
+-- spec: §13.5.4
+-- expect: value #[(1, 4), (2, 5)] : List (Int, Int)
+macro zip where
+  ($($a:tt),* ; $($b:tt),*) => #[$(($a, $b)),*]
+
+xs : List (Int, Int)
+xs = zip!(1, 2 ; 4, 5, 6)
+
+xs

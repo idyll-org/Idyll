@@ -1,0 +1,5 @@
+-- spec: §11.16.2 El-Num-Inst
+-- expect: reject type
+use Std.Num.Nat (Nat)
+
+(-1 : Nat)

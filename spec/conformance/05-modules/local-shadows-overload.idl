@@ -1,0 +1,13 @@
+-- spec: §5.8
+-- expect: value 6
+module A where
+  @pub
+  f : Int
+  f = 1
+
+use A (f)
+
+h : Int -> Int
+h f = f + 1
+
+h 5

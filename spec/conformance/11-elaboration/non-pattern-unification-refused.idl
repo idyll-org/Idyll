@@ -1,0 +1,6 @@
+-- spec: §11.6.3; §11.6.4
+-- expect: reject type
+f : (b : [0] Int -> Type) -> b 0 -> Int
+f b x = 1
+
+f _ 5

@@ -93,6 +93,7 @@ use Std.Bool (not)
 -- percent-escapes and all. Its fields are read `r.path`, or
 -- `Request.headers r` where a `Response` is in scope too.
 @pub
+@derive(Debug)
 record Request = {
   method : String,
   path : String,
@@ -103,6 +104,7 @@ record Request = {
 
 -- What a server answered.
 @pub
+@derive(Debug)
 record Response = { status : Int, headers : Vector (String, String), body : Array UInt8 }
 
 -- The headers of a request, and of a response, from any module.
@@ -273,6 +275,7 @@ classOf status
 -- `maxConnections` connections at once, 0 for as many as come; a client
 -- makes one and pays it no heed.
 @pub
+@derive(Debug)
 record Limits = { maxHead : Int, maxBody : Int, timeout : Int, maxConnections : Int }
 
 -- A head of up to 64 KiB, a body of up to 1 MiB, 30 seconds a read, and
@@ -775,14 +778,13 @@ allOf name headers = V.map snd (V.filter (named (S.toLower name)) headers)
 -- The options of every `Connection` header, in lower case: a list, so that
 -- `keep-alive, close` says `close`.
 connectionOptions : Vector (String, String) -> Vector String
-connectionOptions headers =
-  headers |> allOf "Connection" |> V.concatMap optionsOf |> V.filter nonEmpty
+connectionOptions = allOf "Connection" >> V.concatMap optionsOf >> V.filter nonEmpty
 
 nonEmpty : String -> Bool
 nonEmpty t = not (S.isEmpty t)
 
 optionsOf : String -> Vector String
-optionsOf v = v |> S.split "," |> L.map lowerTrimmed |> V.fromList
+optionsOf = S.split "," >> L.map lowerTrimmed >> V.fromList
 
 lowerTrimmed : String -> String
 lowerTrimmed t = S.toLower (S.trim t)
@@ -994,7 +996,7 @@ bodiless method status = method == "HEAD" or status < 200 or status == 204 or st
 -- --- writing -----------------------------------------------------------------
 
 headLines : Vector (String, String) -> String
-headLines headers = headers |> V.map headLine |> V.toList |> S.concatAll
+headLines = V.map headLine >> V.toList >> S.concatAll
 
 headLine : (String, String) -> String
 headLine (n, v) = n ++ ": " ++ v ++ "\r\n"
@@ -1309,6 +1311,7 @@ tlsStream lim plain certificate key handler =
 -- (`http://user:pw@host/`) is refused: this client sends neither, and the
 -- name before the `@` is no part of the host.
 @pub
+@derive(Debug)
 record Url = { scheme : String, host : String, port : Int, target : String }
 
 @pub
@@ -1480,7 +1483,7 @@ requestHead method u headers body
     all = V.append own headers
 
 clients : (String, String) -> Bool
-clients h = h |> fst |> S.toLower |> hopByHop
+clients = fst >> S.toLower >> hopByHop
 
 sendRequest : Limits -> String -> Url -> String -> Array UInt8 -> Result String Response ! {Net | e}
 sendRequest lim method u head body =

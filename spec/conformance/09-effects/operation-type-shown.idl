@@ -1,0 +1,7 @@
+-- spec: §9.2.3 E-Op
+-- expect: accept
+effect Store where
+  store : Int -> Int -> ()
+
+put2 : () -> () ! Store
+put2 u = store 1 2

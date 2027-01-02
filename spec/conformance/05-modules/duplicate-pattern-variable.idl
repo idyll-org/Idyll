@@ -1,0 +1,6 @@
+-- spec: §5.10.3
+-- expect: reject rename
+f : Int -> Int -> Int
+f x x = x
+
+f 1 2

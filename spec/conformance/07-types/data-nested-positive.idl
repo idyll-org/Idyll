@@ -1,0 +1,13 @@
+-- spec: §6.9.3 T-Pos-Nested, §6.9.5
+-- expect: value 3 : Int
+data Rose a = Node a (List (Rose a))
+use Rose.*
+
+size : Rose Int -> Int
+size (Node x kids) = 1 + sizes kids
+
+sizes : List (Rose Int) -> Int
+sizes Nil = 0
+sizes (r :: rs) = size r + sizes rs
+
+size (Node 1 (Node 2 Nil :: Node 3 Nil :: Nil))

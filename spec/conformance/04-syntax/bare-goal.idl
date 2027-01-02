@@ -1,0 +1,7 @@
+-- spec: §4.5.13
+-- expect: value 1
+-- divergence: D-4.3
+f : Int -> Int
+f x = ?
+
+1

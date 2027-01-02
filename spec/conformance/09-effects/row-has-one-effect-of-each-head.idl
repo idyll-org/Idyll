@@ -1,0 +1,9 @@
+-- spec: §9.3.4 E-RowHead
+-- expect: reject type
+effect St (s : Type) where
+  get : () -> s
+
+f : () -> Int ! {St Int, St String}
+f u = 3
+
+0

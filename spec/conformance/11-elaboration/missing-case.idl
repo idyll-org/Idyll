@@ -1,0 +1,7 @@
+-- spec: §11.12.3 El-M-Absurd (missing cases); §11.12.7
+-- expect: reject coverage
+both : Bool -> Bool -> Int
+both True True = 1
+both False _ = 0
+
+both True True

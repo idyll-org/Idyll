@@ -61,6 +61,67 @@ fn eval_cells_run_against_the_code_and_each_other_and_the_prompt_sees_the_code()
     assert!(matches!(next(&from), Reply::Answered { said, .. } if said.contains("twice")));
 }
 
+/// A natural number an eval cell comes to is written as the number it is,
+/// `55 : Nat`, and not as fifty-five `S`s round a `Z`.
+#[test]
+fn an_eval_cell_writes_a_nat_as_a_number() {
+    let book = "# Fibonacci\n\n```idyll\nfib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n```\n\n```idyll eval\nfib 10\n```\n\n```idyll eval\n(fib 0, Just (fib 20))\n```\n";
+    let nb = Notebook::new(Path::new("Fibonacci.lidl"), book.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    match next(&from) {
+        Reply::Loaded { generation: 1, errors, problems, .. } => assert_eq!(errors, 0, "{problems}"),
+        _ => panic!("a load"),
+    }
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { said: s, .. } => said.push(s),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said, ["55 : Nat", "(0, Just 6765) : (Nat, Maybe Nat)"]);
+    // and so does the prompt
+    to.send(Request::Prompt { entry: "fib 12".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "144 : Nat"));
+}
+
+/// An answer whose type has a `Debug` instance is written by it: a `BigInt`
+/// as the number it is, not its limbs, and a list as its literal.
+#[test]
+fn an_eval_cell_writes_a_big_integer_in_decimal_and_a_list_as_its_literal() {
+    let book = "# Fibonacci\n\n```idyll\nuse Std.Num.BigInt (BigInt)\n\nfib : Int -> BigInt\nfib n = go n 0 1\n  where\n    go : Int -> BigInt -> BigInt -> BigInt\n    go k a b\n      | k <= 0 = a\n      | otherwise = go (k - 1) b (a + b)\n```\n\n```idyll eval\nfib 100\n```\n\n```idyll eval\n#[fib 1, fib 2, fib 3]\n```\n";
+    let nb = Notebook::new(Path::new("Fibonacci.lidl"), book.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    match next(&from) {
+        Reply::Loaded { generation: 1, errors, problems, .. } => assert_eq!(errors, 0, "{problems}"),
+        _ => panic!("a load"),
+    }
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { said: s, .. } => said.push(s),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said, ["354224848179261915075 : BigInt", "#[1, 1, 2] : List BigInt"]);
+    // and so does the prompt
+    to.send(Request::Prompt { entry: "Just (fib 90)".into() }).expect("sent");
+    match next(&from) {
+        Reply::Answered { said, .. } => assert_eq!(said, "Just 2880067194370816120 : Maybe BigInt"),
+        _ => panic!("an answer"),
+    }
+}
+
 #[test]
 fn what_is_wrong_with_the_code_is_said_at_the_notebooks_own_lines() {
     let nb = Notebook::new(Path::new("Broken.lidl"), "# Broken\n\nProse.\n\n```idyll\nx : Int\nx = \"no\"\n```\n".to_string());
@@ -186,6 +247,72 @@ fn hover_and_go_to_definition_ask_the_language_server_in_process() {
             assert!(place.path.ends_with("Num/Int.idl"), "{place:?}");
         }
         Reply::Definition { ask: 4, place: None, why } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+}
+
+/// What the finder would find of `name`, after `code`, for `Ctrl-g` there.
+fn sought(code: &str, name: &str) -> idyll::finder::Sought {
+    let checked = idyllic::pipeline::check(code, &OPTS);
+    let decls = idyll::find::Decl::all(&checked.declarations, &|ty| idyll::find::bare(code, ty));
+    let d = decls.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("{name} is found"));
+    idyll::finder::Sought::of(d)
+}
+
+#[test]
+fn ctrl_g_in_the_finder_finds_where_a_declaration_is_defined() {
+    let (to, from) = worker::start(OPTS);
+    let text_at = |place: &worker::Place| std::fs::read_to_string(&place.path).unwrap_or_else(|e| panic!("{place:?}: {e}"));
+    // Std's, in its module written out, on the name
+    to.send(Request::Locate { ask: 1, path: "Language.lidl".into(), text: LANG.into(), sought: sought("", "Std.Collections.List.length") }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 1, place: Some(place), .. } => {
+            assert!(!place.here, "{place:?}");
+            assert!(place.path.ends_with("Collections/List.idl"), "{place:?}");
+            let text = text_at(&place);
+            assert!(text[place.at..].starts_with("length"), "{place:?}: {:?}", &text[place.at..(place.at + 30).min(text.len())]);
+            assert_eq!(text[..place.at].matches('\n').count() + 1, place.line);
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // the prelude's
+    to.send(Request::Locate { ask: 2, path: "Language.lidl".into(), text: LANG.into(), sought: sought("", "showInt") }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 2, place: Some(place), .. } => {
+            let text = text_at(&place);
+            assert!(text[place.at..].starts_with("showInt"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // the notebook's own, in the notebook
+    let mut own = sought("data Nat = Z | S Nat\n\nuse Nat.*\n\nnext : Nat -> Nat\nnext n = S n\n", "next");
+    own.location = Some(("Language.lidl".into(), 9));
+    to.send(Request::Locate { ask: 3, path: "Language.lidl".into(), text: LANG.into(), sought: own.clone() }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 3, place: Some(place), .. } => {
+            assert!(place.here, "{place:?}");
+            assert!(LANG[place.at..].starts_with("next : Nat"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
+        _ => panic!("a definition"),
+    }
+    // one entered at the prompt has no file
+    own.location = None;
+    to.send(Request::Locate { ask: 4, path: "Language.lidl".into(), text: LANG.into(), sought: own }).expect("sent");
+    assert!(matches!(next(&from), Reply::Definition { ask: 4, place: None, why } if why.contains("entered at the prompt")));
+    // one the finder has no place for is found as the language server
+    // finds a name: an operator, a trait's method
+    let divide = sought("", "Std.Ops.Divide./");
+    assert!(divide.location.is_none(), "the finder has a place for it now: {divide:?}");
+    to.send(Request::Locate { ask: 5, path: "Language.lidl".into(), text: LANG.into(), sought: divide }).expect("sent");
+    match next(&from) {
+        Reply::Definition { ask: 5, place: Some(place), .. } => {
+            assert!(place.path.ends_with("Ops.idl") || place.path.ends_with("Ops/Divide.idl"), "{place:?}");
+            assert!(text_at(&place)[place.at..].starts_with('/') || text_at(&place)[place.at..].starts_with("(/)"), "{place:?}");
+        }
+        Reply::Definition { place: None, why, .. } => panic!("no definition: {why}"),
         _ => panic!("a definition"),
     }
 }
@@ -336,6 +463,45 @@ fn a_new_notebook_is_made_with_a_heading_of_one_line() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A link put at the notebook's path since it was opened is not read: the
+/// notebook keeps what it has, and nothing of the file the link names gets
+/// into it (to be saved into the package).
+#[cfg(unix)]
+#[test]
+fn a_notebook_is_not_read_again_through_a_link_put_in_its_place() {
+    let dir = scratch("reload");
+    let package = hostile(&dir);
+    std::fs::write(dir.join("victim.txt"), "victim\n").expect("written");
+    let path = package.join("notebooks/Notes.lidl");
+    let mut nb = Notebook::open(&path).expect("made");
+    let text = nb.text.clone();
+    std::fs::remove_file(&path).expect("removed");
+    std::os::unix::fs::symlink("../../../../victim.txt", &path).expect("linked");
+    assert!(!nb.reload(), "a link is not the notebook changed");
+    assert_eq!(nb.text, text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lesson's or the tour's notebook, written the first time it is opened,
+/// is not written through a link that is where it goes.
+#[cfg(unix)]
+#[test]
+fn a_lesson_and_a_section_of_the_tour_are_not_written_through_a_link() {
+    use idyll::notebook::{learn, tour};
+    let dir = scratch("first-time");
+    for (n, lesson) in learn::course().lessons.iter().enumerate().take(1) {
+        std::os::unix::fs::symlink("victim.txt", dir.join(&lesson.file)).expect("linked");
+        let path = learn::open_in(&dir, n).expect("a path");
+        assert!(Notebook::open(&path).is_err(), "a link is refused");
+    }
+    let section = idyll::tour::STEPS[0].section;
+    std::os::unix::fs::symlink("victim.txt", dir.join(tour::file(section))).expect("linked");
+    let path = tour::open_in(&dir, section).expect("a path");
+    assert!(Notebook::open(&path).is_err(), "a link is refused");
+    assert!(!dir.join("victim.txt").exists(), "nothing was written through either link");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Saving replaces whatever is at the notebook's path, a link put there
 /// since it was opened included, and never writes through it.
 #[cfg(unix)]
@@ -354,4 +520,31 @@ fn saving_a_notebook_replaces_a_link_rather_than_writing_through_it() {
     assert!(std::fs::symlink_metadata(&path).expect("there").file_type().is_file(), "the link was replaced");
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "# Notes\n\nMore.\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_error_in_one_declaration_leaves_the_rest_of_the_code_to_the_eval_cells_and_the_prompt() {
+    // `fib` checks, `oops` does not: a cell that uses `fib` still runs, and
+    // one that uses `oops` is told why it is not there
+    let text = "# Fib\n\n```idyll\nfib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n```\n\n```idyll\noops : Int\noops = \"no\"\n```\n\n```idyll eval\nfib 10\n```\n\n```idyll eval\noops + 1\n```\n";
+    let nb = Notebook::new(Path::new("Fib.lidl"), text.to_string());
+    let (to, from) = worker::start(OPTS);
+    to.send(load(&nb, 1)).expect("sent");
+    assert!(matches!(next(&from), Reply::Loaded { errors: 1, .. }), "the error is still said");
+    let cells = nb.runs().into_iter().map(|i| RunCell { cell: i, text: nb.cell_text(i).to_string(), hash: nb.hash(i), run: true }).collect();
+    to.send(Request::Run { generation: 1, cells }).expect("sent");
+    let mut said = Vec::new();
+    loop {
+        match next(&from) {
+            Reply::Running { .. } => {}
+            Reply::Ran { cell, said: s, .. } => said.push((cell, s)),
+            Reply::Done { generation: 1 } => break,
+            _ => panic!("a run"),
+        }
+    }
+    assert_eq!(said[0], (2, "55 : Int".to_string()));
+    assert!(said[1].1.contains("left out") && said[1].1.contains("oops : Int"), "{}", said[1].1);
+    // the prompt has `fib` too
+    to.send(Request::Prompt { entry: "fib 10".into() }).expect("sent");
+    assert!(matches!(next(&from), Reply::Answered { said, .. } if said == "55 : Int"));
 }

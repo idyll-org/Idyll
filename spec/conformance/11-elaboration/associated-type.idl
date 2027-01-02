@@ -1,0 +1,21 @@
+-- spec: §11.8.1 El-D-Trait (associated types)
+-- expect: value 5 : Int
+trait Container (c : Type) where
+  Elem : Type
+  empty : c
+  insert : Elem -> c -> c
+  toList : c -> List Elem
+
+instance Container (List Int) where
+  Elem = Int
+  empty = Nil
+  insert x xs = x :: xs
+  toList xs = xs
+
+firstOr : {c : Type} -> {auto d : Container c} -> Elem c -> c -> Elem c
+firstOr d xs =
+  case toList xs of
+    Nil -> d
+    x :: rest -> x
+
+firstOr 0 (insert 5 (empty : List Int))

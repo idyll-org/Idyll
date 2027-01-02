@@ -1,0 +1,6 @@
+-- spec: §7.7.5, §7.9.2
+-- expect: accept
+data Void
+
+absurd : {a : Type} -> (v : [0] Void) -> a
+absurd v impossible

@@ -1,0 +1,4 @@
+-- spec: §2.9.3, §2.13
+-- expect: reject lex
+s : String
+s = "\u00e"

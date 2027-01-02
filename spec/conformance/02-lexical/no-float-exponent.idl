@@ -1,0 +1,5 @@
+-- spec: §2.8.3
+-- expect: reject rename
+-- `1.5e3` is the literal `1.5` and the name `e3`.
+x : Float
+x = 1.5e3

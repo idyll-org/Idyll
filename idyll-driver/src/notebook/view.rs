@@ -31,11 +31,12 @@
 //! the IR viewer ([`crate::viewer`], `Space i` and `:ir`), or floats over
 //! the notebook when the screen has no room for it beside.
 
-use super::doc::{Notebook, Piece};
-use super::editor::{CellEditor, Edit, Mode};
+use super::doc::{self, Notebook, Piece};
+use super::editor::{CellEditor, Edit, Keys, Mode};
 use super::learn::{self, Answer};
 use super::paint::{self, coloured};
 use super::prompt::{Prompt, Said};
+use super::source::{Source, SourceKey};
 use super::tactic;
 use super::tour;
 use super::library::{deletable, file_name, Bin};
@@ -124,6 +125,20 @@ pub struct Step {
     /// the notebook was deleted, and where it went, to say on the start
     /// screen, which takes its place
     pub deleted: Option<String>,
+    /// another notebook open to go to, or this one to close (`g n`, `g p`,
+    /// `:bc`)
+    pub buffer: Option<BufferMove>,
+}
+
+/// Where to go among the notebooks open (see [`super::buffers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferMove {
+    /// `g n`, `:bn`
+    Next,
+    /// `g p`, `:bp`
+    Previous,
+    /// `:bc`
+    Close,
 }
 
 pub struct View {
@@ -229,6 +244,22 @@ pub struct View {
     /// whether the cursor's line is to be scrolled to the top at the next
     /// frame (a step of the tour gone to)
     to_top: bool,
+    /// the notebooks open (this one with them), in order, and which is
+    /// this one: what `Space b` chooses from and the header counts
+    buffers: (Vec<PathBuf>, usize),
+    /// what `y` copied in another notebook, for this one's `p`, until the
+    /// cursor is in a piece here
+    carried: Option<String>,
+    /// whose keys the editor has: `keys = "..."` in `config.toml`, vim's
+    /// unless it says Helix's (the tests here are in Helix's keys, which
+    /// they were written in, unless they say otherwise)
+    keys: Keys,
+    /// the cells `Space c d` took out, the last last: where each was, and
+    /// its text, for `Space c u` to put back
+    deleted_cells: Vec<(usize, String)>,
+    /// `j` past the last line: scroll to the end of the notebook at the next
+    /// frame
+    scroll_to_end: bool,
     /// what the course said last (a check's verdict, a hint), shown above
     /// the prompt in place of the last entry's answer
     note: Option<(String, String)>,
@@ -291,8 +322,13 @@ pub struct View {
     goal_chosen: usize,
     /// proof search's picker, while it is open
     found: Option<Found>,
-    /// a notebook to open in place of this one, found by go to definition
-    open: Option<PathBuf>,
+    /// a file to open beside this one, found by go to definition, and the
+    /// line to go to in it (a notebook opens at its start)
+    open: Option<(PathBuf, Option<usize>)>,
+    /// the file open here to be read, when this is a source buffer rather
+    /// than a notebook (its notebook then stands in, empty, and is never
+    /// saved)
+    source: Option<Source>,
     plain: bool,
 }
 
@@ -411,6 +447,11 @@ impl View {
             try_ran: None,
             try_running: 0,
             to_top: false,
+            buffers: (Vec::new(), 0),
+            carried: None,
+            keys: if cfg!(test) { Keys::Helix } else { Keys::from_config() },
+            deleted_cells: Vec::new(),
+            scroll_to_end: false,
             note: None,
             goals: Vec::new(),
             proof: None,
@@ -441,16 +482,51 @@ impl View {
             goal_chosen: 0,
             found: None,
             open: None,
+            source: None,
             plain: std::env::var_os("NO_COLOR").is_some(),
         };
         view.open_near(0, Mode::Normal);
         view
     }
 
+    /// A source buffer: `source`, a file of code, open to be read beside
+    /// the notebooks, in the package `package` (what its prompt sees).
+    pub fn of_source(source: Source, package: Option<PathBuf>) -> View {
+        let mut view = View::new(Notebook::stand_in(&source.path), package);
+        view.source = Some(source.with_keys(view.keys));
+        view
+    }
+
+    /// The file open here: the notebook's, or a source buffer's.
+    pub fn path(&self) -> &Path {
+        self.source.as_ref().map_or(&self.notebook.path, |s| &s.path)
+    }
+
+    /// Whether this is a source buffer, a file open to be read.
+    pub fn is_source(&self) -> bool {
+        self.source.is_some()
+    }
+
+    /// In a source buffer, the cursor on line `line` (one-based), marked.
+    pub fn go_to_line(&mut self, line: usize) {
+        if let Some(s) = self.source.as_mut() {
+            s.go_to_line(line);
+            self.focus = Focus::Edit;
+        }
+    }
+
+    /// Read the file again if another editor changed it: whether it had.
+    pub fn reload_file(&mut self) -> bool {
+        match self.source.as_mut() {
+            Some(s) => s.reload(),
+            None => self.notebook.reload(),
+        }
+    }
+
     /// With `tree` as its file tree, shown or not, the notebook chosen in
     /// it: a notebook opened from another one keeps the tree as it was.
     pub fn with_tree(mut self, mut tree: Tree, shown: bool) -> Self {
-        tree.reveal(&self.notebook.path);
+        tree.reveal(self.path());
         self.tree = Some(tree);
         self.tree_shown = shown;
         self
@@ -467,6 +543,99 @@ impl View {
         self.tree.take().map(|t| (t, shown))
     }
 
+    /// What `y` copied here, to go on to another notebook's `p`.
+    pub fn take_register(&mut self) -> String {
+        if let Some(s) = self.source.as_mut() {
+            let here = s.take_register();
+            return if here.is_empty() { self.carried.take().unwrap_or_default() } else { here };
+        }
+        let here = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
+        if here.is_empty() { self.carried.take().unwrap_or_default() } else { here }
+    }
+
+    /// Whose keys the editor has.
+    pub fn keys(&self) -> Keys {
+        self.keys
+    }
+
+    /// Take `keys` as the editor's keys.
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.keys = keys;
+        if let Some(e) = self.editor.as_mut() {
+            e.set_keys(keys);
+        }
+        if let Some(s) = self.source.as_mut() {
+            s.set_keys(keys);
+        }
+    }
+
+    /// The view with `keys` as the editor's keys.
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.set_keys(keys);
+        self
+    }
+
+    /// `config.toml` read again, when it changed: its keys taken, and
+    /// said if they changed.
+    pub fn reload_keys(&mut self) {
+        self.use_keys(Keys::from_config());
+    }
+
+    /// `keys` taken as the editor's keys, the editor open too, and said if
+    /// they changed.
+    pub fn use_keys(&mut self, keys: Keys) {
+        if keys != self.keys {
+            self.set_keys(keys);
+            self.say(format!("the editor has {}'s keys now", keys.name()));
+        }
+    }
+
+    /// What `y` copied in another notebook, for `p` here.
+    pub fn give_register(&mut self, register: String) {
+        if register.is_empty() {
+            return;
+        }
+        if let Some(s) = self.source.as_mut() {
+            s.set_register(register);
+            return;
+        }
+        match self.editor.as_mut() {
+            Some(e) => e.set_register(register),
+            None => self.carried = Some(register),
+        }
+    }
+
+    /// The notebooks open, this one among them at `at`.
+    pub fn set_buffers(&mut self, paths: Vec<PathBuf>, at: usize) {
+        self.buffers = (paths, at);
+    }
+
+    /// Whether cells are running, whose outputs are this notebook's to
+    /// write.
+    pub fn running(&self) -> bool {
+        self.running.is_some() || !self.queued.is_empty()
+    }
+
+    /// Whether this is a lesson or the tour, whose notebooks follow one
+    /// another in place of each other rather than as buffers.
+    pub fn guided(&self) -> bool {
+        self.lesson.is_some() || self.tour.is_some()
+    }
+
+    /// `Space b`: a picker of the notebooks open.
+    fn pick_buffer(&mut self) {
+        let (paths, _) = &self.buffers;
+        if paths.len() < 2 {
+            self.message = "this is the only notebook open: Space f opens another beside it".into();
+            return;
+        }
+        // (each shown from the folder they are all in)
+        let mut root = paths[0].parent().map(Path::to_path_buf).unwrap_or_default();
+        while !paths.iter().all(|p| p.starts_with(&root)) && root.pop() {}
+        let files = paths.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect();
+        self.picker = Some(Picker::of(&root, files, "Notebooks open"));
+    }
+
     /// Whether the file tree is on the screen.
     pub fn tree_shown(&self) -> bool {
         self.tree_shown && self.tree.is_some()
@@ -477,6 +646,9 @@ impl View {
     fn project(&self) -> PathBuf {
         if let Some(t) = &self.tree {
             return t.root.clone();
+        }
+        if let Some(s) = &self.source {
+            return super::tree::surroundings(&s.path).0;
         }
         if let Some(p) = &self.package {
             return p.clone();
@@ -497,10 +669,12 @@ impl View {
             return;
         }
         let root = self.project();
-        let tree = self.tree.get_or_insert_with(|| Tree::new(&root));
+        let label = self.source.as_ref().and_then(|s| super::tree::surroundings(&s.path).1);
+        let tree = self.tree.get_or_insert_with(|| Tree::new(&root).labelled(label));
         // (files may have come and gone since it was last shown)
         tree.refresh();
-        tree.reveal(&self.notebook.path);
+        let path = self.source.as_ref().map_or(&self.notebook.path, |s| &s.path).clone();
+        tree.reveal(&path);
         self.tree_shown = true;
         self.focus = Focus::Tree;
     }
@@ -508,12 +682,16 @@ impl View {
     /// A file chosen in the tree or the picker: a notebook opens in place
     /// of this one, and anything else is said not to, for now.
     fn open_file(&mut self, path: PathBuf, step: &mut Step) {
-        if !idyllic::literate::is_literate(&path) {
-            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            self.message = format!("{name}: only notebooks (.lidl) open here for now; o in the file tree opens a file in $EDITOR");
-        } else if self.is_open(&path) {
+        let code = path.extension().is_some_and(|e| e == "idl");
+        if self.is_open(&path) {
             self.focus = Focus::Edit;
-            self.message = "that is the notebook open".into();
+            self.message = if code { "that is the file open".into() } else { "that is the notebook open".into() };
+        } else if code {
+            // a module of code, opened beside the notebooks to be read
+            self.open = Some((path, None));
+        } else if !idyllic::literate::is_literate(&path) {
+            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            self.message = format!("{name}: only notebooks (.lidl) and Idyll code (.idl) open here for now; o in the file tree opens a file in $EDITOR");
         } else {
             step.open = Some(path);
         }
@@ -522,6 +700,7 @@ impl View {
     /// Without colour, whatever the environment says.
     pub fn plain(mut self) -> Self {
         self.plain = true;
+        self.source = self.source.take().map(Source::plain);
         self
     }
 
@@ -758,6 +937,9 @@ impl View {
     /// bar in insert mode.
     pub fn cursor_style(&self) -> Option<Mode> {
         let over = self.picker.is_some() || self.finder.is_some() || self.found.is_some() || self.sections.is_some();
+        if let Some(s) = &self.source {
+            return (self.focus == Focus::Edit && !over).then(|| s.mode());
+        }
         self.editor.as_ref().filter(|_| self.focus == Focus::Edit && !over).map(|e| e.mode)
     }
 
@@ -784,6 +966,10 @@ impl View {
     /// send the worker, if anything was saved.
     pub fn save_now(&mut self) -> Option<Request> {
         self.dirty.take()?;
+        // (a source buffer's notebook stands in, and is never saved)
+        if self.source.is_some() {
+            return None;
+        }
         if let Err(e) = self.notebook.save() {
             // (it is still to be saved: tried again, and never read over)
             self.dirty = Some(Instant::now());
@@ -804,6 +990,9 @@ impl View {
     /// Move the notebook to `to` (`:w PATH`): a folder takes the file's
     /// name, and a path with no extension is given `.lidl`.
     pub fn move_to(&mut self, to: PathBuf) -> Result<(), String> {
+        if self.source.is_some() {
+            return Err(":w moves a notebook: this file is open here to be read".into());
+        }
         let mut to = if to.is_dir() { to.join(self.notebook.path.file_name().unwrap_or_default()) } else { to };
         if to.extension().is_none() {
             to.set_extension(idyllic::literate::EXTENSION);
@@ -811,12 +1000,10 @@ impl View {
         if !idyllic::literate::is_literate(&to) {
             return Err(format!("{} is not a notebook's name: a notebook is a `.lidl` file", to.display()));
         }
-        // (a link to nothing is there too: it is never written through)
-        if std::fs::symlink_metadata(&to).is_ok() {
+        if doc::taken(&to) {
             return Err(format!("{} is there already", to.display()));
         }
-        let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&to);
-        made.and_then(|mut file| std::io::Write::write_all(&mut file, self.notebook.text.as_bytes())).map_err(|e| format!("could not write {}: {e}", to.display()))?;
+        doc::make(&to, &self.notebook.text).map_err(|e| format!("could not write {}: {e}", to.display()))?;
         let from = std::mem::replace(&mut self.notebook.path, to);
         let _ = std::fs::remove_file(&from);
         self.dirty = None;
@@ -854,11 +1041,12 @@ impl View {
         };
         // (what was copied goes on with the cursor; undo stays with the
         // piece it was done in)
-        let register = self.editor.as_mut().map(CellEditor::take_register).unwrap_or_default();
+        let register = self.editor.as_mut().map(CellEditor::take_register).filter(|r| !r.is_empty()).or_else(|| self.carried.take()).unwrap_or_default();
         let mut e = match piece {
             Piece::Cell(i) => CellEditor::new(i, text, mode),
             Piece::Prose(_) => CellEditor::new(usize::MAX, text, mode).prose(),
         }
+        .with_keys(self.keys)
         .with_register(register);
         match at {
             Where::First(column) => e.put_line_col(0, column),
@@ -1050,6 +1238,44 @@ impl View {
         self.focus = Focus::Edit;
     }
 
+    /// `Space c d`: take the cursor's cell out of the notebook, its output
+    /// with it; `Space c u` puts it back.
+    fn delete_cell(&mut self) {
+        let Some(cell) = self.selected_cell() else {
+            self.message = "Space c d deletes a cell: put the cursor in one first".into();
+            return;
+        };
+        if self.running.is_some() || !self.queued.is_empty() {
+            self.message = "cells are running: delete one once the run is done".into();
+            return;
+        }
+        let kind = match self.notebook.cells()[cell].kind {
+            Kind::Code => "code cell",
+            Kind::Run => "eval cell",
+            Kind::Sketch => "sketch",
+        };
+        let (at, removed) = self.notebook.remove_cell(cell);
+        self.deleted_cells.push((at, removed));
+        self.tokens.clear();
+        self.changed();
+        self.open_near(at.min(self.notebook.text.len()), Mode::Normal);
+        self.message = format!("deleted the {kind}: Space c u brings it back");
+    }
+
+    /// `Space c u`: put the cell deleted last back where it was.
+    fn restore_cell(&mut self) {
+        let Some((at, removed)) = self.deleted_cells.pop() else {
+            self.message = "no cell has been deleted to bring back".into();
+            return;
+        };
+        let cell = self.notebook.put_back(at, &removed);
+        self.tokens.clear();
+        self.changed();
+        self.open(Piece::Cell(cell), Where::First(0), Mode::Normal);
+        self.focus = Focus::Edit;
+        self.message = "the cell is back".into();
+    }
+
     /// New prose after the chosen piece, edited at once, its placeholder
     /// selected for `c` to change.
     fn new_prose(&mut self) {
@@ -1138,20 +1364,30 @@ impl View {
             // Ctrl-c says how to quit)
             Edit::Leave if key.code == KeyCode::Char('c') => self.message = ":q quits (or Ctrl-c at the prompt)".into(),
             Edit::Leave => {}
+            // a piece moved into is shown whole, when it fits on the screen
+            // (a longer one is followed by its cursor's line, not scrolled to
+            // its top)
             Edit::Above { column } => {
                 if let Some(k) = self.selected.checked_sub(1) {
                     self.open_piece_in(k, Where::Last(column), mode);
-                    self.follow = false;
+                    self.follow = self.fits(k);
                 }
             }
             Edit::Below { column } => {
                 if self.selected + 1 < self.pieces().len() {
                     self.open_piece_in(self.selected + 1, Where::First(column), mode);
-                    self.follow = false;
+                    self.follow = self.fits(self.selected);
+                } else {
+                    // past the last line there is no more to go to, but what is
+                    // under it (the cell's output, its box's bottom) is
+                    // scrolled to
+                    self.scroll_to_end = true;
                 }
             }
             Edit::Hover => self.hover(step),
             Edit::Definition => self.definition(step),
+            Edit::NextBuffer => step.buffer = Some(BufferMove::Next),
+            Edit::PreviousBuffer => step.buffer = Some(BufferMove::Previous),
             Edit::Changed if self.prose_edit => {
                 let (body, mode) = (editor.body(), editor.mode);
                 let body = body.strip_suffix('\n').unwrap_or(&body).to_string();
@@ -1198,6 +1434,43 @@ impl View {
         }
     }
 
+    /// A key in a source buffer: the notebook's own keys (Space, `:`,
+    /// `Tab`, the finder, a page up or down), and the rest the source's,
+    /// which moves its cursor and never changes its text.
+    fn source_key(&mut self, key: KeyEvent, step: &mut Step) {
+        if self.space.is_some() {
+            self.space_key(key, step);
+            return;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let page = (self.height / 2).max(1) as isize;
+        let Some(source) = self.source.as_mut() else { return };
+        let normal = source.mode() == Mode::Normal;
+        match key.code {
+            KeyCode::Char(' ') if key.modifiers.is_empty() && normal => self.space = Some(' '),
+            KeyCode::Char(':') | KeyCode::Tab if normal => {
+                self.focus = Focus::Prompt;
+                if key.code == KeyCode::Char(':') {
+                    self.prompt.set(":");
+                }
+            }
+            KeyCode::Char('f') if ctrl => self.open_finder(step),
+            KeyCode::Char('d') if ctrl => source.scroll_by(page),
+            KeyCode::Char('u') if ctrl => source.scroll_by(-page),
+            KeyCode::PageDown => source.scroll_by(page),
+            KeyCode::PageUp => source.scroll_by(-page),
+            KeyCode::Char('c') if ctrl => self.message = ":q quits (or Ctrl-c at the prompt)".into(),
+            _ => match source.key(key) {
+                SourceKey::Moved => {}
+                SourceKey::Hover(at) => self.source_hover(at, step),
+                SourceKey::Definition(at) => self.source_definition(at, step),
+                SourceKey::NextBuffer => step.buffer = Some(BufferMove::Next),
+                SourceKey::PreviousBuffer => step.buffer = Some(BufferMove::Previous),
+                SourceKey::ReadOnly => self.message = "this file is open here to be read: o in the file tree opens it in $EDITOR".into(),
+            },
+        }
+    }
+
     /// The key after `Space l`: the language menu.
     fn language_key(&mut self, key: KeyEvent, step: &mut Step) {
         match key.code {
@@ -1229,6 +1502,9 @@ impl View {
     /// notebook does not have the keys (`Space l h` from the file tree), the
     /// cell's first goal, or else the first name it declares.
     fn hover(&mut self, step: &mut Step) {
+        if let Some(at) = self.source.as_ref().map(Source::cursor_byte) {
+            return self.source_hover(at, step);
+        }
         let at = match self.cursor_in_file() {
             Some(at) => at,
             None => {
@@ -1257,6 +1533,41 @@ impl View {
         self.told += 1;
         self.card = Some(Card::Waiting(self.told));
         step.requests.push(Request::Hover { ask: self.told, path: self.notebook.path.clone(), text: self.notebook.text.clone(), at });
+    }
+
+    /// The file open here and its text, as the language server is asked
+    /// about it: a source buffer's, or the notebook's.
+    fn asked_of(&self) -> (PathBuf, String) {
+        match &self.source {
+            Some(s) => (s.path.clone(), s.text.clone()),
+            None => (self.notebook.path.clone(), self.notebook.text.clone()),
+        }
+    }
+
+    /// `K` in a source buffer: what the name at byte `at` of it is.
+    fn source_hover(&mut self, at: usize, step: &mut Step) {
+        let (path, text) = self.asked_of();
+        self.told += 1;
+        self.card = Some(Card::Waiting(self.told));
+        step.requests.push(Request::Hover { ask: self.told, path, text, at });
+    }
+
+    /// `g d` in a source buffer: the definition of the name at byte `at`.
+    fn source_definition(&mut self, at: usize, step: &mut Step) {
+        let (path, text) = self.asked_of();
+        self.told += 1;
+        self.defining = Some(self.told);
+        self.message = "a moment: looking for the definition".into();
+        step.requests.push(Request::Definition { ask: self.told, path, text, at });
+    }
+
+    /// `Ctrl-g` in the finder: the definition of the declaration chosen.
+    fn locate(&mut self, sought: finder::Sought, step: &mut Step) {
+        let (path, text) = self.asked_of();
+        self.told += 1;
+        self.defining = Some(self.told);
+        self.message = format!("a moment: looking for where {} is defined", sought.name);
+        step.requests.push(Request::Locate { ask: self.told, path, text, sought });
     }
 
     /// What hover found, in its card, if the card still waits for it.
@@ -1320,6 +1631,9 @@ impl View {
     /// `g d` and `Space l d`: go to the definition of the name at the
     /// editor's cursor.
     fn definition(&mut self, step: &mut Step) {
+        if let Some(at) = self.source.as_ref().map(Source::cursor_byte) {
+            return self.source_definition(at, step);
+        }
         let Some(at) = self.cursor_in_file() else {
             self.message = "g d goes to the definition of the name at the cursor: put the cursor on a name in a cell".into();
             return;
@@ -1342,6 +1656,12 @@ impl View {
             self.message = why;
             return;
         };
+        if let Some(s) = self.source.as_mut().filter(|_| place.here) {
+            s.go_to_byte(place.at);
+            self.focus = Focus::Edit;
+            self.message = format!("defined here, at line {}", place.line);
+            return;
+        }
         if place.here {
             let Some(cell) = self.notebook.cells().iter().position(|c| c.body.start <= place.at && place.at <= c.body.end) else {
                 self.message = format!("it is defined at line {}, which is in no cell", place.line);
@@ -1365,14 +1685,18 @@ impl View {
         let shown = place.path.display().to_string();
         if idyllic::literate::is_literate(&place.path) && place.path.is_file() {
             self.message = format!("defined in {shown}:{}, opened", place.line);
-            self.open = Some(place.path);
+            self.open = Some((place.path, None));
+        } else if place.path.is_file() {
+            // a module of code, opened beside this one to be read
+            self.open = Some((place.path, Some(place.line)));
         } else {
             self.message = format!("defined in {shown}:{}", place.line);
         }
     }
 
-    /// A notebook go to definition asks to open in place of this one.
-    pub fn take_open(&mut self) -> Option<PathBuf> {
+    /// A file go to definition asks to open beside this one, and the line
+    /// to go to in it: a notebook, or a module of code to read.
+    pub fn take_open(&mut self) -> Option<(PathBuf, Option<usize>)> {
         self.open.take()
     }
 
@@ -1396,7 +1720,7 @@ impl View {
                 // the editor, if it is on the cell, has the text set out
                 if let Some(e) = self.editor.as_mut().filter(|e| e.cell == cell && !self.prose_edit) {
                     let (at, mode) = (e.cursor(), e.mode);
-                    let mut fresh = CellEditor::new(i, &out, mode).with_register(e.take_register());
+                    let mut fresh = CellEditor::new(i, &out, mode).with_keys(self.keys).with_register(e.take_register());
                     fresh.put_cursor(at);
                     *e = fresh;
                 }
@@ -1574,7 +1898,7 @@ impl View {
     /// menu that floats over the notebook.
     fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match prefix {
-            'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
+            'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("d", "delete the cell"), ("u", "bring back the cell deleted last"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
             'L' => {
                 // (a lesson with an exercise has nothing to type in its box)
                 let mut entries = vec![("a", "the answer box"), ("k", "check the exercise"), ("h", "a hint"), ("s", "a solution"), ("n", "the next lesson"), ("p", "the last one"), ("c", "contents")];
@@ -1593,6 +1917,9 @@ impl View {
                     entries.push(("T", "the tour…"));
                 }
                 entries.push(("f", "open a file…"));
+                if self.buffers.0.len() > 1 {
+                    entries.push(("b", "the notebooks open…"));
+                }
                 entries.push(("F", "find a declaration…"));
                 entries.push(("e", if self.tree_shown() { "hide the file tree" } else { "the file tree" }));
                 entries.push(("n", "a new notebook"));
@@ -2101,7 +2428,7 @@ impl View {
 
     /// A finder over `catalog`, as it starts, held for the next key.
     fn fresh_picker(&self, catalog: &Catalog) -> Held {
-        let picker = finder::Picker::new(catalog);
+        let picker = finder::Picker::new(catalog).jumps();
         if self.plain { picker.plain().hold() } else { picker.hold() }
     }
 
@@ -2122,7 +2449,7 @@ impl View {
     }
 
     /// A key while the finder is open.
-    fn finder_key(&mut self, key: KeyEvent) {
+    fn finder_key(&mut self, key: KeyEvent, step: &mut Step) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match self.finder.take() {
             Some(Finder::Open { catalog, held }) => {
@@ -2134,6 +2461,7 @@ impl View {
                     }
                     finder::Step::Cancel => {}
                     finder::Step::Choose(choice) => self.chose(choice),
+                    finder::Step::Jump(sought) => self.locate(sought, step),
                 }
             }
             Some(Finder::Waiting(mut typed)) => {
@@ -2324,7 +2652,7 @@ impl View {
             return step;
         }
         if self.finder.is_some() {
-            self.finder_key(key);
+            self.finder_key(key, &mut step);
             return step;
         }
         if let Some(picker) = self.picker.as_mut() {
@@ -2360,6 +2688,7 @@ impl View {
             return step;
         }
         match self.focus {
+            Focus::Edit if self.source.is_some() => self.source_key(key, &mut step),
             Focus::Edit => self.edit_key(key, &mut step),
             Focus::Prompt => self.prompt_key(key, &mut step),
             Focus::Answer if self.tour.is_some() => self.try_key(key, &mut step),
@@ -2436,7 +2765,7 @@ impl View {
     /// Whether `path` is the notebook open.
     fn is_open(&self, path: &Path) -> bool {
         let same = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-        same(path) == same(&self.notebook.path)
+        same(path) == same(self.path())
     }
 
     /// Whether deleting `path` deletes the notebook open: not when it is
@@ -2477,6 +2806,17 @@ impl View {
     /// Space, and the keys after it: the Space menu, from the notebook,
     /// the tree or the goals pane.
     fn space_key(&mut self, key: KeyEvent, step: &mut Step) {
+        // a source buffer has no cells to make, run or prove
+        if self.source.is_some() && self.space == Some(' ') && matches!(key.code, KeyCode::Char('c' | 'g' | 'r' | 'R' | 'i' | 'L' | 'T')) {
+            self.space = None;
+            self.message = "this file is open here to be read: cells, runs and goals are a notebook's (g p goes back to one)".into();
+            return;
+        }
+        if self.source.is_some() && self.space == Some('l') && key.code == KeyCode::Char('f') {
+            self.space = None;
+            self.message = "this file is open here to be read, not set out".into();
+            return;
+        }
         match self.space.take() {
             None => {
                 if key.code == KeyCode::Char(' ') {
@@ -2497,6 +2837,8 @@ impl View {
                 KeyCode::Char('e') => self.new_cell_here(Kind::Run),
                 KeyCode::Char('s') => self.new_cell_here(Kind::Sketch),
                 KeyCode::Char('t') => self.new_prose(),
+                KeyCode::Char('d') => self.delete_cell(),
+                KeyCode::Char('u') => self.restore_cell(),
                 KeyCode::Char('k') => match self.answer.clone() {
                     Some((entry, _, declares)) if !entry.starts_with(':') => {
                         self.new_cell(if declares { Kind::Code } else { Kind::Run }, &entry);
@@ -2530,6 +2872,7 @@ impl View {
                 KeyCode::Char('n') => step.new_notebook = true,
                 KeyCode::Char('e') => self.toggle_tree(),
                 KeyCode::Char('f') => self.picker = Some(Picker::new(&self.project())),
+                KeyCode::Char('b') => self.pick_buffer(),
                 KeyCode::Char('F') => self.open_finder(step),
                 KeyCode::Char('i') => self.ir(None, step),
                 KeyCode::Char('g') => {
@@ -2547,8 +2890,9 @@ impl View {
                 KeyCode::Char('T') => self.message = "Space T is the tour's keys: :tour opens the tour".into(),
                 KeyCode::Char('r') => match self.selected_cell().map(|i| (i, self.notebook.cells()[i].kind)) {
                     Some((i, Kind::Run)) => step.requests.extend(self.run(&[i])),
+                    Some((_, Kind::Code)) => self.message = "this is a code cell, part of the module: Space r runs an eval cell (Space c e makes one), Space R runs them all".into(),
                     Some(_) => self.message = "Space r runs an eval cell; Space R runs them all".into(),
-                    None => {}
+                    None => self.message = "Space r runs the eval cell the cursor is in: put the cursor in one first (Space R runs them all)".into(),
                 },
                 KeyCode::Char('R') => {
                     let runs = self.notebook.runs();
@@ -2564,6 +2908,14 @@ impl View {
     fn choose(&mut self, cell: usize) {
         self.selected = cell;
         self.follow = true;
+    }
+
+    /// Whether piece `k` fits on the screen whole, as the last frame drew it.
+    fn fits(&self, k: usize) -> bool {
+        match (self.rows.get(k), self.rows.get(k + 1)) {
+            (Some(&top), Some(&next)) => next - top <= self.height,
+            _ => true,
+        }
     }
 
     /// Scroll by `by` rows, down or up, the cursor going with the screen:
@@ -2623,6 +2975,13 @@ impl View {
             Said::Entry(entry) if self.proof.is_some() && entry != ":q" && entry != ":quit" => self.tactic_entry(&entry, step),
             Said::Entry(entry) => match entry.as_str() {
                 ":q" | ":quit" => step.quit = true,
+                ":config" | ":settings" => match crate::user_dirs::config_to_edit() {
+                    Ok(file) => step.edit_file = Some(file),
+                    Err(why) => self.message = why,
+                },
+                ":bn" | ":bnext" | ":buffer-next" => step.buffer = Some(BufferMove::Next),
+                ":bp" | ":bprev" | ":buffer-previous" => step.buffer = Some(BufferMove::Previous),
+                ":bc" | ":bclose" | ":buffer-close" => step.buffer = Some(BufferMove::Close),
                 ":tactic" => self.begin_proof(None),
                 _ if entry.starts_with(":tactic ") => self.begin_proof(Some(entry[8..].trim())),
                 ":check" => self.check_lesson(step),
@@ -2697,11 +3056,12 @@ impl View {
         .areas(area);
         self.draw_header(frame, header);
         // the tree on the left, when it is shown and there is room for it
+        let current = self.path().to_path_buf();
         let body = match self.tree.as_mut().filter(|_| self.tree_shown && body.width >= 48) {
             Some(tree) => {
                 let w = (body.width / 4).clamp(20, 36);
                 let [left, right] = Layout::horizontal([Constraint::Length(w), Constraint::Min(8)]).areas(body);
-                tree.draw(frame, left, self.focus == Focus::Tree, &self.notebook.path, self.plain);
+                tree.draw(frame, left, self.focus == Focus::Tree, &current, self.plain);
                 right
             }
             None => body,
@@ -2935,11 +3295,29 @@ impl View {
     }
 
     fn draw_header(&self, frame: &mut Frame, area: Rect) {
+        if let Some(s) = &self.source {
+            let name = s.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let (from, where_) = match super::tree::surroundings(&s.path) {
+                (_, Some(label)) => (label, s.path.strip_prefix(super::tree::surroundings(&s.path).0).map_or_else(|_| s.path.display().to_string(), |p| p.display().to_string())),
+                (root, None) => (root.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()), s.path.strip_prefix(&root).map_or_else(|_| s.path.display().to_string(), |p| p.display().to_string())),
+            };
+            let mut left = vec![Span::styled(format!(" {name} "), self.style(Style::new().bold())), Span::styled(format!("· {from} · {where_} · read-only"), self.dim())];
+            if self.buffers.0.len() > 1 {
+                left.push(Span::styled(format!(" · {} of {} open", self.buffers.1 + 1, self.buffers.0.len()), self.dim()));
+            }
+            let (line, col) = s.position();
+            frame.render_widget(Paragraph::new(Line::from(left)), area);
+            frame.render_widget(Paragraph::new(Line::styled(format!("{line}:{col} "), self.dim())).right_aligned(), area);
+            return;
+        }
         let name = self.notebook.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let mut left = vec![
             Span::styled(format!(" {} ", self.notebook.title()), self.style(Style::new().bold())),
             Span::styled(format!("· {name}"), self.dim()),
         ];
+        if self.buffers.0.len() > 1 {
+            left.push(Span::styled(format!(" · {} of {} open", self.buffers.1 + 1, self.buffers.0.len()), self.dim()));
+        }
         if let (Some(n), Some(lesson)) = (self.lesson, self.the_lesson()) {
             let done = self.progress.as_deref().is_some_and(|f| learn::done_in(f).contains(&lesson.id));
             left.push(Span::styled(format!(" · lesson {} of {}", n + 1, learn::course().lessons.len()), self.dim()));
@@ -2969,6 +3347,14 @@ impl View {
     fn draw_body(&mut self, frame: &mut Frame, area: Rect) {
         self.height = area.height as usize;
         self.width = area.width as usize;
+        if let Some(s) = self.source.as_mut() {
+            let cursor = s.draw(frame, area, self.focus == Focus::Edit);
+            if let Some(at) = cursor {
+                frame.set_cursor_position(at);
+            }
+            self.anchor = cursor;
+            return;
+        }
         let width = area.width;
         if width < 8 {
             return;
@@ -3020,6 +3406,9 @@ impl View {
             && let (Some((row, _)), Some((top, _))) = (self.cursor_spot(width as usize), chosen)
         {
             self.scroll = top + row;
+        }
+        if std::mem::take(&mut self.scroll_to_end) {
+            self.scroll = total.saturating_sub(self.height);
         }
         // the line being edited stays on screen
         let spot = self.cursor_spot(width as usize).filter(|_| self.focus == Focus::Edit);
@@ -3588,7 +3977,7 @@ impl View {
         } else if self.picker.is_some() {
             "FILES  type to narrow · ↑↓ choose · Enter open · Esc close".into()
         } else if self.finder.is_some() {
-            "FIND  a name, a type like Int -> String, or ? and a type · ↑↓ choose · Enter onto the prompt · Esc close".into()
+            "FIND  a name, a type like Int -> String, or ? and a type · ↑↓ choose · Enter onto the prompt · Ctrl-g its source · Esc close".into()
         } else if self.sections.is_some() {
             "SECTIONS  ↑↓ or j/k choose · Enter go to its first step · Esc close · at the prompt, :tour N goes to step N".into()
         } else if self.window && self.side.is_some() {
@@ -3604,9 +3993,18 @@ impl View {
         } else if let Some(prefix) = self.space {
             let (title, _) = self.menu(prefix);
             format!("{title}: the next key says what to do · Esc nothing")
+        } else if self.focus == Focus::Edit && self.source.as_ref().is_some_and(|s| s.mode() == Mode::Select) {
+            "SELECT  h j k l w b e extend · x the line · y copy · v or Esc back".into()
+        } else if self.focus == Focus::Edit && self.source.is_some() {
+            "SOURCE  read-only · j/k move · g d its definition · K what it is · g p back · Space b buffers · :bc close".into()
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
                 Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Select if self.keys == Keys::Vim => {
+                    let lines = self.editor.as_ref().is_some_and(CellEditor::line_visual);
+                    format!("{}  moves extend · d delete · y copy · c change · > < indent · o other end · Esc back", if lines { "VISUAL LINE" } else { "VISUAL" })
+                }
+                Mode::Select => "SELECT  h j k l w b e extend · x the line · y copy · d delete · c change · v or Esc back".into(),
                 Mode::Normal if self.tour.is_some() => "NORMAL  i insert · Space menu · Space r run · Tab the try box · Space T n next · : prompt · :q quit".into(),
                 Mode::Normal if self.answered() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab the answer box · : prompt · :q quit".into(),
                 Mode::Normal if self.lesson.is_some() => "NORMAL  j/k move · i insert · Space menu · Space r run · Tab prompt · Space L k check · :q quit".into(),
@@ -3816,6 +4214,145 @@ mod tests {
         assert!(!s[sketch - 1].starts_with('╭'));
     }
 
+    /// A notebook longer than the screen, whose last cell is an eval cell.
+    fn long_view() -> View {
+        let mut text = String::from("# Long\n");
+        for i in 0..8 {
+            text.push_str(&format!("\nProse {i}.\n\n```idyll\nf{i} : Int -> Int\nf{i} n = n + {i}\n```\n"));
+        }
+        text.push_str("\n```idyll eval\nf1 10\n```\n");
+        View::new(Notebook::new(Path::new("Long.lidl"), text), None).plain()
+    }
+
+    #[test]
+    fn a_cell_moved_into_is_shown_whole_and_the_last_ones_output_can_be_reached() {
+        let mut v = long_view();
+        screen(&mut v, 60, 20);
+        // down line by line, as j (or a scroll wheel's arrow keys) goes, to
+        // the eval cell's one line
+        let mut s = Vec::new();
+        for _ in 0..200 {
+            v.key(key('j'));
+            s = screen(&mut v, 60, 20);
+            if v.selected_cell() == Some(8) {
+                break;
+            }
+        }
+        assert_eq!(v.selected_cell(), Some(8));
+        let shown = s.join("\n");
+        assert!(shown.contains("not run yet"), "the cell's output is on the screen with it:\n{shown}");
+        assert!(s.iter().any(|l| l.starts_with('╰')) && s.iter().rposition(|l| l.starts_with('╰')) > s.iter().position(|l| l.contains("f1 10")), "and its box's bottom:\n{shown}");
+        // a longer output: j past the last line scrolls the rest into view
+        v.notebook.replace(v.notebook.text.clone() + "\n```output 0000\n" + &"a line\n".repeat(10) + "the end\n```\n");
+        screen(&mut v, 60, 20);
+        v.key(key('j'));
+        let s = screen(&mut v, 60, 20);
+        assert!(s.join("\n").contains("the end"), "{}", s.join("\n"));
+    }
+
+    #[test]
+    fn space_r_where_there_is_no_eval_cell_says_why_nothing_ran() {
+        let mut v = view();
+        // in the heading's prose
+        press(&mut v, " r");
+        assert!(status(&mut v).contains("put the cursor in one"), "{}", status(&mut v));
+        // in the code cell
+        press(&mut v, "jjj r");
+        assert!(status(&mut v).contains("this is a code cell"), "{}", status(&mut v));
+    }
+
+    #[test]
+    fn space_c_d_deletes_the_cursors_cell_and_space_c_u_brings_it_back() {
+        let mut v = view();
+        let before = v.notebook.text.clone();
+        let cells = v.notebook.cells().len();
+        // to the eval cell, which has no output yet
+        press(&mut v, "jjjjjj");
+        assert_eq!(v.selected_cell(), Some(1));
+        press(&mut v, " cd");
+        assert_eq!(v.notebook.cells().len(), cells - 1);
+        assert!(!v.notebook.text.contains("steps 27"), "{}", v.notebook.text);
+        assert!(!v.notebook.text.contains("\n\n\n"), "no blank lines pile up: {:?}", v.notebook.text);
+        assert!(v.unsaved(), "saved in a moment");
+        assert!(status(&mut v).contains("Space c u brings it back"), "{}", status(&mut v));
+        press(&mut v, " cu");
+        assert_eq!(v.notebook.text, before);
+        assert_eq!(v.selected_cell(), Some(1), "the cursor on the cell put back");
+        press(&mut v, " cu");
+        assert!(status(&mut v).contains("no cell has been deleted"));
+        // its output goes with it
+        v.notebook.replace(v.notebook.text.replace("steps 27\n```\n", "steps 27\n```\n\n```output 0000\n27 : Int\n```\n"));
+        v.open_piece(v.notebook.pieces().iter().position(|p| *p == Piece::Cell(1)).expect("the eval cell"), Where::First(0));
+        press(&mut v, " cd");
+        assert!(!v.notebook.text.contains("27 : Int") && !v.notebook.text.contains("```output"), "{}", v.notebook.text);
+        // and in prose there is no cell to delete
+        let mut v = view();
+        press(&mut v, " cd");
+        assert!(status(&mut v).contains("put the cursor in one"));
+        assert_eq!(v.notebook.text, before);
+    }
+
+    #[test]
+    fn g_n_g_p_and_bc_move_among_the_notebooks_open_and_space_b_chooses_one() {
+        let mut v = view();
+        // in the code cell, normal mode
+        press(&mut v, "jjj");
+        assert_eq!(v.key(key('g')).buffer, None);
+        assert_eq!(v.key(key('n')).buffer, Some(BufferMove::Next));
+        v.key(key('g'));
+        assert_eq!(v.key(key('p')).buffer, Some(BufferMove::Previous));
+        for (said, to) in [(":bn", BufferMove::Next), (":bp", BufferMove::Previous), (":bc", BufferMove::Close)] {
+            v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            for c in said.chars() {
+                v.key(key(c));
+            }
+            let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert_eq!(step.buffer, Some(to), "{said}");
+            v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
+        // alone, Space b says so
+        press(&mut v, " b");
+        assert!(status(&mut v).contains("the only notebook open"), "{}", status(&mut v));
+        // with others open: counted in the header, and chosen from
+        let dir = std::env::temp_dir();
+        v.set_buffers(vec![dir.join("A.lidl"), dir.join("Collatz.lidl"), dir.join("B.lidl")], 1);
+        let s = screen(&mut v, 100, 30);
+        assert!(s[0].contains("2 of 3 open"), "{}", s[0]);
+        press(&mut v, " b");
+        let s = screen(&mut v, 100, 30).join("\n");
+        assert!(s.contains("Notebooks open") && s.contains("A.lidl") && s.contains("B.lidl"), "{s}");
+        // B, chosen, is to be opened (and so gone to, as it is open)
+        press(&mut v, "B");
+        let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(step.open, Some(dir.join("B.lidl")));
+    }
+
+    #[test]
+    fn v_in_a_cell_says_select_mode_on_the_status_line() {
+        let mut v = view();
+        press(&mut v, "jjjv");
+        assert_eq!(v.editing().map(|e| e.mode), Some(Mode::Select));
+        assert!(status(&mut v).starts_with("SELECT"), "{}", status(&mut v));
+        assert_eq!(v.cursor_style(), Some(Mode::Select));
+        // j takes the selection to the next line, in the cell
+        press(&mut v, "jy");
+        assert_eq!(v.take_register(), "steps : Int -> Int\ns");
+        assert!(status(&mut v).starts_with("NORMAL"));
+    }
+
+    #[test]
+    fn what_y_copied_goes_on_to_another_notebooks_p() {
+        let mut v = view();
+        press(&mut v, "jjjxy");
+        let copied = v.take_register();
+        assert_eq!(copied, "steps : Int -> Int\n");
+        let mut w = view();
+        // given before the cursor is in a cell, and kept until it is
+        w.give_register(copied);
+        press(&mut w, "jjjp");
+        assert!(w.notebook.text.contains("steps : Int -> Int\nsteps : Int -> Int\n"), "{}", w.notebook.text);
+    }
+
     #[test]
     fn keys_move_between_cells_and_space_r_runs_only_an_eval_cell() {
         let mut v = view();
@@ -3965,6 +4502,41 @@ mod tests {
         // new prose after the first cell, its placeholder selected
         press(&mut v, "jj ctcA new paragraph.⎋⎋");
         assert!(v.notebook.text.contains("steps n = n\n```\n\nA new paragraph.\n\n27 is"), "{}", v.notebook.text);
+    }
+
+    #[test]
+    fn with_vims_keys_dd_deletes_a_line_and_v_is_visual_mode() {
+        let mut v = view().with_keys(Keys::Vim);
+        press(&mut v, "dd");
+        assert!(v.notebook.text.starts_with("\nHow many steps it takes:"), "{}", v.notebook.text);
+        press(&mut v, "u");
+        assert!(v.notebook.text.starts_with("# Collatz\n"), "{}", v.notebook.text);
+        press(&mut v, "Vj");
+        assert!(status(&mut v).starts_with("VISUAL LINE"), "{}", status(&mut v));
+        press(&mut v, "v");
+        assert!(status(&mut v).starts_with("VISUAL "), "{}", status(&mut v));
+        press(&mut v, "⎋");
+        assert!(status(&mut v).starts_with("NORMAL"), "{}", status(&mut v));
+        // a count or an operator keeps the next key the editor's: `d` then
+        // Space is no menu
+        press(&mut v, "d ");
+        assert!(v.space.is_none());
+    }
+
+    #[test]
+    fn keys_changed_in_the_config_apply_at_once_to_the_editor_open() {
+        let mut v = view();
+        press(&mut v, "x");
+        assert!(v.editing().is_some_and(|e| e.selection().is_some()), "Helix's x selects the line");
+        press(&mut v, "⎋");
+        v.use_keys(Keys::Vim);
+        assert!(v.message.contains("vim"), "said: {}", v.message);
+        assert_eq!(v.editing().map(CellEditor::position), Some((0, 8)), "on the line's last character, as vim's cursor is");
+        press(&mut v, "0x");
+        assert!(v.notebook.text.starts_with(" Collatz"), "vim's x deletes a character: {}", v.notebook.text);
+        v.message.clear();
+        v.use_keys(Keys::Vim);
+        assert!(v.message.is_empty(), "nothing said when nothing changed");
     }
 
     #[test]
@@ -4125,7 +4697,7 @@ mod tests {
         let step = v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(step.open.is_none());
         let s = screen(&mut v, 100, 30);
-        assert!(s.last().is_some_and(|l| l.contains("Notes.txt: only notebooks (.lidl) open here for now")), "{}", s.join("\n"));
+        assert!(s.last().is_some_and(|l| l.contains("Notes.txt: only notebooks (.lidl) and Idyll code (.idl) open here for now")), "{}", s.join("\n"));
         let step = v.key(key('o'));
         assert_eq!(step.edit_file.map(|p| p.canonicalize().expect("there")), Some(dir.join("Notes.txt").canonicalize().expect("there")));
         // the notebook open is not opened again
@@ -4737,6 +5309,125 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_g_in_the_finder_asks_where_the_name_chosen_is_defined_and_opens_its_file() {
+        let mut v = view();
+        let step = v.key(ctrl('f'));
+        let [Request::Catalog { stamp }] = step.requests.as_slice() else { panic!("the catalog asked for") };
+        v.reply(Reply::Catalog { stamp: *stamp, catalog: catalog_of("steps : Int -> Int\nsteps n = n\n") });
+        assert!(screen(&mut v, 120, 30).iter().any(|l| l.contains("^g source")), "the finder says how");
+        press(&mut v, "List.length");
+        let step = v.key(ctrl('g'));
+        let ask = match step.requests.as_slice() {
+            [Request::Locate { ask, path, sought, .. }] => {
+                assert_eq!(sought.name, "Std.Collections.List.length");
+                assert_eq!(path, Path::new("Collatz.lidl"));
+                *ask
+            }
+            _ => panic!("where it is defined, asked"),
+        };
+        assert!(v.finder.is_none(), "the finder closes");
+        assert!(status(&mut v).contains("looking for where Std.Collections.List.length is defined"), "{}", status(&mut v));
+        // found in a module of code: opened beside the notebook, at its line
+        let file = std::env::temp_dir().join(format!("idyll-locate-{}.idl", std::process::id()));
+        std::fs::write(&file, "-- a list\nlength : List a -> Int\n").expect("written");
+        v.reply(Reply::Definition { ask, place: Some(Place { path: file.clone(), at: 10, line: 2, here: false }), why: String::new() });
+        assert_eq!(v.take_open(), Some((file.clone(), Some(2))));
+        // and g d in a cell opens one the same way, where it only said so
+        press(&mut v, "jjjjjj");
+        let step = { v.key(key('g')); v.key(key('d')) };
+        let [Request::Definition { ask, .. }] = step.requests.as_slice() else { panic!("a definition") };
+        v.reply(Reply::Definition { ask: *ask, place: Some(Place { path: file.clone(), at: 10, line: 2, here: false }), why: String::new() });
+        assert_eq!(v.take_open(), Some((file.clone(), Some(2))));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    fn source_view(tag: &str) -> (PathBuf, View) {
+        let file = std::env::temp_dir().join(format!("idyll-source-{tag}-{}.idl", std::process::id()));
+        let text: String = (1..=40).map(|i| if i == 20 { "length : List a -> Int\n".to_string() } else { format!("-- line {i}\n") }).collect();
+        std::fs::write(&file, &text).expect("written");
+        let v = View::of_source(Source::new(&file, text, Some(20)), None).plain();
+        (file, v)
+    }
+
+    #[test]
+    fn a_source_buffer_shows_the_line_gone_to_and_is_only_read() {
+        let (file, mut v) = source_view("read");
+        let before = std::fs::read_to_string(&file).expect("there");
+        assert_eq!(v.path(), file.as_path());
+        let s = screen(&mut v, 100, 30);
+        assert!(s[0].contains(&format!("{} ", file.file_name().expect("named").to_string_lossy())) && s[0].contains("read-only"), "{}", s.join("\n"));
+        assert!(s[0].trim_end().ends_with("20:1"), "where the cursor is: {}", s[0]);
+        assert!(s.iter().any(|l| l.contains("▎20 length : List a -> Int")), "{}", s.join("\n"));
+        assert!(status(&mut v).starts_with("SOURCE"), "{}", status(&mut v));
+        // typing, deleting, a cell, a run: none of them
+        for k in ["i", "d", "p", "o", " c"] {
+            press(&mut v, k);
+            assert!(status(&mut v).contains("open here to be read"), "{k}: {}", status(&mut v));
+            press_key(&mut v, KeyCode::Esc);
+        }
+        press(&mut v, " r");
+        assert!(status(&mut v).contains("open here to be read"), "{}", status(&mut v));
+        assert!(v.move_to(std::env::temp_dir().join("Elsewhere.lidl")).is_err());
+        assert!(v.save_now().is_none());
+        assert!(v.tick(Instant::now() + Duration::from_secs(5)).is_none());
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), before, "the file is as it was");
+        // but the cursor moves, and the prompt is a key away
+        press(&mut v, "j");
+        assert!(screen(&mut v, 100, 30)[0].trim_end().ends_with("21:1"));
+        press(&mut v, ":");
+        assert_eq!(v.focus, Focus::Prompt);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn g_d_and_k_in_a_source_buffer_ask_about_its_own_file() {
+        let (file, mut v) = source_view("define");
+        let text = std::fs::read_to_string(&file).expect("there");
+        press(&mut v, "w");
+        let at = text.find("List a").expect("there");
+        let step = { v.key(key('g')); v.key(key('d')) };
+        let ask = match step.requests.as_slice() {
+            [Request::Definition { ask, path, text: t, at: a }] => {
+                assert_eq!(path, &file);
+                assert_eq!(t, &text);
+                assert!(*a <= at && *a >= text.find("length").expect("there"), "on the cursor: {a}");
+                *ask
+            }
+            _ => panic!("a definition, in this file"),
+        };
+        // defined further on in it: the cursor goes there
+        let later = text.find("-- line 35").expect("there");
+        v.reply(Reply::Definition { ask, place: Some(Place { path: file.clone(), at: later, line: 35, here: true }), why: String::new() });
+        assert!(screen(&mut v, 100, 30)[0].trim_end().ends_with("35:1"), "{}", screen(&mut v, 100, 30)[0]);
+        let step = v.key(key('K'));
+        assert!(matches!(step.requests.as_slice(), [Request::Hover { path, at, .. }] if path == &file && *at == later));
+        // in the finder, Ctrl-g asks from this file too
+        let step = v.key(ctrl('f'));
+        let [Request::Catalog { stamp }] = step.requests.as_slice() else { panic!("the catalog asked for") };
+        v.reply(Reply::Catalog { stamp: *stamp, catalog: catalog_of("") });
+        press(&mut v, "showInt");
+        let step = v.key(ctrl('g'));
+        assert!(matches!(step.requests.as_slice(), [Request::Locate { path, .. }] if path == &file));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn an_idyll_file_chosen_in_the_tree_opens_to_be_read() {
+        let (dir, mut v) = project_view("source");
+        std::fs::write(dir.join("Lib.idl"), "x = 1\n").expect("written");
+        press(&mut v, " e");
+        let lib = v.tree.as_ref().and_then(|t| t.rows().iter().position(|r| r.path.ends_with("Lib.idl"))).expect("listed");
+        press(&mut v, "g");
+        for _ in 0..lib {
+            press(&mut v, "j");
+        }
+        v.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let opened = v.take_open().map(|(p, line)| (p.canonicalize().expect("there"), line));
+        assert_eq!(opened, Some((dir.join("Lib.idl").canonicalize().expect("there"), None)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_definition_in_another_notebook_opens_it() {
         let dir = std::env::temp_dir().join(format!("idyll-notebook-definition-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
@@ -4747,7 +5438,7 @@ mod tests {
         let step = { v.key(key('g')); v.key(key('d')) };
         let [Request::Definition { ask, .. }] = step.requests.as_slice() else { panic!("a definition") };
         v.reply(Reply::Definition { ask: *ask, place: Some(Place { path: other.clone(), at: 0, line: 1, here: false }), why: String::new() });
-        assert_eq!(v.take_open(), Some(other));
+        assert_eq!(v.take_open(), Some((other, None)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

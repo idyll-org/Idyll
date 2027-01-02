@@ -1,0 +1,11 @@
+-- spec: §3.4 Lay-Open, Lay-Semi, Lay-Close-In
+-- expect: value 3 : Int
+-- Lines at the block's column are new bindings; the `in` further left
+-- closes the block and stays after it.
+x : Int
+x =
+  let a = 1
+      b = 2
+  in a + b
+
+x

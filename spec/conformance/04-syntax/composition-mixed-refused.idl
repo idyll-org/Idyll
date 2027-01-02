@@ -1,0 +1,8 @@
+-- spec: §4.9.1, §4.9.3
+-- expect: reject parse
+-- divergence: D-4.8 (IdyllBoot)
+-- `>>` is infixl 9 and `<<` infixr 9: of one level, they do not chain.
+inc : Int -> Int
+inc x = x + 1
+
+(inc >> inc << inc) 1

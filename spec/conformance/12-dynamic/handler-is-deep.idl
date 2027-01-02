@@ -1,0 +1,9 @@
+-- spec: §12.4.6 R-Handle-Op R-Resume-Once (the resumption keeps the handler)
+-- expect: value 111
+effect Ask where
+  ask : () -> Int
+
+three : () -> Int ! Ask
+three u = ask () * 100 + ask () * 10 + ask ()
+
+handle three () with ask _ k -> k 1

@@ -29,6 +29,10 @@ use super::Checker;
 use idyllic_ast::Icit;
 use std::rc::Rc;
 
+/// How large a number is read back as successors round the zero: a larger
+/// one is read back by halves (see [`Checker::halves`]).
+const SPELLED: u128 = 64;
+
 /// What a constant is to the natural numbers of a data type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NatRole {
@@ -383,10 +387,39 @@ impl Checker {
                 }
             });
         }
+        // a large number by halves, each bound once: as many terms as it has
+        // bits, and not one for each successor
+        if let (true, Some(plus)) = (n.constant > SPELLED, self.plus_of(n.data)) {
+            let number = self.halves(n.constant, &con(zero), &con(succ), &plus);
+            return Some(match sum {
+                None => number,
+                Some(rest) => Rc::new(Core::App(Rc::new(Core::App(Rc::new(Core::Opaque(plus.0, plus.1)), number)), rest)),
+            });
+        }
         let mut out = sum.unwrap_or_else(|| con(zero));
         for _ in 0..n.constant {
             out = Rc::new(Core::App(con(succ), out));
         }
         Some(out)
+    }
+
+    /// `k` read back by halves: `let h = .. in S (plus h h)` for an odd one,
+    /// `.. in plus h h` for an even one, `h` being half of it, read back the
+    /// same way, down to successors round the zero. (Bound by a `let`, and
+    /// not the one term twice: what walks a term would walk it twice, and
+    /// so on down, once for each successor after all.)
+    fn halves(&self, k: u128, zero: &Rc<Core>, succ: &Rc<Core>, (plus, name): &(usize, String)) -> Rc<Core> {
+        if k <= SPELLED {
+            return (0..k).fold(zero.clone(), |out, _| Rc::new(Core::App(succ.clone(), out)));
+        }
+        let h = self.halves(k / 2, zero, succ, &(*plus, name.clone()));
+        let var = || Rc::new(Core::Var(0, "h".into()));
+        let f = Rc::new(Core::App(Rc::new(Core::Opaque(*plus, name.clone())), var()));
+        let doubled = Rc::new(Core::App(f, var()));
+        let body = match k % 2 {
+            0 => doubled,
+            _ => Rc::new(Core::App(succ.clone(), doubled)),
+        };
+        Rc::new(Core::Let("h".into(), h, body))
     }
 }

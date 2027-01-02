@@ -1,0 +1,9 @@
+-- spec: §3.4 Lay-Semi, §3.8.3
+-- expect: reject parse
+-- A line at a block's column is a new item, even one starting `then`.
+x : Int
+x = y
+  where
+    y = if True
+    then 1
+    else 2

@@ -1,0 +1,7 @@
+-- spec: §4.3
+-- expect: reject parse
+@frobnicate
+x : Int
+x = 1
+
+x

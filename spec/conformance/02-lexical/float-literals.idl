@@ -1,0 +1,3 @@
+-- spec: §2.8.3 L-Float
+-- expect: value (1.5, 0.25, 3.0) : (Float, Float, Float)
+(1.5, 0.25, 003.0)

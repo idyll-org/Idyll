@@ -1,0 +1,4 @@
+-- spec: §8.5.6 G-Pi
+-- expect: accept
+arrow : (a : [2] Type) -> Type
+arrow a = a -> a

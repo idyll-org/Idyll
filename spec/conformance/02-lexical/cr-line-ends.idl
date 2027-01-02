@@ -1,0 +1,5 @@
+-- spec: §2.1.2 L-Newline
+-- expect: value 3 : Int
+-- After this header, whose lines end with LF, the lines of this file end
+-- with a CR alone, each one line end.
+f : Int -> Intf x =  x + 1f 2

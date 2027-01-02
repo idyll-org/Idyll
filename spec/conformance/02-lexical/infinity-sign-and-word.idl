@@ -1,0 +1,8 @@
+-- spec: §2.7.5
+-- expect: accept
+-- `∞` and `inf` are one token, the infinite grade.
+twice : (x : [1..∞] Int) -> Int
+twice x = x + x
+
+thrice : (x : [1..inf] Int) -> Int
+thrice x = x + x + x

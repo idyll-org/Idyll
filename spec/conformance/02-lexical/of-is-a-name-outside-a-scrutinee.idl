@@ -1,0 +1,7 @@
+-- spec: §2.5.2, §3.2.1 Lay-Of
+-- expect: value 2 : Int
+-- `of` right after `case` is a name: the keyword is the first `of` after.
+of : Int -> Int
+of x = x + 1
+
+case of 1 of n -> n

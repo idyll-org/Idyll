@@ -1,0 +1,8 @@
+-- spec: §7.10.3
+-- expect: reject termination
+use Std.Num.Nat (Nat)
+
+count : Nat -> Int
+count i
+  | i == 5 = 0
+  | otherwise = count (i - 1)

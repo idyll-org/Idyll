@@ -1,0 +1,6 @@
+-- spec: §8.6; §8.9
+-- expect: reject type
+loosen : (b : Int [1]) -> Int [0..1]
+loosen b = b
+
+0

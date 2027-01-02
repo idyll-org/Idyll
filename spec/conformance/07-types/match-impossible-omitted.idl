@@ -1,0 +1,14 @@
+-- spec: §7.7.2 T-Case-Dep, §7.8.3 T-Unify-Conflict
+-- expect: value 7 : Int
+data Nat = Z | S Nat
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+use Vec.*
+
+head : {n : Nat} -> {a : Type} -> Vec (S n) a -> a
+head (Cons x xs) = x
+
+head (Cons 7 Nil)

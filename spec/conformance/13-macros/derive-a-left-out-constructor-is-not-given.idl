@@ -1,0 +1,8 @@
+-- spec: §13.2.4 §13.8.3
+-- expect: value Tag "C" #[] : Datum
+use Std.Macro (Reflect)
+
+@derive(Reflect)
+data T = A | @cfg(any()) B Int | C
+
+Std.Macro.toDatum T.C

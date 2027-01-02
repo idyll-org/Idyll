@@ -1,0 +1,11 @@
+-- spec: §4.1.4, §4.10 (14)
+-- expect: value (True, 3)
+record R = { of : Int }
+
+r : R
+r = R { of = 4 }
+
+handle : Int -> Int
+handle x = x + 1
+
+(case r.of of { 4 -> True; _ -> False }, handle 2)

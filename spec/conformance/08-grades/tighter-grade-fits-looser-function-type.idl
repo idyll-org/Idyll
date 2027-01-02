@@ -1,0 +1,9 @@
+-- spec: §8.9 G-SubPi
+-- expect: value 4
+inc : (n : [1] Int) -> Int
+inc n = n + 1
+
+apply : (f : Int -> Int) -> Int -> Int
+apply f x = f x
+
+apply inc 3

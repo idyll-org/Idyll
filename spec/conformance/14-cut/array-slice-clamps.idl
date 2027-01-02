@@ -1,0 +1,6 @@
+-- spec: §14.9.9 arraySlice
+-- expect: value (#[1; 2], #[;], #[2; 3]) : (Array Int, Array Int, Array Int)
+xs : Array Int
+xs = arrayFromList (1 :: 2 :: 3 :: Nil)
+
+(arraySlice xs (0 - 5) 2, arraySlice xs 2 1, arraySlice xs 1 99)

@@ -1,0 +1,8 @@
+-- spec: §7.10.6
+-- expect: value 0 : Int
+count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+count 3

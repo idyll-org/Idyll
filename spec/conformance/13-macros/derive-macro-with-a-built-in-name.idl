@@ -1,0 +1,7 @@
+-- spec: §13.8.2
+-- expect: reject parse
+@derive_macro(Debug)
+mine : Int -> Int
+mine x = x
+
+0

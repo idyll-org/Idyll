@@ -1,0 +1,6 @@
+-- spec: §4.5.2
+-- expect: reject parse
+f : Int -> Int ! Div
+f x = x
+
+(f 2 : Int ! Div)

@@ -2,6 +2,7 @@
 //! [`crate::user_dirs::notebooks_dir`]), the ones opened lately, and the
 //! name a new notebook is given once it has a heading.
 
+use super::doc::taken;
 use crate::user_dirs;
 use std::path::{Path, PathBuf};
 
@@ -69,7 +70,7 @@ pub fn discard_with(path: &Path, library: Option<&Path>, system: impl FnOnce(&Pa
     let extension = path.extension().map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
     let mut to = dir.join(format!("{name}{extension}"));
     let mut n = 2;
-    while to.exists() {
+    while taken(&to) {
         to = dir.join(format!("{name} {n}{extension}"));
         n += 1;
     }
@@ -203,7 +204,7 @@ pub fn untitled(dir: &Path) -> std::io::Result<PathBuf> {
     let mut n = 1;
     loop {
         let path = dir.join(format!("Untitled{n}.lidl"));
-        if !path.exists() {
+        if !taken(&path) {
             return Ok(path);
         }
         n += 1;
@@ -238,7 +239,7 @@ pub fn named_for(path: &Path, title: &str) -> Option<PathBuf> {
         return None;
     }
     let to = path.with_file_name(format!("{name}.{}", idyllic::literate::EXTENSION));
-    (!to.exists()).then_some(to)
+    (!taken(&to)).then_some(to)
 }
 
 #[cfg(test)]
@@ -264,6 +265,24 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(trash.join("notes.lidl")).ok().as_deref(), Some("first"));
         assert_eq!(std::fs::read_to_string(trash.join("notes 2.lidl")).ok().as_deref(), Some("second"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A link to nothing takes its name as a file does: nothing is put in
+    /// its place, or through it.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_a_link_to_nothing_has_is_taken() {
+        let dir = scratch("taken");
+        std::fs::create_dir_all(dir.join(".trash")).expect("made");
+        for link in [".trash/notes.lidl", "Untitled1.lidl", "CollatzSteps.lidl"] {
+            std::os::unix::fs::symlink("/nowhere/victim.txt", dir.join(link)).expect("linked");
+        }
+        std::fs::write(dir.join("notes.lidl"), "notes").expect("written");
+        assert!(discard_with(&dir.join("notes.lidl"), Some(&dir), |_| false).is_ok());
+        assert_eq!(std::fs::read_to_string(dir.join(".trash/notes 2.lidl")).ok().as_deref(), Some("notes"));
+        assert_eq!(untitled(&dir).expect("a name"), dir.join("Untitled2.lidl"));
+        assert_eq!(named_for(&dir.join("Untitled2.lidl"), "Collatz steps"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

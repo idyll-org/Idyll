@@ -10,6 +10,7 @@ use Std.Result (withDefault)
 -- written, in milliseconds since the Unix epoch (0 where the system cannot
 -- say). A symbolic link is followed.
 @pub
+@derive(Debug)
 record FileMeta = { isFile : Bool, isDir : Bool, len : Int, readonly : Bool, modified : Int }
 
 -- The file system. What an operation takes is a path, a text or bytes,

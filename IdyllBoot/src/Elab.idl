@@ -4789,7 +4789,9 @@ ctorInfo t c =
         ciTag = 0,
         ciParams = 0,
         ciFields = 0,
-        ciOpens = Nil
+        ciOpens = Nil,
+        ciNat = False,
+        ciList = False
       }
 
 -- The first problem has won: its right-hand side checked, its names bound.
@@ -7706,6 +7708,57 @@ autoArgumentByHead t ctx wanted
         | errorCount t == before -> found
         | otherwise -> let _ = T.restoreTc t saved in autoArgument t ctx wanted
       Left kind -> let _ = T.restoreTc t saved in autoArgument t ctx wanted)
+
+-- The program's expression `core`, of type `ty`, as its `Debug` instance
+-- writes it, `debug core`, if the prelude's `Debug` has one there (the
+-- Rust `debugged`): what the REPL shows of the answer, as `"${x:?}"`
+-- would. `Nothing`, and the checker as it was, if there is none, or the
+-- type is not known, or the call would be wrong for another reason.
+@pub
+debugged : Tc -> Ctx -> Core -> Value -> Maybe Core ! Checks
+debugged t ctx core ty
+  | known t ctx ty =
+    let saved = T.copyTc t
+        before = errorCount t
+    in (case debugCall t ctx core ty of
+      Just called
+        | errorCount t == before -> Just called
+        | otherwise -> let _ = T.restoreTc t saved in Nothing
+      Nothing -> let _ = T.restoreTc t saved in Nothing)
+  | otherwise = Nothing
+
+-- `debug {ty} {instance} core`, the prelude's `debug` being
+-- `{a : Type} -> {auto self : Debug a} -> (x : [] a) -> String`.
+debugCall : Tc -> Ctx -> Core -> Value -> Maybe Core ! Checks
+debugCall t ctx core ty =
+  case M.lookup "debug" t.prelude of
+    Nothing -> Nothing
+    Just du ->
+      (case lookup t ctx (Id "debug" du) of
+        Found f fty k ->
+          (case force t fty of
+            Pi n Implicit grade it dom cod ->
+              let f2 = App f (argument t grade (quote t ctx.lvl ty))
+              in (case splitComp t (apply t cod ty) of (fty2, e2) -> debugAuto t ctx core f2 fty2)
+            _ -> Nothing)
+        _ -> Nothing)
+
+-- The rest of `debugCall`: its instance searched for, then `core`.
+debugAuto : Tc -> Ctx -> Core -> Core -> Value -> Maybe Core ! Checks
+debugAuto t ctx core f fty =
+  case force t fty of
+    Pi n Auto grade it dom cod ->
+      (case search t ctx dom 0 of
+        Right Error -> Nothing
+        Right instance ->
+          let f2 = App f (argument t grade instance)
+          in (case splitComp t (apply t cod (eval t ctx.env instance)) of
+            (fty2, e2) ->
+              (case force t fty2 of
+                Pi n2 Explicit grade2 it2 dom2 cod2 -> Just (App f2 (argument t grade2 core))
+                _ -> Nothing))
+        Left kind -> Nothing)
+    _ -> Nothing
 
 -- A literal with nothing to say what it is: a `List`.
 inferSeq : Tc -> Ctx -> HTerm -> (Core, Value, Usage) ! Checks

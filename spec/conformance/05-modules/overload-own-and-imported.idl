@@ -1,0 +1,16 @@
+-- spec: §5.7 (N-Overload)
+-- expect: value (1, True)
+module A where
+  @pub
+  f : Int
+  f = 1
+
+use A (f)
+
+f : Bool
+f = True
+
+g : Int
+g = f
+
+(g, f : Bool)

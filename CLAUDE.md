@@ -8,7 +8,8 @@ section 2 (one `let` block instead of chained `let ... in let`, guards over
 constructors, upper-case codata destructors, PascalCase packages and their
 directories, no name in a type that nothing uses, several traits as a list,
 `(C a, D a) =>`, no `[]` grade a binder has anyway, `|>` for a chain of calls
-on one value) are yours to keep. `idyll lint` finds some of what breaks them
+on one value, `f = g >> h` for a small function that only pipes its argument)
+are yours to keep. `idyll lint` finds some of what breaks them
 ([docs/LINT.md](docs/LINT.md)).
 
 Before every push, run the formatter on what you changed and check the

@@ -1,0 +1,8 @@
+-- spec: §4.5.11, §4.4.9
+-- expect: value 40
+effect Ask where
+  ask : () -> Int
+
+handle ask () + ask () with
+  return x -> x * 10
+  ask _ k -> k 2

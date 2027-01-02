@@ -1,0 +1,11 @@
+-- spec: §4.4.7, §4.4.8
+-- expect: value ("int", "int!")
+trait Describe (a : Type) where
+  describe : a -> String
+  loudly : a -> String
+  loudly x = describe x ++ "!"
+
+instance Describe Int where
+  describe n = "int"
+
+(describe 1, loudly 1)

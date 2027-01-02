@@ -1,0 +1,6 @@
+-- spec: §8.1.2; §8.5.2 G-Lam
+-- expect: value 7
+seven : (x : [0..1] Int) -> Int
+seven x = 7
+
+seven 3

@@ -1,0 +1,13 @@
+-- spec: §8.5.5 G-Case
+-- expect: reject grade
+@linear
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+isZero : Nat -> Bool
+isZero Z = True
+isZero (S n) = False
+
+isZero Z

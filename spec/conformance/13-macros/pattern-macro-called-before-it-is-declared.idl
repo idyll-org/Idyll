@@ -1,0 +1,11 @@
+-- spec: §13.5.1
+-- expect: value 6 : Int
+module Inner where
+  @pub
+  six : Int
+  six = twice!(3)
+
+macro twice where
+  ($x:tt) => $x + $x
+
+Inner.six

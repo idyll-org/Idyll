@@ -142,7 +142,7 @@ fn streams_by_copatterns_taken_at_their_word() {
          takeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n\
          (takeS (N.S (N.S (N.S (N.S N.Z)))) (nats 3), takeS (N.S (N.S N.Z)) ones)\n"
     );
-    assert_eq!(answer(&src), "(3 :: 4 :: 5 :: 6 :: Nil, 1 :: 1 :: Nil)");
+    assert_eq!(answer(&src), "(#[3, 4, 5, 6], #[1, 1])");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn productive_corecursion_needs_nothing_said() {
          takeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n\
          (takeS (N.S (N.S (N.S N.Z))) (nats 3), takeS (N.S (N.S N.Z)) ones, (evens 0).Tail.Tail.Tail.Head)\n"
     );
-    assert_eq!(answer(&src), "(3 :: 4 :: 5 :: Nil, 1 :: 1 :: Nil, 6)");
+    assert_eq!(answer(&src), "(#[3, 4, 5], #[1, 1], 6)");
     // what observes what it is given and calls itself under a destructor
     // (a map, a zip), and one of a constructor's fields
     let src = format!(

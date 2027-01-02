@@ -1,0 +1,12 @@
+-- spec: §9.9.1; §9.1 E-KindSub
+-- expect: value 44
+effect Choose where
+  @many flip : () -> Bool
+
+twiceM : {e : Effect []} -> (() -> Int ! e) -> Int ! e
+twiceM f = f () + f ()
+
+pick : () -> Int ! Choose
+pick u = if flip () then 1 else 10
+
+handle twiceM pick with flip _ k -> k True + k False
