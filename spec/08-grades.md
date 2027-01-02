@@ -805,10 +805,10 @@ it back (`Std.Collections.Mut.Array.write`, `St`'s state) may update it in
 place, and no part of the program can observe the difference.
 
 `Std.Collections.Mut` (arrays, vectors, hash maps, union-find, all in
-`@linear` modules) and `Std.St` rely on this. The guarantee currently fails
-for a linear value captured by a partially applied function or a closure
-that is then called more than once **[D-8.3]**, and for a one-shot
-resumption captured by a closure **[D-9.2]**.
+`@linear` modules) and `Std.St` rely on this. The Rust compiler holds to
+it for a linear value captured by a partially applied function or a
+closure, and for a one-shot resumption captured by a closure, by
+G-LinClosure; IdyllBoot does not yet **[D-8.3]**, **[D-9.2]**.
 
 $$
 \dfrac{\Gamma \vdash M : (x :^{r} A) \to B \qquad \Gamma' \vdash N : A \qquad \mathsf{Lin}(A) \qquad B \text{ a function type}}
@@ -816,9 +816,13 @@ $$
 \;\textsf{(G-LinClosure, intended)}
 $$
 
-G-LinClosure is the rule [D-8.3] says is missing: a partial application, or
+G-LinClosure is the rule [D-8.3] found missing: a partial application, or
 a lambda, that captures a value of a linear type is itself to be used at
-most once (or refused).
+most once (or refused). The Rust compiler has it as call-once functions
+(Chris, 2026-12-28): such a function is of a type of its own, a function
+to be called at most once, which is linear and fits no type of a function
+that may be called again; a lambda that captures a one-shot resumption is
+one too. IdyllBoot does not have it yet.
 
 ### 8.10.4 Threads and linearity
 

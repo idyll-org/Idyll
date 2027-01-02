@@ -558,6 +558,7 @@ impl Key<'_, '_> {
             Core::BoxIntro(_) => self.key.push('['),
             Core::Unbox(_) => self.key.push('u'),
             Core::BoxTy(..) => self.key.push('B'),
+            Core::Once(_) => self.key.push('1'),
             Core::GradeAdd(..) => self.key.push('+'),
             Core::GradeMul(..) => self.key.push('*'),
             Core::GradeRange(..) => self.key.push('.'),

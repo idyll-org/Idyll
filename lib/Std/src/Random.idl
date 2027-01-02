@@ -146,21 +146,27 @@ withSeedFrom n act = seededFrom act (seed n)
 
 -- `act`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it.
-seeded : {a : Type} -> (() -> a ! {Random | e}) -> (Int -> a ! e) ! e
-seeded act =
-  handle act () with
+seeded : {a : Type} -> (() -> a ! {Random | e}) -> Int -> a ! e
+seeded act start =
+  ((handle act () with
     return x -> \(st : Int) -> x
     nextInt u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
     nextSeed u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
-    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2
+    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2)
+     : Int
+    -> a ! e)
+    start
 
-seededFrom : {a : Type} -> (() -> a ! {Random | e}) -> (Int -> (a, Int) ! e) ! e
-seededFrom act =
-  handle act () with
+seededFrom : {a : Type} -> (() -> a ! {Random | e}) -> Int -> (a, Int) ! e
+seededFrom act start =
+  ((handle act () with
     return x -> \(st : Int) -> (x, st)
     nextInt u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
     nextSeed u k -> \(st : Int) -> case step st of (v, s2) -> k v s2
-    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2
+    intBetween lo hi k -> \(st : Int) -> case stepBetween lo hi st of (v, s2) -> k v s2)
+     : Int
+    -> (a, Int) ! e)
+    start
 
 -- --- derived -----------------------------------------------------------------
 

@@ -437,6 +437,9 @@ pub enum TypeErrorKind {
     LinearUsage { name: String, ty: Rc<Core>, used: Rc<Core> },
     /// a value of a linear type boxed, to be used more than once
     LinearBox(Rc<Core>),
+    /// A function that holds what may be used at most once (`holds`, its
+    /// name if a variable), wanted where it may be called more than once.
+    CalledOnce { holds: Option<String> },
     /// a value of a linear type held where an operation may be resumed
     /// more than once, which would run what follows, and use it, again:
     /// `name` (or the argument it is, if `None`) and its type
@@ -806,8 +809,14 @@ impl TypeError {
     fn diagnostic(&self, spans: &SpanTable) -> Diagnostic {
         let here = spans.get(self.node).unwrap_or(Span::at(0));
         match &self.kind {
-            TypeErrorKind::Mismatch { expected, actual } => Diagnostic::error("type mismatch")
-                .label(here, format!("expected {expected}, but this has type {actual}")),
+            TypeErrorKind::Mismatch { expected, actual } => {
+                let d = Diagnostic::error("type mismatch").label(here, format!("expected {expected}, but this has type {actual}"));
+                // (a type no program writes: say what it is)
+                match actual.mentions_once() && !expected.mentions_once() {
+                    true => d.help("Once (..) is a function that holds what may be used only once, so it may be called only once: it fits no type that would let it be called again"),
+                    false => d,
+                }
+            }
             TypeErrorKind::NotAFunction(ty) => Diagnostic::error("this is not a function")
                 .label(here, format!("it has type {ty}, so it cannot be applied")),
             TypeErrorKind::BinderMismatch { expected, given } => {
@@ -951,6 +960,17 @@ impl TypeError {
             TypeErrorKind::LinearUsage { name, ty, used } => Diagnostic::error("a linear value used more than once")
                 .label(here, format!("{name} is of type {ty}, which is linear, but is used {}", times(used)))
                 .help(format!("a value of {ty} is changed in place, so it is never shared: each use must give it back for the next, as a write does")),
+            TypeErrorKind::CalledOnce { holds } => {
+                let d = Diagnostic::error("a function that may be called only once, where it may be called again");
+                match holds {
+                    Some(what) => d
+                        .label(here, format!("this holds {what}, which may be used only once, so the function may be called only once"))
+                        .help(format!("call it where it is made, give it to a parameter graded [1], or give {what} to it as an argument rather than have it hold it")),
+                    None => d
+                        .label(here, "this holds what may be used only once, so it may be called only once")
+                        .help("call it where it is made, or give it to a parameter graded [1]"),
+                }
+            }
             TypeErrorKind::LinearBox(ty) => Diagnostic::error("a linear value boxed")
                 .label(here, format!("this is of type {ty}, which is linear, so it may not be boxed to be used more than once")),
             TypeErrorKind::LinearAcrossMany { name, ty } => {
@@ -1779,6 +1799,26 @@ pub struct Checker {
     /// whether the term being inferred is the function of an application,
     /// which is no call of its own: only the whole application is
     in_head: bool,
+    /// Calling once (`linear.rs`, *Call-once functions*): the lambdas that
+    /// are a definition's own parameters, each with the level its first
+    /// parameter is bound at, so that what it uses of those is no capture;
+    /// the uniques of the continuations resumed at most once; whether the
+    /// lambda being checked may be called once only (it is wanted as one);
+    /// whether the application being elaborated was given what may be used
+    /// once; and whether the argument just checked was a function to be
+    /// called once.
+    spine_lams: HashMap<NodeId, Lvl>,
+    one_shot: std::collections::HashSet<usize>,
+    once_ok: bool,
+    accept_once: bool,
+    given_once: bool,
+    arg_once: bool,
+    /// Whether the ascription being inferred is given where a function to
+    /// be called once may go, as one applied where it is written is.
+    once_here: bool,
+    /// Local definitions to be called once that are charged a linear
+    /// variable they hold at each use (`linear.rs`).
+    once_charged: HashSet<usize>,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -2283,6 +2323,14 @@ fn check_module_as(
         infer_spine: 0,
         places,
         in_head: false,
+        spine_lams: HashMap::new(),
+        one_shot: Default::default(),
+        once_ok: false,
+        accept_once: false,
+        given_once: false,
+        arg_once: false,
+        once_here: false,
+        once_charged: HashSet::new(),
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),

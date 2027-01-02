@@ -39,6 +39,44 @@
 //!   ([`Checker::note_held`]). Nor does a function that performs one use a
 //!   variable of a linear type from around it, or a `handle` whose own clause
 //!   resumes one again ([`Checker::held_in`]).
+//!
+//! **Call-once functions.** Grades charge what a lambda uses only while
+//! what it uses is in scope, so a function that leaves that scope holding
+//! a linear value could be called twice and give the value twice: `hold
+//! (new 2 0)`, with `hold m u = m`, was one array to each call. So a
+//! function that holds what may be used at most once is itself to be
+//! called at most once, [`Value::Once`], and is linear, so that all of the
+//! above holds of it:
+//!
+//! - a lambda, or a local function, that uses from outside its own
+//!   parameters a value of a linear type, a continuation resumed at most
+//!   once, or a function that may be used at most once
+//!   ([`Checker::once_holds`]), is one; a definition's own parameters are
+//!   its own, so `hold` itself is an ordinary function;
+//! - an application given such a thing that answers a function is one:
+//!   `hold (new 2 0)`, `hold m`;
+//! - one fits where one is wanted, as an argument for a parameter graded at
+//!   most once, and an ordinary function fits there too, but one fits
+//!   nowhere a function that may be called again is wanted
+//!   ([`TypeErrorKind::CalledOnce`]);
+//! - a `handle` whose clauses are lambdas, each a function of the state
+//!   still to come as `Std.State`'s, is one when nothing says what it is,
+//!   as its clauses that resume `k` hold it; and a `cocase` that holds what
+//!   may be used once is refused, its type saying nothing of it.
+//!
+//! It is never written. A function that would give one back, so that its
+//! signature would have to say so, takes what it would be called with
+//! instead, as `Std.State`'s `threaded` takes the first state, and applies
+//! the function where it is made, ascribed: `((handle ..) : s -> a) first`
+//! is checked as one to be called once, and is one only if it holds such a
+//! thing. A local function with a signature that holds one is one too, as
+//! its uses show.
+//!
+//! Not yet: what resuming gives back is the handle's own value to be called
+//! once only when a clause is a lambda; and a function to be called once,
+//! held where an `@many` operation may resume the rest twice, is not said
+//! to be held, what it holds being said to be where it holds it (unless
+//! that is a continuation).
 
 use super::value::{Elim, VTy, Value};
 use super::elab::Pending;
@@ -107,6 +145,8 @@ impl Checker {
                 let inner = inner.clone();
                 self.is_linear(&inner)
             }
+            // (a function that holds what may be used once)
+            Value::Once(_) => true,
             _ => false,
         }
     }
@@ -256,7 +296,7 @@ impl Checker {
     }
 
     /// Whether `ty`, at level `l`, is `Type` or a function that makes one.
-    fn makes_types(&self, l: Lvl, ty: &VTy) -> bool {
+    pub(super) fn makes_types(&self, l: Lvl, ty: &VTy) -> bool {
         let (mut ty, mut l) = (ty.clone(), l);
         loop {
             match &*self.force(ty.clone()) {
@@ -396,7 +436,12 @@ impl Checker {
                 if let Some(l) = (from..ctx.lvl).find(|&l| ctx.binders[l].key == Some(*key)) {
                     let (name, ty) = ctx.types[l].clone();
                     let used = usage.clone().take(Some(*key));
-                    self.linear_usage(ctx, node, &name, &ty, &used);
+                    // (a local function to be called once for a linear
+                    // variable it holds is said to be used more than once
+                    // where that variable is)
+                    if !self.once_charged.contains(key) {
+                        self.linear_usage(ctx, node, &name, &ty, &used);
+                    }
                 }
             }
             usage = Self::leave_groups(usage, vec![p.clone()]);
@@ -446,6 +491,62 @@ impl Checker {
                     usage = usage + rhs.scale(&Poly::constant(if used { Grade::ANY } else { Grade::ZERO }));
                 }
             }
+        }
+    }
+
+    /// Of what a lambda (or a `cocase`) uses, as `usage` says, from the
+    /// context `ctx` it is made in: something that may be used at most
+    /// once, so that it is to be called at most once, and the name of the
+    /// first. A definition's own parameters, from the level of its first
+    /// (`own`), are no such thing: a function given all of them is called
+    /// once for each call of it.
+    pub(super) fn once_holds(&mut self, ctx: &Ctx, usage: &Usage, own: Option<Lvl>) -> Option<String> {
+        if usage.is_unknown() {
+            return None;
+        }
+        let upto = own.map_or(ctx.lvl, |l| l.min(ctx.lvl));
+        for l in 0..upto {
+            let Some(key) = ctx.binders[l].key else { continue };
+            if !usage.counts.get(&key).is_some_and(|c| !c.is_zero()) {
+                continue;
+            }
+            let (name, ty) = ctx.types[l].clone();
+            // (a function, or a value of a type that may be linear, held
+            // to a use: what it is given may be one to be used once)
+            let maybe = matches!(&*self.force(ty.clone()), Value::Pi { icit: Icit::Explicit, .. } | Value::Rigid(..));
+            let graded_once = || ctx.binders[l].grade.clone();
+            let once = self.one_shot.contains(&key)
+                || self.is_linear(&ty)
+                || (maybe && graded_once().and_then(|g| self.constant(&g)).is_some_and(|g| g != Grade::ZERO && g.fits(at_most_once())));
+            if once {
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    /// Whether `usage` uses a variable of `ctx` of a linear type: a local
+    /// definition made of it is charged it at each of its own uses.
+    pub(super) fn holds_linear_variable(&mut self, ctx: &Ctx, usage: &Usage) -> bool {
+        if usage.is_unknown() {
+            return false;
+        }
+        (0..ctx.lvl).any(|l| {
+            let used = ctx.binders[l].key.is_some_and(|key| usage.counts.get(&key).is_some_and(|c| !c.is_zero()));
+            used && {
+                let ty = ctx.types[l].1.clone();
+                self.is_linear(&ty)
+            }
+        })
+    }
+
+    /// The lambdas of a definition's right side `rhs` that are its own
+    /// parameters, the first bound at `lvl` (see [`Checker::once_holds`]).
+    pub(super) fn own_parameters(&mut self, lvl: Lvl, rhs: &hir::Term) {
+        let mut t = rhs;
+        while let hir::TermKind::Lam(_, _, _, body) = &t.kind {
+            self.spine_lams.insert(t.id, lvl);
+            t = body;
         }
     }
 

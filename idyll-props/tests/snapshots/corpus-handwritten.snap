@@ -512,10 +512,10 @@ safeDiv : (a : Int) -> (b : Int) -> Int ! Fail
 |   c * 10
 |
 | run : (s : [] Int) -> Int
-| run = handle counter () with
+| run s0 = ((handle counter () with
 |   return x -> \(s : [] Int) -> x
 |   get _ k -> \(s : [] Int) -> k s s
-|   put s2 k -> \(s : [] Int) -> k () s2
+|   put s2 k -> \(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0
 |
 | run 4
 State : (s : Type) -> Effect
@@ -586,16 +586,16 @@ applyTo : {e : Effect} -> (f : [1] Int -> () ! e) -> () ! e
 | from : (n : [] Int) -> Unit ! {Yield, Div}
 | from n = let u = yield n in from (n + 1)
 |
-| first : Unit -> ((n : [] Int) -> List Int ! Div) ! Div
-| first u = handle from 0 with
+| first : Unit -> (start : [] Int) -> List Int ! Div
+| first u start = ((handle from 0 with
 |   return v -> \(n : [] Int) -> Nil
-|   yield x k -> \(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)
+|   yield x k -> \(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)) : (n : [] Int) -> List Int ! Div) start
 |
 | first () 5
 Yield : Effect
 yield : (x : Int) -> () ! Yield
 from : (n : Int) -> () ! {Div, Yield}
-first : () -> ((n : Int) -> List Int ! Div) ! Div
+first : () -> (start : Int) -> List Int ! Div
 : List Int
 
 | data Nat = Z | S Nat

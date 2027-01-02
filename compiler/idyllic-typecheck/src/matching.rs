@@ -788,6 +788,11 @@ impl Checker {
             m.failed = true;
         }
         let usage = parts.into_iter().reduce(|a, b| self.join_usage(m.node, a, b)).unwrap_or_else(Usage::none);
+        // observed any number of times, it may hold nothing to be used once
+        // (`linear.rs`, *Call-once functions*)
+        if let Some(holds) = self.once_holds(ctx, &usage, None) {
+            self.error(m.node, TypeErrorKind::CalledOnce { holds: Some(holds) });
+        }
         // (noted with its type, which nothing in it says, for whoever runs it
         // to know how what its methods give is held)
         let ty = self.quote(ctx.lvl, goal);
@@ -2090,7 +2095,7 @@ fn mentions_in(c: &Core, i: usize, known: &mut HashMap<(*const Core, usize), boo
         | Core::GradeAdd(a, b)
         | Core::GradeMul(a, b)
         | Core::GradeRange(a, b) => mentions(a, i) || mentions(b, i),
-        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => mentions(a, i),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Once(a) | Core::Runtime(_, a) | Core::Proj(a, ..) => mentions(a, i),
         Core::Cocase(ms) => ms.iter().any(|m| mentions(&m.body, i)),
         Core::Comp(a, e) => mentions(a, i) || mentions(e, i),
         Core::Handle(b, r, ops) => mentions(b, i) || mentions(r, i) || ops.iter().any(|op| mentions(&op.body, i)),

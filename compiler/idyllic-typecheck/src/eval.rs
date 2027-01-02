@@ -362,6 +362,7 @@ impl Checker {
             }
             Core::App(..) => self.eval_apps(env, c),
             Core::BoxTy(g, a) => Rc::new(Value::BoxTy(self.eval_part(env, g), self.eval_part(env, a))),
+            Core::Once(a) => Rc::new(Value::Once(self.eval_part(env, a))),
             Core::GradeLit(g) => Poly::constant(*g).into_value(),
             Core::GradeAdd(a, b) => (self.to_poly(self.eval_part(env, a)) + self.to_poly(self.eval_part(env, b))).into_value(),
             Core::GradeMul(a, b) => (&self.to_poly(self.eval_part(env, a)) * &self.to_poly(self.eval_part(env, b))).into_value(),
@@ -625,6 +626,7 @@ impl Checker {
                 Core::Lam(x.clone(), b)
             }
             Value::BoxTy(g, a) => Core::BoxTy(self.quote(l, g.clone()), self.quote(l, a.clone())),
+            Value::Once(a) => Core::Once(self.quote(l, a.clone())),
             Value::Grade(p) => {
                 return self.poly_core(p, &mut |atom| Some(self.quote(l, atom.clone()))).expect("quoting cannot fail")
             }

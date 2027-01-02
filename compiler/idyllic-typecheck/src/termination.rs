@@ -1567,6 +1567,10 @@ impl<'a, 'f> Walk<'a, 'f> {
                 self.term(b, lvl);
             }
             Core::BoxIntro(a) | Core::Unbox(a) => self.term_at(None, a, lvl),
+            Core::Once(a) => {
+                self.credit = None;
+                self.term(a, lvl);
+            }
             Core::Runtime(_, a) => self.term(a, lvl),
             // what is observed is observed once more than what that gives
             Core::Proj(a, ..) => self.term_at(credit.map(|k| k - 1), a, lvl),

@@ -1598,7 +1598,10 @@ impl Checker {
             if !in_type && !usage.is_unknown() {
                 self.note_held(ctx, node, Some(name), ty, usage);
             }
-            if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
+            // (a local function to be called once for a variable it holds is
+            // said to be used more than once where that variable is)
+            let charged = key.is_some_and(|k| self.once_charged.contains(&k));
+            if !in_type && !usage.is_unknown() && !charged && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
             }
         }
@@ -1784,6 +1787,7 @@ impl Checker {
                     // (its parameters' grades worked out from its body)
                     None => {
                         self.infer_spine = parameters(&b.rhs);
+                        self.own_parameters(ctx.lvl, &b.rhs);
                         let (rhs, ty, usage) = self.infer(ctx, &b.rhs);
                         // (being `main` says what it takes, as a signature
                         // would, where nothing else does)
@@ -1808,7 +1812,20 @@ impl Checker {
                         let (sig_c, _) = self.check_type(ctx, sig);
                         self.infer_spine = 0;
                         let Signature { value: vsig, bound, .. } = self.generalise(ctx, sig, sig_c, before);
+                        self.own_parameters(ctx.lvl, &b.rhs);
+                        // a local function may hold what may be used once:
+                        // then it is one to be called once, as its uses show
+                        // (`linear.rs`, *Call-once functions*)
+                        let local_once = self.lets > 0
+                            && bound == 0
+                            && matches!(b.rhs.kind, TermKind::Lam(..))
+                            && matches!(&*self.force(vsig.clone()), Value::Pi { icit: Icit::Explicit, .. });
+                        let before_once = std::mem::take(&mut self.arg_once);
+                        self.once_ok = local_once;
                         let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone(), bound);
+                        self.once_ok = false;
+                        let holds = std::mem::replace(&mut self.arg_once, before_once);
+                        let vsig = if local_once && holds { Rc::new(Value::Once(vsig)) } else { vsig };
                         let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
                             if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
@@ -1859,6 +1876,7 @@ impl Checker {
                 if self.lets == 0 {
                     self.close_definition(ctx, &[], &[]);
                 }
+                let ty_bound = ty.clone();
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
                     // a local one's value, only if a type asks for it (a
@@ -1871,6 +1889,15 @@ impl Checker {
                         ctx.define_by(&b.name, ty, v, rhs.clone())
                     }
                 };
+                // a local function to be called once for a linear variable it
+                // holds: that variable is charged at each of its uses (G-Let),
+                // and said to be used more than once where it is, so the
+                // function is not said to be too (`linear.rs`)
+                if self.lets > 0 && matches!(&*self.force(ty_bound.clone()), Value::Once(_)) && self.holds_linear_variable(ctx, &usage) {
+                    if let Some(key) = bound.binders.last().and_then(|b| b.key) {
+                        self.once_charged.insert(key);
+                    }
+                }
                 (bound, Pending::NonRec { unique: b.name.unique, rhs: usage }, Some((b.name.text.clone(), rhs)))
             }
             hir::BindGroup::Rec(bs) => {
@@ -1916,6 +1943,7 @@ impl Checker {
                 // what only its lambdas that say `! Div` do left out)
                 let mut views = Vec::new();
                 for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
+                    self.own_parameters(ctx_rec.lvl, &b.rhs);
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
@@ -2307,6 +2335,7 @@ impl Checker {
     pub(super) fn infer(&mut self, ctx: &Ctx, t: &hir::Term) -> (Rc<Core>, VTy, Usage) {
         // (the function of an application is no call of its own)
         let head = std::mem::take(&mut self.in_head);
+        let once_here = std::mem::take(&mut self.once_here);
         // `a ++ b`: what is said of it from here, for a hint if it joins lists
         let joining = joins_strings(t).then(|| self.errors.len());
         // headed by a name with several meanings: the one that fits
@@ -2381,8 +2410,20 @@ impl Checker {
             },
             TermKind::Ann(e, sig) => {
                 let (_, vsig) = self.check_type(ctx, sig);
-                let (e_c, usage) = self.check(ctx, e, vsig.clone());
-                (e_c, vsig, usage)
+                // what is applied where it is written is called that once:
+                // `((handle .. : s -> a) first)` may hold what may be used
+                // once (`linear.rs`, *Call-once functions*); it is a function
+                // to be called once only if it does hold such a thing
+                if (head || once_here) && matches!(&*self.force(vsig.clone()), Value::Pi { icit: Icit::Explicit, .. }) {
+                    let before = std::mem::take(&mut self.arg_once);
+                    let (e_c, usage) = self.check(ctx, e, Rc::new(Value::Once(vsig.clone())));
+                    let holds = std::mem::replace(&mut self.arg_once, before);
+                    let ty = if holds { Rc::new(Value::Once(vsig)) } else { vsig };
+                    (e_c, ty, usage)
+                } else {
+                    let (e_c, usage) = self.check(ctx, e, vsig.clone());
+                    (e_c, vsig, usage)
+                }
             }
             TermKind::Inf => (Core::grade(Grade::INF), grade_ty(), Usage::none()),
             TermKind::Range(lo, hi) => {
@@ -2398,6 +2439,9 @@ impl Checker {
                 }
             }
             TermKind::App(f, a) => {
+                // (what its spine is given, for `apply_to` to note: see
+                // `linear.rs`, *Call-once functions*)
+                let given_once = std::mem::take(&mut self.given_once);
                 // (the head of `f x @{d}`: its auto argument is `d`)
                 let given = std::mem::take(&mut self.auto_given);
                 // `() [r]`: the unit *type*, since that is what can be boxed
@@ -2434,6 +2478,16 @@ impl Checker {
                     }
                     _ => {
                         let (core, ty, mut usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
+                        // given what may be used once, and answering a
+                        // function: it is to be called once
+                        let ty = match head {
+                            true => ty,
+                            false => {
+                                let once = std::mem::replace(&mut self.given_once, given_once)
+                                    && matches!(&*self.force(ty.clone()), Value::Pi { icit: Icit::Explicit, .. });
+                                if once { Rc::new(Value::Once(ty)) } else { ty }
+                            }
+                        };
                         // (what it was given, for an argument after it)
                         if let Some(given) = self.last_given.take() {
                             self.given_before.insert(nid, given);
@@ -2571,6 +2625,11 @@ impl Checker {
                 (Rc::new(pi), universe(dom_level.max(cod_level)), dom_usage + cod_usage)
             }
             TermKind::Lam(x, ann, ty_ann, body) => {
+                // (a lambda of several parameters is one function of them,
+                // as a definition is: see `linear.rs`, *Call-once functions*)
+                if !self.spine_lams.contains_key(&nid) {
+                    self.own_parameters(ctx.lvl, t);
+                }
                 let name = x.text.clone();
                 // with metavariables an unannotated binder is no longer a
                 // dead end: invent its type and let unification discover it
@@ -2601,6 +2660,9 @@ impl Checker {
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
                 let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
+                // (holding what may be used once, it is called once)
+                let own = self.spine_lams.get(&nid).copied();
+                let once = self.once_holds(ctx, &usage, own).is_some();
                 // (held while the body runs, whose effects are taken next)
                 self.note_held(&ctx2, nid, Some(&name), &dom, &usage);
                 self.held_in(&ctx2, nid, &usage);
@@ -2618,8 +2680,9 @@ impl Checker {
                 // in and close it over the *outer* environment
                 let cod = Closure { env: ctx.env.clone(), body: self.quote(ctx2.lvl, body_ty) };
                 let lam = self.lam(ctx, name.clone(), &grade, &dom, body_c);
-                let pi = Value::Pi { name, icit: Icit::Explicit, grade, in_type, dom, cod };
-                (lam, Rc::new(pi), usage)
+                let pi = Rc::new(Value::Pi { name, icit: Icit::Explicit, grade, in_type, dom, cod });
+                let ty = if once { Rc::new(Value::Once(pi)) } else { pi };
+                (lam, ty, usage)
             }
             // Promotion with nothing to say how many uses it must provide:
             // leave the grade to be found out.
@@ -2747,6 +2810,15 @@ impl Checker {
         a: &hir::Term,
     ) -> (Rc<Core>, VTy, Usage) {
         let err = || (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
+        // calling a function to be called once is calling the function, and
+        // what it is not yet given all of holds it
+        let f_ty = match &*self.force(f_ty.clone()) {
+            Value::Once(f) => {
+                self.given_once = true;
+                self.force(f.clone())
+            }
+            _ => f_ty,
+        };
         // (a thunk of a function, forced to be applied)
         let (f_c, f_ty) = match self.thunk_of(&f_ty) {
             Some(inner) => match self.forced(ctx, f_c.clone(), &inner) {
@@ -2801,7 +2873,23 @@ impl Checker {
                 // its descriptor, kept all the same; so an instance may give
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
+                // a parameter that calls what it is given at most once takes
+                // a function to be called once (`linear.rs`); and one given
+                // that, or a linear value, holds it in what answers a function
+                let once = self.constant(&grade).is_some_and(|g| g != Grade::ZERO && g.fits(Grade::range(Grade::ZERO, Grade::ONE).expect("0 <= 1")))
+                    && matches!(&*self.force(dom.clone()), Value::Pi { icit: Icit::Explicit, .. })
+                    && !self.makes_types(ctx.lvl, &dom);
+                if once {
+                    match a.kind {
+                        TermKind::Lam(..) => self.once_ok = true,
+                        _ => self.accept_once = true,
+                    }
+                }
+                self.arg_once = false;
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
+                if std::mem::take(&mut self.arg_once) || self.is_linear(&dom) {
+                    self.given_once = true;
+                }
                 // the arguments `f` was given are held while this one is
                 // computed, after them: of no linear type if that may
                 // resume an operation more than once (see `linear`)
@@ -2940,6 +3028,9 @@ impl Checker {
     /// Check a term against an expected type, elaborating it to Core.
     pub(super) fn check(&mut self, ctx: &Ctx, t: &hir::Term, expected: VTy) -> (Rc<Core>, Usage) {
         let nid = t.id;
+        // (a function to be called once is taken here, and only here: see
+        // `apply_to`)
+        let accept_once = std::mem::take(&mut self.accept_once);
         let expected = self.force(expected);
         // Working out what this term should be already failed, and was
         // reported.  There is nothing to check it against, and elaborating it
@@ -2972,8 +3063,40 @@ impl Checker {
                 self.close_effects(&ctx2, nid, &mut usage, allowed);
                 (self.lam(ctx, name.clone(), grade, dom, body_c), usage)
             }
+            // a lambda wanted to be called at most once may hold what may be
+            // used once (`linear.rs`)
+            (TermKind::Lam(..), Value::Once(f)) => match &*self.force(f.clone()) {
+                // (nothing known of it yet: what the lambda is, called once)
+                Value::Flex(..) => {
+                    let (core, ty, usage) = self.infer(ctx, t);
+                    let ty = match &*self.force(ty.clone()) {
+                        Value::Once(inner) => {
+                            self.arg_once = true;
+                            inner.clone()
+                        }
+                        _ => ty,
+                    };
+                    if self.subtype(ctx.lvl, ty.clone(), f.clone()) {
+                        (core, usage)
+                    } else {
+                        let (expected, actual) = (self.quote(ctx.lvl, f.clone()), self.quote(ctx.lvl, ty));
+                        self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected, actual });
+                        (Rc::new(Core::Error), usage)
+                    }
+                }
+                _ => {
+                    self.once_ok = true;
+                    self.check(ctx, t, f.clone())
+                }
+            },
+            // (and equations, a function by its clauses, as one)
+            (TermKind::Match(..), Value::Once(f)) => self.check(ctx, t, f.clone()),
             // a lambda gets its binder's type and grade from the expected Pi
             (TermKind::Lam(x, ann, ty_ann, body), Value::Pi { grade: pi_grade, in_type: pi_in_type, dom, cod, .. }) => {
+                let once_ok = std::mem::take(&mut self.once_ok);
+                if !self.spine_lams.contains_key(&nid) {
+                    self.own_parameters(ctx.lvl, t);
+                }
                 if let Some(ty_ann) = ty_ann {
                     self.written_type(ctx, ty_ann, dom);
                 }
@@ -2982,7 +3105,18 @@ impl Checker {
                 let beside = self.beside(ctx, &name, dom, cod);
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed).beside(beside);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
+                // (what calling it once gives, a function too, is called once)
+                if once_ok && matches!(body.kind, TermKind::Lam(..)) {
+                    self.once_ok = true;
+                }
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                // one that holds what may be used once is called once: where
+                // a function that may be called again is wanted, it may not
+                let own = self.spine_lams.get(&nid).copied();
+                let holds = self.once_holds(ctx, &usage, own);
+                if holds.is_some() && !once_ok {
+                    self.error(nid, TypeErrorKind::CalledOnce { holds: holds.clone() });
+                }
                 // (held while the body runs, whose effects are taken next)
                 self.note_held(&ctx2, nid, Some(&name), dom, &usage);
                 // (whether what it does may not end, which only running it
@@ -2994,6 +3128,9 @@ impl Checker {
                     self.note_div_part(&lam, DivPart::Lambda);
                 }
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);
+                if holds.is_some() {
+                    self.arg_once = true;
+                }
                 (lam, usage)
             }
             // promotion: to provide `e` `grade` times, everything `e` uses
@@ -3130,6 +3267,9 @@ impl Checker {
             // cannot be that one, which is in `Type 1`, and then the term is
             // instantiated after all.
             _ => {
+                // (an ascription given where a function to be called once
+                // may go may say what such a function is)
+                self.once_here = accept_once && matches!(t.kind, TermKind::Ann(..));
                 let (core, actual, mut usage) = self.infer(ctx, t);
                 // (a meta applied to something is a type to be worked out
                 // from what it is applied to, not a bare unknown)
@@ -3137,23 +3277,45 @@ impl Checker {
                     Value::Flex(m, spine) if spine.is_empty() && self.fits_meta(ctx, *m, &actual) => (core, actual),
                     _ => self.insert(ctx, nid, core, actual, &mut usage),
                 };
-                // (put off, or forced, where the two differ by a thunk)
-                let (core, actual, usage) = self.thunked(ctx, nid, core, actual, &expected, usage);
-                if self.subtype(ctx.lvl, actual.clone(), expected.clone())
-                    || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
-                {
-                    (core, usage)
-                } else if self.postpone(ctx, &actual, &expected, nid) {
-                    (core, usage)
-                } else {
-                    let e = self.quote(ctx.lvl, expected.clone());
-                    let a = self.quote(ctx.lvl, actual);
-                    self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
-                    // An ill-typed term is never evaluated.  A definition's
-                    // value is computed eagerly, and one that fails to check
-                    // may not terminate: a universe mismatch is exactly how
-                    // a looping term like Girard's paradox gets stopped.
+                // a function to be called once fits where one is wanted, and so
+                // does one that may be called again: what is compared is what
+                // each calls (`linear.rs`, *Call-once functions*)
+                let (actual_f, expected_f) = (self.force(actual.clone()), self.force(expected.clone()));
+                let once = matches!(&*actual_f, Value::Once(_));
+                // (where it is taken, what is compared is what it calls)
+                let once_fits = accept_once || matches!(&*expected_f, Value::Once(_));
+                let (actual, expected) = match (&*actual_f, &*expected_f) {
+                    (Value::Once(a), Value::Once(b)) => (a.clone(), b.clone()),
+                    (_, Value::Once(b)) => (actual, b.clone()),
+                    (Value::Once(a), _) if accept_once => (a.clone(), expected.clone()),
+                    _ => (actual, expected.clone()),
+                };
+                if once && !once_fits && matches!(&*self.force(expected.clone()), Value::Pi { icit: Icit::Explicit, .. }) {
+                    // (a function to be called once, where it may be called again)
+                    self.error_in(ctx, nid, TypeErrorKind::CalledOnce { holds: None });
                     (Rc::new(Core::Error), usage)
+                } else {
+                    // (put off, or forced, where the two differ by a thunk)
+                    let (core, actual, usage) = self.thunked(ctx, nid, core, actual, &expected, usage);
+                    if self.subtype(ctx.lvl, actual.clone(), expected.clone())
+                        || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
+                    {
+                        if once {
+                            self.arg_once = true;
+                        }
+                        (core, usage)
+                    } else if self.postpone(ctx, &actual, &expected, nid) {
+                        (core, usage)
+                    } else {
+                        let e = self.quote(ctx.lvl, expected.clone());
+                        let a = self.quote(ctx.lvl, actual);
+                        self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
+                        // An ill-typed term is never evaluated.  A definition's
+                        // value is computed eagerly, and one that fails to check
+                        // may not terminate: a universe mismatch is exactly how
+                        // a looping term like Girard's paradox gets stopped.
+                        (Rc::new(Core::Error), usage)
+                    }
                 }
             }
         };

@@ -143,11 +143,15 @@ collect act = collecting act V.empty
 collecting
    : {a : Type}
   -> (() -> a ! {Report | e})
-  -> (Vector Diagnostic -> (a, Vector Diagnostic) ! e) ! e
-collecting body =
-  handle body () with
+  -> Vector Diagnostic
+  -> (a, Vector Diagnostic) ! e
+collecting body start =
+  ((handle body () with
     return x -> \(acc : Vector Diagnostic) -> (x, acc)
-    report d k -> \(acc : Vector Diagnostic) -> k () (V.pushBack acc d)
+    report d k -> \(acc : Vector Diagnostic) -> k () (V.pushBack acc d))
+     : Vector Diagnostic
+    -> (a, Vector Diagnostic) ! e)
+    start
 
 -- --- drawing -----------------------------------------------------------------
 
