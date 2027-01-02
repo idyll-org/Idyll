@@ -18,7 +18,8 @@
 //! (`h` `j` `k` `l`, `w` `b` `e`, `gh` `gl` `gg` `ge`) takes the selection
 //! along, `y` `d` `c` act on it and go back to normal mode, and `v` or
 //! `Esc` go back too (`Esc` dropping the selection).
-//! In **insert** mode keys type, `Enter` starts a line indented as the one before it, `Tab` is two spaces, and `Esc` goes
+//! In **insert** mode keys type, `Enter` starts a line indented as the one before it, `Tab` after a name, a `.` or a
+//! `|>` (and `Ctrl-n` `Ctrl-p` anywhere) asks for completion and is two spaces elsewhere, and `Esc` goes
 //! back to normal mode. `j` or `k` (or `Down` or `Up`, in either mode)
 //! past the last or first line moves nothing and says so, for the view to
 //! go on into the piece below or above.
@@ -85,6 +86,9 @@ pub enum Edit {
     Hover,
     /// `g d`: go to the definition of the name at the cursor
     Definition,
+    /// `Tab` after a name, a `.` or a `|>`, or `Ctrl-n` `Ctrl-p`, in insert
+    /// mode: what may be written here is asked for; nothing changed
+    Complete,
     /// `g n`, `g p`: the next or the last notebook open (buffer)
     NextBuffer,
     PreviousBuffer,
@@ -299,6 +303,33 @@ impl CellEditor {
         }
     }
 
+    /// Put `text` in place of the `chars` characters before the cursor, the
+    /// cursor after it: a completion chosen, in place of what was written of
+    /// the name.
+    pub fn replace_back(&mut self, chars: usize, text: &str) {
+        let from = self.cursor.saturating_sub(chars);
+        self.text.remove(from..self.cursor);
+        self.cursor = from;
+        self.insert(text);
+    }
+
+    /// Whether what is before the cursor on its line can be completed: it
+    /// ends in a name, a `.`, or a `|>` (and spaces after it).
+    fn completable(&self) -> bool {
+        if self.prose {
+            return false;
+        }
+        let (line, _) = self.position();
+        let before: String = self.text.slice(self.line_start(line)..self.cursor).chars().collect();
+        // (a name starts with a letter or `_`: after a number there is
+        // nothing to complete)
+        let word: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '\'')).collect();
+        match word.chars().next_back() {
+            Some(first) => first.is_alphabetic() || first == '_',
+            None => before.ends_with('.') || before.trim_end().ends_with("|>"),
+        }
+    }
+
     fn snapshot(&mut self) {
         self.undo.push((self.text.to_string(), self.cursor));
         self.redo.clear();
@@ -362,10 +393,12 @@ impl CellEditor {
                 self.newline();
                 Edit::Changed
             }
+            KeyCode::Tab if self.completable() => Edit::Complete,
             KeyCode::Tab => {
                 self.insert("  ");
                 Edit::Changed
             }
+            KeyCode::Char('n' | 'p') if ctrl => Edit::Complete,
             KeyCode::Backspace if self.cursor > 0 => {
                 self.text.remove(self.cursor - 1..self.cursor);
                 self.cursor -= 1;
@@ -684,6 +717,49 @@ mod tests {
             };
             e.key(KeyEvent::new(code, KeyModifiers::NONE));
         }
+    }
+
+    fn press(e: &mut CellEditor, code: KeyCode, modifiers: KeyModifiers) -> Edit {
+        e.key(KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn tab_after_a_name_a_dot_or_a_pipe_asks_for_completion() {
+        for typed in ["x = sho", "use Std.", "demo = xs |> ", "demo = xs |>"] {
+            let mut e = CellEditor::new(0, "", Mode::Insert);
+            keys(&mut e, typed);
+            assert_eq!(press(&mut e, KeyCode::Tab, KeyModifiers::NONE), Edit::Complete, "{typed:?}");
+            assert_eq!(e.body(), format!("{typed}\n"), "nothing typed for {typed:?}");
+        }
+    }
+
+    #[test]
+    fn tab_with_nothing_to_complete_is_two_spaces() {
+        for typed in ["", "x = 1 ", "f (", "  ", "x = 12"] {
+            let mut e = CellEditor::new(0, "", Mode::Insert);
+            keys(&mut e, typed);
+            assert_eq!(press(&mut e, KeyCode::Tab, KeyModifiers::NONE), Edit::Changed, "{typed:?}");
+            assert_eq!(e.body(), format!("{typed}  \n"), "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_n_and_ctrl_p_in_insert_mode_ask_for_completion() {
+        let mut e = CellEditor::new(0, "", Mode::Insert);
+        keys(&mut e, "x = ");
+        assert_eq!(press(&mut e, KeyCode::Char('n'), KeyModifiers::CONTROL), Edit::Complete);
+        assert_eq!(press(&mut e, KeyCode::Char('p'), KeyModifiers::CONTROL), Edit::Complete);
+        assert_eq!(e.body(), "x = \n");
+    }
+
+    #[test]
+    fn a_completion_replaces_what_is_written_of_the_name() {
+        let mut e = CellEditor::new(0, "ab\nx = sho y", Mode::Normal);
+        e.put_line_col(1, 7);
+        e.mode = Mode::Insert;
+        e.replace_back(3, "showInt");
+        assert_eq!(e.body(), "ab\nx = showInt y\n");
+        assert_eq!(e.position(), (1, 11), "the cursor after it");
     }
 
     #[test]
