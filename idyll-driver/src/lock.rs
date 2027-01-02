@@ -213,6 +213,13 @@ impl Lock {
 /// never written through.
 pub fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    replace(path, |file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+}
+
+/// [`write_replacing`], of what `fill` writes to the new file. What can be
+/// made again is not worth waiting for the disk for, so that is `fill`'s to
+/// do where it matters.
+pub fn replace(path: &Path, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut n = 0u32;
@@ -225,7 +232,7 @@ pub fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    let written = fill(&mut file);
     drop(file);
     match written.and_then(|()| std::fs::rename(&tmp, path)) {
         Ok(()) => Ok(()),

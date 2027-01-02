@@ -17,8 +17,16 @@
 //! One place, so that cleaning is deleting it and ignoring it is one line --
 //! which `idyll init` writes (see [`crate::init`]). Nothing in it is a source
 //! of truth: every file can be made again from the package.
+//!
+//! What a build writes, it writes there and nowhere else. A repository can
+//! hold a `target` of its own, with links in it, and a build (or the language
+//! server, which builds a package as soon as a file of it is opened) must not
+//! be a way to write, or delete, what they lead to. So a `target` that is a
+//! link, or a directory in it that is, is not written in ([`make_dir`]), and
+//! a file is put in place of a link at its path, never through it ([`write`]).
 
 use crate::profile::Profile;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The directory's name, under a package root.
@@ -70,10 +78,87 @@ pub fn incremental_dir(root: &Path, profile: Profile) -> PathBuf {
     profile_dir(root, profile).join("incremental")
 }
 
-/// Write `text` to `path`, making the directories it needs.
-pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+/// The directories from `<root>/target` down to `dir`, which is in it (or is
+/// it), the outermost first: none where `dir` is somewhere else.
+fn parts(root: &Path, dir: &Path) -> Vec<PathBuf> {
+    let target = root.join(TARGET);
+    let mut parts: Vec<PathBuf> = dir.ancestors().take_while(|d| d.starts_with(&target)).map(Path::to_path_buf).collect();
+    parts.reverse();
+    parts
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+}
+
+/// The link on the way from `<root>/target` down to `dir`, if there is one:
+/// what is under it is not this package's to write or delete.
+pub fn linked(root: &Path, dir: &Path) -> Option<PathBuf> {
+    parts(root, dir).into_iter().find(|d| is_link(d))
+}
+
+/// [`linked`], or a link anywhere under `dir`: what a runtime given `dir` to
+/// keep files of its own in could be led out of `target` by.
+pub fn linked_within(root: &Path, dir: &Path) -> Option<PathBuf> {
+    linked(root, dir).or_else(|| link_under(dir))
+}
+
+fn link_under(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| match entry.file_type().ok()? {
+        t if t.is_symlink() => Some(entry.path()),
+        t if t.is_dir() => link_under(&entry.path()),
+        _ => None,
+    })
+}
+
+/// Why nothing is written through `link`.
+pub fn refused(link: &Path) -> String {
+    format!("{} is a link, and a build writes only in a `{TARGET}` directory of its own: remove the link", link.display())
+}
+
+/// Make the directory `dir`, in `<root>/target`, and those above it up to
+/// `target`: each a directory of its own, and never a link to one.
+pub fn make_dir(root: &Path, dir: &Path) -> Result<(), String> {
+    let parts = parts(root, dir);
+    if parts.is_empty() {
+        return Err(format!("{} is not in {}", dir.display(), root.join(TARGET).display()));
     }
-    std::fs::write(path, text).map_err(|e| format!("could not write {}: {e}", path.display()))
+    for part in parts {
+        // (one that is there may be a link, and is looked at either way)
+        match std::fs::create_dir(&part) {
+            Err(_) if is_link(&part) => return Err(refused(&part)),
+            Err(e) if !part.is_dir() => return Err(format!("could not create {}: {e}", part.display())),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Write `contents` to `path`, a file in `<root>/target`, making the
+/// directories it needs: whole, and never through a link, neither at `path`
+/// nor on the way to it.
+pub fn write(root: &Path, path: &Path, contents: impl AsRef<[u8]>) -> Result<(), String> {
+    make_dir(root, path.parent().unwrap_or(path))?;
+    crate::lock::replace(path, |file| file.write_all(contents.as_ref())).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// Make way for `path`, a file in `<root>/target` that a runtime is to write:
+/// the directories it needs made, and a link at `path` removed.
+pub fn clear(root: &Path, path: &Path) -> Result<(), String> {
+    make_dir(root, path.parent().unwrap_or(path))?;
+    if is_link(path) {
+        std::fs::remove_file(path).map_err(|e| format!("could not remove the link {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Copy the executable (or library) `made` to `path`, as [`write`] writes.
+pub fn copy(root: &Path, made: &Path, path: &Path) -> Result<(), String> {
+    make_dir(root, path.parent().unwrap_or(path))?;
+    let copied = |file: &mut std::fs::File| {
+        let mut from = std::fs::File::open(made)?;
+        std::io::copy(&mut from, file)?;
+        file.set_permissions(from.metadata()?.permissions())
+    };
+    crate::lock::replace(path, copied).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
