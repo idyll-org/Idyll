@@ -1,0 +1,119 @@
++++
+title = "Dynamic programming"
++++
+# Dynamic programming
+
+Some problems break into smaller problems of the same kind, and the smaller
+problems overlap: the same one turns up again and again on the way. Dynamic
+programming answers each smaller problem once, keeps the answer, and builds
+the big answer out of the kept ones.
+
+It takes two things:
+
+- **Subproblems.** The answer for a case, said in terms of the answers for
+  smaller cases: a recurrence, with the smallest cases answered at once.
+- **Overlapping work.** The same smaller cases are needed many times over,
+  so keeping their answers saves the work of finding them again.
+
+## An example: the fewest coins
+
+Pay an amount with the fewest coins, from coins of 1, 3 and 4. (A greedy
+choice fails here: see the lesson on [greedy choices](greedy.lidl).) The
+last coin paid is a 1, a 3 or a 4, and before it come the fewest coins for
+what is left. So the fewest for `a` is one more than the least of the
+fewest for `a - 1`, `a - 3` and `a - 4`, counting only the coins that fit;
+and the fewest for 0 is 0.
+
+That recurrence, as it stands, is a recursion:
+
+```idyll
+use Std.Cmp (min)
+use Std.Collections.List (filter, foldl, map, range)
+
+coins : List Int
+coins = #[1, 3, 4]
+
+slowFewest : Int -> Int ! Div
+slowFewest a
+  | a == 0 = 0
+  | otherwise = coins |> filter (\c -> c <= a) |> map (\c -> slowFewest (a - c) + 1) |> foldl min a
+```
+
+(`a - c` is smaller than `a`, but as an `Int` the checker can't see it, so
+the type says `! Div`: see the lesson on recursion.)
+
+```idyll eval
+slowFewest 6
+```
+
+It is right, and slow. `slowFewest 30` asks for `slowFewest 29`, `26` and
+`25`; `slowFewest 29` asks for `28`, `25` and `24`; `25` is asked for twice
+already, and further down the same small amounts are asked for thousands of
+times. The calls grow by about 1.4 times for each 1 added to the amount.
+Yet there are only `a + 1` different questions: the fewest for 0, for 1,
+up to `a`.
+
+## Keep the answers: a memo, or a table
+
+There are two ways to answer each question only once.
+
+- **Top down, with a memo.** Keep the recursion, but before working an
+  answer out, look for it in a map of the answers found so far, and put it
+  in once it is found. Only the questions the recursion reaches are
+  answered. In Idyll a map is a value, so each call has to be given the map
+  and hand back the new one, which makes the code longer.
+- **Bottom up, with a table.** Answer the questions smallest first, in an
+  order where everything a question needs is already answered. There is no
+  recursion to follow and no map to hand on: a walk over the amounts, and a
+  table that grows by one answer a step.
+
+Here the table is an array: entry `a` holds the fewest coins for `a`.
+
+```idyll
+-- The fewest coins for `a`, from a table of the fewest for every amount below it.
+fewestFor : Array Int -> Int -> Int
+fewestFor table a =
+  coins |> filter (\c -> c <= a) |> map (\c -> arrayGetOr 0 table (a - c) + 1) |> foldl min a
+
+fewest : Nat -> Int
+fewest n =
+  let table = range 1 n |> foldl (\t a -> arrayPush t (fewestFor t a)) #[0;]
+  in arrayGetOr 0 table (toInt n)
+```
+
+```idyll eval
+fewest 6
+```
+
+```idyll eval
+fewest 100
+```
+
+Each amount is now one step, a look at three entries: `fewest 100` takes a
+hundred steps where `slowFewest 100` would take longer than anyone would
+wait.
+
+Often an entry needs only the last few before it, and then the table can
+shrink to those few numbers, carried along the walk: Climbing Stairs needs
+only the last two.
+
+## When to reach for it
+
+- The question asks how many ways, the fewest, the most or the best, over
+  choices made one after another.
+- A recursion answers it, but asks the same smaller question many times.
+- The subproblem has a short name: "the fewest coins for `a`", "the ways to
+  reach step `i`".
+- A greedy choice fails on some small example.
+
+## Your turn
+
+Define `payWays`: the number of ways to pay an amount with coins of 1, 3
+and 4 when the order the coins are paid in counts. So `payWays 4` is 4:
+`1 + 1 + 1 + 1`, `1 + 3`, `3 + 1` and `4`. `payWays 0` is 1, paying
+nothing. The tests go up to `payWays 90`.
+
+```idyll id=exercise
+payWays : Nat -> Int
+payWays n = ?solve
+```

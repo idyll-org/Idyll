@@ -35,6 +35,7 @@ pub mod doc;
 pub mod editor;
 pub mod learn;
 pub mod library;
+pub mod link;
 pub mod paint;
 pub mod places;
 pub mod prompt;
@@ -158,9 +159,11 @@ pub fn project(opts: &Options, path: &Path) -> Option<Left> {
     })
 }
 
-/// The first notebook in `dir`, by name, as the file tree lists it.
+/// The first notebook in `dir`, by name, as the file tree lists it: a file
+/// of its own, never a link (which [`Notebook::open`] would refuse).
 fn first_notebook(dir: &Path) -> Option<PathBuf> {
-    tree::entries(dir).into_iter().find(|(p, folder)| !folder && idyllic::literate::is_literate(p)).map(|(p, _)| p)
+    let own_file = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    tree::entries(dir).into_iter().find(|(p, folder)| !folder && idyllic::literate::is_literate(p) && own_file(p)).map(|(p, _)| p)
 }
 
 /// The notebook at `path`, read (or made), and remembered as opened.
@@ -192,11 +195,12 @@ fn plain_if(opts: &Options, start: Start) -> Start {
     if opts.style.color { start } else { start.plain() }
 }
 
-/// Lesson `n` of the course, its notebook written into the course's
-/// folder the first time.
-fn lesson(opts: &Options, n: usize) -> Result<View, String> {
-    let folder = learn::folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
-    let path = learn::open_in(&folder, n).map_err(|e| format!("cannot write the lesson into {}: {e}", folder.display()))?;
+/// Lesson `n` of a course, its notebook written into the course's folder
+/// the first time.
+fn lesson(opts: &Options, which: learn::Which, n: usize) -> Result<View, String> {
+    let course = which.course();
+    let folder = course.folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
+    let path = course.open_in(&folder, n).map_err(|e| format!("cannot write the {} into {}: {e}", course.noun, folder.display()))?;
     open(opts, &path)
 }
 
@@ -391,12 +395,12 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         Some(Item::LineRepl) => return Ok(Left::LineRepl),
                         Some(Item::Tour) => next = Some(tour(opts, 0)),
                         Some(Item::New) => next = Some(new_notebook(opts)),
-                        Some(Item::Learn) => {
+                        Some(Item::Course(which)) => {
                             let _ = to_worker.send(start.load());
-                            *start = plain_if(opts, Start::contents(learn::done())).after_click();
+                            *start = plain_if(opts, Start::contents(which, which.course().done())).after_click();
                         }
                         Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())).after_click(),
-                        Some(Item::Lesson(n)) => next = Some(lesson(opts, n)),
+                        Some(Item::Lesson(which, n)) => next = Some(lesson(opts, which, n)),
                         Some(Item::Open(path)) => {
                             next = Some(if idyllic::literate::is_literate(&path) {
                                 open(opts, &path)
@@ -462,9 +466,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         let _ = view.save_now();
                         next = Some(tour(opts, n));
                     }
-                    if step.contents {
+                    if let Some(which) = step.contents {
                         let _ = view.save_now();
-                        let start = plain_if(opts, Start::contents(learn::done()));
+                        let start = plain_if(opts, Start::contents(which, which.course().done()));
                         let _ = to_worker.send(start.load());
                         // (kept open, to be gone back to)
                         if let Screen::Notebook(view) = std::mem::replace(&mut screen, Screen::Start(start)) {
@@ -678,6 +682,32 @@ fn editor() -> String {
     std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".to_string())
 }
 
+/// A new file holding `text`, for a cell to be edited in: by a name no one
+/// can guess, and made new (the system's folder for temporary files is
+/// everyone's), so that a link left there is never written through.
+fn cell_file(text: &str) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    use std::io::Write;
+    let mut tries = 0;
+    loop {
+        // (a hasher's keys are random)
+        let salt = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let file = std::env::temp_dir().join(format!("NotebookCell{}-{salt:016x}.idl", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&file) {
+            Ok(mut made) => {
+                made.write_all(text.as_bytes())?;
+                return Ok(file);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// `file` edited in `$VISUAL` or `$EDITOR`, as it is.
 fn edit_file(file: &Path) -> Result<(), String> {
     let editor = editor();
@@ -695,8 +725,7 @@ fn edit_file(file: &Path) -> Result<(), String> {
 /// in a file of its own named as Idyll, so that the editor colours it.
 fn in_editor(text: &str) -> Result<String, String> {
     let editor = editor();
-    let file = std::env::temp_dir().join(format!("NotebookCell{}.idl", std::process::id()));
-    std::fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let file = cell_file(text).map_err(|e| format!("could not write a file for the cell: {e}"))?;
     // `$EDITOR` may carry its own arguments: `code --wait`
     let mut words = editor.split_whitespace();
     let program = words.next().unwrap_or("vi");
@@ -776,5 +805,40 @@ mod tests {
         v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         v.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(shape_of(&screen), SetCursorStyle::DefaultUserShape, "the prompt has the keys");
+    }
+
+    /// The first notebook of a package's `notebooks/` folder is a file of
+    /// its own: a link there is passed over, not opened.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_notebook_is_never_a_link() {
+        let dir = std::env::temp_dir().join(format!("idyll-first-notebook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("notebooks")).expect("a scratch directory");
+        std::os::unix::fs::symlink("../victim.txt", dir.join("notebooks/A.lidl")).expect("linked");
+        std::fs::write(dir.join("notebooks/B.lidl"), "# B\n").expect("written");
+        assert_eq!(first_notebook(&dir.join("notebooks")), Some(dir.join("notebooks/B.lidl")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file a cell is edited in is a new one: a link left where it
+    /// might be looked for is not written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_cell_is_edited_in_a_new_file_and_never_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("idyll-cell-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        std::fs::write(dir.join("victim.txt"), "victim\n").expect("written");
+        let planted = std::env::temp_dir().join(format!("NotebookCell{}.idl", std::process::id()));
+        let _ = std::fs::remove_file(&planted);
+        std::os::unix::fs::symlink(dir.join("victim.txt"), &planted).expect("linked");
+        let file = cell_file("x = 1\n").expect("written");
+        assert_eq!(std::fs::read_to_string(dir.join("victim.txt")).expect("read"), "victim\n");
+        assert_ne!(file, planted);
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "x = 1\n");
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&planted);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

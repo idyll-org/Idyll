@@ -376,6 +376,152 @@ fn the_try_box_is_typed_as_it_is_typed_and_run_on_enter() {
     assert!(matches!(next(&from), Reply::TriedOut { said, failed: false, .. } if said == "4 : Int"), "what was tried is kept, as at the prompt");
 }
 
+/// A scratch directory of its own, empty.
+#[cfg(unix)]
+fn scratch(who: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("idyll-notebook-{}-{who}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
+/// A package at `dir/home/src/hostile` with a `notebooks/` folder, as a
+/// repository is cloned: what it holds is whatever it was given.
+#[cfg(unix)]
+fn hostile(dir: &Path) -> std::path::PathBuf {
+    let package = dir.join("home/src/hostile");
+    std::fs::create_dir_all(package.join("src")).expect("made");
+    std::fs::create_dir_all(package.join("notebooks")).expect("made");
+    std::fs::write(package.join("Idyll.toml"), "[package]\nname = \"Hostile\"\nversion = \"0.1.0\"\n").expect("written");
+    std::fs::write(package.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = ()\n").expect("written");
+    package
+}
+
+/// A notebook that is a link to a file that is not there is not made
+/// through the link: opening it is refused, and nothing is written where
+/// it points, outside the package. (Its name, with a line break in it,
+/// would have been the new file's heading.)
+#[cfg(unix)]
+#[test]
+fn a_notebook_that_is_a_link_to_nothing_is_refused_and_nothing_is_made_through_it() {
+    let dir = scratch("dangling");
+    let package = hostile(&dir);
+    let notebook = package.join("notebooks/a\nsecond line\n.lidl");
+    std::os::unix::fs::symlink("../../../victim.txt", &notebook).expect("linked");
+    let err = Notebook::open(&notebook).err().expect("refused");
+    assert!(err.to_string().contains("link"), "{err}");
+    assert!(!dir.join("home/victim.txt").exists(), "nothing was written through the link");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nor is a notebook that is a link to a file that is there opened (and
+/// so never saved over).
+#[cfg(unix)]
+#[test]
+fn a_notebook_that_is_a_link_to_a_file_is_refused_and_the_file_is_left_alone() {
+    let dir = scratch("link");
+    let package = hostile(&dir);
+    std::fs::write(dir.join("victim.txt"), "victim\n").expect("written");
+    let notebook = package.join("notebooks/Notes.lidl");
+    std::os::unix::fs::symlink("../../../../victim.txt", &notebook).expect("linked");
+    assert!(Notebook::open(&notebook).is_err(), "refused");
+    assert_eq!(std::fs::read_to_string(dir.join("victim.txt")).expect("read"), "victim\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A notebook in a package that is only reached through a folder linked
+/// out of the package is outside it, and is refused, made or not.
+#[cfg(unix)]
+#[test]
+fn a_notebook_reached_through_a_folder_linked_out_of_its_package_is_refused() {
+    let dir = scratch("folder");
+    let package = hostile(&dir);
+    std::fs::create_dir_all(dir.join("elsewhere")).expect("made");
+    std::fs::write(dir.join("elsewhere/There.lidl"), "# There\n").expect("written");
+    std::fs::remove_dir(package.join("notebooks")).expect("removed");
+    std::os::unix::fs::symlink("../../../elsewhere", package.join("notebooks")).expect("linked");
+    for name in ["There.lidl", "New.lidl"] {
+        let err = Notebook::open(&package.join("notebooks").join(name)).err().expect("refused");
+        assert!(err.to_string().contains("outside"), "{name}: {err}");
+    }
+    assert!(!dir.join("elsewhere/New.lidl").exists(), "nothing was made there");
+    assert_eq!(std::fs::read_to_string(dir.join("elsewhere/There.lidl")).expect("read"), "# There\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A notebook that is not there yet is made, in its package, with a
+/// heading of one line, whatever its file's name holds.
+#[cfg(unix)]
+#[test]
+fn a_new_notebook_is_made_with_a_heading_of_one_line() {
+    let dir = scratch("new");
+    let package = hostile(&dir);
+    let path = package.join("notebooks/a\nsecond line\n.lidl");
+    let nb = Notebook::open(&path).expect("made");
+    assert_eq!(nb.text, "# a second line\n\n```idyll\n```\n");
+    assert!(std::fs::symlink_metadata(&path).expect("there").file_type().is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A link put at the notebook's path since it was opened is not read: the
+/// notebook keeps what it has, and nothing of the file the link names gets
+/// into it (to be saved into the package).
+#[cfg(unix)]
+#[test]
+fn a_notebook_is_not_read_again_through_a_link_put_in_its_place() {
+    let dir = scratch("reload");
+    let package = hostile(&dir);
+    std::fs::write(dir.join("victim.txt"), "victim\n").expect("written");
+    let path = package.join("notebooks/Notes.lidl");
+    let mut nb = Notebook::open(&path).expect("made");
+    let text = nb.text.clone();
+    std::fs::remove_file(&path).expect("removed");
+    std::os::unix::fs::symlink("../../../../victim.txt", &path).expect("linked");
+    assert!(!nb.reload(), "a link is not the notebook changed");
+    assert_eq!(nb.text, text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lesson's or the tour's notebook, written the first time it is opened,
+/// is not written through a link that is where it goes.
+#[cfg(unix)]
+#[test]
+fn a_lesson_and_a_section_of_the_tour_are_not_written_through_a_link() {
+    use idyll::notebook::{learn, tour};
+    let dir = scratch("first-time");
+    for (n, lesson) in learn::course().lessons.iter().enumerate().take(1) {
+        std::os::unix::fs::symlink("victim.txt", dir.join(&lesson.file)).expect("linked");
+        let path = learn::course().open_in(&dir, n).expect("a path");
+        assert!(Notebook::open(&path).is_err(), "a link is refused");
+    }
+    let section = idyll::tour::STEPS[0].section;
+    std::os::unix::fs::symlink("victim.txt", dir.join(tour::file(section))).expect("linked");
+    let path = tour::open_in(&dir, section).expect("a path");
+    assert!(Notebook::open(&path).is_err(), "a link is refused");
+    assert!(!dir.join("victim.txt").exists(), "nothing was written through either link");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saving replaces whatever is at the notebook's path, a link put there
+/// since it was opened included, and never writes through it.
+#[cfg(unix)]
+#[test]
+fn saving_a_notebook_replaces_a_link_rather_than_writing_through_it() {
+    let dir = scratch("save");
+    let package = hostile(&dir);
+    std::fs::write(dir.join("victim.txt"), "victim\n").expect("written");
+    let path = package.join("notebooks/Notes.lidl");
+    let mut nb = Notebook::open(&path).expect("made");
+    std::fs::remove_file(&path).expect("removed");
+    std::os::unix::fs::symlink("../../../../victim.txt", &path).expect("linked");
+    nb.replace("# Notes\n\nMore.\n".to_string());
+    nb.save().expect("saved");
+    assert_eq!(std::fs::read_to_string(dir.join("victim.txt")).expect("read"), "victim\n");
+    assert!(std::fs::symlink_metadata(&path).expect("there").file_type().is_file(), "the link was replaced");
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "# Notes\n\nMore.\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_error_in_one_declaration_leaves_the_rest_of_the_code_to_the_eval_cells_and_the_prompt() {
     // `fib` checks, `oops` does not: a cell that uses `fib` still runs, and

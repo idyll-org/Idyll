@@ -1,0 +1,33 @@
++++
+title = "Maximum Subarray"
++++
+# Maximum Subarray
+
+*Medium.* Given a list of numbers, find the largest sum a run of them can
+have.
+
+`maxSubarray xs` is the largest sum of a non-empty run of neighbouring
+numbers of `xs`. A run has at least one number, so when every number is
+negative the answer is the largest of them, not 0. The empty list has no
+runs, and gives 0.
+
+## Examples
+
+- `maxSubarray #[-2, 1, -3, 4, -1, 2, 1, -5, 4]` is `6`: the run
+  `4, -1, 2, 1`.
+- `maxSubarray #[5, 4, -1, 7, 8]` is `23`: the whole list.
+- `maxSubarray #[-3, -1, -2]` is `-1`: the run `-1` alone.
+- `maxSubarray #[]` is `0`.
+
+The tests also try lists of 5,000 and 20,000 numbers.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+maxSubarray : List Int -> Int
+maxSubarray xs = ?solve
+```

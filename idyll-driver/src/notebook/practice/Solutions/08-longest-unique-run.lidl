@@ -1,0 +1,128 @@
++++
+title = "Longest Unique Run: a worked solution"
++++
+# Longest Unique Run: a worked solution
+
+[Back to the problem](../08-longest-unique-run.lidl) · Uses:
+[sliding window](../sliding-window.lidl), [hash maps](../hash-maps.lidl)
+
+## 1. What is asked
+
+Of all the substrings of `s` whose characters are all different, how long
+is the longest? A substring is a run of neighbours, so it is fixed by where
+it starts and where it ends; the empty string has only the empty one, of
+length 0.
+
+## 2. The first idea that works
+
+Try every start. From each, read on until a character comes that the run
+has already seen, and keep the longest run found.
+
+```idyll
+use Std.Cmp (max)
+use Std.Collections.List (any, map, range)
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.String (chars, fromChars)
+
+slowLongestUnique : String -> Int
+slowLongestUnique s = fromEach (chars s)
+  where
+    fromEach : List Char -> Int
+    fromEach Nil = 0
+    fromEach (c :: rest) = max (run Nil (c :: rest)) (fromEach rest)
+
+    run : List Char -> List Char -> Int
+    run seen Nil = 0
+    run seen (c :: rest)
+      | any (\d -> d == c) seen = 0
+      | otherwise = 1 + run (c :: seen) rest
+```
+
+For `n` characters and an answer `m` long, each of the `n` starts reads up
+to `m + 1` characters and looks back through up to `m` at each: about
+`n * m * m` steps. For the test of 20,000 characters with a run of 1,000,
+that is twenty billion.
+
+## 3. Where the time goes
+
+Two things are done again and again. The look back through the run, for
+each character, asks one question, *where did I last see this?*, which a
+hash map answers in one step. And a new start reads again almost all of
+what the start before it read: the runs from neighbouring starts overlap in
+everything but their ends.
+
+## 4. The better idea
+
+A sliding window. Keep one run, from `start` to the character just read,
+with no repeats in it. Read the next character `c`: the run grows by one at
+its right end. If `c` is already in the run, the run has to lose
+everything up to and including that earlier `c`, so its left end jumps to
+just after it. Each end only moves right, so the whole string is read once.
+
+To find where the earlier `c` was, keep a hash map from each character to
+the position just after where it was last seen. An entry from before
+`start` is out of the run, and must not pull `start` back: the new start is
+the larger of the two.
+
+## 5. The solution
+
+```idyll
+longestUnique : String -> Int
+longestUnique s = go H.empty 0 0 0 (chars s)
+  where
+    go : HashMap Char Int -> Int -> Int -> Int -> List Char -> Int
+    go next start j best Nil = best
+    go next start j best (c :: rest) =
+      let from = max start (H.getOr 0 c next)
+      in go (H.insert c (j + 1) next) from (j + 1) (max best (j + 1 - from)) rest
+```
+
+`go` carries the map, the run's start, the position `j` of the character it
+reads, and the best length so far. At `c` the run is the characters at
+`from` to `j`, which is `j + 1 - from` of them. It has no repeats: the run
+before it had none, and `from` is past the last `c`. It is the longest such
+run ending at `j`: starting any earlier would take in either that `c` or a
+repeat the old `start` already left behind. Every substring ends
+somewhere, so the best of these is the answer.
+
+The `max` with `start` is the step that is easy to miss. In `"abba"`, at
+the last `a` the map says `a` was last at position 0, but the run already
+starts at 2, after the second `b`; going back to 1 would let the two `b`s
+in.
+
+## 6. Check it
+
+```idyll eval
+longestUnique "abcabcbb"
+```
+
+```idyll eval
+longestUnique "pwwkew"
+```
+
+```idyll eval
+longestUnique "abba"
+```
+
+```idyll eval
+slowLongestUnique "pwwkew"
+```
+
+```idyll eval
+longestUnique (fromChars (map (\i -> charFromCode (256 + i % 1000)) (range 0 20000)))
+```
+
+## 7. What it costs
+
+One pass: for each character a lookup and an insert, about `n` hash map
+steps, however long the answer is, against `n * m * m` for the first idea.
+The map holds one entry for each different character, so it is never
+bigger than the string's alphabet.
+
+## The ideas it uses
+
+- [Sliding window](../sliding-window.lidl): keep one run and move its two
+  ends right, instead of starting again at each position.
+- [Hash maps](../hash-maps.lidl): remember where each character was last
+  seen, and ask in one step.

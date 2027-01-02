@@ -1,0 +1,11 @@
+-- spec: §4.3 §4.5.6
+-- expect: reject parse
+-- divergence: D-4.7 (IdyllBoot)
+f : Int -> Int
+f n = g n
+  where
+    @pub
+    g : Int -> Int
+    g k = k
+
+f 1

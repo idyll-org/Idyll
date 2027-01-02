@@ -510,6 +510,108 @@ fn terminating_vouches_for_a_recursion_the_checker_cannot_see_end() {
     );
 }
 
+/// Chris's program: a loop in a `where` that counts an `Int` down to 0,
+/// which the checker cannot see end, vouched for as a top-level one is.
+#[test]
+fn terminating_vouches_for_a_local_definition() {
+    let fib = "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10";
+    ok(fib, &["fib : Int -> Int"], Some("Int"));
+    // and without it, the loop is refused as it always was
+    assert_eq!(run(&fib.replace("    @terminating\n", "")).diags.first().map(|d| d.split(':').next().unwrap_or("").to_string()).as_deref(), Some("loop may not terminate"));
+    // in a `let`, on the line of the signature, and in a one-line block
+    ok(
+        "f : Int -> Int\nf n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n\n\nf 3",
+        &["f : Int -> Int"],
+        Some("Int"),
+    );
+    ok(
+        "f : Int -> Int\nf n = let @terminating down : Int -> Int; down k = if k == 0 then 0 else down (k - 1) in down n\n\nf 3",
+        &["f : Int -> Int"],
+        Some("Int"),
+    );
+    // in a program that is a `let` alone, whose declarations are its own
+    ok(
+        "let @terminating\n    down : Int -> Int\n    down k = if k == 0 then 0 else down (k - 1)\nin down 3",
+        &["down : Int -> Int"],
+        Some("Int"),
+    );
+    // in an instance method's `where`
+    ok(
+        "trait Count (a : Type) where\n  count : a -> Int\n\ninstance Count Int where\n  count n = go n\n    where\n      @terminating\n      go : Int -> Int\n      go k = if k == 0 then 0 else 1 + go (k - 1)\n\ncount 4",
+        &[
+            "Count : (a : Type) -> Type",
+            "Count.Count : {a : Type} -> (count : [1] a -> Int) -> Count a",
+            "Count.count : {a : Type} -> (self : [0..1] Count a) -> a -> Int",
+            "count : {a : Type} -> {auto self : Count a} -> a -> Int",
+            "#instance@Main/Count-Int : Count Int",
+        ],
+        Some("Int"),
+    );
+}
+
+/// What `@terminating` vouches for is only the definition it is on: a
+/// local that is vouched for vouches for nothing it goes round with.
+#[test]
+fn a_local_terminating_vouches_only_for_its_own_definition() {
+    rejects(
+        "g : Int -> Int\ng n = h n\n  where\n    @terminating\n    h : Int -> Int\n    h k = k\n    loop : Int -> Int\n    loop k = loop (k - 1)\n\ng 1",
+        &["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+    // a local of the same name elsewhere is not vouched for
+    rejects(
+        "f : Int -> Int\nf n = go n\n  where\n    @terminating\n    go : Int -> Int\n    go k = if k == 0 then 0 else go (k - 1)\n\ng : Int -> Int\ng n = go n\n  where\n    go : Int -> Int\n    go k = go (k - 1)\n\ng 1",
+        &["go may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"],
+    );
+}
+
+#[test]
+fn a_local_attribute_is_one_a_local_definition_can_have() {
+    rejects(
+        "f : Int -> Int\nf n = g n\n  where\n    @terminating\n    g k = k\n\nf 1",
+        &["parse error: @terminating goes on a definition's signature, f : a"],
+    );
+    rejects(
+        "f : Int -> Int\nf n = g n\n  where\n    @pub\n    g : Int -> Int\n    g k = k\n\nf 1",
+        &["parse error: @pub goes on a top-level declaration: a local definition is seen only where it is bound"],
+    );
+    rejects(
+        "f : Int -> Int\nf n = let @hint g : Int -> Int; g k = k in g n\n\nf 1",
+        &["parse error: @hint goes on a top-level declaration: a local definition is seen only where it is bound"],
+    );
+    rejects(
+        "f : Int -> Int\nf n = g n\n  where\n    @frobnicate\n    g : Int -> Int\n    g k = k\n\nf 1",
+        &["parse error: @frobnicate is not an attribute Idyll knows"],
+    );
+    rejects(
+        "f : Int -> Int\nf n = g n\n  where\n    @terminating\n    @terminating\n    g : Int -> Int\n    g k = k\n\nf 1",
+        &["parse error: this attribute is given twice"],
+    );
+}
+
+/// `@cfg` on a local definition leaves it out where its condition does not
+/// hold, as it does a top-level one: two of one name under opposite
+/// conditions are fine, and its equations go with its signature.
+#[test]
+fn cfg_leaves_out_a_local_definition() {
+    ok(
+        "f : Int -> String\nf n = g n\n  where\n    @cfg(never_set)\n    g : Int -> Int\n    g k = k\n    @cfg(not(never_set))\n    g : Int -> String\n    g k = \"off\"\n\nf 1",
+        &["f : (_ : [0..1] Int) -> String"],
+        Some("String"),
+    );
+    // on the first equation of one with no signature, whose equations after
+    // it go with it
+    ok(
+        "f : Int -> Int\nf n = let @cfg(never_set) g k = \"no\"; @cfg(not(never_set)) g k = k + 1 in g n\n\nf 1",
+        &["f : (_ : [1] Int) -> Int"],
+        Some("Int"),
+    );
+    // a pattern bound is no declaration to leave out
+    rejects(
+        "f : Int -> Int\nf n = let @cfg(never_set) (a, b) = (n, n) in n\n\nf 1",
+        &["parse error: an attribute goes on a declaration; (a, b) = e binds a pattern"],
+    );
+}
+
 #[test]
 fn a_closing_parenthesis_closes_the_blocks_opened_inside_it() {
     // the `)` ends the `of` block, as Haskell's parse-error rule would, and

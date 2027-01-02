@@ -265,7 +265,7 @@ fn children<'a>(t: &'a LTerm, depth: usize, todo: &mut Vec<(Node<'a>, usize)>) -
             }
             0
         }
-        Term::Let(decls, body) => {
+        Term::Let(decls, _, body) => {
             push(body);
             decls.iter().for_each(|d| push_decl(d, depth, todo));
             0
@@ -435,7 +435,7 @@ fn take_apart(node: Owned, todo: &mut Vec<Owned>) {
                     todo.push(Owned::Rhs(rhs));
                 }
             }
-            Term::Let(decls, body) => {
+            Term::Let(decls, _, body) => {
                 term(body);
                 decls.into_iter().for_each(|d| take_decl(d.node, todo));
             }

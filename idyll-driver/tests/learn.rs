@@ -1,4 +1,4 @@
-//! The course, `:learn`, replayed: every lesson's model solution passes its
+//! The courses, `:learn` and `:practice`, replayed: every lesson's model solution passes its
 //! check, a plausible wrong one does not, and neither does the exercise as
 //! the lesson's notebook starts it. And the lesson's answer box, checked as
 //! it is typed (or as the exercise is edited), tells what is not finished
@@ -8,7 +8,7 @@ mod common;
 
 use common::OPTS;
 use idyll::notebook::doc::Notebook;
-use idyll::notebook::learn::{self, Answer, Kind};
+use idyll::notebook::learn::{self, Answer, Kind, Lesson, Which};
 use idyll::notebook::worker::{self, CheckStep, Reply, Request, Verdict};
 use std::path::Path;
 use std::time::Duration;
@@ -29,6 +29,16 @@ fn passes(to: &crossbeam_channel::Sender<Request>, from: &crossbeam_channel::Rec
     }
 }
 
+/// Every lesson of every course.
+fn every_lesson() -> impl Iterator<Item = &'static Lesson> {
+    Which::ALL.into_iter().flat_map(|w| w.course().lessons.iter())
+}
+
+/// A lesson's notebook, as its course ships it.
+fn notebook_of(lesson: &Lesson) -> &'static str {
+    lesson.which.course().text_of(&lesson.file).expect("a notebook")
+}
+
 fn with_exercise(text: &str, body: &str) -> Notebook {
     let mut nb = Notebook::new(Path::new("Lesson.lidl"), text.to_string());
     let cell = nb.cells().iter().position(|c| c.id.as_deref() == Some("exercise")).expect("an exercise cell");
@@ -40,8 +50,8 @@ fn with_exercise(text: &str, body: &str) -> Notebook {
 fn every_lesson_passes_with_its_solution_and_not_without_it() {
     let (to, from) = worker::start(OPTS);
     let mut wrongly = Vec::new();
-    for lesson in &learn::course().lessons {
-        let text = learn::text_of(&lesson.file).expect("a notebook");
+    for lesson in every_lesson() {
+        let text = notebook_of(lesson);
         match lesson.kind {
             Kind::Define | Kind::Fix => {
                 let as_given = Notebook::new(Path::new("Lesson.lidl"), text.to_string());
@@ -105,9 +115,9 @@ fn live(to: &crossbeam_channel::Sender<Request>, from: &crossbeam_channel::Recei
 fn the_answer_box_stays_neutral_on_the_way_to_a_typed_answer() {
     let (to, from) = worker::start(OPTS);
     let mut wrongly = Vec::new();
-    for lesson in &learn::course().lessons {
+    for lesson in every_lesson() {
         let Some(Answer::Typed(want)) = lesson.answer.as_ref() else { continue };
-        let nb = Notebook::new(Path::new("Lesson.lidl"), learn::text_of(&lesson.file).expect("a notebook").to_string());
+        let nb = Notebook::new(Path::new("Lesson.lidl"), notebook_of(lesson).to_string());
         match live(&to, &from, &nb, &lesson.solution, learn::live_typed_checks(&lesson.solution, want)) {
             Verdict::Right(_) => {}
             v => wrongly.push(format!("{}: its answer is {v:?}", lesson.id)),
@@ -143,7 +153,7 @@ fn a_finished_answer_that_is_no_type_is_wrong_rather_than_unfinished() {
     let (to, from) = worker::start(OPTS);
     let lesson = learn::course().lessons.iter().find(|l| l.id == "vectors").expect("the vectors lesson").clone();
     let Some(Answer::Typed(want)) = lesson.answer.as_ref() else { panic!("the vectors lesson wants a type") };
-    let nb = Notebook::new(Path::new("Lesson.lidl"), learn::text_of(&lesson.file).expect("a notebook").to_string());
+    let nb = Notebook::new(Path::new("Lesson.lidl"), notebook_of(&lesson).to_string());
     let mut wrongly = Vec::new();
     // the arguments swapped, a number for a `Nat`, an argument too many, a
     // name that is not in scope and starts none that is, and a bracket too
@@ -169,8 +179,8 @@ fn a_finished_answer_that_is_no_type_is_wrong_rather_than_unfinished() {
 fn the_exercise_box_is_neutral_as_a_lesson_starts_and_green_with_its_solution() {
     let (to, from) = worker::start(OPTS);
     let mut wrongly = Vec::new();
-    for lesson in learn::course().lessons.iter().filter(|l| l.kind != Kind::Predict) {
-        let text = learn::text_of(&lesson.file).expect("a notebook");
+    for lesson in every_lesson().filter(|l| l.kind != Kind::Predict) {
+        let text = notebook_of(lesson);
         // as the notebook starts, with a goal to fill or a definition the
         // checker refuses: not finished, rather than wrong
         let as_given = Notebook::new(Path::new("Lesson.lidl"), text.to_string());

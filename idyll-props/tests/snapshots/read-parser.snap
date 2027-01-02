@@ -500,6 +500,29 @@ Error: parse error
    |      `------ @cfg goes on a declaration, not a fixity: operators are grouped before any condition is read
 ---'
 
+| f n = g n
+|   where
+|     @pub
+|     g k = k
+
+Error: parse error
+   ,-[ Main.idl:3:5 ]
+   |
+ 3 |     @pub
+   |     ^^|^
+   |       `--- @pub goes on a top-level declaration: a local definition is seen only where it is bound
+---'
+
+| f n = let @cfg(unix) (a, b) = (n, n) in a
+
+Error: parse error
+   ,-[ Main.idl:1:11 ]
+   |
+ 1 | f n = let @cfg(unix) (a, b) = (n, n) in a
+   |           ^^^^^|^^^^
+   |                `------ an attribute goes on a declaration; (a, b) = e binds a pattern
+---'
+
 | @cfg(unix, windows)
 | x = 1
 

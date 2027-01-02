@@ -73,6 +73,8 @@ pub struct Lowered {
 
 /// Where one program's lowering of one variant is kept.
 pub struct CutCache {
+    /// whose `target` it is in
+    root: PathBuf,
     cut: PathBuf,
     stamp: PathBuf,
     key: u64,
@@ -81,14 +83,21 @@ pub struct CutCache {
 impl CutCache {
     /// The place for the program `name`, whose `target` is under `root`,
     /// built from a package with `fingerprint`; none with
-    /// `IDYLL_INCREMENTAL=0`.
+    /// `IDYLL_INCREMENTAL=0`, nor where a link leads out of `target`, on the
+    /// way to it or where Glade keeps what it compiles a kept Cut to (see
+    /// [`crate::artifacts`]).
     pub fn new(root: &Path, profile: Profile, name: &str, fingerprint: u64, variant: Variant) -> Option<CutCache> {
         if !crate::incremental::enabled() {
             return None;
         }
         let cut = path(root, profile, name, variant);
+        let dir = cut.parent()?;
+        let glades = dir.join(crate::artifacts::TARGET);
+        if crate::artifacts::linked_within(root, &glades).is_some() {
+            return None;
+        }
         let stamp = cut.with_extension("cut.stamp");
-        Some(CutCache { cut, stamp, key: key(fingerprint, variant) })
+        Some(CutCache { root: root.to_path_buf(), cut, stamp, key: key(fingerprint, variant) })
     }
 
     /// Where the Cut is kept.
@@ -143,9 +152,9 @@ impl CutCache {
         if !same {
             let _ = std::fs::remove_file(&self.stamp);
         }
-        let written = same || write(&self.cut, &lowered.cut);
+        let written = same || crate::artifacts::write(&self.root, &self.cut, &lowered.cut).is_ok();
         if written {
-            write(&self.stamp, &stamp);
+            let _ = crate::artifacts::write(&self.root, &self.stamp, stamp);
         }
         written
     }
@@ -178,21 +187,4 @@ fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     h
-}
-
-/// `text` written to `path` aside and renamed into place; whether it was.
-fn write(path: &Path, text: &str) -> bool {
-    if let Some(dir) = path.parent()
-        && std::fs::create_dir_all(dir).is_err()
-    {
-        return false;
-    }
-    let mut partial = path.as_os_str().to_owned();
-    partial.push(format!(".{}", std::process::id()));
-    let partial = PathBuf::from(partial);
-    if std::fs::write(&partial, text).is_ok() && std::fs::rename(&partial, path).is_ok() {
-        return true;
-    }
-    let _ = std::fs::remove_file(&partial);
-    false
 }

@@ -1,0 +1,140 @@
++++
+title = "Balanced Brackets: a worked solution"
++++
+# Balanced Brackets: a worked solution
+
+[Back to the problem](../05-balanced-brackets.lidl) · Uses: [stacks](../stacks.lidl),
+[recursion](../recursion.lidl)
+
+## 1. What is asked
+
+Leave out every character that is not a bracket. What is left is balanced
+when it can be cut into pairs, an opening bracket and a closing one of the
+same kind, where everything between the two of a pair is balanced itself.
+A closing bracket with nothing open, one of the wrong kind, or an opening
+bracket still open at the end, makes it unbalanced.
+
+## 2. The first idea that works
+
+A balanced string of brackets always has an opening bracket right next to
+its own closing one, `()`, `[]` or `{}`, somewhere: the innermost pair.
+Take those out, and what is left is balanced exactly when the string was.
+So take out every such pair, again and again, and see whether anything is
+left.
+
+```idyll
+use Std.String (chars, repeat)
+use Std.Collections.List (any, filter, foldl, isEmpty)
+
+closerOf : Char -> Maybe Char
+closerOf '(' = Just ')'
+closerOf '[' = Just ']'
+closerOf '{' = Just '}'
+closerOf _ = Nothing
+
+isCloser : Char -> Bool
+isCloser c = any (\b -> b == c) (chars ")]}")
+
+isBracket : Char -> Bool
+isBracket c = any (\b -> b == c) (chars "()[]{}")
+
+-- One pass: every bracket right next to its own closer goes, with the closer.
+dropPairs : List Char -> List Char
+dropPairs Nil = Nil
+dropPairs (a :: rest) =
+  case rest of
+    b :: after
+      | closerOf a == Just b -> dropPairs after
+    _ -> a :: dropPairs rest
+
+slowBalanced : String -> Bool
+slowBalanced s =
+  let brackets = filter isBracket (chars s)
+  in isEmpty (foldl (\left _ -> dropPairs left) brackets brackets)
+```
+
+Each pass takes out at least one pair while there is one to take, so as
+many passes as there are brackets is always enough: the `foldl` over
+`brackets` runs `dropPairs` once for each, which also lets the checker see
+that it ends. But a pass reads the whole string. For 5,000 brackets nested
+inside each other, a pass finds only the innermost pair, so it takes 5,000
+passes over a string of up to 10,000: tens of millions of steps.
+
+## 3. Where the time goes
+
+Each pass starts again from the left, to find a pair that the pass before
+it had all but found: the pair that forms once the one inside it is gone.
+What a pass needs to know, at a closing bracket, is only *which bracket is
+the latest one still open*. That changes by one bracket a step, as the
+string is read.
+
+## 4. The better idea
+
+Read the string once, from left to right, keeping the brackets still open
+in order, the latest first. An opening bracket goes on the front. A closing
+bracket must match the one at the front, the latest still open: if it does,
+that one is closed and comes off; if it doesn't, or nothing is open, the
+string is unbalanced. At the end, nothing may still be open.
+
+Last in, first out: that is a [stack](../stacks.lidl). It is simplest to
+keep on it the closing bracket that each open one is waiting for, so a
+closing bracket only has to be compared with the top.
+
+## 5. The solution
+
+```idyll
+balanced : String -> Bool
+balanced s = go Nil (chars s)
+  where
+    go : List Char -> List Char -> Bool
+    -- `waiting`: the closer each open bracket waits for, the latest first.
+    go waiting Nil = isEmpty waiting
+    go waiting (c :: rest) =
+      case closerOf c of
+        Just close -> go (close :: waiting) rest
+        Nothing
+          | isCloser c -> closes c waiting rest
+          | otherwise -> go waiting rest
+
+    closes : Char -> List Char -> List Char -> Bool
+    closes c (top :: below) rest
+      | top == c = go below rest
+    closes _ _ _ = False
+```
+
+`go` walks the characters, taking the list apart one at a time, so it ends
+(see the lesson on recursion). All the way along, `waiting` holds, the
+latest first, the closing bracket that each still-open bracket needs. An
+opening bracket puts its closer on top. A closing bracket is right only if
+it is the one on top, and then takes it off; if it is another, or the stack
+is empty, `closes` says `False` at once, since no later character can mend
+it. Anything else is passed over. At the end the string is balanced exactly
+when nothing is waiting.
+
+## 6. Check it
+
+```idyll eval
+balanced "([]{})"
+```
+
+```idyll eval
+balanced "([)]"
+```
+
+```idyll eval
+balanced (repeat "(" 5000 ++ repeat ")" 5000)
+```
+
+## 7. What it costs
+
+One pass: each character is looked at once, and pushes or pops at most one
+bracket, a step each. About `n` steps for `n` characters, against up to
+`n * n / 2` for taking pairs out pass after pass. The stack holds up to one
+entry for each bracket still open, so at most `n` of them.
+
+## The ideas it uses
+
+- [Stacks](../stacks.lidl): what opens last closes first, so keep what is
+  open on a stack and look only at its top.
+- [Recursion](../recursion.lidl): walk a list by taking it apart, carrying
+  the stack along, so the walk is sure to end.

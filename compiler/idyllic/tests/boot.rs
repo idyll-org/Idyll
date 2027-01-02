@@ -76,7 +76,7 @@ fn build_boot(exe: &Path) -> Result<(), String> {
     }
     let linked = idyllic::pipeline::lower_compiled(&out.packages(), &opts, false);
     let cut = idyll::native::cut(&linked).map_err(|why| format!("IdyllBoot/ did not build: {why}"))?;
-    idyll::native::compile(cut, exe, None).map_err(|why| format!("IdyllBoot/ did not build: {why}"))
+    idyll::native::compile(cut, &dir, exe, None).map_err(|why| format!("IdyllBoot/ did not build: {why}"))
 }
 
 /// What `scripts/boot-tests.sh build` runs, for CI's jobs that run these
