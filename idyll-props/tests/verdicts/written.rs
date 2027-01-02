@@ -359,7 +359,7 @@ impl Written {
     fn in_term(&self, e: &LTerm, at: Option<At>, whole: bool, out: Each<'_>) {
         // a `where` is a `let` whose definitions come after what they are for
         let mut before = true;
-        if let Term::Let(decls, body) = &e.node {
+        if let Term::Let(decls, _, body) = &e.node {
             before = decls.iter().all(|d| d.span.start < body.span.start);
             for d in decls {
                 if let Decl::Def(x, pats, None, rhs) = &d.node {

@@ -916,7 +916,11 @@ which spreads to whatever calls it, and which no type may have
 
 **7.10.7 `@terminating`.** A definition marked `@terminating` is taken to
 terminate without any check: no error is reported for it and it needs no
-`Div`. It is **vouched**: it never unfolds in conversion. Nothing checks
+`Div`. It is **vouched**: it never unfolds in conversion. A local
+definition, in a `let` or a `where`, may be marked too (§4.3), and is
+vouched for in the same way, and as at the top level it vouches for that
+definition alone: the definitions around it, and the other definitions of
+its block, are judged as §7.10.6 says. Nothing checks
 the promise: a `@terminating` definition that loops is a pure term that
 does not terminate, which breaks the guarantees of §7.12 and
 Conjecture 7.15.2 [D-7.3].

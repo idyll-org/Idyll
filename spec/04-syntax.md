@@ -204,10 +204,10 @@ meaning is given:
 | Attribute | Arguments | On | Meaning |
 | --- | --- | --- | --- |
 | `@pub`, `@pub(pkg)`, `@pub(super)` | none, or one of the words `pkg`, `super` | a data type, record, trait, effect, signature, equation, instance, `use` | visibility, §5.9; on a `use` only `@pub` (`a use is given on with @pub, or not at all`) |
-| `@cfg(c)` | one condition, §13 | any item but an expression or a fixity declaration; a constructor, a record field, an effect operation (§4.4.3–4.4.9) | conditional compilation, §13 |
+| `@cfg(c)` | one condition, §13 | any item but an expression or a fixity declaration; a constructor, a record field, an effect operation (§4.4.3–4.4.9); a local definition's signature or first equation (§4.5.6) | conditional compilation, §13 |
 | `@seq(nil = N, cons = C)` | two constructor names, in this order | a `data` declaration | what `#[…]` builds the type with, §11 |
 | `@native` | none | a signature (lower- or upper-case) | a primitive declared with its type, §6; refused outside the package `Std` by the checker |
-| `@terminating` | none | a signature, an instance | the definition is taken to end, §7 |
+| `@terminating` | none | a signature, an instance; a local definition's signature (§4.5.6) | the definition is taken to end, §7 |
 | `@test` | none | a signature | a test, run by `idyll test` |
 | `@export`, `@export(name)` | optionally a `LOWER_IDENT` | a signature | a function C may call, by its own name or `name` |
 | `@extract`, `@extract(name)` | optionally a `LOWER_IDENT` | a signature | a `Std.Low` function written out as C |
@@ -216,7 +216,7 @@ meaning is given:
 | `@linear` | none | any item | every unannotated explicit binder of the **whole module** is `[1]`, §8 **[D-4.1]** |
 | `@derive(T, …)` | one or more upper-case names, maybe qualified | a `data` or `record` declaration (not a trait) | instances written for it, §13 |
 | `@derive_macro(D)` | one `UPPER_IDENT`, not `Display`, `Debug`, `PartialEq`, `PartialOrd` | a signature | the function is the derive `D`, §13 |
-| `@allow("rule", …)` | one or more `STRING`s | any item | read by `idyll lint` only; no meaning to the language |
+| `@allow("rule", …)` | one or more `STRING`s | any item; a local definition (§4.5.6) | read by `idyll lint` only; no meaning to the language |
 | `@many` | none | an effect operation only (§4.4.9) | the operation may be resumed more than once, §9 |
 | `@name(lit, …)` (any other) | zero or more literals | a `data` or `record` with a derive that is not a built-in one, and its constructors | kept for that derive to read, §13 |
 
@@ -238,6 +238,24 @@ error: `@x is not an attribute Idyll knows`.
 **Note.** An upper-case signature, `Matrix : Type`, is read as an
 annotated expression (§4.4.1); when such an item carries an attribute that
 only goes on a signature, it is read as the signature.
+
+**Local definitions.** A declaration in a `let` block or a `where` clause
+(`let_line`, §4.5.6) may carry attributes too, written as on an item, each
+on a line of its own or before the declaration on its line. Three have a
+meaning there, the one they have at the top level: `@terminating` on a
+local signature (the definition is taken to end, §7.10.7; on any other
+local declaration, `@terminating goes on a definition's signature, f :
+a`), `@cfg` on a local signature or first equation (the definition, with
+the equations of its name after it that carry no `@cfg` of their own, is
+left out where the condition does not hold, as at the top level, §13), and
+`@allow`. Any other attribute the parser reads is refused there with a
+parse error, `@pub goes on a top-level declaration: a local definition is
+seen only where it is bound` (with the attribute's own name), and an
+`other_attr` with `@x is not an attribute Idyll knows`. An attribute in
+front of a pattern binding is refused, `an attribute goes on a
+declaration; (a, b) = e binds a pattern`. `@terminating` may be given at
+most once on a local declaration. IdyllBoot does not yet read them
+**[D-4.7]**.
 
 ## 4.4 Declarations
 
@@ -646,8 +664,8 @@ checker's to refuse (§7).
 
 ```
 let_expr    ::= 'let' ( block1(let_line) | items1(let_line) ) 'in' expr
-let_line    ::= bound_pattern ( ':' expr )? '=' expr
-              | decl
+let_line    ::= attribute* ( bound_pattern ( ':' expr )? '=' expr
+                           | decl )
 let_box     ::= 'let' ( '{' box_bind '}' | '⟨{⟩' box_bind '⟨}⟩' | box_bind ) 'in' expr
 box_bind    ::= '[' LOWER_IDENT ']' '=' expr SEMI?
 ```
@@ -665,6 +683,10 @@ braces. The `let_box` form is tried before `let_expr`.
 - `let [x] = e in b` opens a box: `x` gets the box's grade (§8). It binds
   that one name and nothing else.
 - `let _ = e in b` (a `wild_def`) runs `e`, then `b`.
+- A declaration may carry `@terminating`, `@cfg` or `@allow`, with the
+  meaning each has at the top level (§4.3, *Local definitions*). A
+  definition `@cfg` leaves out is not in the block at all: it neither
+  binds its name nor splits the block.
 
 ### 4.5.7 `case`
 

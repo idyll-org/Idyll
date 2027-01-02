@@ -162,9 +162,9 @@ pub fn folder() -> Option<PathBuf> {
 /// A section's notebook, written into `folder` the first time.
 pub fn open_in(folder: &Path, section: Section) -> std::io::Result<PathBuf> {
     let path = folder.join(file(section));
-    if !path.exists() {
+    if !super::doc::taken(&path) {
         std::fs::create_dir_all(folder)?;
-        std::fs::write(&path, text(section))?;
+        super::doc::make(&path, &text(section))?;
     }
     Ok(path)
 }
