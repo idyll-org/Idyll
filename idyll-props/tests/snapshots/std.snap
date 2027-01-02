@@ -1401,60 +1401,87 @@ type Level : Type
 warn : String -> () ! Log
 
 # Std.Low
-alloca : {a : Type} -> Integer a => a -> (len : UInt32) -> Buffer a len ! Mem
-constructor Block.Block : (_ : [1] Origin) -> (_ : [1] Status) -> (_ : [1] Vector Int) -> Block
+Stored.decode : {a : Type} -> (self : [0..1] Stored a) -> Int -> a
+Stored.encode : {a : Type} -> (self : [0..1] Stored a) -> a -> Int
+Stored.layout : {a : Type} -> (self : [0..1] Stored a) -> Layout a
+alignment : {a : Type} -> (_ : [0..1] Layout a) -> Int
+alloca : {a : Type} -> Stored a => a -> (len : UInt32) -> Buffer a len ! Mem
+constructor Block.Block : (_ : [1] Origin) -> (_ : [1] Status) -> (_ : [1] Int) -> (_ : [1] Vector Int) -> Block
 constructor Buffer.Buffer : {a : Type} -> {len : UInt32} -> (_ : [1] Address a len) -> Buffer a len
+constructor Fault.BadSize : (_ : [1] Int) -> Fault
 constructor Fault.Freed : (_ : [1] Int) -> Fault
+constructor Fault.Misaligned : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Int) -> Fault
 constructor Fault.NoFrame : Fault
 constructor Fault.NotMalloced : (_ : [1] Int) -> Fault
 constructor Fault.OutOfBounds : (_ : [1] Int) -> (_ : [1] Int) -> (_ : [1] Int) -> Fault
 constructor Fault.Popped : (_ : [1] Int) -> Fault
 constructor Fault.TooBig : (_ : [1] Int) -> Fault
 constructor Fault.Wild : (_ : [1] Int) -> Fault
-constructor Heap.Heap : (_ : [1] Vector Block) -> (_ : [1] List (List Int)) -> Heap
+constructor Heap.Heap : (_ : [1] MapBy Int (instance Ord Int) Block) -> (_ : [1] Int) -> (_ : [1] List (List Int)) -> Heap
+constructor Layout.Layout : {a : Type} -> (_ : [1] Int) -> (_ : [1] Int) -> Layout a
 constructor Origin.Malloc : Origin
 constructor Origin.Stack : Origin
 constructor Status.Freed : Status
 constructor Status.Live : Status
 constructor Status.Popped : Status
-contents : {a : Type} -> {len : UInt32} -> Integer a => Heap -> (_ : [1] Buffer a len) -> List a
+constructor Stored.Stored : {a : Type} -> (layout : [1] Layout a) -> (encode : [1] a -> Int) -> (decode : [1] Int -> a) -> Stored a
+contents : {a : Type} -> {len : UInt32} -> Stored a => Heap -> (_ : [1] Buffer a len) -> List a
+decode : {a : Type} -> {auto self : Stored a} -> Int -> a
 describe : Fault -> String
 disjoint : {a : Type} -> {b : Type} -> {n : UInt32} -> {m : UInt32} -> (_ : [1] Buffer a n) -> (_ : [1] Buffer b m) -> Bool
 effect Mem : Effect
 emptyHeap : Heap
+encode : {a : Type} -> {auto self : Stored a} -> a -> Int
 free : {a : Type} -> {len : UInt32} -> (b : [1] Buffer a len) -> () ! Mem
-index : {a : Type} -> {len : UInt32} -> Integer a => (_ : [1] Buffer a len) -> (i : UInt32) -> (ok : [0] So (uint32Lt i len)) -> a ! Mem
+index : {a : Type} -> {len : UInt32} -> Stored a => (_ : [1] Buffer a len) -> (i : UInt32) -> (ok : [0] So (uint32Lt i len)) -> a ! Mem
 instance Debug Fault
 instance Debug Origin
 instance Debug Status
 instance PartialEq Fault
 instance PartialEq Origin
 instance PartialEq Status
+instance Stored Bool
+instance Stored Int
+instance Stored Int16
+instance Stored Int32
+instance Stored Int8
+instance Stored UInt16
+instance Stored UInt32
+instance Stored UInt64
+instance Stored UInt8
+layout : {a : Type} -> {auto self : Stored a} -> Layout a
 leaked : Heap -> List Int
 length : {a : Type} -> {len : [] UInt32} -> (b : [0] Buffer a len) -> UInt32
 live : {a : Type} -> {len : UInt32} -> Heap -> (_ : [1] Buffer a len) -> Bool
-malloc : {a : Type} -> Integer a => a -> (len : UInt32) -> Buffer a len ! Mem
+malloc : {a : Type} -> Stored a => a -> (len : UInt32) -> Buffer a len ! Mem
 maxWords : Int
+operation allocaSized : Int -> Int -> UInt32 -> Int ! Mem
 operation allocaWords : Int -> UInt32 -> Int ! Mem
 operation freeWords : Int -> () ! Mem
+operation mallocSized : Int -> Int -> UInt32 -> Int ! Mem
 operation mallocWords : Int -> UInt32 -> Int ! Mem
 operation popFrame : () -> () ! Mem
 operation pushFrame : () -> () ! Mem
+operation readSized : Int -> Int -> Int -> Int ! Mem
 operation readWord : Int -> UInt32 -> Int ! Mem
+operation writeSized : Int -> Int -> Int -> Int -> () ! Mem
 operation writeWord : Int -> UInt32 -> Int -> () ! Mem
-read : {a : Type} -> {len : UInt32} -> Integer a => (_ : [1] Buffer a len) -> UInt32 -> a ! Mem
+read : {a : Type} -> {len : UInt32} -> Stored a => (_ : [1] Buffer a len) -> UInt32 -> a ! Mem
 runMem : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Mem | e}) -> Result Fault a ! e
 runMemFrom : {e : Effect} -> {a : Type} -> Heap -> (_ : [1] () -> a ! {Mem | e}) -> (Result Fault a, Heap) ! e
-toList : {a : Type} -> {len : [] UInt32} -> Integer a => Buffer a len -> List a ! Mem
+size : {a : Type} -> (_ : [0..1] Layout a) -> Int
+toList : {a : Type} -> {len : [] UInt32} -> Stored a => Buffer a len -> List a ! Mem
 type Block : Type
 type Buffer : (a : Type) -> (len : UInt32) -> Type
 type Fault : Type
 type Heap : Type
+type Layout : (a : Type) -> Type
 type Origin : Type
 type Status : Type
-update : {a : Type} -> {len : UInt32} -> Integer a => (_ : [1] Buffer a len) -> (i : UInt32) -> (ok : [0] So (uint32Lt i len)) -> a -> () ! Mem
+type Stored : (a : Type) -> Type
+update : {a : Type} -> {len : UInt32} -> Stored a => (_ : [1] Buffer a len) -> (i : UInt32) -> (ok : [0] So (uint32Lt i len)) -> a -> () ! Mem
 withFrame : {e : Effect} -> {a : Type} -> (_ : [1] () -> a ! {Mem | e}) -> a ! {Mem | e}
-write : {a : Type} -> {len : UInt32} -> Integer a => (_ : [1] Buffer a len) -> UInt32 -> a -> () ! Mem
+write : {a : Type} -> {len : UInt32} -> Stored a => (_ : [1] Buffer a len) -> UInt32 -> a -> () ! Mem
 
 # Std.Low.Host
 constructor CBuffer.CBuffer : {a : Type} -> (_ : [1] Ptr) -> (_ : [1] UInt32) -> (_ : [1] Int) -> CBuffer a

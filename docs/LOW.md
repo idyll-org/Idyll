@@ -279,25 +279,41 @@ What it has:
 - `Buffer a len`, with `alloca`, `malloc`, `free`, `index`, `update`,
   `read`, `write`, `length`, `toList`, and `withFrame` (a `pushFrame`, the
   body, a `popFrame`);
+- `Stored a`, the trait of what a buffer holds: its `layout` (a `Layout a`,
+  its `size` and `alignment` in bytes), and `encode` and `decode`, between
+  a value and its bytes as the low bytes of an `Int`, least significant
+  first. `UInt8` .. `UInt64`, `Int8` .. `Int32`, `Int` and `Bool` (a byte,
+  `0` or `1`) are `Stored`;
 - the effect `Mem`, whose operations are at the level of the model:
-  `pushFrame`, `popFrame`, `allocaWords`, `mallocWords`, `freeWords`,
-  `readWord`, `writeWord`;
-- the model: `Heap`, every block ever made by address, each with its
-  `Origin` (`Stack` or `Malloc`), its `Status` (`Live`, `Freed` or
-  `Popped`) and its words; and the frames pushed, each with the blocks
-  `alloca` made in it. A block that has ended keeps its address but not
-  its words. `live`, `contents` and `disjoint` are the ghost vocabulary's,
-  as ordinary functions; two buffers are apart exactly when their addresses
-  differ (addresses are never reused, and there are no buffers within
-  buffers yet); `leaked` lists what `malloc` made and nothing freed;
+  `pushFrame`, `popFrame`; `allocaSized`, `mallocSized`, `readSized` and
+  `writeSized`, of elements of a size (1, 2, 4 or 8 bytes) at a byte
+  offset; `allocaWords`, `mallocWords`, `readWord` and `writeWord`, the
+  same of 8-byte words (`readWord p i` is `readSized p (8 * i) 8`); and
+  `freeWords`, which frees a block whatever it holds;
+- the model: `Heap`, C's memory as a flat space of bytes. Every block ever
+  made is in it by its address (a `Map`), with its `Origin` (`Stack` or
+  `Malloc`), its `Status` (`Live`, `Freed` or `Popped`), its size in bytes
+  and its bytes, eight to a word; with the address the next block is to
+  have, and the frames pushed, each with the blocks `alloca` made in it.
+  The blocks are laid out one after another from address `0`, each at a
+  multiple of 16 and at least a byte long, so no two overlap. A block that
+  has ended keeps its address and size but not its bytes. `live`,
+  `contents` and `disjoint` are the ghost vocabulary's, as ordinary
+  functions; two buffers are apart exactly when their bytes are (a buffer
+  of none counts as a byte at its address); `leaked` lists what `malloc`
+  made and nothing freed;
 - `runMem`, the handler, from empty memory, and `runMemFrom`, from a heap
   given, which also gives back the heap left. A run stops at its first
   `Fault`: `Freed` (a use after a free, a second free among them),
   `Popped` (a use after the buffer's frame was popped), `OutOfBounds`,
   `NotMalloced` (a free of what `alloca` made), `NoFrame` (an `alloca` or
   `popFrame` with no frame pushed), `Wild` (an address no buffer was at),
-  `TooBig` (a length past `maxWords`, 2^24: a length that wrapped, say,
-  where C's `malloc` would give back NULL). `describe` says each in words.
+  `TooBig` (a length past `maxWords`, 2^24 elements: a length that wrapped,
+  say, where C's `malloc` would give back NULL), `Misaligned` (a read or
+  write at a byte offset not a multiple of its width, or of a width C has
+  no scalar of) and `BadSize` (a block of elements of such a size). Only
+  `Mem`'s own operations can be misaligned or of a bad size: `read` and
+  `write` never are. `describe` says each in words.
 
 The choices it made, in place of questions this note left open:
 
@@ -310,19 +326,36 @@ The choices it made, in place of questions this note left open:
   once there is a solver, with wrapping spelled out, is still open.
 - **The length in the type** is a `UInt32`, a value, not a `Nat`:
   `data Buffer (a : Type) (len : UInt32) = Buffer (Address a len)`, the
-  `Address` holding the block's address in the model, an `Int`, boxed so
-  that a handle held once (as `free` holds it) still gives its address to
-  use as often as the model needs. A function that needs the length at run
+  `Address` holding where the buffer is in the model, boxed so that a
+  handle held once (as `free` holds it) still gives its place to use as
+  often as the model needs. A function that needs the length at run
   time takes it as `{len : [] UInt32}`, as `sum` does, and the C version
   gets it as an argument. Why: it is the type C has for it, and what a loop
   counter is compared with. A `Nat` would make proofs by induction easy and
   every comparison a conversion.
-- **What a buffer holds.** Any type with an `Integer`, the prelude's trait
-  of integer types. The model keeps every element as a word, an `Int`,
-  and `Mem`'s operations are at that level: a handler written in Idyll
-  cannot keep values of every type in one heap, while it can keep words.
-  `alloca`, `malloc`, `index` and `update` give the operations their types,
-  converting through `toInt` and `fromInt`.
+- **Addresses are bytes** (2027-01-02; before, each element was a word of
+  its own and an address a block's number). A buffer's place is its
+  block's address, a byte offset into the block (`0` until there are
+  buffers within buffers), and its size in bytes; element `i` is at
+  `offset + i * size`, and the model reads and writes the bytes there.
+  Why: what a runtime is to be written of needs it (words with tagged
+  immediates, blocks typed by their headers, interior pointers, structs,
+  buffers of floats), and all of it is bytes read at one width and
+  written at another. Blocks are never at the same address twice, as
+  before, and a fault still names a buffer by its block's address. The
+  first block is at `0`, so that the faults programs saw before read as
+  they did (`Freed 0`); `0` is not NULL in the model, which has no NULL
+  yet.
+- **What a buffer holds.** Any type that is `Stored`: a scalar of 1, 2, 4
+  or 8 bytes, aligned to its size. A handler written in Idyll cannot keep
+  values of every type in one heap, while it can keep bytes, so `alloca`,
+  `malloc`, `index` and `update` give `Mem`'s operations their types,
+  through `encode` and `decode` and the size the layout gives. The
+  dictionary is nothing in C: the element's C type says it all. The model
+  takes an alignment to be the size; `alignment` is there for what is laid
+  out of several scalars, structs, to come. `Float` and `Float32` are not
+  `Stored` yet: their bits need a native of their own (a bit cast) on
+  every back end, and then an instance each (`encode = floatBits`, ...).
 - **Linear handles go only as far as `free`.** `free` takes its handle at
   `[1]`, which the grade checker supports today. `Buffer` is not a linear
   type, so a handle held once, by a binder of grade `1`, is freed at most

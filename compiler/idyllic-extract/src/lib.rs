@@ -1513,7 +1513,7 @@ impl Fn<'_, '_> {
                 Ok(Some((String::new(), CTy::Unit)))
             }
             "withFrame" => Err(format!("{}: withFrame given a function computed elsewhere: write it as withFrame (\\(u : ()) -> ..)", b.name)),
-            "allocaWords" | "mallocWords" | "freeWords" | "readWord" | "writeWord" => {
+            "allocaWords" | "mallocWords" | "freeWords" | "readWord" | "writeWord" | "allocaSized" | "mallocSized" | "readSized" | "writeSized" => {
                 Err(format!("{}: {name} is the model's: an extracted function uses Std.Low's buffers (index, update, malloc, ..)", b.name))
             }
             "toList" | "runMem" | "runMemFrom" | "live" | "contents" | "disjoint" | "leaked" | "describe" => {
