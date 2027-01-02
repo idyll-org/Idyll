@@ -684,7 +684,7 @@ anAnswersPartsAreWrittenInOrderEachWhereItGoes u =
 speak : String -> (Spoken -> () ! Here) -> () ! Here
 speak t sayIt =
   let a = sayIt (Spoken.ToOut "first")
-      b = putStr ("ran " ++ t ++ "\n")
+      b = writeOutput ("ran " ++ t ++ "\n")
   in sayIt (Spoken.ToOut "then")
 
 @test

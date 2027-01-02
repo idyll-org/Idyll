@@ -681,7 +681,7 @@ rootsOf (u :: rest) acc = rootsOf rest (M.insert u True acc)
 -- Every name a module declares, by unique, with its package and its path
 -- there: `Math.double`, `Nat.Z` (`symbols`). What the prelude gives is
 -- `Prelude`'s, by the name every program has it by (`List.Nil`,
--- `Console.putStr`), whichever module of Std defines it: the runtimes and
+-- `Console.writeOutput`), whichever module of Std defines it: the runtimes and
 -- the lowering know it so.
 symbolsIn : String -> HModule -> List (HBind, Bool, Bool) -> List (Int, (String, String))
 symbolsIn package m bs =

@@ -1931,9 +1931,9 @@ nothing. That is how one effect follows another. There is no `do`: an
 effect is not a monad, so there is nothing to bind through.
 
 ```idris
-> let _ = putStrLn "one"
-    _ = putStrLn "two"
-in putStrLn "three"
+> let _ = writeLine "one"
+    _ = writeLine "two"
+in writeLine "three"
 
 one
 two
@@ -3917,7 +3917,7 @@ Ok a`):
 
 | Effect | Operations |
 | --- | --- |
-| `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
+| `Console` | `writeOutput : String -> ()`, `writeError : String -> ()` (to standard error), `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
 | `Terminal` | `rawMode : Bool -> Bool` (raw mode on or off; whether the terminal took it), `readKey : () -> TerminalEvent` (the next key, paste, change of size or end of input, as numbers: `Std.Terminal` reads them), `terminalSize : () -> (Int, Int)` (columns and rows, `(0, 0)` with no terminal) |
 | `Fs` | `readToString : String -> Result String String`; `readBytes : String -> Result String (Array UInt8)` and `writeBytes : String -> Array UInt8 -> Result String ()`, a file's bytes whatever they are; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`; `metadata : String -> Result String FileMeta`, a record of `isFile`, `isDir`, `len` (in bytes), `readonly` and `modified` (milliseconds since 1970). Each takes its strings and bytes at `[]`, so a handler may look at a path as often as it likes before passing the operation on |
@@ -3932,22 +3932,22 @@ Ok a`):
 | `Mut` | no operations a handler could take: `Ref.new : {a : Type} -> a -> Ref a ! Mut`, `Ref.get : {a : Type} -> Ref a -> a ! Mut` and `Ref.set : {a : Type} -> Ref a -> a -> () ! Mut` (with `use Std.Ref as Ref`) are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
 | `Thread` | no operations a handler could take: starting a green thread, waiting for one, and a channel's sending and receiving are the runtime's own (see [Threads](#threads)) |
 
-The runtime prints only strings. `putStrLn` and `printInt` are ordinary
-prelude functions over `putStr`, not operations, so a handler of
-`Console` sees what they write as `putStr`. Likewise `readDir : String ->
+The runtime prints only strings. `writeLine` and `println` are ordinary
+prelude functions over `writeOutput`, not operations, so a handler of
+`Console` sees what they write as `writeOutput`. Likewise `readDir : String ->
 Result String (List String)` and `args : () -> List String` are prelude
 functions over `listDir` and `argv`, giving lists of what they give as
 arrays:
 
 ```idris
-putStrLn : String -> () ! Console
-putStrLn s = putStr (s ++ "\n")
+writeLine : String -> () ! Console
+writeLine s = writeOutput (s ++ "\n")
 
-printInt : Int -> () ! Console
-printInt n = putStrLn (showInt n)
+println : Int -> () ! Console
+println n = writeLine (showInt n)
 ```
 
-`putStrLn` takes its string at `[1]`, and `printInt` its number at `[]`,
+`writeLine` takes its string at `[1]`, and `println` its number at `[]`,
 because writing a number out looks at it more than once: a linear `Int`
 can't be passed to it.
 
@@ -3955,7 +3955,7 @@ An operation of one of them that no handler of the program's own takes
 is done by the runtime:
 
 ```idris
-> putStrLn "hello"
+> writeLine "hello"
 
 hello
 () : ()
@@ -3996,7 +3996,7 @@ half n
 
 half : Int -> Int ! Abort
 > handle half 7 with
-  abort m k -> let _ = putErr m in 0
+  abort m k -> let _ = writeError m in 0
 
 0 : Int
 ```
@@ -4019,7 +4019,7 @@ too, found before the program runs:
 Ask : Effect
 ask : () -> Int ! Ask
 > main : () -> () ! Eff
-main () = printInt (ask ())
+main () = println (ask ())
 
 Error: effects not allowed
    │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
@@ -4036,8 +4036,8 @@ does, and prints nothing more.
 main : () -> () ! Eff
 main () =
   case readLine () of
-    Just name -> let _ = putStr "hello, " in putStrLn name
-    Nothing -> putStrLn "hello, whoever you are"
+    Just name -> let _ = writeOutput "hello, " in writeLine name
+    Nothing -> writeLine "hello, whoever you are"
 ```
 
 In the REPL, defining `main` doesn't run it; `main ()` does.
@@ -4060,7 +4060,7 @@ not including `hi`, every one equally likely) over it:
 use Std.Random (secureToken)
 
 main : () -> () ! Eff
-main () = putStrLn (secureToken 32)
+main () = writeLine (secureToken 32)
 ```
 
 `Entropy` is in `Eff` and in `Runtime`, so `main` and a thread may
@@ -4104,7 +4104,7 @@ main () =
       total = Stm.newNow 0
       add i = Stm.atomically (\u -> Stm.modify total (\x -> x + i))
       _ = Thread.parMap add #[1, 2, 3]
-  in printInt (Thread.receive ch + Stm.readNow total)
+  in println (Thread.receive ch + Stm.readNow total)
 ```
 
 Threads share nothing mutable: what reaches another thread (the function
@@ -4151,8 +4151,8 @@ main : () -> () ! Eff
 main () =
   let t = Thread.spawn (\u -> work "work.log")
   in case Thread.timeout 1000 (\u -> Thread.await t) of
-    Just n -> printInt n
-    Nothing -> putStrLn "too slow"
+    Just n -> println n
+    Nothing -> writeLine "too slow"
 ```
 
 An `abort` in the program's first thread runs its releases too, before
@@ -4191,7 +4191,7 @@ asked () =
   in handle Thread.parMapHosted guest #[1, 2, 3] with ask _ k -> k 2
 
 main : () -> () ! Eff
-main () = case Log.captured asked of (xs, said) -> printInt (sum xs + length said)
+main () = case Log.captured asked of (xs, said) -> println (sum xs + length said)
 ```
 
 `Remote {Ask | e}` is what may perform `Ask`, and maybe more, so forwarders
@@ -4202,7 +4202,7 @@ one for every guest; a `get` and a `put` are two requests, and another
 guest's may come between them, so a change that must not be split is asked
 for whole: `Thread.remote p (\u -> State.modify f)`. What is asked and
 answered crosses threads, so it is unrestricted, as anything sent is: an
-operation that takes its argument at `[1]`, as `putStr` does its string, is
+operation that takes its argument at `[1]`, as `writeOutput` does its string, is
 not forwarded (`Log`'s message is unrestricted, so that it can be). A guest
 goes on once from where it asked, so an effect with an `@many` operation,
 kind `Effect []`, has no host. If the host's handler does not resume, as an
@@ -4287,7 +4287,7 @@ eval (Expr.Add a b) = eval a + eval b
 use App.Syntax (Expr)
 use Eval (eval)
 
-main () = printInt (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))
+main () = println (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))
 ```
 
 A path starts with the package's own name, `App.Syntax`, or just as well
@@ -4812,14 +4812,14 @@ greet name = "Hello, " ++ name ++ "."
 
 @cfg(debug)
 log : String -> () ! Console
-log msg = putStrLn ("[debug] " ++ msg)
+log msg = writeLine ("[debug] " ++ msg)
 
 @cfg(release)
 log : String -> () ! Console
 log msg = ()
 
 main : () -> () ! Console
-main () = let _ = log "starting" in putStr (greet "Ann" ++ newline)
+main () = let _ = log "starting" in writeOutput (greet "Ann" ++ newline)
 ```
 
 `idyll run` prints `[debug] starting` and then `Hello, Ann.`; `idyll run
@@ -4992,7 +4992,7 @@ to a file, and the compiler carries it, so there is nothing to install.
 The **prelude** is the module `Std.Prelude`, whose names every module has
 with no `use`. It defines nothing: each line of it is a `@pub use` of
 another module of Std, where the name is defined (`Maybe` in `Std.Maybe`,
-`putStr` in `Std.Console`), so going to a name's definition lands beside
+`writeOutput` in `Std.Console`), so going to a name's definition lands beside
 what works on it.
 
 | Module | What it has |

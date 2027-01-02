@@ -13,5 +13,5 @@ table = total (1 :: 2 :: 3 :: Nil)
 
 main : () -> () ! Eff
 main () =
-  let u = printInt table
-  in printInt table
+  let u = println table
+  in println table

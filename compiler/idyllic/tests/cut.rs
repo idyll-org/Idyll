@@ -75,10 +75,10 @@ fn the_preludes_list_has_a_representation_variable_and_its_roles() {
 
 #[test]
 fn values_and_the_world() {
-    let text = lowered("greeting : String\ngreeting = \"hello\"\n\nmain : () -> () ! Eff\nmain () = putStr greeting\n");
-    has(&text, "native {\n  idyll:Prelude/Console.putStr = Console.writeOutput\n}");
+    let text = lowered("greeting : String\ngreeting = \"hello\"\n\nmain : () -> () ! Eff\nmain () = writeOutput greeting\n");
+    has(&text, "native {\n  idyll:Prelude/Console.writeOutput = Console.writeOutput\n}");
     has(&text, "val idyll:Main/greeting : str =\n  <\"hello\" | halt>");
-    has(&text, "perform idyll:Prelude/Console.putStr(idyll:Main/greeting; k_N)");
+    has(&text, "perform idyll:Prelude/Console.writeOutput(idyll:Main/greeting; k_N)");
     // a run of `main` answers nothing
     has(&text, "answer none");
     // a string expression is the answer
@@ -137,7 +137,7 @@ fn a_small_function_of_a_trait_at_a_known_instance_is_the_call_it_makes() {
     // it at another time, or twice, or never
     let drops = "trait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\n\
                  none : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\n\
-                 say : Int -> Int ! Console\nsay n =\n  let () = putStrLn \"said\" in n\n\n";
+                 say : Int -> Int ! Console\nsay n =\n  let () = writeLine \"said\" in n\n\n";
     has(&lowered(&format!("{drops}none (say 3)\n")), "idyll:Main/none(");
     assert!(!lowered(&format!("{drops}f : Int -> Int\nf n = none n\n\nf 3\n")).contains("none"));
 }
@@ -155,11 +155,11 @@ fn a_small_function_of_a_trait_is_called_where_the_calls_it_makes_would_not_do_t
     // a method that does something before it is given all its arguments: a
     // call of `w` computes both of them first
     let order = "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\n\
-                 mk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\n\
+                 mk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = writeLine \"mk\" in \\b -> a + b\n\n\
                  instance T Int where\n  fun = mk\n\n\
                  w : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\n\
-                 say : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\n\
-                 main : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2)))\n";
+                 say : Int -> Int ! Console\nsay n = let () = writeLine (\"say \" ++ showInt n) in n\n\n\
+                 main : () -> () ! Console\nmain () = writeLine (showInt (w (say 1) (say 2)))\n";
     has(&lowered(order), "idyll:Main/w(desc(i64), ");
     // an instance with a field that is computed, which is computed once, as
     // its record is made
@@ -216,11 +216,11 @@ fn a_pipe_computes_what_it_is_given_first() {
     // `x |> f` computes `x` before `f`, which `f x` would not: where both
     // do something, `x` is bound first
     let src = "tick : Int -> Int ! Console\n\
-               tick n =\n  let\n    u = printInt n\n  in n\n\n\
+               tick n =\n  let\n    u = println n\n  in n\n\n\
                pick : Int -> (Int -> Int) ! Console\n\
-               pick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\n\
+               pick n =\n  let\n    u = println n\n  in \\x -> x * 10 + n\n\n\
                main : () -> () ! Console\n\
-               main u = printInt (tick 1 |> pick 2)\n";
+               main u = println (tick 1 |> pick 2)\n";
     let text = lowered(src);
     has(&text, "idyll:Main/tick(1; μ̃ x_N: i64.\n    idyll:Main/pick(2; μ̃ r_N: ptr.");
     assert!(!text.contains("\"|>\""), "{text}");
@@ -282,7 +282,7 @@ fn abort_is_given_up_on_in_the_programs_own_code() {
     // message to standard error and exits with status 1, as Idyll's world
     let text = lowered("main : () -> () ! Abort\nmain () = abort \"no\"\n");
     has(&text, "idyll:Prelude/Abort.abort(message_N: str; r_N: ptr, k_N: ptr) =>");
-    has(&text, "perform idyll:Prelude/Console.putErr(line_N;");
+    has(&text, "perform idyll:Prelude/Console.writeError(line_N;");
     has(&text, "perform idyll:Prelude/Process.exit(1;");
     // and it is not one of the runtime's
     assert!(!text.contains("Abort.abort = "), "{text}");
@@ -307,7 +307,7 @@ first (Ok names) = arrayGetOr \"none\" names 0
 first (Err e) = e
 
 main : () -> () ! {Fs, Console}
-main () = putStrLn (first (listDir \".\"))
+main () = writeLine (first (listDir \".\"))
 ",
     );
     has(&text, "Fs.readDir");
@@ -548,7 +548,7 @@ fn an_answer_is_written_out_as_the_repl_writes_it() {
     // a function has nothing to show
     has(&lowered("\\(x : Int) -> x\n"), "answer none");
     // and a run of `main` answers nothing
-    has(&lowered("main : () -> () ! Console\nmain () = putStrLn \"hi\"\n"), "answer none");
+    has(&lowered("main : () -> () ! Console\nmain () = writeLine \"hi\"\n"), "answer none");
 }
 
 #[test]

@@ -275,12 +275,12 @@ f n = f n"#],
     effects {
         EffectNotAllowed: [
             r#"f : () -> ()
-f u = putStrLn "hello""#,
+f u = writeLine "hello""#,
             r#"
 effect Ask where
   ask : () -> Int
 f : () -> Int ! Ask
-f u = let v = putStrLn "hello" in ask ()"#,
+f u = let v = writeLine "hello" in ask ()"#,
             r#"
 use Std.Thread as Thread
 effect Ask where

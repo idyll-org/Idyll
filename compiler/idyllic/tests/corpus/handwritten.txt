@@ -65,7 +65,7 @@ foo = do
   let s = f ", " $ map show $ do
        x <- [1,2,3,4]
        return (x, y)
-  putStrLn s
+  writeLine s
   return ()
 %%%
 
@@ -363,26 +363,26 @@ handle sum3 () with
   ask _ k -> k 7
 %%%
 count : (n : [] Int) -> () ! Eff
-count n = if n == 0 then putStrLn "liftoff" else let u = printInt n in count (n - 1)
+count n = if n == 0 then writeLine "liftoff" else let u = println n in count (n - 1)
 
 main : () -> () ! Eff
-main () = let u = putStr "counting: " in count 3
+main () = let u = writeOutput "counting: " in count 3
 %%%
 greet : () -> () ! Console
-greet () = let u = putStrLn "hello" in putStrLn "world"
+greet () = let u = writeLine "hello" in writeLine "world"
 
 handle greet () with
   return _ -> 0
-  putStr s k -> let u = putStr s in k ()
-  putStrLn s k -> let u = putStrLn s in 1 + k ()
-  printInt n k -> let u = printInt n in k ()
+  writeOutput s k -> let u = writeOutput s in k ()
+  writeLine s k -> let u = writeLine s in 1 + k ()
+  println n k -> let u = println n in k ()
 %%%
 roll : (n : [] Int) -> () ! {Random, Console, Div}
-roll n = if n == 0 then () else let u = printInt (intBetween 1 7) in roll (n - 1)
+roll n = if n == 0 then () else let u = println (intBetween 1 7) in roll (n - 1)
 
 main : () -> () ! Eff
 main () = let u = roll 3 in case readLine () of
-  Just s -> putStrLn s
+  Just s -> writeLine s
   Nothing -> exit 4
 %%%
 store : Int -> Int -> Int ! Calc
@@ -465,17 +465,17 @@ kind c = "other"
 
 main : () -> () ! Eff
 main () =
-  let u1 = putStrLn (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
-  let u2 = printInt (charCode 'é') in
-  let u3 = putStrLn (charsToString (stringToChars "héllo, wörld")) in
-  let u4 = printInt (arrayLen (stringToChars "héllo")) in
-  let u5 = printInt (stringByteLength "héllo") in
-  let u6 = printInt (stringByteAt "abc" 2) in
-  let u7 = putStrLn (stringSlice "hello" 1 4) in
-  let u8 = putStrLn (stringSlice "héllo" 0 2) in
-  let u9 = printInt (stringCompare "apple" "apricot") in
-  let u10 = printInt (stringIndexOf "a,b,c" "," 2) in
-  putStrLn (charsToString #[charFromCode 955; 'x'])
+  let u1 = writeLine (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
+  let u2 = println (charCode 'é') in
+  let u3 = writeLine (charsToString (stringToChars "héllo, wörld")) in
+  let u4 = println (arrayLen (stringToChars "héllo")) in
+  let u5 = println (stringByteLength "héllo") in
+  let u6 = println (stringByteAt "abc" 2) in
+  let u7 = writeLine (stringSlice "hello" 1 4) in
+  let u8 = writeLine (stringSlice "héllo" 0 2) in
+  let u9 = println (stringCompare "apple" "apricot") in
+  let u10 = println (stringIndexOf "a,b,c" "," 2) in
+  writeLine (charsToString #[charFromCode 955; 'x'])
 %%%
 use Std.String (split, words, lines, trim, toInt, toUpper, startsWith, endsWith, contains, indexOf, chars, fromChars, charLength, charAt, equal, compare, join, repeat, byteAt)
 use Std.Char (isDigit, isSpace, digitToInt, code, fromCode)
@@ -1164,7 +1164,7 @@ Log.captured (\u -> let a = Log.info "one" in let b = Log.atLeast Level.Warn (\v
 use Std.Log as Log
 
 main : () -> () ! Eff
-main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in putStrLn "done"
+main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in writeLine "done"
 %%%
 -- a constructor with an implicit argument boxed inside a pair: given its argument, then boxed
 x : (Maybe Int [], Int)
@@ -1390,7 +1390,7 @@ main = 3
 effect Ask where
   ask : () -> Int
 
-main () = printInt (ask ())
+main () = println (ask ())
 %%%
 (\(x : [1] Int) -> x) : (x : [2] Int) -> Int
 %%%
@@ -2110,7 +2110,7 @@ run : (b : () -> Int ! {Ask, Console}) -> Int ! Console
 run b = handle b () with
   return x -> x
   ask p n k -> k (n + 1)
-  say x q k -> let u = putStr "said " in k ()
+  say x q k -> let u = writeOutput "said " in k ()
 
 run (\(u : ()) -> let a = ap ask in let b = ap1 (ask 2) in let c = sayIt (say "x") in let d = sayIt (say 7) in a * 100 + b)
 %%%
@@ -2873,7 +2873,7 @@ g = let { h True = 1; h False = 2 } in h (f () == 3)
 main () = ()
 %%%
 -- and what is wrong in one is said once
-f () = printInt (area 3)
+f () = println (area 3)
 %%%
 -- a circle through what an operation takes: its effect to the left of an arrow
 data Void
@@ -3056,7 +3056,7 @@ five = run2 bad
 five
 %%%
 -- being `main` says what it takes
-main _ = printInt 3
+main _ = println 3
 %%%
 -- a recursion under what is given back, or through a `let`
 data Tr = L | N Tr Tr

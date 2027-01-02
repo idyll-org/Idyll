@@ -604,7 +604,7 @@ any of them instead.
 
 | Effect | Operations (types as declared in `Std`) |
 | --- | --- |
-| `Console` | `putStr`, `putErr : String -> ()`, `readLine : () -> Maybe String` |
+| `Console` | `writeOutput`, `writeError : String -> ()`, `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String` |
 | `Terminal` | `rawMode : Bool -> Bool`, `readKey : () -> TerminalEvent`, `terminalSize : () -> (Int, Int)` |
 | `Fs` | `readToString`, `readBytes`, `writeBytes`, `writeString`, `appendString`, `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll`, `rename`, `copy`, `listDir`, `exists`, `isFile`, `isDir`, `metadata` (strings and bytes at ω) |
@@ -678,7 +678,7 @@ transactions. As far as typing goes:
   Thread`; `Remote`'s row is of kind `Effect`, so an effect with a `@many`
   operation has no host. What is asked and answered crosses threads and is
   taken at ω, so an operation that takes its argument at `[1]` (as
-  `putStr` does) cannot be forwarded.
+  `writeOutput` does) cannot be forwarded.
 
 ## 9.15 Dynamic meaning of handlers (informative)
 

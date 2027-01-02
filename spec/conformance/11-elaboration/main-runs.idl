@@ -2,4 +2,4 @@
 -- expect: output
 -- | hi
 main : () -> () ! Console
-main () = putStrLn "hi"
+main () = writeLine "hi"

@@ -11,4 +11,4 @@ main () =
       s = Thread.send ch 5
       total = Stm.newNow 0
       a = Stm.atomically (\u -> Stm.modify total (\x -> x + 10))
-  in printInt (Thread.await t + Thread.receive ch + Stm.readNow total)
+  in println (Thread.await t + Thread.receive ch + Stm.readNow total)

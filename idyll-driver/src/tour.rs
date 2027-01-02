@@ -1472,11 +1472,11 @@ sum6 () = sum3 () + sum3 ()"),
             "operation of theirs nothing else handles, it does. (The tutorial",
             "lists them all.)",
             "",
-            "`Console` only writes strings, with `putStr`; `putStrLn` and",
-            "`printInt` are prelude functions over it.",
+            "`Console` only writes strings, with `writeOutput`; `writeLine` and",
+            "`println` are prelude functions over it.",
         ],
         examples: &[
-            ok("putStrLn \"hello\""),
+            ok("writeLine \"hello\""),
             ok("intBetween 1 7"),
             ok("exists \"README.md\""),
         ],
@@ -1514,7 +1514,7 @@ halve n
   | n % 2 == 0 = n / 2
   | otherwise = abort \"odd\""),
             ok("handle halve 7 with
-  abort m k -> let _ = putErr m in 0"),
+  abort m k -> let _ = writeError m in 0"),
         ],
     },
     Step {
@@ -1548,7 +1548,7 @@ counter () =
         ],
         examples: &[
             ok("main : () -> () ! Eff
-main () = let _ = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
+main () = let _ = writeLine \"Hello, Idyll!\" in println (6 * 7)"),
             ok("main ()"),
         ],
     },

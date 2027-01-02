@@ -685,7 +685,7 @@ decomposition of §12.4.0 makes this `handle` the redex: no handler inside
 ### 12.4.7 Goals and `⊥`
 
 $$
-\dfrac{}{\langle \mathsf{goal}\;\mathit{name},\ \sigma\rangle \xrightarrow{\ \mathit{putErr}(\text{“reached the goal ?}\mathit{name}\text{\textbackslash n”})\ } \mathsf{exit}\;1}\;\textsf{(R-Goal)}\ \textbf{[D-12.3]}
+\dfrac{}{\langle \mathsf{goal}\;\mathit{name},\ \sigma\rangle \xrightarrow{\ \mathit{writeError}(\text{“reached the goal ?}\mathit{name}\text{\textbackslash n”})\ } \mathsf{exit}\;1}\;\textsf{(R-Goal)}\ \textbf{[D-12.3]}
 $$
 
 Reaching a goal (§11, `?name`) writes that it was reached to standard
@@ -766,7 +766,7 @@ The operations of the world, as they end a program:
 
 | Operation | Does | Ending |
 | --- | --- | --- |
-| `putStr s`, `putErr s` | writes `s` to standard output, resp. standard error (after flushing standard output, §14.11.4) | answers `()` |
+| `writeOutput s`, `writeError s` | writes `s` to standard output, resp. standard error (after flushing standard output, §14.11.4) | answers `()` |
 | `exit n` (`Process`) | | `exit n` (status outside 0..255: [D-14.5]) |
 | `fail m` (`Test`) | | `stop m` |
 | `abort m` (`Abort`), unhandled | writes `m` and a newline to standard error | `exit 1` (§14.12.2; `idyllic-world/src/lib.rs:513–519`) |
@@ -821,7 +821,7 @@ one, or **infinite**.
 ### 12.5.4 Outcomes
 
 The **observable outcome** of a run is the triple of §14.1.3: the bytes
-the run wrote to standard output (the `putStr`s of its labels, in order),
+the run wrote to standard output (the `writeOutput`s of its labels, in order),
 the bytes it wrote to standard error, and its **ending**:
 
 | The run | Ending | Conformance header (§1.5) |

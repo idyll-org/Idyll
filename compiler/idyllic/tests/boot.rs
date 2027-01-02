@@ -406,7 +406,7 @@ const PARSE_CORNERS: &[&str] = &[
     "x = handle e with\n  return y -> y\n  op a k -> k a",
     "x = \"a ${y :?} b ${z} c ${w:?}\"",
     "x = p.a.b (f x).c {Int} @{d}",
-    "Matrix : Nat -> Type\nMatrix n = Vec n Int\n_ = putStrLn \"a\"",
+    "Matrix : Nat -> Type\nMatrix n = Vec n Int\n_ = writeLine \"a\"",
     "Z + m = m\nS n + m = S (n + m)\na `plus` b = 1\na `M.plus` b = 1",
     "f x | x > 0 = 1\n    | otherwise = 0\n  where y = 1\n        z = 2",
     // guards with a `where`: an `if` chain inside it when the last guard is
@@ -658,7 +658,7 @@ const RENAME_CORNERS: &[&str] = &[
     "x = 3\ns = \"a ${x} b ${x :?}\"",
     "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
     "@pub\n@derive(PartialEq)\nrecord P a = { x : Int, y : Int }\nv = P { x = 1, y = 2 } == P { x = 1, y = 2 }",
-    "main : () -> () ! Eff\nmain u = putStrLn \"hi\"",
+    "main : () -> () ! Eff\nmain u = writeLine \"hi\"",
     "@terminating\nf : Int -> Int\nf x = f x\n@hint\ng : Int\ng = 1",
     "@native\nfoo : Int -> Int\nv = foo 1",
     "f : {a : Type} -> a -> a\nf {a} x = (x : a)\ng : forall a. a -> a\ng x = x",
@@ -931,7 +931,7 @@ const TYPE_CORNERS: &[&str] = &[
     // effects and data types together, for strict positivity
     "data D = D (Int -> D)\neffect Bad where\n  give : () -> (Bad2 -> Int)\ndata Bad2 = Bad2 (() -> Int ! Bad)\neffect Fine where\n  fine : Int -> Int",
     // a clause that performs an effect of the body's
-    "effect Log2 where\n  log2 : String -> ()\nloud : Int -> Int ! {Log2, Console}\nloud n = let u = log2 \"x\" in let v = putStrLn \"y\" in n\nquiet : Int -> Int ! {Console}\nquiet n = handle loud n with\n  return x -> x\n  log2 s k -> let u = putStr s in k ()",
+    "effect Log2 where\n  log2 : String -> ()\nloud : Int -> Int ! {Log2, Console}\nloud n = let u = log2 \"x\" in let v = writeLine \"y\" in n\nquiet : Int -> Int ! {Console}\nquiet n = handle loud n with\n  return x -> x\n  log2 s k -> let u = writeOutput s in k ()",
     // a generator, its clause resuming under a lambda
     "effect Gen (a : Type) where\n  yield : a -> ()\nnums : () -> () ! {Gen Int}\nnums u = let a = yield 1 in yield 2\nsum : Int\nsum = (handle nums () with\n  return x -> \\acc -> acc\n  yield n k -> \\acc -> k () (acc + n)) 0",
     // a handler that handles nothing, of a row variable
@@ -957,15 +957,15 @@ const TYPE_CORNERS: &[&str] = &[
     // state, by a handler of a computation given as an argument
     "effect St where\n  getS : () -> Int\n  putS : Int -> ()\nincr : () -> () ! St\nincr u = putS (getS () + 1)\nrunSt : (() -> () ! St) -> Int -> Int\nrunSt act s0 = (handle act () with\n  return x -> \\s -> s\n  getS u k -> \\s -> k s s\n  putS n k -> \\s -> k () n) s0\nr = runSt incr 4",
     // `main`, an expression beside it, and what the runtime handles
-    "main : () -> () ! {Console, Div}\nmain u = putStrLn \"x\"",
-    "main : () -> () ! {Console}\nmain u = putStrLn \"x\"\n1 + 2",
-    "main : Int -> () ! {Console}\nmain n = putStrLn \"x\"\nx = putStrLn \"y\"",
+    "main : () -> () ! {Console, Div}\nmain u = writeLine \"x\"",
+    "main : () -> () ! {Console}\nmain u = writeLine \"x\"\n1 + 2",
+    "main : Int -> () ! {Console}\nmain n = writeLine \"x\"\nx = writeLine \"y\"",
     // a recursive group whose signatures have effects
     "effect Ask where\n  ask : () -> Int\na : Int ! Ask\na = b\nb : Int ! Ask\nb = a\nc : Int ! Div\nc = c",
     // handlers inside a definition and a constructor's argument
     "effect Ask where\n  ask : () -> Int\ninst : Int\ninst = handle (let r = ask () in r) with\n  return x -> x\n  ask u k -> k 7\ndata T = T (Int -> Int)\nmk : T\nmk = T (\\n -> handle ask () with\n  return x -> x + n\n  ask u k -> k n)",
     // a handler polymorphic in what else its body does
-    "effect Ask where\n  ask : () -> Int\nw : {e : Effect} -> (() -> Int ! {Ask | e}) -> (() -> Int ! e)\nw f = \\u -> handle f () with\n  return x -> x\n  ask v k -> k 1\nz : Int ! Console\nz = w (\\u -> let p = putStrLn \"a\" in ask ()) ()",
+    "effect Ask where\n  ask : () -> Int\nw : {e : Effect} -> (() -> Int ! {Ask | e}) -> (() -> Int ! e)\nw f = \\u -> handle f () with\n  return x -> x\n  ask v k -> k 1\nz : Int ! Console\nz = w (\\u -> let p = writeLine \"a\" in ask ()) ()",
     // what a lambda's or a let's pattern is matched against, worked out from
     // the pattern where nothing else says it
     "swap = \\(a, b) -> (b, a)\nsum3 = \\(a, (b, c)) -> a + b + c\nk : (Int, Int) -> Int\nk = \\(a, b) -> a - b\nm = sum3 (1, (2, -3))",
@@ -1215,7 +1215,7 @@ const STD_CORNERS: &[&str] = &[
     "grid : MArray Int\ngrid = new 1 0\n(freeze grid, freeze grid)",
     "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\nfreeze grid",
     "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\n(also, freeze grid)",
-    "grid : MArray Int\ngrid = new 1 0\nmain : () -> () ! Console\nmain u = let a = freeze grid in putStrLn \"x\"",
+    "grid : MArray Int\ngrid = new 1 0\nmain : () -> () ! Console\nmain u = let a = freeze grid in writeLine \"x\"",
     // used twice, which is found to matter only once its type is known
     "f : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)",
     "g : Int -> (Array Int, Array Int)\ng n = let p = (\\y -> (y, y)) (new 1 0) in case p of\n  (a, b) -> (freeze a, freeze b)",
@@ -1545,7 +1545,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // a trait's method given by an instance of the program's with its default left out
     "use Std.Num.Bits (Bits, bitAnd, popCount)\nx : Int\nx = popCount (bitAnd 12 10)\ny : Int8\ny = bitAnd 3 5",
     // `@export`: what C may call, and what it may not, beside a program's Std
-    "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
+    "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = writeLine \"x\"",
     // its definitions with effects at the top, and `main` with its effects
     "use Std.State (State, get, run)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
     // compact regions (`Std.Compact`): what one may hold, given directly, through a
@@ -1590,7 +1590,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // w18_record_fun: 1 Uncompactable
     "use Std.Compact (Compact, make, get, add, size)\nrecord R = { f : Int -> Int, n : Int }\nz : Compact R\nz = make (R { f = \\y -> y, n = 1 })",
     // w19_effect_result: 1 Uncompactable
-    "use Std.Compact (Compact, make, get, add, size)\nmkE : {a : Type} -> (x : [] a) -> Compact a ! Console\nmkE x = let _ = putStrLn \"x\" in make x\nmain : () -> () ! Console\nmain u = let c = mkE (\\(y : Int) -> y) in ()",
+    "use Std.Compact (Compact, make, get, add, size)\nmkE : {a : Type} -> (x : [] a) -> Compact a ! Console\nmkE x = let _ = writeLine \"x\" in make x\nmain : () -> () ! Console\nmain u = let c = mkE (\\(y : Int) -> y) in ()",
     // w20_task: 1 Uncompactable
     "use Std.Compact (Compact, make, get, add, size)\nf : (t : [] Task Int) -> Compact (Task Int)\nf t = make t",
     // w21_alias: 1 Uncompactable
@@ -2253,7 +2253,7 @@ const LOWER_CORNERS: &[&str] = &[
     "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\ntotal : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\nadd : Int -> Int -> Int\nadd a b = a + b\n\ncount : Int -> Int\ncount n = if n <= 0 then 0 else (n |> add 1) + count (n - 1)\n\nf : List Int -> Int\nf xs = xs |> scale 2 |> scale 3 |> total\n\ng : List Int -> Int\ng xs = total <| scale 3 <| scale 2 xs\n\nlet h = (|> total) in let k = (|>) (1 :: Nil) in (f (1 :: 2 :: Nil), g (3 :: Nil), (5 |> add) 6, (add <| 1) 2, h (4 :: Nil), k total, count 3)\n",
     // and where what is piped and what it is piped to both do something:
     // `x |> f` computes `x` first, `f <| x` computes `f` first
-    "tick : Int -> Int ! Console\ntick n =\n  let\n    u = printInt n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n",
+    "tick : Int -> Int ! Console\ntick n =\n  let\n    u = println n\n  in n\n\npick : Int -> (Int -> Int) ! Console\npick n =\n  let\n    u = println n\n  in \\x -> x * 10 + n\n\nmain : () -> () ! Console\nmain u =\n  let\n    a = println (tick 1 |> pick 2)\n  in println (pick 4 <| tick 3)\n",
     // a small function of a trait at a known instance, the call it makes
     // (`lower/wrappers.rs`): `toUInt8` at `Int`, through another such, a
     // superclass and a method the instance writes out, and given only what
@@ -2266,7 +2266,7 @@ const LOWER_CORNERS: &[&str] = &[
     // and where what it is given would be computed at another time, or
     // twice, or never: a method that does something before it is given all
     // its arguments, an argument it drops
-    "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = putStrLn \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = putStrLn (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = putStrLn (showInt (w (say 1) (say 2) + none (say 3)))\n",
+    "trait T (a : Type) where\n  fun : a -> (a -> a ! Console) ! Console\n\nmk : Int -> (Int -> Int ! Console) ! Console\nmk a = let () = writeLine \"mk\" in \\b -> a + b\n\ninstance T Int where\n  fun = mk\n\nw : {a : Type} -> T a => a -> a -> a ! Console\nw x y = fun x y\n\ntrait Zero (a : Type) where\n  zero : a -> a\n\ninstance Zero Int where\n  zero n = 0\n\nnone : {a : Type} -> Zero a => a -> a\nnone x = zero x\n\nsay : Int -> Int ! Console\nsay n = let () = writeLine (\"say \" ++ showInt n) in n\n\nmain : () -> () ! Console\nmain () = writeLine (showInt (w (say 1) (say 2) + none (say 3)))\n",
     // a local function's own variables, at the levels of the top-level
     // definitions after the one it is in, which are not used for them
     // (`prune.rs`)
@@ -2286,7 +2286,7 @@ const LOWER_CORNERS: &[&str] = &[
     // (`Typer::counted_literal`): `0`, `1024`, and `1025`, which is not; a
     // function of an `Int` to a type of them; one that prints; one that may
     // not end
-    "use Std.Num.Nat as N\n\ndata P = Z | S P\n\nuse P.*\n\ng : Int -> P\ng n = if n <= 0 then Z else S Z\n\nh : Int -> Nat ! Console\nh n =\n  let\n    u = putStrLn \"h\"\n  in 2\n\nd : Int -> Nat ! Div\nd n = if n <= 0 then 0 else d (n - 1)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\nmain : () -> () ! {Console, Div}\nmain u =\n  let\n    a = (0 : Nat)\n    b = (1024 : Nat)\n    c = (1025 : Nat)\n  in putStrLn (showInt (toI (g 7)) ++ \" \" ++ showInt (N.toInt (N.plus (N.plus a b) (N.plus c (N.plus (h 3) (d 2))))))\n",
+    "use Std.Num.Nat as N\n\ndata P = Z | S P\n\nuse P.*\n\ng : Int -> P\ng n = if n <= 0 then Z else S Z\n\nh : Int -> Nat ! Console\nh n =\n  let\n    u = writeLine \"h\"\n  in 2\n\nd : Int -> Nat ! Div\nd n = if n <= 0 then 0 else d (n - 1)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\nmain : () -> () ! {Console, Div}\nmain u =\n  let\n    a = (0 : Nat)\n    b = (1024 : Nat)\n    c = (1025 : Nat)\n  in writeLine (showInt (toI (g 7)) ++ \" \" ++ showInt (N.toInt (N.plus (N.plus a b) (N.plus c (N.plus (h 3) (d 2))))))\n",
     // a `case` on one with a wildcard, with the zero last, nested; a
     // successor in a pair, a `let`, a handler's clause, what a function
     // value is given and a `cocase`
@@ -2395,12 +2395,12 @@ const EVAL_CORNERS: &[&str] = &[
     // state threaded through a handler's answer, and nested handlers
     "effect State (s : Type) where\n  get : Unit -> s\n  put : (x : [] s) -> Unit\n\ncounter : Unit -> Int ! State Int\ncounter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\nrun : (s : [] Int) -> Int\nrun s0 = ((handle counter () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0\n\nrun 4\n",
     // the world's: printing, errors, logging, random numbers, input
-    "main : () -> () ! Eff\nmain u =\n  let _ = putStrLn \"out\"\n      _ = putErr \"err\\n\"\n      _ = Std.Log.info \"logged\"\n      _ = printInt (intBetween 10 20)\n      _ = printInt (nextInt ())\n      _ = printInt (nextSeed ())\n  in case readLine () of\n    Just l -> putStrLn l\n    Nothing -> putStrLn \"no input\"\n",
+    "main : () -> () ! Eff\nmain u =\n  let _ = writeLine \"out\"\n      _ = writeError \"err\\n\"\n      _ = Std.Log.info \"logged\"\n      _ = println (intBetween 10 20)\n      _ = println (nextInt ())\n      _ = println (nextSeed ())\n  in case readLine () of\n    Just l -> writeLine l\n    Nothing -> writeLine \"no input\"\n",
     // stopped: by `exit`, by a failed test, by giving up, by dividing by
     // zero, by an index out of bounds
-    "main : () -> () ! Eff\nmain u = let _ = putStrLn \"before\" in exit 3\n",
-    "main : () -> () ! {Test, Console}\nmain u = let _ = putStrLn \"testing\" in fail \"it is wrong\"\n",
-    "use Std.Exn (abort)\n\nmain : () -> () ! {Console, Std.Exn.Abort}\nmain u = let _ = putStrLn \"about to give up\" in abort \"gave up\"\n",
+    "main : () -> () ! Eff\nmain u = let _ = writeLine \"before\" in exit 3\n",
+    "main : () -> () ! {Test, Console}\nmain u = let _ = writeLine \"testing\" in fail \"it is wrong\"\n",
+    "use Std.Exn (abort)\n\nmain : () -> () ! {Console, Std.Exn.Abort}\nmain u = let _ = writeLine \"about to give up\" in abort \"gave up\"\n",
     "let z = 0 in 7 / z\n",
     "arrayGetOr 9 #[1; 2] 5 + arrayLen (arrayPush #[1; 2] 3)\n",
     // sized integers: wrapping, dividing, comparing, shown; and bits
@@ -2740,10 +2740,10 @@ roles {
 }
 
 native {
-  idyll:Prelude/Console.putStr = Console.putStr
+  idyll:Prelude/Console.writeOutput = Console.writeOutput
 }
 
-effect idyll:Prelude/Console { @many putStr(str) -> unit }
+effect idyll:Prelude/Console { @many writeOutput(str) -> unit }
 
 def idyll:Main/add (a_1: i64, b_2: i64; k_3: ptr) ! {idyll:Prelude/Console | e} =
   prim add(a_1, b_2; k_3)
@@ -3246,7 +3246,7 @@ fn boot_runs_as_the_driver_does() {
 /// tree walked by its visitors, streams by copatterns, a destructor as a
 /// function, and what a destructor's type says may not end.
 const CODATA_RUNS: &[&str] = &[
-    concat!(codata_tree!(), "main : () -> () ! Console\nmain u = let x = printInt (tree.Walk summing) in putStrLn (tree.Walk showing)\n"),
+    concat!(codata_tree!(), "main : () -> () ! Console\nmain u = let x = println (tree.Walk summing) in writeLine (tree.Walk showing)\n"),
     concat!(
         codata_stream!(),
         "@terminating\nnats : Int -> Stream Int\n(nats n).Head = n\n(nats n).Tail = nats (n + 1)\n\n@terminating\nones : Stream Int\nones = cocase\n  Head -> 1\n  Tail -> ones\n\ndata N = Z | S N\n\ntakeS : N -> Stream a -> List a\ntakeS N.Z s = Nil\ntakeS (N.S k) s = s.Head :: takeS k s.Tail\n\n(takeS (N.S (N.S (N.S (N.S N.Z)))) (nats 3), takeS (N.S (N.S N.Z)) ones)\n"

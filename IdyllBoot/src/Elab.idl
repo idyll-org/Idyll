@@ -1291,7 +1291,8 @@ solveJoins : Tc -> () ! Checks
 solveJoins t =
   let ready = filterL (\(j : (Int, Poly, Poly)) -> joinReady t j) (Ref.get t.joins)
   in case ready of
-    Nil -> Ref.set t.joins (filterL (\(j : (Int, Poly, Poly)) -> joinUnsolved t j) (Ref.get t.joins))
+    Nil ->
+      Ref.set t.joins (filterL (\(j : (Int, Poly, Poly)) -> joinUnsolved t j) (Ref.get t.joins))
     _ -> let _ = solveReady t ready in solveJoins t
 
 joinUnsolved : Tc -> (Int, Poly, Poly) -> Bool ! Checks
@@ -7958,7 +7959,8 @@ paramsWrong t (HHandler op ps b :: rest) =
         (case op of
           Nothing -> 1
           Just (Id text u) ->
-            (case M.lookup u (Ref.get t.opInfos) of { Just info -> info.oiArity + 1; Nothing -> 1 }))
+            (case M.lookup u (Ref.get t.opInfos) of {
+              Just info -> info.oiArity + 1; Nothing -> 1 }))
   in if V.lengthL ps != wanted then True else paramsWrong t rest
 
 -- The labels of a row that are the effect `eff`.

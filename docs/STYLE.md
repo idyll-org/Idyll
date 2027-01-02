@@ -537,7 +537,7 @@ expression:
 
 ```idris
 report : List Int -> () ! Console
-report xs = putStrLn <| "even squares: " ++ showInt (sumOfEvenSquares xs)
+report xs = writeLine <| "even squares: " ++ showInt (sumOfEvenSquares xs)
 ```
 
 Keep the nested calls where a pipe doesn't help:

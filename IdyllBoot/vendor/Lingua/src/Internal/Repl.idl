@@ -47,7 +47,7 @@ hasName x xs = V.any (\(y : String) -> y == x) xs
 say : String -> () ! Console
 say said
   | S.isEmpty said = ()
-  | otherwise = putStr (said ++ "\n")
+  | otherwise = writeOutput (said ++ "\n")
 
 -- What a prompt does besides what its language does: it reads keys and
 -- writes, keeps its history in a file, and keeps cells.
@@ -331,8 +331,8 @@ saying eval t = V.singleton (Spoken.ToOut (eval t))
 spoke : Spoken -> () ! Console
 spoke part =
   case part of
-    Spoken.ToOut s -> if S.isEmpty s then () else putStr (s ++ "\n")
-    Spoken.ToErr s -> if S.isEmpty s then () else putErr (s ++ "\n")
+    Spoken.ToOut s -> if S.isEmpty s then () else writeOutput (s ++ "\n")
+    Spoken.ToErr s -> if S.isEmpty s then () else writeError (s ++ "\n")
 
 -- How a prompt goes about what is not an entry: which of its own commands
 -- it has (`own`); what a line that starts with `:` and is no command of its
@@ -666,14 +666,14 @@ find decls = decls |> finder |> findWith |> M.map hitName
 @terminating
 findWith : {e : Effect} -> Finder e -> Maybe Hit ! {Console, Terminal | e}
 findWith f =
-  let u = putStr (D.below (findDrawn f (columnsOr ())))
+  let u = writeOutput (D.below (findDrawn f (columnsOr ())))
   in case T.nextEvent () of
-    Event.Closed -> let w = putStr D.eraseBelow in Nothing
+    Event.Closed -> let w = writeOutput D.eraseBelow in Nothing
     Event.Pressed key ->
       case findKey f key of
         (f2, Found.Looking) -> findWith f2
-        (f2, Found.Chose h) -> let w = putStr D.eraseBelow in Just h
-        (f2, Found.PutAway) -> let w = putStr D.eraseBelow in Nothing
+        (f2, Found.Chose h) -> let w = writeOutput D.eraseBelow in Just h
+        (f2, Found.PutAway) -> let w = writeOutput D.eraseBelow in Nothing
     _ -> findWith f
 
 -- --- panes -------------------------------------------------------------------
@@ -758,13 +758,13 @@ drawOf (Opened.Opened f d) cols = d cols
 @terminating
 showing : {e : Effect} -> Opened e -> Step (Opened e) ! {Console, Terminal | e}
 showing o =
-  let u = putStr (D.below (drawOf o (columnsOr ())))
+  let u = writeOutput (D.below (drawOf o (columnsOr ())))
   in case T.nextEvent () of
-    Event.Closed -> let w = putStr D.eraseBelow in Step.Close
+    Event.Closed -> let w = writeOutput D.eraseBelow in Step.Close
     Event.Pressed key ->
       case keyOf o key of
         Step.Go o2 -> showing o2
-        other -> let w = putStr D.eraseBelow in other
+        other -> let w = writeOutput D.eraseBelow in other
     _ -> showing o
 
 -- The finder, as a pane over the line `text` with the cursor at character
@@ -1004,7 +1004,7 @@ paged title pages
         rows = max 6 (min ((if room > 0 then room else 24) - 2) (longest + 4))
         s = showing (pagesPane title pages rows)
     in T.leaveRaw ()
-  | otherwise = putStr (pagesText pages ++ "\n")
+  | otherwise = writeOutput (pagesText pages ++ "\n")
 
 -- --- the prompt --------------------------------------------------------------
 
@@ -1560,7 +1560,7 @@ unknownIn db f l = f db l
 started : String -> () ! Console
 started said
   | S.isEmpty said = ()
-  | otherwise = putStr (said ++ "\n")
+  | otherwise = writeOutput (said ++ "\n")
 
 -- The editor `editorFor` makes, given the theme's cell and the pending one
 -- last, as `run` gives them.

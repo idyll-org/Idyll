@@ -3,11 +3,11 @@
 -- | right
 -- | done
 loud : String -> Bool ! Console
-loud s = let _ = putStrLn s in True
+loud s = let _ = writeLine s in True
 
 main : () -> () ! Console
 main () =
   let _ = False and loud "left"
       _ = True or loud "left"
       _ = True and loud "right"
-  in putStrLn "done"
+  in writeLine "done"

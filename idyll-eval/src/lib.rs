@@ -576,7 +576,7 @@ impl Program<'_> {
                 // as a program that gives up does: said on standard error,
                 // then exit status 1
                 Control::Goal(name) => {
-                    let _ = world.perform("putErr", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
+                    let _ = world.perform("writeError", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
                     return Err(EvalError::Exited(1));
                 }
             };

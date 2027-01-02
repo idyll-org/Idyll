@@ -1234,7 +1234,9 @@ recordNamed r name report =
     Id x u
       | u < 0 -> Nothing
       | otherwise ->
-        case (if M.member u (Ref.get r.rCodatas) then Nothing else M.lookup u (Ref.get r.rFields)) of
+        case (if M.member u (Ref.get r.rCodatas)
+          then Nothing
+          else M.lookup u (Ref.get r.rFields)) of
           Just fs -> Just (u, recordCtor r u, namesOf fs)
           Nothing -> let _ = (if report then complain r else ()) in Nothing
 
@@ -2522,7 +2524,8 @@ noteRecords r (d :: rest) ((Id x u, cs) :: names) =
                     else ())
             in (case d.defaults of
               Nil -> ()
-              dfs -> Ref.set r.rDefaults (M.insert u (foundDefaults scope dfs) (Ref.get r.rDefaults)))
+              dfs ->
+                Ref.set r.rDefaults (M.insert u (foundDefaults scope dfs) (Ref.get r.rDefaults)))
           Nothing -> ())
   in noteRecords r rest names
 noteRecords r ds names = ()

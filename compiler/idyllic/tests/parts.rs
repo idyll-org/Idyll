@@ -41,7 +41,7 @@ const ODD: &str = "use Even (even)\n\n@pub\nodd : Int -> Bool ! Div\nodd 0 = Fal
 #[test]
 fn modules_may_import_each_other() {
     let out = run(&[
-        ("", "use Even (even)\nuse Shapes\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 10} ${Shapes.area (Shapes.Shape.Square 3)}\"\n"),
+        ("", "use Even (even)\nuse Shapes\n\nmain : () -> () ! {Console, Div}\nmain u = writeLine \"${even 10} ${Shapes.area (Shapes.Shape.Square 3)}\"\n"),
         ("Even", EVEN),
         ("Odd", ODD),
         ("Shapes", "@pub\ndata Shape = Square Int | Rect Int Int\n\nuse Shape.*\n\n@pub\narea : Shape -> Int\narea (Square n) = n * n\narea (Rect a b) = a * b\n"),
@@ -58,7 +58,7 @@ fn a_type_computes_across_parts_and_an_instance_is_seen_where_its_module_is() {
             "use Vectors (Vec, Length, three)\nuse Pretty\n\n\
              -- `Length` unfolds here, a part away from where it is defined\n\
              same : Vec 3 -> Vec (Length 1 2)\nsame v = v\n\n\
-             main : () -> () ! Console\nmain u = putStrLn (display (same three))\n",
+             main : () -> () ! Console\nmain u = writeLine (display (same three))\n",
         ),
         ("Vectors", "@pub\ndata Vec (n : Int) = Vec Int\n\n@pub\nLength : Int -> Int -> Int\nLength a b = a + b\n\n@pub\nthree : Vec 3\nthree = Vec.Vec 3\n"),
         ("Pretty", "use Vectors (Vec)\n\ninstance Display (Vec n) where\n  display v = case v of\n    Vec.Vec k -> \"a vector of ${k}\"\n"),
@@ -70,7 +70,7 @@ fn a_type_computes_across_parts_and_an_instance_is_seen_where_its_module_is() {
 #[test]
 fn a_part_that_does_not_check_stops_those_that_import_it() {
     let out = run(&[
-        ("", "use Broken (oops)\nuse Fine (fine)\n\nmain : () -> () ! Console\nmain u = putStrLn (fine ++ oops)\n"),
+        ("", "use Broken (oops)\nuse Fine (fine)\n\nmain : () -> () ! Console\nmain u = writeLine (fine ++ oops)\n"),
         ("Broken", "@pub\noops : String\noops = 2\n"),
         ("Fine", "@pub\nfine : String\nfine = 2\n"),
     ]);
@@ -83,7 +83,7 @@ fn a_part_that_does_not_check_stops_those_that_import_it() {
 #[test]
 fn what_a_module_keeps_to_itself_stays_there() {
     let out = run(&[
-        ("", "use Secret (hidden)\n\nmain : () -> () ! Console\nmain u = putStrLn hidden\n"),
+        ("", "use Secret (hidden)\n\nmain : () -> () ! Console\nmain u = writeLine hidden\n"),
         ("Secret", "@pub\nshown : String\nshown = \"a\"\n\n@pub(self)\nhidden : String\nhidden = \"b\"\n"),
     ]);
     assert!(out.has_errors(), "a private name was taken from another part");
@@ -125,7 +125,7 @@ fn a_part_whose_inputs_did_not_change_is_read_back() {
         assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
         out.printed
     };
-    let root = "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 4} ${word}\"\n";
+    let root = "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = writeLine \"${even 4} ${word}\"\n";
     let words = |w: &str| format!("@pub\nword : String\nword = \"{w}\"\n");
     let first = run(&[("", root), ("Even", EVEN), ("Odd", ODD), ("Words", &words("one"))]);
     assert_eq!(first, "True one\n");
@@ -145,7 +145,7 @@ fn a_part_whose_inputs_did_not_change_is_read_back() {
 fn what_only_a_part_besides_the_roots_uses_of_std_is_linked() {
     // the root's part names nothing of Std; `X`'s part does
     let out = run(&[
-        ("", "use X (f)\n\nmain : () -> () ! Console\nmain u = putStrLn (f \"abc\")\n"),
+        ("", "use X (f)\n\nmain : () -> () ! Console\nmain u = writeLine (f \"abc\")\n"),
         ("X", "use Std.String as S\n\n@pub\nf : String -> String\nf s = S.take s 1\n"),
     ]);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
@@ -173,7 +173,7 @@ fn parts_checked_at_once_make_the_same_program() {
     let shapes = "@pub\ndata Shape = Square Int | Rect Int Int\n\nuse Shape.*\n\n@pub\narea : Shape -> Int\narea (Square n) = n * n\narea (Rect a b) = a * b\n";
     let words = "@pub\nword : String\nword = \"one\"\n";
     let modules = [
-        ("", "use Even (even)\nuse Shapes\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 10} ${Shapes.area (Shapes.Shape.Square 3)} ${word}\"\n"),
+        ("", "use Even (even)\nuse Shapes\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = writeLine \"${even 10} ${Shapes.area (Shapes.Shape.Square 3)} ${word}\"\n"),
         ("Even", EVEN),
         ("Odd", ODD),
         ("Shapes", shapes),
@@ -189,7 +189,7 @@ fn parts_checked_at_once_make_the_same_program() {
 #[test]
 fn parts_checked_at_once_say_what_is_wrong_as_one_after_another_do() {
     let modules = [
-        ("", "use Broken (oops)\nuse Fine (fine)\nuse Also (also)\n\nmain : () -> () ! Console\nmain u = putStrLn (fine ++ oops ++ also)\n"),
+        ("", "use Broken (oops)\nuse Fine (fine)\nuse Also (also)\n\nmain : () -> () ! Console\nmain u = writeLine (fine ++ oops ++ also)\n"),
         ("Broken", "@pub\noops : String\noops = 2\n"),
         ("Fine", "@pub\nfine : String\nfine = 2\n"),
         ("Also", "use Broken (oops)\n\n@pub\nalso : String\nalso = oops\n"),
@@ -208,7 +208,7 @@ fn parts_checked_at_once_are_kept_and_read_back() {
         assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
         out.printed
     };
-    let root = "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = putStrLn \"${even 4} ${word}\"\n";
+    let root = "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Console, Div}\nmain u = writeLine \"${even 4} ${word}\"\n";
     let words = |w: &str| format!("@pub\nword : String\nword = \"{w}\"\n");
     assert_eq!(run(&[("", root), ("Even", EVEN), ("Odd", ODD), ("Words", &words("one"))]), "True one\n");
     assert_eq!((kept.read.get(), kept.stored.get()), (0, 2));

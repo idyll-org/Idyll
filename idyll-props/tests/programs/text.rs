@@ -61,7 +61,7 @@ fn agree_on(lines: &[Line]) -> Result<(), String> {
     }
     // (in a list, as a `let` in a `let` goes no deeper than is needed)
     let all = (0..lines.len()).rev().fold(String::from("Nil"), |rest, i| format!("line{i} :: {rest}"));
-    text += "every : List (() -> String) -> () ! Console\nevery Nil = ()\nevery (f :: fs) = let u = putStrLn (f ()) in every fs\n\n";
+    text += "every : List (() -> String) -> () ! Console\nevery Nil = ()\nevery (f :: fs) = let u = writeLine (f ()) in every fs\n\n";
     text += &format!("main : () -> () ! Console\nmain _ = every ({all})\n");
     let out = compiled(&text)?;
     let cut = out.cut.as_deref().ok_or("there is no Cut")?;

@@ -247,8 +247,8 @@ envName name = not (S.isEmpty name) and not (S.contains "=" name) and not (S.con
 perform : World -> String -> List Arg -> Performed ! Eff
 perform w op args =
   case (op, args) of
-    ("putStr", Arg.Str s :: Nil) -> let _ = printOut w s in Gave Answer.Unit
-    ("putErr", Arg.Str s :: Nil) -> let _ = printError w s in Gave Answer.Unit
+    ("writeOutput", Arg.Str s :: Nil) -> let _ = printOut w s in Gave Answer.Unit
+    ("writeError", Arg.Str s :: Nil) -> let _ = printError w s in Gave Answer.Unit
     ("readLine", a :: Nil) -> Gave (maybeStr (readLineOf w))
     ("readExact", Arg.Int n :: Nil) -> Gave (maybeStr (readExactOf w n))
     -- Log

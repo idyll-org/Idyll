@@ -20,13 +20,13 @@ const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live
 /// not check, or checks only with one text of another file.
 const FILES: &[(&str, &[&str])] = &[
     ("App/src/Main.idl", &[
-        "use Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (area (Shape.Square 4)))\n",
+        "use Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = writeLine (label (area (Shape.Square 4)))\n",
         // a comment: everything after it is elsewhere
-        "-- é\nuse Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (area (Shape.Square 4)))\n",
-        "use Text (label)\nuse Util (double)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label (double 21))\n",
-        "use App.Extra (extra)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label extra)\n",
-        "use Text (label)\n\nmain : () -> () ! Eff\nmain () = putStrLn (label \"five\")\n",
-        "main : () -> () ! Eff\nmain () = putStrLn (label 5\n",
+        "-- é\nuse Text (label)\nuse Util (Shape, area)\n\nmain : () -> () ! Eff\nmain () = writeLine (label (area (Shape.Square 4)))\n",
+        "use Text (label)\nuse Util (double)\n\nmain : () -> () ! Eff\nmain () = writeLine (label (double 21))\n",
+        "use App.Extra (extra)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = writeLine (label extra)\n",
+        "use Text (label)\n\nmain : () -> () ! Eff\nmain () = writeLine (label \"five\")\n",
+        "main : () -> () ! Eff\nmain () = writeLine (label 5\n",
     ]),
     ("App/src/Extra.idl", &["", "@pub(pkg)\nextra : Int\nextra = 7\n", "@pub(pkg)\nextra : Int\nextra = 1 + 1\n", "extra : Int\nextra = 7\n"]),
     ("Text/src/Lib.idl", &[

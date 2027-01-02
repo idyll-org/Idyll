@@ -2567,7 +2567,7 @@ fn check_module_as(
     // every name the program declares, by unique, with the package it is in
     // and its path there, for the symbols a back end names things by:
     // `Math.double`, `Nat.Z`. What the prelude gives is `Prelude`'s, by the
-    // name every program has it by (`List.Nil`, `Console.putStr`), whichever
+    // name every program has it by (`List.Nil`, `Console.writeOutput`), whichever
     // module of Std defines it: the runtimes and the lowering know it so.
     let mut symbols: HashMap<usize, (String, String)> = HashMap::new();
     {

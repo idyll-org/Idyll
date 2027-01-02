@@ -1096,7 +1096,8 @@ termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
           Nothing -> False)
       _ = under w n o body lvl
       _ = (if pushed then Ref.set w.wFacts (dropOne (Ref.get w.wFacts)) else ())
-      _ = (case h of { Con c -> Ref.set w.wSplits (dropOne (Ref.get w.wSplits)); Head.Bool b -> () })
+      _ =
+        (case h of { Con c -> Ref.set w.wSplits (dropOne (Ref.get w.wSplits)); Head.Bool b -> () })
   in termAlts w rest lvl whole o test
 
 anyFactIs : Fact -> List Fact -> Bool
@@ -1354,7 +1355,12 @@ wayKey f g = f * 65536 + g
 closure : List Call -> (Int -> Bool ! {Mut, Div}) -> Bool ! {Mut, Div}
 closure calls judged =
   let c =
-        Closure { cWays = Ref.new M.empty, cFresh = Ref.new Nil, cNext = Ref.new 0, cJudged = judged }
+        Closure {
+          cWays = Ref.new M.empty,
+          cFresh = Ref.new Nil,
+          cNext = Ref.new 0,
+          cJudged = judged
+        }
   in if foundAll c calls then drain c calls else False
 
 foundAll : Closure -> List Call -> Bool ! {Mut, Div}
@@ -2318,5 +2324,9 @@ makingEach : Walk -> Graph -> Int -> List Int -> List Core -> Int -> Int -> () !
 makingEach w g u Nil args takes lvl = ()
 makingEach w g u (k :: rest) args takes lvl =
   let _ =
-        callOf w g (FCall { fcTarget = Field u k, fcArgs = args, fcTakes = takes }) lvl (Ref.new Nil)
+        callOf w g (FCall {
+          fcTarget = Field u k,
+          fcArgs = args,
+          fcTakes = takes
+        }) lvl (Ref.new Nil)
   in makingEach w g u rest args takes lvl

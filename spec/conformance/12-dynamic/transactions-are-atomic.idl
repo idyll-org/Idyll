@@ -19,4 +19,4 @@ main () =
       x = Thread.await a
       y = Thread.await b
       z = Thread.await c
-  in printInt (Stm.readNow total)
+  in println (Stm.readNow total)

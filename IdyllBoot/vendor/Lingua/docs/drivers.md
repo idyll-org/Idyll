@@ -75,14 +75,14 @@ runFile path =
     db = batchSession ()
   in case load db (V.singleton path) of
     Err why -> let
-      u = putStrLn why
+      u = writeLine why
     in False
     Ok files -> case sessionResult db 1 of
       Ok out -> let
-        u = putStrLn out
+        u = writeLine out
       in True
       Err ds -> let
-        u = putStr (renderToOutput path (sessionSource db 1) ds)
+        u = writeOutput (renderToOutput path (sessionSource db 1) ds)
       in False
 ```
 

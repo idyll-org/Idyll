@@ -7,13 +7,13 @@
 --
 --   main : () -> () ! Eff
 --   main u = case Http.serve "127.0.0.1" 8080 hello of
---     Err why -> putStrLn ("cannot serve: " ++ why)
+--     Err why -> writeLine ("cannot serve: " ++ why)
 --     Ok v -> ()
 --
 --   -- and from anywhere else:
 --   case Http.get "https://example.com/" of
---     Ok r -> putStrLn (showInt r.status ++ ": " ++ Http.bodyText r)
---     Err why -> putStrLn why
+--     Ok r -> writeLine (showInt r.status ++ ": " ++ Http.bodyText r)
+--     Err why -> writeLine why
 --
 -- `serve` answers each connection on a green thread of its own, so a
 -- handler is a function a thread may run -- `Request -> Response ! Eff` --
@@ -1171,9 +1171,9 @@ onItsOwn body =
   handle body () with
     return x -> x
     abort m k ->
-      let a = putErr "a connection was given up: "
-          b = putErr m
-      in putErr "\n"
+      let a = writeError "a connection was given up: "
+          b = writeError m
+      in writeError "\n"
 
 -- Each connection `l` takes, answered on a thread of its own, until `l` is
 -- closed.

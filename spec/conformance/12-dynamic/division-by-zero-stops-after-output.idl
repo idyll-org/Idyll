@@ -5,4 +5,4 @@ divide : Int -> Int -> Int
 divide a b = a / b
 
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in printInt (divide 7 0)
+main () = let u = writeLine "before" in println (divide 7 0)

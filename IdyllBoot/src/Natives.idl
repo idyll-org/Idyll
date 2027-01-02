@@ -65,9 +65,9 @@ table =
       " floatSub floatMul floatDiv floatEq floatLt float32Add float32Sub float32Mul float32Div " ++
       " float32Eq float32Lt ",
       NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Nothing }) ::
-    (" newRef getRef ",
+    (" new get ",
       NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Mut" }) ::
-    (" setRef ",
+    (" set ",
       NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Just "Mut" }) ::
     (" ffiArg ",
       NativeKind { nkType = False, nkArity = 4, nkProofs = 0, nkEffect = Nothing }) ::

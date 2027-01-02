@@ -801,7 +801,8 @@ runAttempt db inner reads key =
     fetch k2 resume ->
       case refresh db inner k2 of
         Err e -> Err e
-        Ok got -> let _ = Ref.set reads (noting (Ref.get reads) (V.singleton k2)) in resume (fst got)
+        Ok got ->
+          let _ = Ref.set reads (noting (Ref.get reads) (V.singleton k2)) in resume (fst got)
     fetchAll ks resume ->
       case several db inner ks of
         Err e -> Err e

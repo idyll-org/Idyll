@@ -1,4 +1,4 @@
 -- spec: §14.9.9 arraySet, §14.11.2
 -- expect: stop
 main : () -> () ! Eff
-main () = printInt (arrayLen (arraySet (arrayFromList (1 :: Nil)) 1 5))
+main () = println (arrayLen (arraySet (arrayFromList (1 :: Nil)) 1 5))

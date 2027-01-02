@@ -9,4 +9,4 @@ check n
   | otherwise = n
 
 main : () -> () ! Eff
-main () = let u = putStrLn "started" in printInt (check (0 - 1))
+main () = let u = writeLine "started" in println (check (0 - 1))

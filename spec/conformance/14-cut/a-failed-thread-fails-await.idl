@@ -3,4 +3,4 @@
 use Std.Thread as Thread
 
 main : () -> () ! Eff
-main () = let t = Thread.spawn (\u -> 6 / (0 * 7)) in printInt (Thread.await t)
+main () = let t = Thread.spawn (\u -> 6 / (0 * 7)) in println (Thread.await t)

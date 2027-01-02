@@ -6,4 +6,4 @@ f : Int -> Int
 f x = ?todo
 
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in printInt (f 1)
+main () = let u = writeLine "before" in println (f 1)

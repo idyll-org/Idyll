@@ -9,7 +9,7 @@
 --     Event.Closed -> ()
 --     Event.Pressed k ->
 --       if k.ctrl and k.code == Code.Character "c" then ()
---       else let p = putStrLn (debug k) in echoKeys ()
+--       else let p = writeLine (debug k) in echoKeys ()
 --     other -> echoKeys ()
 --
 --   main : () -> () ! Eff
@@ -21,7 +21,7 @@
 -- other. `withRawMode` runs a function that way and puts the terminal back
 -- after; the runtime puts it back too when the program ends, however it
 -- ends, so a failure does not leave a shell nobody can type into. Output is
--- as it always is: `putStrLn` still starts a new line.
+-- as it always is: `writeLine` still starts a new line.
 --
 -- `nextEvent` waits for what happens next: a key, with what was held; text
 -- pasted, all of it at once, so that its newlines are text and not Enter;

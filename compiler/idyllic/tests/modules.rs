@@ -111,7 +111,7 @@ const EVAL: &str = "use App.Syntax (Expr)\n\n\
 #[test]
 fn modules_use_each_other() {
     let root = "use App.Syntax (Expr)\nuse Eval (eval)\n\n\
-                main () = printInt (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
+                main () = println (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
     assert_eq!(printed(root, &[("Syntax", SYNTAX), ("Eval", EVAL)]), "42\n");
 }
 
@@ -135,7 +135,7 @@ fn a_module_may_be_written_inside_a_file() {
 fn a_module_inside_a_file_is_one_of_the_packages() {
     // in another file of the package it is the module under that file's
     let shapes = "module Units where\n  unit : Int\n  unit = 7\n";
-    assert_eq!(printed("use Shapes.Units (unit)\n\nmain () = printInt unit\n", &[("Shapes", shapes)]), "7\n");
+    assert_eq!(printed("use Shapes.Units (unit)\n\nmain () = println unit\n", &[("Shapes", shapes)]), "7\n");
     // and it may not be one the package has already
     let out = run("use Shapes (unit)\n\n1\n", &[("Shapes", "module Units where\n  unit : Int\n  unit = 1\n"), ("Shapes.Units", "unit : Int\nunit = 2\n")]);
     assert!(diags(&out).iter().any(|d| d.starts_with("the package has a module Shapes.Units already")), "{:?}", diags(&out));
@@ -152,17 +152,17 @@ fn every_form_of_use() {
                   area (Rect w h) = w * h\n";
     let others = [("Geometry.Shapes", shapes)];
     // everything it gives, unqualified; constructors stay under their type
-    assert_eq!(printed("use Geometry.Shapes\n\nmain () = printInt (area (Shape.Square 3))\n", &others), "9\n");
+    assert_eq!(printed("use Geometry.Shapes\n\nmain () = println (area (Shape.Square 3))\n", &others), "9\n");
     // behind a qualifier, and nothing unqualified
-    assert_eq!(printed("use Geometry.Shapes as S\n\nmain () = printInt (S.area (S.Shape.Rect 2 5))\n", &others), "10\n");
+    assert_eq!(printed("use Geometry.Shapes as S\n\nmain () = println (S.area (S.Shape.Rect 2 5))\n", &others), "10\n");
     // a type's constructors from another module, bare
     assert_eq!(
-        printed("use App.Geometry.Shapes (area)\nuse Geometry.Shapes.Shape.*\n\nmain () = printInt (area (Square 4))\n", &others),
+        printed("use App.Geometry.Shapes (area)\nuse Geometry.Shapes.Shape.*\n\nmain () = println (area (Square 4))\n", &others),
         "16\n"
     );
     // written in full, with no use at all
-    assert_eq!(printed("main () = printInt (App.Geometry.Shapes.area (Geometry.Shapes.Shape.Square 5))\n", &others), "25\n");
-    let out = run("use Geometry.Shapes as S\n\nmain () = printInt (area (S.Shape.Square 3))\n", &others);
+    assert_eq!(printed("main () = println (App.Geometry.Shapes.area (Geometry.Shapes.Shape.Square 5))\n", &others), "25\n");
+    let out = run("use Geometry.Shapes as S\n\nmain () = println (area (S.Shape.Square 3))\n", &others);
     assert_eq!(diags(&out), ["name not in scope: area: used here"]);
 }
 
@@ -170,7 +170,7 @@ fn every_form_of_use() {
 fn modules_may_be_mutually_recursive() {
     let even = "use Odd (isOdd)\n\n@pub\nisEven : (n : [] Int) -> Bool ! Div\nisEven n = if n == 0 then True else isOdd (n - 1)\n";
     let odd = "use Even (isEven)\n\n@pub\nisOdd : (n : [] Int) -> Bool ! Div\nisOdd n = if n == 0 then False else isEven (n - 1)\n";
-    let root = "use Even (isEven)\n\nmain () = if isEven 7 then putStrLn \"even\" else putStrLn \"odd\"\n";
+    let root = "use Even (isEven)\n\nmain () = if isEven 7 then writeLine \"even\" else writeLine \"odd\"\n";
     assert_eq!(printed(root, &[("Even", even), ("Odd", odd)]), "odd\n");
 }
 
@@ -183,7 +183,7 @@ fn a_modules_names_are_reported_under_it() {
 
 #[test]
 fn a_diagnostic_says_which_file() {
-    let out = run("use Eval (eval)\n\nmain () = printInt (eval 3)\n", &[("Syntax", SYNTAX), ("Eval", EVAL)]);
+    let out = run("use Eval (eval)\n\nmain () = println (eval 3)\n", &[("Syntax", SYNTAX), ("Eval", EVAL)]);
     let shown = out.display("src/Main.idl", "", OutputStyle::PLAIN);
     assert!(shown.contains("src/Main.idl:3:"), "{shown}");
     let out = run("main () = ()\n", &[("Broken", "f : Int\nf = True\n")]);
@@ -198,23 +198,23 @@ fn a_diagnostic_says_which_file() {
 #[test]
 fn a_name_is_private_unless_it_says_otherwise() {
     let math = "@pub(pkg)\ndouble : Int -> Int\ndouble n = n * 2\n\nfudge : Int -> Int\nfudge n = n + 1\n";
-    assert_eq!(printed("use Math (double)\n\nmain () = printInt (double 21)\n", &[("Math", math)]), "42\n");
-    let out = run("use Math as M\n\nmain () = printInt (M.fudge 1)\n", &[("Math", math)]);
+    assert_eq!(printed("use Math (double)\n\nmain () = println (double 21)\n", &[("Math", math)]), "42\n");
+    let out = run("use Math as M\n\nmain () = println (M.fudge 1)\n", &[("Math", math)]);
     assert_eq!(diags(&out), ["fudge is private to Math: used here"]);
 }
 
 #[test]
 fn a_package_that_never_mentions_visibility_has_none() {
     let math = "double : Int -> Int\ndouble n = n * 2\n";
-    assert_eq!(printed("use Math (double)\n\nmain () = printInt (double 4)\n", &[("Math", math)]), "8\n");
+    assert_eq!(printed("use Math (double)\n\nmain () = println (double 4)\n", &[("Math", math)]), "8\n");
 }
 
 #[test]
 fn pub_super_is_for_the_parent_and_its_subtree() {
     let inner = "@pub(super)\nsecret : Int\nsecret = 7\n";
     let outer = "use App.Outer.Inner (secret)\n\n@pub(pkg)\nreveal : Int\nreveal = secret\n";
-    assert_eq!(printed("use Outer (reveal)\n\nmain () = printInt reveal\n", &[("Outer", outer), ("Outer.Inner", inner)]), "7\n");
-    let out = run("use Outer.Inner (secret)\n\nmain () = printInt secret\n", &[("Outer", outer), ("Outer.Inner", inner)]);
+    assert_eq!(printed("use Outer (reveal)\n\nmain () = println reveal\n", &[("Outer", outer), ("Outer.Inner", inner)]), "7\n");
+    let out = run("use Outer.Inner (secret)\n\nmain () = println secret\n", &[("Outer", outer), ("Outer.Inner", inner)]);
     assert_eq!(diags(&out), ["secret is private to Outer.Inner: used here"]);
 }
 
@@ -222,11 +222,11 @@ fn pub_super_is_for_the_parent_and_its_subtree() {
 fn pub_use_gives_names_on() {
     // a library's surface, gathered from its modules
     let lib = "@pub\nuse App.Syntax (Expr)\n@pub\nuse Syntax.Expr.*\n@pub\nuse Eval (eval)\n";
-    let root = "use Lib\n\nmain () = printInt (eval (Add (Lit 1) (Lit 2)))\n";
+    let root = "use Lib\n\nmain () = println (eval (Add (Lit 1) (Lit 2)))\n";
     assert_eq!(printed(root, &[("Syntax", SYNTAX), ("Eval", EVAL), ("Lib", lib)]), "3\n");
     // and only `@pub use` gives on: a plain one keeps its names
     let quiet = "use App.Syntax (Expr)\n";
-    let out = run("use Quiet\n\nmain () = printInt (eval (Expr.Lit 1))\n", &[("Syntax", SYNTAX), ("Eval", EVAL), ("Quiet", quiet)]);
+    let out = run("use Quiet\n\nmain () = println (eval (Expr.Lit 1))\n", &[("Syntax", SYNTAX), ("Eval", EVAL), ("Quiet", quiet)]);
     assert!(diags(&out).contains(&"name not in scope: eval: used here".to_string()), "{:#?}", diags(&out));
 }
 
@@ -240,7 +240,7 @@ fn a_package_is_read_from_its_directory() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src/Geometry")).unwrap();
     std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Demo\"\nversion = \"0.1.0\"\n").unwrap();
-    std::fs::write(dir.join("src/Main.idl"), "use Demo.Geometry.Shapes (side)\n\nmain () = printInt side\n").unwrap();
+    std::fs::write(dir.join("src/Main.idl"), "use Demo.Geometry.Shapes (side)\n\nmain () = println side\n").unwrap();
     std::fs::write(dir.join("src/Geometry/Shapes.idl"), "side : Int\nside = 6\n").unwrap();
     let package = pipeline::load_package(&dir).unwrap();
     assert_eq!(package.name, "Demo");
@@ -287,7 +287,7 @@ fn an_instance_is_found_whatever_order_the_modules_come_in() {
                   instance Display Shape where\n  display Dot = \"dot\"\n  display (Around w) = \"around \" ++ display w\n";
     let shown = "use Shapes (Shape)\nuse Shapes.Shape.*\n\n@pub data Wrap = Wrap Int | Inside Shape\n\nuse Wrap.*\n\n\
                  instance Display Wrap where\n  display (Wrap n) = display n\n  display (Inside s) = \"(\" ++ display s ++ \")\"\n";
-    let root = "use Shapes (Shape)\nuse Shapes.Shape.*\nuse Shown.Wrap.*\n\nmain () = putStrLn (display (Around (Inside (Around (Wrap 3)))))\n";
+    let root = "use Shapes (Shape)\nuse Shapes.Shape.*\nuse Shown.Wrap.*\n\nmain () = writeLine (display (Around (Inside (Around (Wrap 3)))))\n";
     assert_eq!(printed(root, &[("Shapes", shapes), ("Shown", shown)]), "around (around 3)\n");
     assert_eq!(printed(root, &[("Shown", shown), ("Shapes", shapes)]), "around (around 3)\n");
 }
@@ -310,7 +310,7 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
         let root = format!(
             "{using}wide : (o : Options.Options) -> Options.Options\nwide o = {{ o | width = Options.width o * 2 }}\n\n\
              side : (s : Shape.Shape) -> Int\nside (Shape.Circle r) = r\nside (Shape.Square n) = n\n\n\
-             main () = printInt (Options.height Options.default + Options.width (wide Options.default) + side (Shape.Square 3))\n"
+             main () = println (Options.height Options.default + Options.width (wide Options.default) + side (Shape.Square 3))\n"
         );
         assert_eq!(printed(&root, NAMESAKES), "187\n", "{using}");
     }
@@ -332,8 +332,8 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
     assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
     let baler = compiled.checked.and_then(|c| c.compiled).expect("compiled");
     for root in [
-        "use Baler.Options\nuse Baler.Shape (Shape)\n\nmain () = printInt (Options.width default + (case Shape.Circle 2 of\n  Shape.Circle r -> r\n  Shape.Square n -> n))\n",
-        "main () = printInt (Baler.Options.width Baler.Options.default + (case Baler.Shape.Circle 2 of\n  Baler.Shape.Circle r -> r\n  Baler.Shape.Square n -> n))\n",
+        "use Baler.Options\nuse Baler.Shape (Shape)\n\nmain () = println (Options.width default + (case Shape.Circle 2 of\n  Shape.Circle r -> r\n  Shape.Square n -> n))\n",
+        "main () = println (Baler.Options.width Baler.Options.default + (case Baler.Shape.Circle 2 of\n  Baler.Shape.Circle r -> r\n  Baler.Shape.Square n -> n))\n",
     ] {
         let app = PackageSource {
             name: "App".into(),
@@ -354,10 +354,10 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
 fn what_a_module_gives_comes_before_its_namesakes_members() {
     // the module's own `width`, not the field
     let options = "@pub\nrecord Options = { width : Int }\n\n@pub\nwidth : Int\nwidth = 7\n";
-    assert_eq!(printed("use Options (Options)\n\nmain () = printInt Options.width\n", &[("Options", options)]), "7\n");
+    assert_eq!(printed("use Options (Options)\n\nmain () = println Options.width\n", &[("Options", options)]), "7\n");
     // and a type the module keeps to itself lends it nothing
     let hidden = "record Options = { width : Int }\n\n@pub\nmake : Int -> Int\nmake n = n\n";
-    let out = run("use Options (make)\n\nmain () = printInt (Options.width 1)\n", &[("Options", hidden)]);
+    let out = run("use Options (make)\n\nmain () = println (Options.width 1)\n", &[("Options", hidden)]);
     assert_eq!(diags(&out), ["Options has no width: used here"]);
 }
 

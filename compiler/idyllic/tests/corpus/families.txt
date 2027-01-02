@@ -5614,7 +5614,7 @@ two n x = n
 snd' : {a : Type} -> (Int, a) -> Int
 snd' p = case p of (n, x) -> n
 say : String -> Int ! Console
-say s = let u = putStr (s ++ "\n") in 3
+say s = let u = writeOutput (s ++ "\n") in 3
 
 -- dropped resumption before an argument whose type divides
 g : (n : [] Int) -> Int
@@ -5649,7 +5649,7 @@ two n x = n
 snd' : {a : Type} -> (Int, a) -> Int
 snd' p = case p of (n, x) -> n
 say : String -> Int ! Console
-say s = let u = putStr (s ++ "\n") in 3
+say s = let u = writeOutput (s ++ "\n") in 3
 
 g : (n : [] Int) -> Int
 g n = handle snd' (stop (), pick (10 / n == 5)) with
@@ -6481,7 +6481,7 @@ size (L.P (L.N 1) (L.N 2))
 data T = A | B | C Int
 use T.*
 t : (n : [] Int) -> Int ! Console
-t n = let u = putStr "${n};" in n
+t n = let u = writeOutput "${n};" in n
 app : {a b : Type} -> {e : Effect []} -> (a -> b ! e) -> a -> b ! e
 app f x = f x
 len : {a : Type} -> List a -> Int

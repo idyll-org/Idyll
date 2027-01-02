@@ -49,7 +49,7 @@ main : () -> () ! Console
 main u =
   let y = double total
       z = y + 1
-  in putStrLn (pick z)
+  in writeLine (pick z)
 ";
 
 /// A package called `App` of `src` alone, in a directory of its own.
@@ -115,8 +115,8 @@ fn a_program_to_debug_says_where_each_step_was_written() {
     has(&text, &at(src, "z = ", "z = y + 1"));
     has(&text, &format!("{}idyll:App/double(", at(src, "let y =", "double total")));
     // a call of the prelude's, given the value of another
-    has(&text, &at(src, "in putStrLn", "putStrLn (pick z)"));
-    has(&text, &format!("{}idyll:App/pick(", at(src, "in putStrLn", "pick z")));
+    has(&text, &at(src, "in writeLine", "writeLine (pick z)"));
+    has(&text, &format!("{}idyll:App/pick(", at(src, "in writeLine", "pick z")));
     // no constructor applied is a step, nor a primitive (`3 * r * r` is a
     // step as an arm, and not as each multiplication)
     assert!(!text.contains(&at(src, "total =", "Square 3")), "{text}");
@@ -144,7 +144,7 @@ fn a_program_to_debug_says_what_its_names_are() {
     // a top-level value
     has(&text, "val idyll:App/total @\"total\" : i64 =");
     // the prelude's, by their names there
-    has(&text, "def idyll:Prelude/putStrLn @\"putStrLn\" (s_N: str @\"s\" \"String\"; k_N: ptr)");
+    has(&text, "def idyll:Prelude/writeLine @\"writeLine\" (s_N: str @\"s\" \"String\"; k_N: ptr)");
     // what the compiler made is shown by nothing
     has(&text, "def idyll:Main/\"#entry\" (; k_N: ptr) =");
     // and a temporary has no name to show
@@ -174,7 +174,7 @@ fn a_pipe_to_debug_is_the_call_it_makes() {
     // object is made of the stage written after it
     let src = "scale : Int -> List Int -> List Int\nscale k Nil = Nil\nscale k (x :: xs) = x * k :: scale k xs\n\n\
                total : List Int -> Int\ntotal Nil = 0\ntotal (x :: xs) = x + total xs\n\n\
-               main : () -> () ! Console\nmain u = printInt (1 :: 2 :: Nil |> scale 2 |> scale 3 |> total)\n";
+               main : () -> () ! Console\nmain u = println (1 :: 2 :: Nil |> scale 2 |> scale 3 |> total)\n";
     let (package, dir) = package("pipes", src);
     let (debug, plain) = both(&package, &dir);
     let text = debug.to_string();

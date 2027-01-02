@@ -59,5 +59,5 @@ fn a_goals_context_is_its_definitions_own_variables() {
         assert!(help.contains(x), "{x} in {help}");
     }
     // nothing of the prelude's
-    assert!(!help.contains("putStrLn"), "{help}");
+    assert!(!help.contains("writeLine"), "{help}");
 }

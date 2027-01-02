@@ -49,8 +49,8 @@ collected : {a : Type} -> (() -> a ! {Console | e}) -> (written : [1] String) ->
 collected body written =
   ((handle body () with
     return x -> \(written : String) -> (x, written)
-    putStr s k -> \(written : String) -> k () (written ++ s)
-    putErr s k -> \(written : String) -> k () (written ++ s)
+    writeOutput s k -> \(written : String) -> k () (written ++ s)
+    writeError s k -> \(written : String) -> k () (written ++ s)
     readLine u k -> \(written : String) -> k Nothing written)
      : (written : [1] String)
     -> (a, String) ! e)

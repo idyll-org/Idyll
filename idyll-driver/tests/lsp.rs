@@ -526,7 +526,7 @@ shown : {a : Type} -> {auto d : Display a} -> (x : a) -> String
 shown x = show x
 
 loud : (s : String) -> () ! Console
-loud s = putStrLn s
+loud s = writeLine s
 
 firstOf : (xs : List Int) -> (n : Int) -> Int
 firstOf xs n = n
@@ -1309,8 +1309,8 @@ fn a_module_of_std_completes_the_preludes_names() {
     s.tell("textDocument/didOpen", json!({ "textDocument": doc }));
     let c = s.ask("textDocument/completion", json!({ "textDocument": { "uri": uri(&void) }, "position": at }));
     let item = |name: &str| c["items"].as_array().unwrap().iter().filter(|i| i["label"] == name).collect::<Vec<_>>();
-    assert_eq!(item("putStrLn").len(), 1, "{c}");
-    assert!(item("putStrLn")[0]["detail"].as_str().is_some_and(|t| t.contains("String")), "{c}");
+    assert_eq!(item("writeLine").len(), 1, "{c}");
+    assert!(item("writeLine")[0]["detail"].as_str().is_some_and(|t| t.contains("String")), "{c}");
     assert_eq!((item("Just").len(), item("Terminal").len()), (1, 1));
     s.stop();
 }

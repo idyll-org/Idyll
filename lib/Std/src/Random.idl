@@ -19,7 +19,7 @@
 --   main : () -> () ! Eff
 --   main u =
 --     let key = secureBytes 16 in      -- a salt, a nonce, a WebSocket key
---     putStrLn (secureToken 32)        -- a session id: 64 hex digits
+--     writeLine (secureToken 32)        -- a session id: 64 hex digits
 
 use Std.Bytes (bytesToHex)
 use Std.Bytes as Bytes

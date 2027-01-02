@@ -21,8 +21,8 @@ use std::rc::Rc;
 /// The world's operations, with how many arguments each takes: what native
 /// code has a function in the runtime for, `idyll_op_NAME`.
 pub const OPERATIONS: &[(&str, usize)] = &[
-    ("putStr", 1),
-    ("putErr", 1),
+    ("writeOutput", 1),
+    ("writeError", 1),
     ("readLine", 1),
     ("readExact", 1),
     ("readToString", 1),
@@ -325,11 +325,11 @@ impl World {
         let unit = |()| Answer::Unit;
         let answer = match (op, args) {
             // Console
-            ("putStr", [Str(s)]) => {
+            ("writeOutput", [Str(s)]) => {
                 self.print(s);
                 Answer::Unit
             }
-            ("putErr", [Str(s)]) => {
+            ("writeError", [Str(s)]) => {
                 self.print_error(s);
                 Answer::Unit
             }
@@ -512,7 +512,7 @@ impl World {
             ("fail", [Str(message)]) => return Some(Err(Stop::Failed(message.to_string()))),
             // what the prelude's `Abort` does unhandled: the message, as an
             // error, and exit status 1 (on the shared back end, a handler of
-            // the front end's over `putErr` and `exit`)
+            // the front end's over `writeError` and `exit`)
             ("abort", [Str(message)]) => {
                 self.print_error(&format!("{message}\n"));
                 return Some(Err(Stop::Exit(1)));
@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn a_captured_world_keeps_what_is_printed_and_reads_what_it_is_given() {
         let mut w = World::captured().with_input(&["first"]);
-        assert_eq!(w.perform("putStr", &[Arg::Str("hi\n".into())]), Some(Ok(Answer::Unit)));
+        assert_eq!(w.perform("writeOutput", &[Arg::Str("hi\n".into())]), Some(Ok(Answer::Unit)));
         assert_eq!(w.perform("readLine", &[Arg::Int(0)]), Some(Ok(Answer::just(Answer::str("first")))));
         assert_eq!(w.perform("readLine", &[Arg::Int(0)]), Some(Ok(Answer::nothing())));
         assert_eq!(w.output(), "hi\n");

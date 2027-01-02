@@ -179,7 +179,7 @@ An Idyll front end writes symbols as follows:
   package `Main` (`idyll:Main/"#entry"`);
 - the path is the module path, then the name; a constructor is named under
   its data type (`idyll:Prelude/Maybe.Just`), an operation under its effect
-  (`idyll:Prelude/Console.putStr`);
+  (`idyll:Prelude/Console.writeOutput`);
 - a name the front end makes itself starts with `#` and is therefore
   quoted: `"#entry"`, `"#any"`, `"#arrayToList"`, `"#generic1"`.
 
@@ -1502,7 +1502,7 @@ binds each operation a program may leave unhandled:
 
 | prelude operation | runtime operation |
 | --- | --- |
-| `putStr`, `putErr`, `readLine`, `readExact`, `rawMode`, `readKey`, `terminalSize` | `Console.writeOutput`, `Console.writeError`, `Console.readLine`, `Console.readExact`, `Console.rawMode`, `Console.readKey`, `Console.terminalSize` |
+| `writeOutput`, `writeError`, `readLine`, `readExact`, `rawMode`, `readKey`, `terminalSize` | `Console.writeOutput`, `Console.writeError`, `Console.readLine`, `Console.readExact`, `Console.rawMode`, `Console.readKey`, `Console.terminalSize` |
 | `readToString`, `readBytes`, `writeString`, `writeBytes`, `appendString`, `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll`, `rename`, `copy`, `exists`, `isFile`, `isDir`, `metadata` | `Fs.` the same name |
 | `listDir` | `Fs.readDir` |
 | `exit`, `currentPid`, `currentExe`, `currentDir`, `argv`, `getEnv`, `setEnv`, `removeEnv`, `isTerminal` | `Process.` the same name |
@@ -1517,7 +1517,7 @@ binds each operation a program may leave unhandled:
 | `logAt` | `Log.logAt` |
 
 The prelude's `Abort` effect is not bound: an `abort` the program does not
-handle is handled by the entry, which writes the message with `putErr` and
+handle is handled by the entry, which writes the message with `writeError` and
 exits with status 1. Its outcome is therefore *exited with 1* with the
 message on standard error, which a driver reports as stopped (§14.13.5).
 

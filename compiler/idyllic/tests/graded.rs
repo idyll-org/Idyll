@@ -636,7 +636,7 @@ fn a_recursion_handed_to_a_function_with_a_grade_variable_is_worked_out() {
         let diags: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
         assert_eq!((out.body_type.as_deref(), diags), (Some("Int -> Int"), vec![]), "{src}");
         // and it runs
-        let src = format!("{def}main : () -> () ! Console\nmain () = putStrLn (if count 4 == 10 then \"ok\" else \"bad\")\n");
+        let src = format!("{def}main : () -> () ! Console\nmain () = writeLine (if count 4 == 10 then \"ok\" else \"bad\")\n");
         let out = pipeline::run(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
         assert!(out.diagnostics.is_empty(), "{src}\nunexpected diagnostics: {:#?}", plain(&src));
         assert_eq!((out.ran_main, out.printed.as_str()), (true, "ok\n"), "{src}");

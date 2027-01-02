@@ -719,7 +719,7 @@ failedOutcome (Blocked _) = True
 failedOutcome _ = False
 
 writeOutput : String -> () ! Runtime
-writeOutput s = putStr s
+writeOutput s = writeOutput s
 
 -- Each root's link, once every unit it reaches is built: unless they are
 -- compiled from what they were when it last ran, and what it wrote is there.

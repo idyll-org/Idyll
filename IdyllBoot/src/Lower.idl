@@ -1634,7 +1634,8 @@ termOf l env c k =
     Unbox e -> unbox l env c e k
     Handle body ret clauses -> handle l env body ret clauses k
     Meta m ->
-      let _ = Ref.set l.lwErrors (V.snoc (Ref.get l.lwErrors) "a hole's solution is not lowered yet")
+      let _ =
+            Ref.set l.lwErrors (V.snoc (Ref.get l.lwErrors) "a hole's solution is not lowered yet")
       in Error "a hole"
     Core.Error -> Error "this does not type check"
     Core.Cocase ms -> Statement.Cut (cocaseOf l env ms) k
@@ -6205,13 +6206,13 @@ usesVar c d0 =
 goalReached : Lw -> String -> Statement ! Checks
 goalReached l x =
   let said = "reached the goal ?" ++ x
-  in case (preludeOp l "putErr", preludeOp l "exit") of
-    (Just (putErr, console), Just (exit, process)) ->
+  in case (preludeOp l "writeError", preludeOp l "exit") of
+    (Just (writeError, console), Just (exit, process)) ->
       let _ =
-            Ref.set l.lwPerformed (M.insert putErr True (M.insert exit True (Ref.get l.lwPerformed)))
+            Ref.set l.lwPerformed (M.insert writeError True (M.insert exit True (Ref.get l.lwPerformed)))
           _ =
             Ref.set l.lwEffects (M.insert console True (M.insert process True (Ref.get l.lwEffects)))
-      in (case (symbol l putErr, symbol l exit) of
+      in (case (symbol l writeError, symbol l exit) of
         (Just putErrS, Just exitS) ->
           let u = name l "u"
               w = name l "u"
@@ -6228,14 +6229,14 @@ goalReached l x =
 -- `Abort` that does what Idyll's world does.
 abortHandler : Lw -> Int -> String -> Statement -> Rep -> Consumer -> Statement ! Checks
 abortHandler l abort b body r k =
-  case (preludeOp l "putErr", preludeOp l "exit") of
-    (Just (putErr, console), Just (exit, process)) ->
+  case (preludeOp l "writeError", preludeOp l "exit") of
+    (Just (writeError, console), Just (exit, process)) ->
       let abortEffect = (case M.lookup abort (ops l) of { Just o -> o.oiEffect; Nothing -> 0 })
           _ =
-            Ref.set l.lwPerformed (M.insert abort True (M.insert putErr True (M.insert exit True (Ref.get l.lwPerformed))))
+            Ref.set l.lwPerformed (M.insert abort True (M.insert writeError True (M.insert exit True (Ref.get l.lwPerformed))))
           _ =
             Ref.set l.lwEffects (M.insert abortEffect True (M.insert console True (M.insert process True (Ref.get l.lwEffects))))
-      in (case (symbol l abort, symbol l putErr, symbol l exit) of
+      in (case (symbol l abort, symbol l writeError, symbol l exit) of
         (Just abortS, Just putErrS, Just exitS) ->
           let message = name l "message"
               lineV = name l "line"
@@ -6972,7 +6973,8 @@ arrayShow l s array elem =
                   (Var i :: Producer.Int 1 :: Nil)
                   (MuTilde (bnd j I64) (Prim "eq" (Var j :: Var n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil)
           in (case showValue l s elem (Var e) (strBinder se next) False of
-            Nothing -> let _ = Ref.set l.lwShows (M.insert key Nothing (Ref.get l.lwShows)) in Nothing
+            Nothing ->
+              let _ = Ref.set l.lwShows (M.insert key Nothing (Ref.get l.lwShows)) in Nothing
             Just shownS ->
               let body = Prim "arrayGet" (Var xs :: Var i :: Nil) (MuTilde (bnd e r) shownS :: Nil)
                   _ =
@@ -7142,7 +7144,7 @@ pushShow l sym x k body =
 -- The prelude's operations that are the runtime's, by name.
 nativeOps : List (String, String)
 nativeOps =
-  ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") ::
+  ("writeOutput", "Console.writeOutput") :: ("writeError", "Console.writeError") :: ("readLine", "Console.readLine") ::
     ("rawMode", "Console.rawMode") :: ("readKey", "Console.readKey") :: ("terminalSize", "Console.terminalSize") :: ("readExact", "Console.readExact") ::
     ("readToString", "Fs.readToString") :: ("readBytes", "Fs.readBytes") :: ("writeString", "Fs.writeString") :: ("writeBytes", "Fs.writeBytes") ::
     ("appendString", "Fs.appendString") :: ("removeFile", "Fs.removeFile") ::
@@ -7854,12 +7856,12 @@ answerMark = charString (charFromCode 30)
 exitMarked : Lw -> String -> Statement -> Rep -> Consumer -> Statement ! Checks
 exitMarked l b body r k =
   let unhandled = Statement.Cut (Mu b body) k
-  in case (preludeOp l "exit", preludeOp l "putStr") of
-    (Just (exit, process), Just (putStr, console))
+  in case (preludeOp l "exit", preludeOp l "writeOutput") of
+    (Just (exit, process), Just (writeOutput, console))
       | M.member exit (Ref.get l.lwPerformed) ->
-        case (symbol l exit, symbol l putStr) of
+        case (symbol l exit, symbol l writeOutput) of
           (Just exitS, Just putStrS) ->
-            let _ = Ref.set l.lwPerformed (M.insert putStr True (Ref.get l.lwPerformed))
+            let _ = Ref.set l.lwPerformed (M.insert writeOutput True (Ref.get l.lwPerformed))
                 _ =
                   Ref.set l.lwEffects (M.insert console True (M.insert process True (Ref.get l.lwEffects)))
                 code = name l "code"

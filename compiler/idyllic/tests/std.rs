@@ -345,11 +345,11 @@ fn arrays() {
 fn an_index_outside_an_array_aborts_and_proves_nothing() {
     // the prelude's `arrayGet` checks, and aborts with the index and the
     // length: an effect, which a handler can take
-    let out = pipeline::run("main : () -> () ! Eff\nmain () = printInt (arrayGet #[1; 2] 5)\n", &OPTS);
+    let out = pipeline::run("main : () -> () ! Eff\nmain () = println (arrayGet #[1; 2] 5)\n", &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
     assert_eq!(out.errors, "arrayGet: index 5 out of bounds (len 2)\n");
-    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = putErr m in 0 - 1\n"), "-1");
+    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = writeError m in 0 - 1\n"), "-1");
     assert_eq!(value("arrayGet #[1; 2] 1"), "2");
     // so a pure term cannot be made of it, and nothing false can be proved
     // by one that stops
@@ -434,9 +434,9 @@ fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
     assert_eq!(value_on_both(&format!("{division}(app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\\(p : [0] So (0 != 0)) -> 4 / 0))")), "(2, -1, -1)");
     // and one with an effect does it each time it is applied, not once
     // before
-    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = putStr \"before \" in h 1 + h 2\n\n\
-                  f : (p : [0] Int) -> Int ! Console\nf p = let u = putStr \"ran \" in 1\n\n";
-    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = printInt (app f) in printInt (app (\\(p : [0] Int) -> let u = putStr \"lam \" in 1))\n"));
+    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = writeOutput \"before \" in h 1 + h 2\n\n\
+                  f : (p : [0] Int) -> Int ! Console\nf p = let u = writeOutput \"ran \" in 1\n\n";
+    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = println (app f) in println (app (\\(p : [0] Int) -> let u = writeOutput \"lam \" in 1))\n"));
     assert_eq!(said, "before ran ran 2\nbefore lam lam 2\n");
 }
 
@@ -496,7 +496,7 @@ fn mutable_arrays() {
     // `read` checks the index, and aborts outside the array; the runtime's
     // read, which does not, is the module's own, and a pure read of an
     // empty `MArray Void` cannot be written
-    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in printInt x\n"), &OPTS);
+    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in println x\n"), &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "Mut.Array.read: index 5 out of bounds\n"));
     assert!(!rejected("use Std.Collections.Mut.Array (marrayGet)\n\n1\n").is_empty());
@@ -694,8 +694,8 @@ fn strings_are_taken_apart_by_bytes_and_characters() {
 
 #[test]
 fn files_and_the_process() {
-    assert_eq!(printed("main : () -> () ! {Fs, Console}\nmain () = putStrLn (Std.Fs.readToStringOr \"none\" \"/no/such/file\")"), "none\n");
-    assert_eq!(printed("main : () -> () ! {Process, Console}\nmain () = printInt (Std.Process.argCount ())"), "0\n");
+    assert_eq!(printed("main : () -> () ! {Fs, Console}\nmain () = writeLine (Std.Fs.readToStringOr \"none\" \"/no/such/file\")"), "none\n");
+    assert_eq!(printed("main : () -> () ! {Process, Console}\nmain () = println (Std.Process.argCount ())"), "0\n");
 }
 
 #[test]
@@ -2376,7 +2376,7 @@ fn an_abort_fails_its_thread() {
                   Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
     assert_eq!(value_on_both(caught), "Err \"kept\"");
     let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
-                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+                main u = Thread.finally (\\w -> writeLine \"released\") (\\w -> let x = writeLine \"body\" in abort \"main gave up\")\n";
     assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
     assert_eq!(printed(main), "body\nreleased\n");
 }
@@ -3176,34 +3176,32 @@ const PRELUDE: &str = "
     List Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput
     Random Ref Rem Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread
     Time abort appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex
-    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend
-    charCode charFromCode charGe charGt charLe charLt charString charsToString checkBounds
-    conflictSignal copy createDir createDirAll currentDir currentExe currentPid debug display envVar
-    exists exit fail ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure
-    ffiFree ffiOpen ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts
-    float32Add float32Div float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul
-    float32Show float32Sub float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe
-    floatLt floatMul floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv holds
-    int16Add int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show
-    int16Sub int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le
-    int32Lt int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq
-    int8FromInt int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt
-    intBetween intGe intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata
-    monotonic netResolve nextInt nextSeed now otherwise printInt processStatus processStderr
-    processStdout putErr putStr putStrLn rawMode readBytes readDir readExact readKey readLine
-    readToString removeDir removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv
-    showInt sleep spawnCaptured spawnInherited stringByteAt stringByteLength stringCompare stringGe
-    stringGt stringIndexOf stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect
-    tcpListen tcpLocalPort tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel
-    threadCancelled threadDefer threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect
-    toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8
-    uint16Add uint16Div uint16Eq uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul
-    uint16Show uint16Sub uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge
-    uint32Gt uint32Le uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt
-    uint64Add uint64Div uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul
-    uint64Show uint64Sub uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge
-    uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes
-    writeString |>
+    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList charCode charFromCode charGe charGt
+    charLe charLt charString charsToString checkBounds conflictSignal copy createDir createDirAll
+    currentDir currentExe currentPid debug display envVar eprintln exists exit fail ffiAlloc
+    ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen ffiReadFloats
+    ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div float32Eq
+    float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
+    float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
+    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv holds int16Add int16Div
+    int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
+    int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
+    int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
+    int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
+    intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
+    nextInt nextSeed now otherwise print println processStatus processStderr processStdout rawMode
+    readBytes readDir readExact readKey readLine readToString removeDir removeDirAll removeEnv
+    removeFile rename retrySignal secureBytes setEnv showInt sleep spawnCaptured spawnInherited
+    stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf stringLe stringLt
+    stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort tcpRead tcpTimeout
+    tcpWrite terminalSize tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64
+    toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq uint16FromInt uint16Ge
+    uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub uint16ToFloat uint16ToInt
+    uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le uint32Lt uint32Mod uint32Mul
+    uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div uint64Eq uint64FromInt uint64Ge
+    uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub uint64ToFloat uint64ToInt
+    uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show
+    uint8Sub uint8ToFloat uint8ToInt writeBytes writeError writeLine writeOutput writeString |>
 ";
 
 /// The prelude's natives and operations take what they are given once, so

@@ -1059,4 +1059,4 @@ render r cache =
 -- standard error; this port has always written to standard output.
 @pub
 print : {id : Type} -> PartialEq id => Report id -> Cache id -> () ! Console
-print r cache = putStr (render r cache)
+print r cache = writeOutput (render r cache)

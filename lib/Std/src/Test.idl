@@ -100,7 +100,7 @@ assertFails act msg = let failed = didFail act in assert failed ("expected a fai
 @pub
 announce : Int -> () ! Console
 announce total =
-  putStrLn ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
+  writeLine ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
 
 -- One test: `body`, its failure caught, and a line saying how it went; `1`
 -- if it passed, `0` if it failed.
@@ -108,10 +108,10 @@ announce total =
 run : String -> (() -> () ! Eff) -> Int ! Eff
 run name body =
   handle body () with
-    return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
+    return x -> let u = writeLine ("test " ++ name ++ " ... ok") in 1
     fail message k ->
-      let u = putStrLn ("test " ++ name ++ " ... FAILED")
-          v = putStrLn ("    " ++ message)
+      let u = writeLine ("test " ++ name ++ " ... FAILED")
+          v = writeLine ("    " ++ message)
       in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
@@ -139,7 +139,7 @@ begin k total
 at : Int -> Int -> String -> (() -> () ! Eff) -> Int ! Eff
 at k i name body
   | k == 0 - 1 = run name body
-  | k == 0 - 2 = let u = putStrLn name in 1
+  | k == 0 - 2 = let u = writeLine name in 1
   | k == i = alone body
   | otherwise = 1
 
@@ -150,7 +150,7 @@ alone body =
   handle body () with
     return x -> 1
     fail message k ->
-      let u = putErr (message ++ "\n")
+      let u = writeError (message ++ "\n")
           v = exit 1
       in 0
 
@@ -167,7 +167,7 @@ report : Int -> Int -> () ! Eff
 report passed total =
   let failed = total - passed
       u =
-        putStrLn ("\ntest result: " ++ (if failed == 0
+        writeLine ("\ntest result: " ++ (if failed == 0
           then "ok"
           else "FAILED") ++ ". " ++ showInt passed ++ " passed; " ++ showInt failed ++ " failed")
   in if failed == 0 then () else exit 1

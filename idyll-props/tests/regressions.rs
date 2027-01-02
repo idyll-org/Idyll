@@ -49,7 +49,7 @@ fn an_arrow_starts_at_its_first_parenthesis() {
 #[test]
 fn a_where_is_worked_out_once_for_guards_that_end() {
     let src = r#"told : Int -> Int ! Console
-told n = let _ = putStrLn "worked out" in n * 2
+told n = let _ = writeLine "worked out" in n * 2
 
 f : Int -> Int ! Console
 f n
@@ -175,7 +175,7 @@ fn a_value_indexed_by_a_number_is_shown() {
 #[test]
 fn equations_with_no_signature_have_the_effects_they_have() {
     runs("f () = 3\n\ng x () = x + f ()\n\ng 4 ()\n", "", "7");
-    let out = pipeline::check("f () = 3\n\ng () = putStrLn \"\"\n\nh : () -> Int\nh u = f ()\n\nk : () -> ()\nk u = g ()\n", &OPTS);
+    let out = pipeline::check("f () = 3\n\ng () = writeLine \"\"\n\nh : () -> Int\nh u = f ()\n\nk : () -> ()\nk u = g ()\n", &OPTS);
     let said = said(&out);
     assert!(said.len() == 1 && said[0].contains("Console"), "only `g` has an effect: {said:#?}");
 }
@@ -272,7 +272,7 @@ fn what_is_piped_to_a_local_function_is_not_what_it_is_defined_under() {
 #[test]
 #[ignore = "known bug: what a program prints after a U+001E is lost"]
 fn known_bug_what_follows_a_record_separator_is_printed() {
-    let src = "main : () -> () ! Eff\nmain u =\n  let _ = putStrLn \"one\\x1Etwo\"\n  in putStrLn \"three\"\n";
+    let src = "main : () -> () ! Eff\nmain u =\n  let _ = writeLine \"one\\x1Etwo\"\n  in writeLine \"three\"\n";
     let out = pipeline::run(src, &OPTS);
     assert_eq!(said(&out), [""; 0]);
     assert_eq!(out.printed.replace("\r\n", "\n"), "one\u{1e}two\nthree\n");

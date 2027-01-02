@@ -8,4 +8,4 @@ main () =
   let r = Ref.new 1
       s = r
       u = Ref.set s 41
-  in printInt (Ref.get r + 1)
+  in println (Ref.get r + 1)

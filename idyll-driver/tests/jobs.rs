@@ -42,7 +42,7 @@ fn packages(who: &str, build: &str) -> PathBuf {
         &root.join("app/src/Main.idl"),
         "use Util (double, parity)\nuse Text (label)\n\n\
          main : () -> () ! Eff\n\
-         main () = let u = printInt (double 21) in let v = printInt (label 5) in printInt (if parity 7 then 1 else 0)\n",
+         main () = let u = println (double 21) in let v = println (label 5) in println (if parity 7 then 1 else 0)\n",
     );
     root.join("app")
 }

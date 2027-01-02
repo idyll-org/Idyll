@@ -7,4 +7,4 @@ main : () -> () ! Eff
 main () =
   let r = Ref.new 1
       t = Thread.spawn (\u -> Ref.get r)
-  in printInt (Thread.await t)
+  in println (Thread.await t)

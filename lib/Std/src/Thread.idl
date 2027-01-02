@@ -6,7 +6,7 @@
 --   main u =
 --     let a = Thread.spawn (\u -> fib 30) in
 --     let b = Thread.spawn (\u -> fib 31) in
---     putStr (showInt (Thread.await a + Thread.await b) ++ "\n")
+--     writeOutput (showInt (Thread.await a + Thread.await b) ++ "\n")
 --
 -- A thread is cheap, a small heap of its own, and the runtimes run
 -- them on every core. Threads share nothing mutable: what reaches another
@@ -65,7 +65,7 @@ Channel : (a : [1] Type) -> Type
 -- Start running `body ()` on a thread of its own, which may do what the
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
-@pub
+@pub(pkg)
 @native
 threadSpawn
    : {a : Type}
@@ -74,19 +74,19 @@ threadSpawn
   -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
-@pub
+@pub(pkg)
 @native
 threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
 
-@pub
+@pub(pkg)
 @native
 threadYield : (u : [1] ()) -> () ! Thread
 
-@pub
+@pub(pkg)
 @native
 threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
 
-@pub
+@pub(pkg)
 @native
 threadCancelled : (u : [1] ()) -> Bool ! Thread
 
@@ -94,7 +94,7 @@ threadCancelled : (u : [1] ()) -> Bool ! Thread
 -- runs when a `threadTake` takes it back, or when the thread ends, however
 -- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
 -- these two).
-@pub
+@pub(pkg)
 @native
 threadDefer
    : (()
@@ -104,7 +104,7 @@ threadDefer
 -- Take back the newest release whose key is at least `key`, if there is
 -- one, to run in place; a cancel is held off while it runs, until a
 -- `threadTake` says (`True`) that the one it took has run.
-@pub
+@pub(pkg)
 @native
 threadTake
    : (key : [1] Int)
@@ -115,19 +115,19 @@ threadTake
 -- Fail this thread with `message`, as a division by zero fails it, its
 -- releases run on its way out: how `Std.Thread` ends a thread that
 -- performs `abort`. (In the program's first thread, the program stops.)
-@pub
+@pub(pkg)
 @native
 threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
 
-@pub
+@pub(pkg)
 @native
 channelNew : {a : Type} -> (u : [1] ()) -> Channel a ! Thread
 
-@pub
+@pub(pkg)
 @native
 channelSend : {a : Type} -> (channel : [1] Channel a) -> a -> () ! Thread
 
-@pub
+@pub(pkg)
 @native
 channelReceive : {a : Type} -> (channel : [1] Channel a) -> a ! Thread
 
@@ -347,7 +347,7 @@ timeout ms act =
 -- * **Copies.** A request and its answer cross between threads, so they
 --   are copies, unrestricted (`[]`), as anything sent is. An operation that
 --   takes a mutable array, or any value its handler may use only once (as
---   the runtime's own operations take theirs: `putStr`'s string), is not
+--   the runtime's own operations take theirs: `writeOutput`'s string), is not
 --   forwarded, a type error; one that gives a mutable array, or a `Ref` in
 --   either, is refused when it runs, as an answer from `await` is.
 -- * **Resumed once.** The guest goes on from where it asked, once: an

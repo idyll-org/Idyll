@@ -66,7 +66,7 @@ fn a_package_has_one_root() {
     let two = dir.join("TwoRoots");
     common::write(&two.join("Idyll.toml"), "[package]\nname = \"TwoRoots\"\nversion = \"0.1.0\"\n");
     common::write(&two.join("src/Lib.idl"), "@pub\nuse TwoRoots.Parts\n");
-    common::write(&two.join("src/Main.idl"), "use TwoRoots.Parts (answer)\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n");
+    common::write(&two.join("src/Main.idl"), "use TwoRoots.Parts (answer)\n\nmain : () -> () ! Console\nmain u = writeLine \"answer ${answer}\"\n");
     common::write(&two.join("src/Parts.idl"), "@pub\nanswer : Int\nanswer = 42\n");
     let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
     let got = said(&out);
@@ -86,7 +86,7 @@ fn a_package_has_one_root() {
     std::fs::remove_file(two.join("src/Main.idl")).unwrap();
     common::write(
         &two.join("src/Lib.idl"),
-        "@pub\nuse TwoRoots.Parts\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n",
+        "@pub\nuse TwoRoots.Parts\n\nmain : () -> () ! Console\nmain u = writeLine \"answer ${answer}\"\n",
     );
     let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
     assert!(said(&out).is_empty(), "{:?}", said(&out));
@@ -386,11 +386,11 @@ fn only_std_is_called_std() {
         ("mid/Idyll.toml", manifest("Mid", "Rogue = { path = \"../rogue\" }\n")),
         ("mid/src/Lib.idl", "@pub\none : Int\none = 1\n".to_string()),
         ("app/Idyll.toml", manifest("App", "Mid = { path = \"../mid\" }\n")),
-        ("app/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+        ("app/src/Main.idl", "main : () -> () ! Eff\nmain () = writeLine \"ran\"\n".to_string()),
         ("other/Idyll.toml", manifest("Other", "")),
         ("other/src/Lib.idl", native.to_string()),
         ("alias/Idyll.toml", manifest("Alias", "Std = { path = \"../other\" }\n")),
-        ("alias/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+        ("alias/src/Main.idl", "main : () -> () ! Eff\nmain () = writeLine \"ran\"\n".to_string()),
     ] {
         common::write(&dir.join(path), &text);
     }
@@ -412,7 +412,7 @@ fn two_packages_may_each_declare_a_type_of_one_name() {
     let both = two_shapes(
         "both",
         "use Shapes (shapesArea, shapesUnit)\nuse Figures (figuresArea, figuresUnit)\n\n\
-         main : () -> () ! Eff\nmain () = let u = printInt (shapesArea shapesUnit) in printInt (figuresArea figuresUnit)\n",
+         main : () -> () ! Eff\nmain () = let u = println (shapesArea shapesUnit) in println (figuresArea figuresUnit)\n",
     );
     assert_eq!(run_app(&both), "1\n3\n");
     // One package's value is no value of the other's type.
@@ -448,7 +448,7 @@ fn a_type_of_the_package_itself_shadows_one_of_the_same_name_elsewhere() {
         "data Shape = Dot\n\ndata Maybe = Maybe Int\n\n\
          f : Shape -> Int\nf s = case s of\n  Shape.Dot -> 7\n\n\
          g : Maybe -> Int\ng m = case m of\n  Maybe.Maybe n -> n\n\n\
-         main : () -> () ! Eff\nmain () = let u = printInt (f Shape.Dot) in printInt (g (Maybe.Maybe 2))\n",
+         main : () -> () ! Eff\nmain () = let u = println (f Shape.Dot) in println (g (Maybe.Maybe 2))\n",
     );
     assert_eq!(run_app(&local), "7\n2\n");
 }

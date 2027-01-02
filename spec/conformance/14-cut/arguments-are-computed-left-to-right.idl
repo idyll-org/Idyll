@@ -4,10 +4,10 @@
 -- | second
 -- | 2
 say : String -> Int ! Console
-say s = let u = putStrLn s in 1
+say s = let u = writeLine s in 1
 
 add : Int -> Int -> Int
 add x y = x + y
 
 main : () -> () ! Eff
-main () = printInt (add (say "first") (say "second"))
+main () = println (add (say "first") (say "second"))

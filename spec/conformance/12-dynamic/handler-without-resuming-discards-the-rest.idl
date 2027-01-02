@@ -7,14 +7,14 @@ effect Fail where
 
 go : () -> Int ! {Fail, Console}
 go u =
-  let a = putStrLn "before"
+  let a = writeLine "before"
       n = fail ()
-      b = putStrLn "after"
+      b = writeLine "after"
   in n
 
 main : () -> () ! Eff
 main () =
-  printInt (
+  println (
     handle go () with
       return x -> x
       fail _ k -> 0

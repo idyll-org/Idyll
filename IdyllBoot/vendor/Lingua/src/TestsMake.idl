@@ -196,7 +196,8 @@ aPartIsCompiledAgainOnlyIfWhatItWasCompiledFromChanged u =
         ]) "each part compiled once, in order, and the unit's interface made of theirs"
       u1 = Ref.set compiled V.empty
       again = inTestParts out texts compiled
-      b = assertEq (again, Ref.get compiled) (first, V.empty) "nothing compiled when nothing changed"
+      b =
+        assertEq (again, Ref.get compiled) (first, V.empty) "nothing compiled when nothing changed"
       u2 = Ref.set compiled V.empty
       edited =
         inTestParts out (vec #[
