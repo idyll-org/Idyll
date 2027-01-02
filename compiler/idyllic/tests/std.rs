@@ -517,8 +517,9 @@ fn a_mutable_array_used_by_the_next_binding_is_used() {
 }
 
 /// A mutable array bound by a pattern, as a field whose type is a type
-/// parameter (`Maybe a`, `(a, b)`, `Box a`), or a record's, is linear there
-/// too: used once, as a variable bound any other way is (TC2-01).
+/// parameter (`Maybe a`, `(a, b)`, `Box a`), or a record's, or as all that is
+/// matched, is linear there too: used once, as a variable bound any other
+/// way is (TC2-01).
 #[test]
 fn a_mutable_array_bound_by_a_pattern_is_used_once() {
     let m = "use Std.Collections.Mut.Array (MArray, new, write, read, freeze)\nuse Std.Thunk (Thunk, delay, force)\n\n\
@@ -531,6 +532,18 @@ fn a_mutable_array_bound_by_a_pattern_is_used_once() {
         "(\\(Box m) -> (freeze (write m 0 1), freeze (write m 1 2))) (Box (new 2 0))\n",
         "case Held { held = new 2 0, tag = 1 } of\n  Held { held = m, tag = t } -> (freeze (write m 0 1), freeze (write m 1 2))\n",
         "case read (new 2 21) 1 of\n  (b, m2) -> (freeze m2, freeze m2)\n",
+        // inside another pattern, and in the rest of a list
+        "case (Just (new 2 0), 1) of\n  (Just m, n) -> (freeze (write m 0 n), freeze m)\n  (Nothing, n) -> (freeze (new 0 0), freeze (new 0 0))\n",
+        "go : List (MArray Int) -> (List (MArray Int), List (MArray Int))\ngo (x :: xs) = (xs, xs)\ngo Nil = (Nil, Nil)\n\n1\n",
+        // under `with`, and in a local function's equations
+        "go : Int -> (Array Int, Array Int)\ngo n with (new n 0, n)\n  go n | (m, k) = (freeze (write m 0 1), freeze m)\n\ngo 2\n",
+        "go : Int -> (Array Int, Array Int)\ngo n = f (new 2 0, n)\n  where\n    f : (MArray Int, Int) -> (Array Int, Array Int)\n    f (m, k) = (freeze (write m 0 1), freeze m)\n\ngo 1\n",
+        // all of what is matched, named, and a part of it beside
+        "case new 2 0 of\n  m -> (freeze (write m 0 1), freeze m)\n",
+        "case Just (new 2 0) of\n  Nothing -> (Nothing, Nothing)\n  m -> (m, m)\n",
+        "case (new 2 0, 1) of\n  p@(m, n) -> (p, m)\n",
+        // a function that holds one, which may be called once
+        "hold : (m : [1] MArray Int) -> (u : ()) -> Array Int\nhold m u = freeze m\n\ncase (hold (new 2 0), 1) of\n  (f, n) -> (f (), f ())\n",
     ];
     for body in twice {
         let src = format!("{m}{body}");
@@ -540,6 +553,12 @@ fn a_mutable_array_bound_by_a_pattern_is_used_once() {
     assert_eq!(value(&format!("{m}case Just (new 2 0) of\n  Just m -> freeze (write m 0 1)\n  Nothing -> freeze (new 0 0)\n")), "#[1; 0]");
     assert_eq!(value(&format!("{m}let (m, n) = (new 2 0, 5) in freeze (write m 0 n)\n")), "#[5; 0]");
     assert_eq!(value(&format!("{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in (x + x, freeze m2)\n")), "(42, #[21; 21])");
+    assert_eq!(value(&format!("{m}case new 2 0 of\n  m -> freeze (write m 0 1)\n")), "#[1; 0]");
+    // or not at all, and once in each alternative
+    assert_eq!(value(&format!("{m}case (new 2 0, 3) of\n  (m, n) -> n + n\n")), "6");
+    assert_eq!(value(&format!("{m}go : (MArray Int, Bool) -> Array Int\ngo (m, b) = if b then freeze (write m 0 1) else freeze m\n\ngo (new 2 0, True)\n")), "#[1; 0]");
+    // what is beside it, of no linear type, is used as often as wanted
+    assert_eq!(value(&format!("{m}case (Just (new 2 0), 3) of\n  (Just m, n) -> freeze (write m 0 (n + n))\n  (Nothing, n) -> freeze (new 0 0)\n")), "#[6; 0]");
 }
 
 #[test]
@@ -1654,6 +1673,9 @@ fn a_linear_value_is_not_held_where_an_operation_may_be_resumed_twice() {
     assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = let m = new 2 0 in if flip () then freeze (write m 0 1) else freeze m")), 1);
     // a parameter is held from the start
     assert_eq!(held(&format!("{m}g : (m : MArray Int) -> Array Int ! Choose\ng m = if flip () then freeze (write m 0 1) else freeze m\n\n1\n")), 1);
+    // or taken by a pattern: a part of what is matched, or all of it
+    assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = case (new 2 0, 1) of (m, n) -> if flip () then freeze (write m 0 n) else freeze m")), 1);
+    assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = case new 2 0 of m -> if flip () then freeze (write m 0 1) else freeze m")), 1);
     // an argument given before one that performs it
     assert_eq!(held(&both("f : () -> Array Int ! Choose\nf u = freeze (write (new 2 0) 0 (if flip () then 1 else 2))")), 1);
     // made after it, each branch its own
@@ -2119,7 +2141,7 @@ fn a_mutable_union_find_does_what_the_persistent_one_does() {
          values : Int -> UnionFind Int -> List (Maybe Int) -> (List (Maybe Int) [], UnionFind Int) ! Div\nvalues i uf acc\n  | i < 0 = ([acc], uf)\n  | otherwise = case MU.value i uf of (b, uf2) -> let [x] = b in values (i - 1) uf2 (x :: acc)\n\n\
          olds : Int -> UF.UnionFind Int -> List (Maybe Int) -> List (Maybe Int) ! Div\nolds i uf acc\n  | i < 0 = acc\n  | otherwise = olds (i - 1) uf (UF.value i uf :: acc)\n\n\
          answer : () -> (Bool, Bool, Int) ! Div\nanswer u =\n  let old = kept 250 3 (UF.make 400 1) in\n  \
-         case values 399 (mut 250 3 (MU.make 400 1)) Nil of\n    (b, uf) -> let [xs] = b in (xs == olds 399 old Nil, grouped uf == UF.groups old, UF.count old)\n\nanswer ()\n"
+         case values 399 (mut 250 3 (MU.make 400 1)) Nil of\n    (b, uf) ->\n      let [xs] = b in\n      let [joined] = MU.groups uf in\n      (xs == olds 399 old Nil, joined == UF.groups old, UF.count old)\n\nanswer ()\n"
     );
     let got = value_on_both(&src);
     assert!(got.starts_with("(True, True, "), "{got}");

@@ -1100,7 +1100,8 @@ array, is, and so is a data type with a field of a linear type, or applied to
 one (`Pair (Int []) (MArray Int)`), and an `Array` of them. In every module,
 linear or not:
 
-- a variable of a linear type is used at most once, whatever its grade;
+- a variable of a linear type is used at most once, whatever its grade and
+  whatever binds it: a parameter, a `let`, or a pattern, `Just m` or `(b, m)`;
 - a binder of one that says no grade is `[1]`, so a constructor's field
   or a parameter of one charges what it is given once;
 - a value of one is never boxed, `[e]`, to be used more often;

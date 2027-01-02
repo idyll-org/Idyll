@@ -344,6 +344,7 @@ impl Checker {
                 let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
                 let (core, mut usage) =
                     self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], failed);
+                self.leave_matched(&ctx2, nid, key, clauses.iter().filter_map(|c| c.pats.first()), &usage);
                 self.leave_effects(&ctx2, ctx.lvl, nid, ALTERNATIVE, &mut usage);
                 // what the scrutinee uses, as often as its variable is used
                 let mut n = usage.take(Some(key));
@@ -1174,6 +1175,7 @@ impl Checker {
         let (problems, failed) = self.with_problems(parent, tops, w, clauses, &set_aside);
         args.push(w);
         let (core, mut usage) = self.run_match(&ctx2, scrutinee.id, clauses, problems, goal2, args, failed);
+        self.leave_matched(&ctx2, scrutinee.id, key, clauses.iter().filter_map(|c| c.pats.last()), &usage);
         self.leave_effects(&ctx2, ctx.lvl, scrutinee.id, ALTERNATIVE, &mut usage);
         // what `e` uses, as often as `w` is used
         let mut n = usage.take(Some(key));
@@ -1539,6 +1541,22 @@ impl Checker {
             Some(goal) => Rc::new(Core::Runtime(Note::Has(self.quote(ctx.lvl, goal)), case)),
             None => case,
         }
+    }
+
+    /// Leaving the variable that stood for what was matched, `key`, where
+    /// what was matched is no variable itself: of a linear type, it is used
+    /// at most once (see [`super::linear`]), and a pattern that names all
+    /// of it, `m -> ..` or `p@(m, n) -> ..`, holds it as any binder does.
+    /// (Its uses are charged to what was matched, as a `let`'s are.)
+    fn leave_matched<'a>(&mut self, ctx: &Ctx, node: NodeId, key: usize, mut pats: impl Iterator<Item = &'a hir::Pattern>, usage: &Usage) {
+        // (only what names all of it can use it more than the match does)
+        let named = pats.find_map(|p| if let PatKind::Var(x) | PatKind::As(x, _) = &p.kind { Some(x.text.clone()) } else { None });
+        let Some(name) = named.filter(|_| !usage.is_unknown()) else { return };
+        let Some(l) = ctx.binders.iter().rposition(|b| b.key == Some(key)) else { return };
+        let ty = ctx.slot_ty(l).clone();
+        self.note_held(ctx, node, Some(&name), &ty, usage);
+        let used = usage.clone().take(Some(key));
+        self.linear_usage(ctx, node, &name, &ty, &used);
     }
 
     /// Leaving the variable a constructor's argument became: as with any

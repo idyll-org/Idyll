@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 9 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 114 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 10 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -119,6 +119,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
 | [D-8.7](divergences/08.md#d-87-a-right-hand-side-that-calls-used-a-symbolic-number-of-times) | A right-hand side that calls, used a symbolic number of times | undecided design | yes |
 | [D-8.8](divergences/08.md#d-88-is-every-constructor-field-linear) | Is every constructor field linear? | docs out of date | yes |
+| [D-8.9](divergences/08.md#d-89-a-linear-value-bound-by-a-pattern) | A linear value bound by a pattern | IdyllBoot gap | no |
 
 ### §9 Effects ([divergences/09.md](divergences/09.md))
 
