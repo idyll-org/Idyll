@@ -17,13 +17,14 @@ its entry, with each side, file and line, and the options, in
 | docs out of date | the tutorial, the docs or comments in the code say what neither compiler does, and the code is what is meant |
 | undecided design | the implementations agree with the spec's text, but the text records a choice not yet made (the docs may say otherwise) |
 | runtime disagreement | the reference interpreter, Glade and Silo disagree, or a runtime lacks what §14 asks |
+| closed | settled: the implementations now do what the text says; the entry is kept so that its id still leads somewhere |
 
 **Needs Chris's decision**: *yes* where settling it changes the language
 or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 119 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 7 soundness hole, 14 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 119 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 7 soundness hole, 13 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet), 1 closed (D-4.7); 84 need a decision.
 
 ## Soundness holes
 
@@ -71,7 +72,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-4.4](divergences/04.md#d-44-which-modules-a-fixity-declaration-holds-in) | Which modules a fixity declaration holds in | undecided design | yes |
 | [D-4.5](divergences/04.md#d-45-an-annotation-cannot-carry-an-effect-row) | An annotation cannot carry an effect row | undecided design | yes |
 | [D-4.6](divergences/04.md#d-46-a-trailing-expression-in-a-module-other-than-the-root) | A trailing expression in a module other than the root | undecided design | yes |
-| [D-4.7](divergences/04.md#d-47-attributes-on-local-definitions) | Attributes on local definitions | IdyllBoot gap | no |
+| [D-4.7](divergences/04.md#d-47-attributes-on-local-definitions) | Attributes on local definitions | closed (PR 369, 2027-01-02) | no |
 | [D-4.8](divergences/04.md#d-48-idyllboots-built-in-fixities-lack--and-) | IdyllBoot's built-in fixities lack `>>` and `<<` | IdyllBoot gap | no |
 
 ### §5 Modules and names ([divergences/05.md](divergences/05.md))
