@@ -4,9 +4,11 @@
 use Std.Test (assertEq)
 use UnicodeWidth.Cases (strCases, charCases)
 use UnicodeWidth.Width (width, widthCjk, charWidth, charWidthCjk, unicodeVersion)
+use Std.String as S
+use Std.Char as C
 
 digit : String -> Int -> Int
-digit s i = stringByteAt s i - 48
+digit s i = S.byteOrStop s i - 48
 
 @terminating
 field : String -> Int -> Int -> Int
@@ -18,10 +20,10 @@ field s i n
 @terminating
 checkStrings : Int -> List (String, (Int, Int), (Int, Int)) -> List (String, (Int, Int), (Int, Int))
 checkStrings at bad
-  | at >= stringByteLength strCases = bad
+  | at >= S.byteLength strCases = bad
   | otherwise =
     let len = field strCases (at + 4) 3
-        s = stringSlice strCases (at + 7) (at + 7 + len)
+        s = S.slice strCases (at + 7) (at + 7 + len)
         expected = (field strCases at 2, field strCases (at + 2) 2)
         actual = (width s, widthCjk s)
         bad2 = if actual == expected then bad else (s, expected, actual) :: bad
@@ -38,9 +40,9 @@ checkChars
   -> List (Char, (Maybe Int, Maybe Int), (Maybe Int, Maybe Int))
   -> List (Char, (Maybe Int, Maybe Int), (Maybe Int, Maybe Int))
 checkChars at bad
-  | at >= stringByteLength charCases = bad
+  | at >= S.byteLength charCases = bad
   | otherwise =
-    let c = charFromCode (field charCases at 4)
+    let c = C.fromCode (field charCases at 4)
         expected = (decodeWidth (digit charCases (at + 4)), decodeWidth (digit charCases (at + 5)))
         actual = (charWidth c, charWidthCjk c)
         bad2 = if actual == expected then bad else (c, expected, actual) :: bad
@@ -64,7 +66,7 @@ examples u =
       b = assertEq (width "日本語") 6 "wide"
       family = "\U0001F468\u200D\U0001F469\u200D\U0001F467"
       c = assertEq (width family) 2 "a ZWJ sequence is one emoji"
-      d = assertEq (charWidth (charFromCode 7)) Nothing "a control character"
+      d = assertEq (charWidth (C.fromCode 7)) Nothing "a control character"
       e = assertEq (charWidth '○') (Just 1) "ambiguous is narrow"
       f = assertEq (charWidthCjk '○') (Just 2) "ambiguous is wide in CJK"
       g = assertEq (width "\U0001F1FA\U0001F1F8") 2 "a flag"

@@ -29,6 +29,7 @@ use Std.Collections.Vector (Vector)
 use Std.Bool (not)
 use LexMachine (Lexeme, nextLexeme, reachLexeme)
 use Scythe.Scan as Scan
+use Std.String as S
 
 -- ---------------------------------------------------------------------------
 -- Bytes
@@ -39,7 +40,7 @@ use Scythe.Scan as Scan
 byte : String -> Int -> Int
 byte s i
   | i < 0 = 0 - 1
-  | i < stringByteLength s = stringByteAt s i
+  | i < S.byteLength s = S.byteOrStop s i
   | otherwise = 0 - 1
 
 -- The bytes of the character whose first byte is `b`.
@@ -121,7 +122,7 @@ scanString s i holes =
             Just close -> scanString s (close + 1) (V.pushBack holes (i + 2, close))
             -- a hole never closed runs to the end
             Nothing ->
-              Just (Read.Read (stringByteLength s) False (V.pushBack holes (i + 2, stringByteLength s)))
+              Just (Read.Read (S.byteLength s) False (V.pushBack holes (i + 2, S.byteLength s)))
           else scanString s (i + widthAt s i) holes
 
 -- Where the hole whose text starts at `open` ends: its `}`, past any braces,
@@ -200,9 +201,9 @@ piecesFrom s base end closed holes k from out =
           out3 =
             if isBlankText s open close
               then push out2 hole
-              else lexFrom (stringSlice s open close) (base + open) 0 out2
+              else lexFrom (S.slice s open close) (base + open) 0 out2
       -- a `${` never closed: the string ends with it
-      in if k + 1 == V.len holes and close >= stringByteLength s
+      in if k + 1 == V.len holes and close >= S.byteLength s
         then wrong out3
         else piecesFrom s base end closed holes (k + 1) close out3
 
@@ -275,7 +276,7 @@ directionControls src toks =
 
 countDirection : String -> Int -> Int -> Int ! Div
 countDirection s i n
-  | i >= stringByteLength s = n
+  | i >= S.byteLength s = n
   | changesDirection s i = countDirection s (i + 3) (n + 1)
   | otherwise = countDirection s (i + 1) n
 

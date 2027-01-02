@@ -1,4 +1,6 @@
 -- spec: §14.9.9 arrayPop, §14.11.2
 -- expect: stop
+use Std.Collections.Array as Array
+
 main : () -> () ! Eff
-main () = println (arrayLen (arrayPop (arrayFromList (Nil : List Int))))
+main () = println (Array.length (Array.withoutLast (Array.fromList (Nil : List Int))))

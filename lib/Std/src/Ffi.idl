@@ -48,7 +48,8 @@
 -- `alloc` answers `null`.
 
 use Std.Collections.List as L
-use Std.Bytes (stringToBytes)
+use Std.Collections.Array as Array
+use Std.Bytes as Bytes
 
 -- An argument of a call of C, and what one answers, as the runtime has them
 -- (`Process`'s `ffiCall`): `Std.Ffi` makes the one and reads the other.
@@ -56,7 +57,6 @@ use Std.Bytes (stringToBytes)
 @native
 FfiArg : Type
 
-@pub
 @native
 ffiArg
    : (kind : [1] Int)
@@ -69,17 +69,35 @@ ffiArg
 @native
 FfiAnswer : Type
 
-@pub
 @native
 ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
 
-@pub
 @native
 ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
 
-@pub
 @native
 ffiAnswerText : (answer : [1] FfiAnswer) -> String
+
+-- An argument as the runtime has it: its kind (0 an integer or pointer, 1
+-- a `double`, 2 a string, 3 a `float`), and the one of `whole`, `real` and
+-- `text` that kind reads.
+@pub
+arg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
+arg kind whole real text = ffiArg kind whole real text
+
+-- What a call answered, read as an integer or pointer, a float, or a
+-- string.
+@pub
+answerInt : (answer : [1] FfiAnswer) -> Int
+answerInt answer = ffiAnswerInt answer
+
+@pub
+answerFloat : (answer : [1] FfiAnswer) -> Float
+answerFloat answer = ffiAnswerFloat answer
+
+@pub
+answerText : (answer : [1] FfiAnswer) -> String
+answerText answer = ffiAnswerText answer
 
 -- A library, opened.
 @pub
@@ -149,16 +167,16 @@ function (Library.Library lib) name =
 
 -- An argument as the runtime takes it: what kind it is, and its part.
 wire : Arg -> FfiArg
-wire (Arg.Int n) = ffiArg 0 n 0.0 ""
-wire (Arg.Ptr p) = ffiArg 0 (address p) 0.0 ""
-wire (Arg.Float x) = ffiArg 1 0 x ""
-wire (Arg.String s) = ffiArg 2 0 0.0 s
-wire (Arg.Float32 x) = ffiArg 3 0 x ""
+wire (Arg.Int n) = arg 0 n 0.0 ""
+wire (Arg.Ptr p) = arg 0 (address p) 0.0 ""
+wire (Arg.Float x) = arg 1 0 x ""
+wire (Arg.String s) = arg 2 0 0.0 s
+wire (Arg.Float32 x) = arg 3 0 x ""
 
 -- A call, answered as the kind `answer` says: 0 nothing, 1 an integer, 2 a
 -- `double`, 3 a string, 4 a `float`.
 invoke : Function -> Int -> List Arg -> Result String FfiAnswer ! Process
-invoke (Function.Function at) answer = L.map wire >> arrayFromList >> ffiCall at answer
+invoke (Function.Function at) answer = L.map wire >> Array.fromList >> ffiCall at answer
 
 -- Call a function that answers nothing.
 @pub
@@ -173,7 +191,7 @@ callUnit f args =
 callInt : Function -> List Arg -> Result String Int ! Process
 callInt f args =
   case invoke f 1 args of
-    Ok a -> Ok (ffiAnswerInt a)
+    Ok a -> Ok (answerInt a)
     Err why -> Err why
 
 -- Call a function that answers a pointer.
@@ -181,7 +199,7 @@ callInt f args =
 callPtr : Function -> List Arg -> Result String Ptr ! Process
 callPtr f args =
   case invoke f 1 args of
-    Ok a -> Ok (Ptr.Ptr (ffiAnswerInt a))
+    Ok a -> Ok (Ptr.Ptr (answerInt a))
     Err why -> Err why
 
 -- Call a function that answers a `double`. One that answers a `float` is
@@ -190,7 +208,7 @@ callPtr f args =
 callFloat : Function -> List Arg -> Result String Float ! Process
 callFloat f args =
   case invoke f 2 args of
-    Ok a -> Ok (ffiAnswerFloat a)
+    Ok a -> Ok (answerFloat a)
     Err why -> Err why
 
 -- Call a function that answers a `float`.
@@ -198,7 +216,7 @@ callFloat f args =
 callFloat32 : Function -> List Arg -> Result String Float ! Process
 callFloat32 f args =
   case invoke f 4 args of
-    Ok a -> Ok (ffiAnswerFloat a)
+    Ok a -> Ok (answerFloat a)
     Err why -> Err why
 
 -- Call a function that answers a C string, which is copied.
@@ -206,7 +224,7 @@ callFloat32 f args =
 callString : Function -> List Arg -> Result String String ! Process
 callString f args =
   case invoke f 3 args of
-    Ok a -> Ok (ffiAnswerText a)
+    Ok a -> Ok (answerText a)
     Err why -> Err why
 
 -- The function whose address `p` is: one read out of a table of them, as a
@@ -244,7 +262,7 @@ withBuffer bytes body =
 -- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
 @pub
 writeInts : Ptr -> Int -> List Int -> Result String () ! Process
-writeInts p width xs = ffiWriteInts (address p) width (arrayFromList xs)
+writeInts p width xs = ffiWriteInts (address p) width (Array.fromList xs)
 
 -- Read `count` signed integers of `width` bytes from `p`.
 @pub
@@ -261,7 +279,7 @@ readUnsigned p width count = listed (ffiReadInts (address p) width False count)
 -- `float`, 8 for a `double`.
 @pub
 writeFloats : Ptr -> Int -> List Float -> Result String () ! Process
-writeFloats p width xs = ffiWriteFloats (address p) width (arrayFromList xs)
+writeFloats p width xs = ffiWriteFloats (address p) width (Array.fromList xs)
 
 -- Read `count` floats of `width` bytes from `p`.
 @pub
@@ -269,7 +287,7 @@ readFloats : Ptr -> Int -> Int -> Result String (List Float) ! Process
 readFloats p width count = listed (ffiReadFloats (address p) width count)
 
 listed : {a : Type} -> Result String (Array a) -> Result String (List a)
-listed (Ok xs) = Ok (arrayToList xs)
+listed (Ok xs) = Ok (Array.toList xs)
 listed (Err why) = Err why
 
 -- The `bytes` bytes at `p`, as text.
@@ -283,7 +301,7 @@ readText p bytes = ffiReadText (address p) bytes
 @pub
 withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
 withText text body =
-  let bytes = L.map toInt (arrayToList (stringToBytes text))
+  let bytes = L.map toInt (Array.toList (Bytes.fromString text))
       n = L.length bytes
   in withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
 
@@ -388,7 +406,7 @@ field p fields i = offset p (offsetOf fields i)
 readInt : Ptr -> CType -> Result String Int ! Process
 readInt p t =
   case ffiReadInts (address p) (sizeOf t) (signed t) 1 of
-    Ok xs -> Ok (arrayGetOr 0 xs 0)
+    Ok xs -> Ok (Array.getOr 0 xs 0)
     Err why -> Err why
 
 signed : CType -> Bool
@@ -421,7 +439,7 @@ writePtr p q = writeInt p CType.Pointer (address q)
 readFloat : Ptr -> CType -> Result String Float ! Process
 readFloat p t =
   case ffiReadFloats (address p) (sizeOf t) 1 of
-    Ok xs -> Ok (arrayGetOr 0.0 xs 0)
+    Ok xs -> Ok (Array.getOr 0.0 xs 0)
     Err why -> Err why
 
 -- Write `x` at `p` as an `F32` or `F64`.

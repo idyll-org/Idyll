@@ -19,17 +19,18 @@ Walk the list once, carrying the total so far, and put the totals in an
 array, so that a look at position `k` is one step.
 
 ```idyll
+use Std.Collections.Array as Array
 use Std.Collections.List (map, range)
 
 prefixSums : List Int -> Array Int
-prefixSums xs = arrayFromList (0 :: totals 0 xs)
+prefixSums xs = Array.fromList (0 :: totals 0 xs)
   where
     totals : Int -> List Int -> List Int
     totals before Nil = Nil
     totals before (x :: rest) = (before + x) :: totals (before + x) rest
 
 stretchSum : Array Int -> Int -> Int -> Int
-stretchSum p i j = arrayGetOr 0 p j - arrayGetOr 0 p i
+stretchSum p i j = Array.getOr 0 p j - Array.getOr 0 p i
 
 squares : Array Int
 squares = prefixSums (map (\k -> k * k) (range 1 100))

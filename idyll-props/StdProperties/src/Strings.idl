@@ -44,9 +44,9 @@ searched u =
 
 bytesOf : Char -> Int
 bytesOf c
-  | charCode c < 128 = 1
-  | charCode c < 2048 = 2
-  | charCode c < 65536 = 3
+  | C.code c < 128 = 1
+  | C.code c < 2048 = 2
+  | C.code c < 65536 = 3
   | otherwise = 4
 
 bytesIn : List Char -> Int
@@ -107,7 +107,7 @@ ordered Nil ys = O.Ordering.Less
 ordered xs Nil = O.Ordering.Greater
 ordered (x :: xs) (y :: ys)
   | x == y = ordered xs ys
-  | charCode x < charCode y = O.Ordering.Less
+  | C.code x < C.code y = O.Ordering.Less
   | otherwise = O.Ordering.Greater
 
 raised : Char -> Char
@@ -135,20 +135,20 @@ charactersComeBack : () -> () ! {Test, Process}
 charactersComeBack u =
   forEvery 300 (\v -> V.toList (vector 20 anyChar)) (\cs ->
     let s = text cs
-        bytes = B.stringToBytes s
+        bytes = B.fromString s
         _ = assertEq (S.chars s) cs "`chars` of `fromChars`"
         _ = assertEq (S.charLength s) (M.size cs) "`charLength`"
         _ = assertEq (S.byteLength s) (bytesIn cs) "`byteLength`"
         _ =
           assertEq (M.each (S.charAt s) (M.count (0 - 1) (M.size cs + 2))) (Nothing :: M.join (M.each Just cs) (Nothing :: Nil))
                 "each `charAt`"
-        _ = assertEq (A.length bytes) (bytesIn cs) "how many bytes `stringToBytes` gives"
-        _ = assertEq (B.bytesToString bytes) s "`bytesToString` of `stringToBytes`"
+        _ = assertEq (A.length bytes) (bytesIn cs) "how many bytes `Bytes.fromString` gives"
+        _ = assertEq (B.toString bytes) s "`Bytes.toString` of `Bytes.fromString`"
         _ =
           assertEq (M.each (\i ->
-            toInt (B.getOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
-                "its bytes, against `stringByteAt`"
-    in assertEq (B.bytesFromHex (B.bytesToHex bytes)) (Just bytes) "`bytesFromHex` of `bytesToHex`")
+            toInt (B.getOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (S.byteOrStop s) (M.count 0 (bytesIn cs)))
+                "its bytes, against `byteOrStop`"
+    in assertEq (B.fromHex (B.toHex bytes)) (Just bytes) "`Bytes.fromHex` of `Bytes.toHex`")
 
 -- How many pieces a string is cut into (`Reach`).
 @pub
@@ -252,7 +252,7 @@ integersComeBack u =
 charsAreWhatTheyAre : () -> () ! {Test, Process}
 charsAreWhatTheyAre u =
   forEvery 1000 anyChar (\c ->
-    let n = charCode c
+    let n = C.code c
         among = \lo hi -> lo <= n and n <= hi
         digit = among 48 57
         upper = among 65 90

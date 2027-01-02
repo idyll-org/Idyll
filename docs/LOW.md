@@ -544,10 +544,12 @@ data InBounds (i : Int) (n : Int) : Type where
   InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
 
 @native
-arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
 
-arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : [] Int) -> Maybe (InBounds i (arrayLen xs))
-arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+-- in Std.Collections.Array: the native, wrapped; the proof; the read that checks
+atProved : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (length xs)) -> a
+inBounds : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (length xs))
+getOrAbort : {a : Type} -> Array a -> Int -> a ! Abort
 ```
 
 A proposition is a `So` of a test the program can run, or a data type of
@@ -557,7 +559,7 @@ at run time, at grade `0`; both compilers erase them (`Native::proofs`, and
 `proofs` in `IdyllBoot/src/Natives.idl`), so the runtime's primitive is not
 given them. A constructor's field at grade `0` is not there at run time
 either, so an `InBounds` holds nothing, and a check makes one object, the
-`Just`. And a function with only a proof still to come, `arrayAt xs i` or
+`Just`. And a function with only a proof still to come, `atProved xs i` or
 `\(ok : [0] So b) -> ..`, does nothing until it is given it.
 
 A `UInt32` is never below `0`, so for `Std.Low`'s `index` and `update` one

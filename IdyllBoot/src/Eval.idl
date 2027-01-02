@@ -1823,7 +1823,7 @@ canonSpine t (Proj u n :: rest) d =
     Nothing -> Nothing
 
 nameKey : String -> String
-nameKey n = "/" ++ showInt (stringByteLength n) ++ ":" ++ n
+nameKey n = "/" ++ showInt (S.byteLength n) ++ ":" ++ n
 
 @pub
 litKey : Lit -> String ! Div

@@ -26,7 +26,7 @@ eval (BoolE b) = b
 eval (Add x y) = eval x + eval y
 eval (AddF x y) = eval x + eval y
 eval (Cat x y) = eval x ++ eval y
-eval (Len s) = stringByteLength (eval s)
+eval (Len s) = Std.String.byteLength (eval s)
 eval (Eq x y) = eval x == eval y
 eval (If c t e) = if eval c then eval t else eval e
 eval (Pair x y) = (eval x, eval y)
@@ -103,7 +103,7 @@ tc (UE.UAdd x y) = case tc x of
     o -> Mb.No
   o -> Mb.No
 tc (UE.ULen x) = case tc x of
-  Mb.Ok (TE.TE TStr s) -> Mb.Ok (TE.TE TInt (stringByteLength s))
+  Mb.Ok (TE.TE TStr s) -> Mb.Ok (TE.TE TInt (Std.String.byteLength s))
   o -> Mb.No
 tc (UE.UCat x y) = case tc x of
   Mb.Ok (TE.TE TStr a) -> case tc y of
@@ -257,7 +257,7 @@ app (Dyn.Dyn (RFun a b) f) (Dyn.Dyn r x) = ap2 a b f r x
 app f x = Dyn.Dyn RStr "type error"
 xs : Ls
 xs = Ls.Cn (Dyn.Dyn RInt 3) (Ls.Cn (Dyn.Dyn RStr "a") (Ls.Cn (Dyn.Dyn (RFun RInt RStr) (\n -> "${n}")) (Ls.Cn (Dyn.Dyn RBool True) (Ls.Cn (Dyn.Dyn RInt 4) Ls.Nl))))
-(ints xs, strs xs, strs (Ls.Cn (app (Dyn.Dyn (RFun RInt RStr) (\n -> "<${n}>")) (Dyn.Dyn RInt 9)) (Ls.Cn (app (Dyn.Dyn RInt 1) (Dyn.Dyn RInt 2)) Ls.Nl)), ints (Ls.Cn (app (Dyn.Dyn (RFun RStr RInt) (\s -> stringByteLength s)) (Dyn.Dyn RStr "four")) Ls.Nl))
+(ints xs, strs xs, strs (Ls.Cn (app (Dyn.Dyn (RFun RInt RStr) (\n -> "<${n}>")) (Dyn.Dyn RInt 9)) (Ls.Cn (app (Dyn.Dyn RInt 1) (Dyn.Dyn RInt 2)) Ls.Nl)), ints (Ls.Cn (app (Dyn.Dyn (RFun RStr RInt) (\s -> Std.String.byteLength s)) (Dyn.Dyn RStr "four")) Ls.Nl))
 %%%
 -- generic-show-eq
 data Rep : Type -> Type 1 where
@@ -378,7 +378,7 @@ run (Seq.Then c r) d = run r (step c d)
 count : {s : DS} -> Door s -> Int
 count (Door.DO n) = n
 count (Door.DC n) = n
-count (Door.DL p n) = n + stringByteLength p
+count (Door.DL p n) = n + Std.String.byteLength p
 (count (run (Seq.Then Cmd.Close (Seq.Then (Cmd.Lock "pw") (Seq.Then (Cmd.Unlock "pw") (Seq.Then Cmd.Open Seq.Done)))) (Door.DO 0)), count (run (Seq.Then Cmd.Close (Seq.Then (Cmd.Lock "pw") Seq.Done)) (Door.DO 5)))
 %%%
 -- state-data-by-state
@@ -578,7 +578,7 @@ data K (a : Type) = K Int
 t : {r : Type -> Type} -> (d : [] Alg r) -> Int -> r Int
 t (Alg.Alg int str add len) n = add (int n) (len (str "abc"))
 ev : Alg Id
-ev = Alg.Alg (\n -> n) (\s -> s) (\a b -> a + b) (\s -> stringByteLength s)
+ev = Alg.Alg (\n -> n) (\s -> s) (\a b -> a + b) (\s -> Std.String.byteLength s)
 sh : Alg Sh
 sh = Alg.Alg (\n -> "${n}") (\s -> s) (\a b -> "(" ++ a ++ " + " ++ b ++ ")") (\s -> "|" ++ s ++ "|")
 k2 : K Int -> K Int -> K Int
@@ -679,7 +679,7 @@ hd : (n : Nat) -> {a : Type} -> Vec (Nat.S n) a -> a
 hd n (x, v) = x
 two : Nat
 two = Nat.S (Nat.S Nat.Z)
-(sum two (map two (\s -> stringByteLength s) (rep two "abc")), hd (Nat.S Nat.Z) (rep two 2.5), hd (Nat.S Nat.Z) (map two (\x -> x > 1.0) (rep two 2.5)))
+(sum two (map two (\s -> Std.String.byteLength s) (rep two "abc")), hd (Nat.S Nat.Z) (rep two 2.5), hd (Nat.S Nat.Z) (map two (\x -> x > 1.0) (rep two 2.5)))
 %%%
 -- unfold-stream
 data Stream (a : Type) : Type 1 where
@@ -731,7 +731,7 @@ cons : {a : Type} -> a -> Ls a -> Ls a
 cons x xs = \r c n -> c x (xs r c n)
 toL : {a : [] Type} -> Ls a -> List a
 toL {a} xs = xs (List a) (\x ys -> x :: ys) Nil
-(add three three Int (\n -> n + 1) 0, three String (\s -> s ++ "a") "", three Float (\x -> x * 2.0) 0.5, tr Int 1 2, fl String "a" "b", pr 3 "x" Int (\n s -> n + stringByteLength s), toL (cons 2.5 (cons 0.5 nil)), cons 1 (cons 2 nil) Int (\a b -> a + b) 0)
+(add three three Int (\n -> n + 1) 0, three String (\s -> s ++ "a") "", three Float (\x -> x * 2.0) 0.5, tr Int 1 2, fl String "a" "b", pr 3 "x" Int (\n s -> n + Std.String.byteLength s), toL (cons 2.5 (cons 0.5 nil)), cons 1 (cons 2 nil) Int (\a b -> a + b) 0)
 %%%
 -- church-data-elim
 Ei : Type -> Type -> Type 1
@@ -747,7 +747,7 @@ open k (Ex.Ex a x) = k a x
 data Obj (a : Type) = Obj a (a -> Int)
 go : (a : Type) -> Obj a -> Int
 go a (Obj.Obj x f) = f x
-(inl {Int} {String} 3 Int (\n -> n + 1) (\s -> stringByteLength s), inr {Int} {String} "ab" Int (\n -> n + 1) (\s -> stringByteLength s), inr {String} {Float} 2.5 Float (\s -> 0.0) (\x -> x), open go (Ex.Ex Float (Obj.Obj 2.5 (\x -> if x > 1.0 then 9 else 0))), open go (Ex.Ex String (Obj.Obj "abc" (\s -> stringByteLength s))))
+(inl {Int} {String} 3 Int (\n -> n + 1) (\s -> Std.String.byteLength s), inr {Int} {String} "ab" Int (\n -> n + 1) (\s -> Std.String.byteLength s), inr {String} {Float} 2.5 Float (\s -> 0.0) (\x -> x), open go (Ex.Ex Float (Obj.Obj 2.5 (\x -> if x > 1.0 then 9 else 0))), open go (Ex.Ex String (Obj.Obj "abc" (\s -> Std.String.byteLength s))))
 %%%
 -- red-black
 data Nat = Z | S Nat
@@ -799,7 +799,7 @@ size : {a : Type} -> (r : [] Rep a) -> a -> Int
 sizeL : {a : Type} -> (r : [] Rep a) -> List a -> Int
 size RI n = n
 size RF x = if x > 0.0 then 1 else 0
-size RS s = stringByteLength s
+size RS s = Std.String.byteLength s
 size (RL r) xs = sizeL r xs
 size (RP r s) (x, y) = size r x + size s y
 size (RA r s) f = size s (f (zero r))
@@ -845,7 +845,7 @@ two RI RS f = f 3 "z"
 two RS RI f = f "z" 3
 two RF b f = case b of { RF -> f 1.5 2.5; RB -> f 0.5 True; o -> "-" }
 two a b f = "?"
-(ap RI (\n -> n + 1), ap RF (\x -> if x > 2.0 then 1 else 0), ap RS (\s -> stringByteLength s), ap (RP RI RS) (\p -> case p of (a, b) -> a + stringByteLength b), two RI RS (\n s -> s ++ "${n}"), two RS RI (\s n -> "${n}" ++ s), two RF RB (\x b -> if b then "yes" else "no"))
+(ap RI (\n -> n + 1), ap RF (\x -> if x > 2.0 then 1 else 0), ap RS (\s -> Std.String.byteLength s), ap (RP RI RS) (\p -> case p of (a, b) -> a + Std.String.byteLength b), two RI RS (\n s -> s ++ "${n}"), two RS RI (\s n -> "${n}" ++ s), two RF RB (\x b -> if b then "yes" else "no"))
 %%%
 -- case-form-and-lets
 data Rep : Type -> Type 1 where
@@ -864,7 +864,7 @@ f r x =
         RS -> x
         RF -> if x > 1.0 then "big" else "small"
         o -> "other"
-      n = stringByteLength s
+      n = Std.String.byteLength s
   in s ++ "/${n}"
 g : {a : Type} -> Rep a -> a -> a
 g r x = case r of
@@ -904,7 +904,7 @@ cnt r x = go 3
         go i = if i <= 0 then w r x else 1 + go (i - 1)
         w : {b : Type} -> Rep b -> b -> Int
         w RI n = n
-        w RS s = stringByteLength s
+        w RS s = Std.String.byteLength s
         w o b = 0
 (rp RI 3 5, rp RS 3 "ab", rp RF 2 1.25, rp RB 9 True, cnt RI 4, cnt RS "four", cnt RF 2.5)
 %%%
@@ -930,7 +930,7 @@ len : {a : Type} -> List a -> Int
 len Nil = 0
 len (x :: xs) = 1 + len xs
 read : {a : Type} -> Rep a -> String -> Maybe a
-read RI s = Just (stringByteLength s)
+read RI s = Just (Std.String.byteLength s)
 read RS s = Just s
 read RB s = if s == "true" then Just True else (if s == "false" then Just False else Nothing)
 read o s = Nothing
@@ -1121,7 +1121,7 @@ data Rep : Type -> Type 1 where
 use Rep.*
 si : {a : Type} -> Rep a -> a -> Int
 si RI n = n
-si RS s = stringByteLength s
+si RS s = Std.String.byteLength s
 si RF x = if x > 1.0 then 2 else 1
 si o x = 0
 map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
@@ -1189,19 +1189,19 @@ data Rep : Type -> Type 1 where
   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
 use Rep.*
 sum : {a : Type} -> Rep a -> (xs : [] Array a) -> a -> a
-sum RI xs z = arrayGetOr 0 xs 0 + arrayGetOr 0 xs 1 + z
-sum RF xs z = arrayGetOr 0.0 xs 0 * 2.0 + z
-sum RS xs z = arrayGetOr "-" xs 5 ++ arrayGetOr "-" xs 0 ++ z
+sum RI xs z = Std.Collections.Array.getOr 0 xs 0 + Std.Collections.Array.getOr 0 xs 1 + z
+sum RF xs z = Std.Collections.Array.getOr 0.0 xs 0 * 2.0 + z
+sum RS xs z = Std.Collections.Array.getOr "-" xs 5 ++ Std.Collections.Array.getOr "-" xs 0 ++ z
 sum o xs z = z
 put : {a : Type} -> Rep a -> Array a -> a -> Array a
-put RI xs x = arrayPush xs (x + 1)
-put RS xs x = arrayPush xs (x ++ "!")
-put o xs x = arrayPush xs x
+put RI xs x = Std.Collections.Array.push xs (x + 1)
+put RS xs x = Std.Collections.Array.push xs (x ++ "!")
+put o xs x = Std.Collections.Array.push xs x
 data Cell (a : Type) = Cell a (Array a)
 up : {a : Type} -> Rep a -> Cell a -> Cell a
-up RI (Cell.Cell x xs) = Cell.Cell (x * 10) (arrayPush xs x)
-up RF (Cell.Cell x xs) = Cell.Cell (x * 10.0) (arrayPush xs x)
-up r (Cell.Cell x xs) = Cell.Cell x (arrayPush xs x)
+up RI (Cell.Cell x xs) = Cell.Cell (x * 10) (Std.Collections.Array.push xs x)
+up RF (Cell.Cell x xs) = Cell.Cell (x * 10.0) (Std.Collections.Array.push xs x)
+up r (Cell.Cell x xs) = Cell.Cell x (Std.Collections.Array.push xs x)
 (sum RI #[1; 2] 3, sum RF #[1.5;] 0.5, sum RS #["a";] "z", put RI #[1;] 5, put RS #["q";] "r", put RF #[0.5;] 1.5, up RI (Cell.Cell 4 #[1;]), up RF (Cell.Cell 0.5 #[2.5;]), up RS (Cell.Cell "s" #["t";]))
 %%%
 -- equal-variables
@@ -1220,7 +1220,7 @@ via : {a b c : Type} -> Eq a b -> Eq b c -> (a -> c -> Int) -> a -> b -> Int
 via Eq.Re Eq.Re f x y = f y x
 th : {a b : Type} -> Eq a b -> Rep b -> a -> Int
 th Eq.Re RI x = x + 1
-th Eq.Re RS x = stringByteLength x
+th Eq.Re RS x = Std.String.byteLength x
 th Eq.Re RF x = if x > 1.0 then 1 else 0
 th Eq.Re o x = 0 - 1
 li : {a b : Type} -> Eq a b -> (x : [] a) -> (y : [] b) -> List b
@@ -1229,7 +1229,7 @@ pa : {a b c d : Type} -> Eq a c -> Eq b d -> (a, b) -> (c, d)
 pa Eq.Re Eq.Re p = p
 fu : {a b c : Type} -> Eq a b -> (b -> c) -> a -> c
 fu Eq.Re f = \x -> f x
-(via Eq.Re Eq.Re (\a b -> a - b) 3 10, th Eq.Re RI 4, th Eq.Re RS "abc", th Eq.Re RF 2.5, li Eq.Re 0.5 1.5, pa Eq.Re Eq.Re ("a", 2), fu Eq.Re (\s -> stringByteLength s) "abcd")
+(via Eq.Re Eq.Re (\a b -> a - b) 3 10, th Eq.Re RI 4, th Eq.Re RS "abc", th Eq.Re RF 2.5, li Eq.Re 0.5 1.5, pa Eq.Re Eq.Re ("a", 2), fu Eq.Re (\s -> Std.String.byteLength s) "abcd")
 %%%
 -- families-and-reps
 data Rep : Type -> Type 1 where
@@ -1266,7 +1266,7 @@ mk : (b : [] Bool) -> {a : Type} -> Rep a -> (a -> Of b) -> Of b
 mk b RI f = f 5
 mk b RS f = f "five"
 mk b o f = pick b
-(go True, go False, bo True RI 1 2, bo True RS "a" 2, bo False RI 1 "b", bo False RF 2.5 "c", bo True RF 1.0 2, mk True RS (\s -> stringByteLength s), mk False RI (\n -> "${n}"), mk True RF (\x -> 0))
+(go True, go False, bo True RI 1 2, bo True RS "a" 2, bo False RI 1 "b", bo False RF 2.5 "c", bo True RF 1.0 2, mk True RS (\s -> Std.String.byteLength s), mk False RI (\n -> "${n}"), mk True RF (\x -> 0))
 %%%
 -- json-like
 data Ty : Type -> Type 1 where
@@ -1365,7 +1365,7 @@ f (Just g) = g 1
 h : Maybe (String -> Int) -> Int
 h Nothing = 0
 h (Just g) = g "ab"
-(f Nothing, h (Just (\s -> stringByteLength s)))
+(f Nothing, h (Just (\s -> Std.String.byteLength s)))
 %%%
 -- generic-optional-callback: a call that never happens
 -- 3 with Maybe, one caller has no callback
@@ -1444,7 +1444,7 @@ data Rep : Type -> Type where
   RS : Rep String
 si : {a : Type} -> Rep a -> a -> Int
 si Rep.RI n = n
-si Rep.RS s = stringByteLength s
+si Rep.RS s = Std.String.byteLength s
 (si Rep.RI 3, si Rep.RS "ab")
 %%%
 -- typed-keys-setter
@@ -1550,7 +1550,7 @@ data Tr : Type -> Type -> Type where
   Lc : Tr Op Lk
 go : {a b : Type} -> Tr a b -> a -> b
 go (Tr.Un n) (Lk.Lk m) = Op.Op "${n == m}"
-go Tr.Lc (Op.Op s) = Lk.Lk (stringByteLength s)
+go Tr.Lc (Op.Op s) = Lk.Lk (Std.String.byteLength s)
 sh : Op -> String
 sh (Op.Op s) = s
 sh (go (Tr.Un 4) (go Tr.Lc (go (Tr.Un 3) (Lk.Lk 3))))
@@ -1598,7 +1598,7 @@ data Dyn : Type 1 where
 use Dyn.*
 si : {a : Type} -> Rep a -> a -> Int
 si RI n = n
-si RS s = stringByteLength s
+si RS s = Std.String.byteLength s
 si RF x = if x > 1.0 then 1 else 0
 si (RL r) Nil = 0
 si (RL r) (x :: xs) = si r x + si (RL r) xs
@@ -1614,7 +1614,7 @@ data Rep : Type -> Type where
   RI : Rep Int
   RS : Rep String
 si : {a : Type} -> Rep a -> a -> Int
-si r n = case r of { Rep.RI -> n; Rep.RS -> stringByteLength n }
+si r n = case r of { Rep.RI -> n; Rep.RS -> Std.String.byteLength n }
 (si Rep.RI 3, si Rep.RS "ab")
 %%%
 -- stack-machine-of-numbers
@@ -1663,7 +1663,7 @@ idf x = x
 -- 1 nested: the type told by another field
 dy : Dyn -> Int
 dy (Dyn RI n) = n
-dy (Dyn RS s) = stringByteLength s
+dy (Dyn RS s) = Std.String.byteLength s
 dy o = 0
 (dy (Dyn RI 3), dy (Dyn RS "ab"), dy (Dyn RF 2.5))
 %%%
@@ -1786,7 +1786,7 @@ wr : {a : Type} -> (b : [] Bool) -> Eq a (Of b) -> a -> List a -> List (Of b)
 wr b Eq.Re x xs = pick b :: x :: xs
 fl : {a : Type} -> (b : [] Bool) -> Eq a (Of b) -> (Of b -> Int) -> a -> Int
 fl b Eq.Re f x = f x
-(wr True Eq.Re 4 Nil, wr False Eq.Re "x" Nil, fl True Eq.Re (\n -> n + 1) 5, fl False Eq.Re (\s -> stringByteLength s) "five")
+(wr True Eq.Re 4 Nil, wr False Eq.Re "x" Nil, fl True Eq.Re (\n -> n + 1) 5, fl False Eq.Re (\s -> Std.String.byteLength s) "five")
 %%%
 -- three-hidden-things: a call that never happens
 data Rep : Type -> Type 1 where
@@ -1806,8 +1806,8 @@ go (Some.Some RS s f x) = case s of { RS -> f (x ++ "?"); RI -> "${f x}"; RF -> 
 go (Some.Some r RB f x) = if f x then "t" else "f"
 go (Some.Some r s f x) = "-"
 cmp : Some -> Some -> Int
-cmp (Some.Some a b f x) (Some.Some c d g y) = case b of { RI -> (case c of { RI -> f x + y; o -> 0 }); RS -> (case c of { RS -> stringByteLength (f x ++ y); o -> 0 }); o -> 0 }
-(go (Some.Some RI RS (\n -> "${n}") 4), go (Some.Some RS RF (\s -> 2.5) "a"), go (Some.Some RF RB (\x -> x > 1.0) 2.5), go (Some.Some RS RI (\s -> stringByteLength s) "abc"), cmp (Some.Some RF RI (\x -> 4) 2.5) (Some.Some RI RS (\n -> "a") 5), cmp (Some.Some RF RS (\x -> "ab") 2.5) (Some.Some RS RS (\n -> "a") "c"))
+cmp (Some.Some a b f x) (Some.Some c d g y) = case b of { RI -> (case c of { RI -> f x + y; o -> 0 }); RS -> (case c of { RS -> Std.String.byteLength (f x ++ y); o -> 0 }); o -> 0 }
+(go (Some.Some RI RS (\n -> "${n}") 4), go (Some.Some RS RF (\s -> 2.5) "a"), go (Some.Some RF RB (\x -> x > 1.0) 2.5), go (Some.Some RS RI (\s -> Std.String.byteLength s) "abc"), cmp (Some.Some RF RI (\x -> 4) 2.5) (Some.Some RI RS (\n -> "a") 5), cmp (Some.Some RF RS (\x -> "ab") 2.5) (Some.Some RS RS (\n -> "a") "c"))
 %%%
 -- mixed-1
 data Rep : Type -> Type 1 where
@@ -1857,7 +1857,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -1922,7 +1922,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -1987,7 +1987,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -2057,7 +2057,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -2131,7 +2131,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -2210,7 +2210,7 @@ mk (RA r s) = \x -> mk s
 sz : {a : Type} -> Rep a -> a -> Int
 sz RI n = n
 sz RF x = if x > 1.0 then 2 else 1
-sz RS s = stringByteLength s
+sz RS s = Std.String.byteLength s
 sz RB b = if b then 5 else 6
 sz (RL r) xs = len xs
 sz (RP r s) (x, y) = sz r x + sz s y
@@ -2290,7 +2290,7 @@ sh : (ts : List Ty) -> Row ts -> String
 sh Nil r = ""
 sh (t :: ts) (x, r) = sh1 t x ++ "|" ++ sh ts r
 parse1 : (t : Ty) -> String -> Maybe (El t)
-parse1 TI s = Just (stringByteLength s)
+parse1 TI s = Just (Std.String.byteLength s)
 parse1 TS s = Just s
 parse1 TF s = if s == "" then Nothing else Just 1.5
 parse : (ts : List Ty) -> List String -> Maybe (Row ts)
@@ -2512,7 +2512,7 @@ data Dyn : Type 1 where
 -- 1 an erased equality, the type hidden
 f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
 f Refl RI x y = x + y
-f Refl RS x y = stringByteLength (x ++ y)
+f Refl RS x y = Std.String.byteLength (x ++ y)
 f Refl RF x y = if x + y > 2.0 then 1 else 0
 g : (d : [] Dyn) -> Int
 g (Dyn.Dyn r x) = f Refl r x x
@@ -2540,7 +2540,7 @@ effect Op where
 run : {b : Type} -> (() -> b ! Op) -> b
 run f = handle f () with
   return x -> x
-  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (Std.String.slice x 0 3); RF -> k (x / 2.0) }
 
 -- 8 std state
 use Std.State (State, get, put)
@@ -2594,7 +2594,7 @@ effect Op where
 run : {b : Type} -> (() -> b ! Op) -> b
 run f = handle f () with
   return x -> x
-  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (Std.String.slice x 0 3); RF -> k (x / 2.0) }
 
 -- 5 a plain program: an effect of one type, with a string
 effect Say (t : Type) where
@@ -2618,7 +2618,7 @@ effect Op where
 run : {b : Type} -> (() -> b ! Op) -> b
 run f = handle f () with
   return x -> x
-  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (Std.String.slice x 0 3); RF -> k (x / 2.0) }
 
 -- 1
 f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
@@ -2653,7 +2653,7 @@ effect Op where
 run : {b : Type} -> (() -> b ! Op) -> b
 run f = handle f () with
   return x -> x
-  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (Std.String.slice x 0 3); RF -> k (x / 2.0) }
 
 -- 7 a dependent pair made in the alternative
 Of : Bool -> Type
@@ -2734,7 +2734,7 @@ mk (RN r s) = \x -> mk s
 f : {a : Type} -> Rep a -> (x : [] a) -> Int
 f (RI) x = x % 5 + x * 2
 f (RF) x = if x * 2.0 > 1.0 then 1 else 2
-f (RS) x = stringByteLength (x ++ "!")
+f (RS) x = Std.String.byteLength (x ++ "!")
 f (RB) x = if x then 3 else 4
 f (RC) x = code x
 f (RU) x = case x of () -> 5
@@ -2742,7 +2742,7 @@ f (RW) x = if x + x == x then 6 else 7
 f (RL r) x = len x + (case x of { Nil -> 0; y :: ys -> len ys })
 f (RP r s) x = case x of (u, v) -> len (u :: Nil) + len (v :: Nil)
 f (RM r) x = case x of { Just y -> len (y :: Nil); Nothing -> 0 }
-f (RA r) x = arrayLen x + (case arrayIndex x 0 of { Just p -> len (arrayAt x 0 p :: Nil); Nothing -> 0 })
+f (RA r) x = Std.Collections.Array.length x + (case Std.Collections.Array.inBounds x 0 of { Just p -> len (Std.Collections.Array.atProved x 0 p :: Nil); Nothing -> 0 })
 f (RN r s) x = len (x (mk r) :: Nil)
 (f RI 4, f RF 2.5, f RS "ab", f RB True, f RC 'a', f RU (), f RW (3 : Int8), f (RL RI) (1 :: 2 :: Nil), f (RP RI RS) (1, "a"), f (RM RF) (Just 2.5), f (RA RI) #[1; 2], f (RN RI RI) (\n -> n + 1))
 %%%
@@ -2775,7 +2775,7 @@ th r x u = 0
 tl : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn (List a)
 tl r x u = throw (x :: x :: Nil)
 st : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State String
-st RS x u = let _ = put x in stringByteLength (get ())
+st RS x u = let _ = put x in Std.String.byteLength (get ())
 st RF x u = let _ = put "f" in if x > 1.0 then 1 else 0
 st r x u = 2
 ye : {a : Type} -> Rep a -> (x : [] a) -> List a
@@ -2786,19 +2786,19 @@ sg RS x = Sg.Sg True x
 sg RI x = Sg.Sg False x
 sg r x = Sg.Sg False 9
 un : Sg -> Int
-un (Sg.Sg True s) = stringByteLength s
+un (Sg.Sg True s) = Std.String.byteLength s
 un (Sg.Sg False n) = n
 so : {a : Type} -> Rep a -> a -> Some
 so RS x = Some.Some RS x
 so r x = Some.Some (RL r) (x :: Nil)
 os : Some -> Int
-os (Some.Some RS s) = stringByteLength s
+os (Some.Some RS s) = Std.String.byteLength s
 os (Some.Some (RL r) xs) = 10 + len xs
 os s = 0
 app : {f : Bool -> Type} -> (b : Bool) -> (h : f b -> Int) -> f b -> Int
 app b h x = h x
 fa : {a : Type} -> Rep a -> a -> Int
-fa RS x = app {Of} True (\s -> stringByteLength s) x
+fa RS x = app {Of} True (\s -> Std.String.byteLength s) x
 fa RI x = app {Of} False (\n -> n + 1) x
 fa r x = 3
 all : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
@@ -2810,13 +2810,13 @@ use Std.Collections.Mut.Array (MArray, new, write, freeze)
 filled : (n : Int) -> MArray Int
 filled n = write (new n 1) 0 7
 gt : Int -> Array Int -> Int
-gt i xs = arrayGetOr 9 xs i
+gt i xs = Std.Collections.Array.getOr 9 xs i
 pu : {a : Type} -> Array a -> (a -> Array a)
-pu xs = arrayPush xs
+pu xs = Std.Collections.Array.push xs
 ap : {a b : Type} -> (a -> b) -> a -> b
 ap f x = f x
 ga : {a : Type} -> a -> (Array a -> Int -> a)
-ga d = arrayGetOr d
+ga d = Std.Collections.Array.getOr d
 st : {a : Type} -> Array a -> (Int -> a -> Array a)
-st xs = arraySet xs
-(arrayGet (freeze (filled 3)) 0 + arrayLen (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))
+st xs = Std.Collections.Array.replace xs
+(Std.Collections.Array.getOrAbort (freeze (filled 3)) 0 + Std.Collections.Array.length (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))

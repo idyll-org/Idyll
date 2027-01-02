@@ -20,6 +20,7 @@ use Syntax.Ctor (Fields)
 use Syntax.OpSig.*
 use Syntax.Use.*
 use Std.String as S
+use Std.Char as C
 
 -- `(a b c)`.
 sx : List String -> String
@@ -47,7 +48,7 @@ appendL (x :: rest) ys = x :: appendL rest ys
 -- ---------------------------------------------------------------------------
 
 hexDigit : Int -> String
-hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
+hexDigit d = S.slice "0123456789abcdef" d (d + 1)
 
 -- `n` in lower-case hexadecimal.
 @terminating
@@ -66,13 +67,13 @@ quoted s = "\"" ++ S.concatAll (quotedFrom s 0 0) ++ "\""
 -- written.
 quotedFrom : String -> Int -> Int -> List String ! Div
 quotedFrom s run i
-  | i >= stringByteLength s = stringSlice s run i :: Nil
+  | i >= S.byteLength s = S.slice s run i :: Nil
   | otherwise =
-    let b = stringByteAt s i
+    let b = S.byteOrStop s i
         esc = escapeByte b
     in if S.isEmpty esc
       then quotedFrom s run (i + 1)
-      else stringSlice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
+      else S.slice s run i :: esc :: quotedFrom s (i + 1) (i + 1)
 
 escapeByte : Int -> String
 escapeByte b
@@ -94,7 +95,7 @@ charText c
   | c == 92 = "\\\\"
   | c == 0 = "\\0"
   | c < 32 or c == 127 = "\\u{" ++ hex c ++ "}"
-  | otherwise = charString (charFromCode c)
+  | otherwise = C.toString (C.fromCode c)
 
 -- A character literal as `show_char` writes it.
 @pub

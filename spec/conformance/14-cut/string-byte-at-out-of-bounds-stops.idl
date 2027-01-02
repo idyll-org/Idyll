@@ -1,4 +1,7 @@
 -- spec: §14.9.7 stringByteAt, §14.11.2
 -- expect: stop
+
+use Std.String as S
+
 main : () -> () ! Eff
-main () = println (stringByteAt "é" 2)
+main () = println (S.byteOrStop "é" 2)

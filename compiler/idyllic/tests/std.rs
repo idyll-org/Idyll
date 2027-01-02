@@ -196,9 +196,9 @@ fn inclusive_ranges_of_arrays_and_vectors() {
     let r = "use Std.Collections.Vector as V\nuse Std.Collections.Array as A\n\n";
     assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 1 4)")), "#[1, 2, 3, 4]");
     assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 3 2)")), "#[]");
-    assert_eq!(value(&format!("{r}(arrayLen (A.rangeInclusive 0 0), arrayLen (A.rangeInclusive 0 (0 - 1)))")), "(1, 0)");
+    assert_eq!(value(&format!("{r}(Std.Collections.Array.length (A.rangeInclusive 0 0), Std.Collections.Array.length (A.rangeInclusive 0 (0 - 1)))")), "(1, 0)");
     // up to the largest `Int`, which nothing counts past
-    assert_eq!(value(&format!("{r}arrayLen (A.rangeInclusive 9223372036854775805 9223372036854775807)")), "3");
+    assert_eq!(value(&format!("{r}Std.Collections.Array.length (A.rangeInclusive 9223372036854775805 9223372036854775807)")), "3");
 }
 
 /// `Std.Collections.UnionFind`, persistent disjoint sets.
@@ -335,7 +335,7 @@ fn arrays() {
     // an index checked once, then used without failing
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 2 of\n  Just i -> at xs i\n  Nothing -> 0")), "30");
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 3 of\n  Just i -> at xs i\n  Nothing -> 0")), "0");
-    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (arrayLen xs)) -> at xs i) (indices xs)")), "#[10, 20, 30]");
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (Std.Collections.Array.length xs)) -> at xs i) (indices xs)")), "#[10, 20, 30]");
     // an index of one array is not one of another
     let other = format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nys : Array Int\nys = #[1;]\n\ncase checkIndex xs 2 of\n  Just i -> at ys i\n  Nothing -> 0");
     assert!(rejected(&other).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(&other));
@@ -343,24 +343,24 @@ fn arrays() {
 
 #[test]
 fn an_index_outside_an_array_aborts_and_proves_nothing() {
-    // the prelude's `arrayGet` checks, and aborts with the index and the
+    // `Array.getOrAbort` checks, and aborts with the index and the
     // length: an effect, which a handler can take
-    let out = pipeline::run("main : () -> () ! Eff\nmain () = println (arrayGet #[1; 2] 5)\n", &OPTS);
+    let out = pipeline::run("main : () -> () ! Eff\nmain () = println (Std.Collections.Array.getOrAbort #[1; 2] 5)\n", &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
-    assert_eq!(out.errors, "arrayGet: index 5 out of bounds (len 2)\n");
-    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = writeError m in 0 - 1\n"), "-1");
-    assert_eq!(value("arrayGet #[1; 2] 1"), "2");
+    assert_eq!(out.errors, "Array.getOrAbort: index 5 out of bounds (len 2)\n");
+    assert_eq!(value("handle Std.Collections.Array.getOrAbort #[1; 2] 5 with\n  abort m k -> let u = writeError m in 0 - 1\n"), "-1");
+    assert_eq!(value("Std.Collections.Array.getOrAbort #[1; 2] 1"), "2");
     // so a pure term cannot be made of it, and nothing false can be proved
     // by one that stops
-    let void = "data Void\n\nboom : Void\nboom = arrayGet (arrayFromList Nil) 0\n";
+    let void = "data Void\n\nboom : Void\nboom = Std.Collections.Array.getOrAbort (Std.Collections.Array.fromList Nil) 0\n";
     assert!(rejected(void).iter().any(|m| m.contains("effects not allowed")), "{:?}", rejected(void));
-    let typed = "data Void\n\nf : () -> Void\nf u = (arrayGet #[;] 0 : Void)\n\n1\n";
+    let typed = "data Void\n\nf : () -> Void\nf u = (Std.Collections.Array.getOrAbort #[;] 0 : Void)\n\n1\n";
     assert!(!rejected(typed).is_empty());
     // the pure read wants a proof, which no index outside the array has
-    let forged = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 (InBounds.InBounds So.Oh So.Oh)\n";
+    let forged = "data Void\n\nboom : Void\nboom = Std.Collections.Array.atProved (Std.Collections.Array.fromList Nil) 0 (InBounds.InBounds So.Oh So.Oh)\n";
     assert!(rejected(forged).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(forged));
-    let oh = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 So.Oh\n";
+    let oh = "data Void\n\nboom : Void\nboom = Std.Collections.Array.atProved (Std.Collections.Array.fromList Nil) 0 So.Oh\n";
     assert!(rejected(oh).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(oh));
     // nor can a program declare the native again, with a type of its own
     for ty in [
@@ -378,19 +378,19 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
 fn an_array_is_made_of_a_list_in_one_pass_over_it() {
     // a list that is not written out: counted, then each element written
     // into place once, whatever the elements are held as
-    let made = "made : {a : Type} -> List a -> Array a\nmade xs = arrayFromList xs\n\n";
-    assert_eq!(value_on_both(&format!("{made}arrayLen (made (Nil : List Int))")), "0");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "#[7]");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "#[1, 2, 3]");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "#[0.5, 1.5]");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "#[\"a\", \"b\"]");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "#[#[1], #[]]");
+    let made = "made : {a : Type} -> List a -> Array a\nmade xs = Std.Collections.Array.fromList xs\n\n";
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.length (made (Nil : List Int))")), "0");
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.toList (made (7 :: Nil))")), "#[7]");
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.toList (made (1 :: 2 :: 3 :: Nil))")), "#[1, 2, 3]");
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.toList (made (0.5 :: 1.5 :: Nil))")), "#[0.5, 1.5]");
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.toList (made (\"a\" :: \"b\" :: Nil))")), "#[\"a\", \"b\"]");
+    assert_eq!(value_on_both(&format!("{made}Std.Collections.Array.toList (made ((1 :: Nil) :: Nil :: Nil))")), "#[#[1], #[]]");
     // and a long one in a moment: pushed one element at a time onto a
     // persistent array, which Glade copies on each push, 300000 elements
     // took minutes
     let long = "build : (i : [] Int) -> (acc : List Int) -> List Int ! Div\n\
                 build i acc = if i >= 300000 then acc else build (i + 1) (i :: acc)\n\n\
-                let xs = arrayFromList (build 0 Nil) in arrayGet xs 0 + arrayGet xs 299999 + arrayLen xs\n";
+                let xs = Std.Collections.Array.fromList (build 0 Nil) in Std.Collections.Array.getOrAbort xs 0 + Std.Collections.Array.getOrAbort xs 299999 + Std.Collections.Array.length xs\n";
     assert_eq!(value_on_both(long), "599999");
 }
 
@@ -410,21 +410,21 @@ fn a_bounds_proof_is_written_out_where_the_numbers_are() {
 /// for its proof.
 #[test]
 fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
-    let part = "part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (arrayLen ys)) -> b)) -> b\n\
-                part ys d i f = case arrayIndex ys i of\n  Just ok -> f ok\n  Nothing -> d\n\n\
+    let part = "part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (Std.Collections.Array.length ys)) -> b)) -> b\n\
+                part ys d i f = case Std.Collections.Array.inBounds ys i of\n  Just ok -> f ok\n  Nothing -> d\n\n\
                 xs : Array Int\nxs = #[10; 20; 30]\n\n";
     // the native, given all but the proof
-    assert_eq!(value_on_both(&format!("{part}(part xs 0 2 (arrayAt xs 2), part xs 0 3 (arrayAt xs 3), part xs 0 (0 - 1) (arrayAt xs (0 - 1)))")), "(30, 0, 0)");
+    assert_eq!(value_on_both(&format!("{part}(part xs 0 2 (Std.Collections.Array.atProved xs 2), part xs 0 3 (Std.Collections.Array.atProved xs 3), part xs 0 (0 - 1) (Std.Collections.Array.atProved xs (0 - 1)))")), "(30, 0, 0)");
     // and held in a variable, on the way to one
-    let held = "v : Int -> Int\nv i = let f = arrayAt xs i in case arrayIndex xs i of\n  Just ok -> f ok\n  Nothing -> 0 - 1\n\n";
+    let held = "v : Int -> Int\nv i = let f = Std.Collections.Array.atProved xs i in case Std.Collections.Array.inBounds xs i of\n  Just ok -> f ok\n  Nothing -> 0 - 1\n\n";
     assert_eq!(value_on_both(&format!("{part}{held}(v 1, v 9)")), "(20, -1)");
     // a lambda of one
-    let lambda = "via : Int -> Int\nvia i = part xs 7 i (\\(ok : [0] InBounds i (arrayLen xs)) -> arrayAt xs i ok)\n\n";
+    let lambda = "via : Int -> Int\nvia i = part xs 7 i (\\(ok : [0] InBounds i (Std.Collections.Array.length xs)) -> Std.Collections.Array.atProved xs i ok)\n\n";
     assert_eq!(value_on_both(&format!("{part}{lambda}(via 1, via 3)")), "(20, 7)");
     // the element is whatever the array holds
     let floats = "fl : Array Float\nfl = #[1.5; 2.5]\n\nss : Array String\nss = #[\"a\"; \"bc\"]\n\n";
     assert_eq!(
-        value_on_both(&format!("{part}{floats}(part fl 0.0 1 (arrayAt fl 1), part fl 0.0 2 (arrayAt fl 2), part ss \"none\" 1 (arrayAt ss 1), part ss \"none\" 2 (arrayAt ss 2))")),
+        value_on_both(&format!("{part}{floats}(part fl 0.0 1 (Std.Collections.Array.atProved fl 1), part fl 0.0 2 (Std.Collections.Array.atProved fl 2), part ss \"none\" 1 (Std.Collections.Array.atProved ss 1), part ss \"none\" 2 (Std.Collections.Array.atProved ss 2))")),
         "(2.5, 0.0, \"bc\", \"none\")"
     );
     // anything else that needs a proof: a division, in a function or a
@@ -442,24 +442,24 @@ fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
 
 #[test]
 fn an_array_read_with_a_default_is_total_on_every_runtime() {
-    let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = arrayGetOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
-               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.getOr 3 xs (0 - 1))";
+    let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = Std.Collections.Array.getOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
+               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (Std.Collections.Array.getOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.getOr 3 xs (0 - 1))";
     assert_eq!(value_on_both(src), "(4, 5, 9, 9, 9, 495, 9, 3)");
 }
 
 #[test]
 fn the_pure_read_takes_a_proof_from_an_ordinary_comparison() {
-    // `arrayIndex` is the comparison a program makes anyway, `0 <= i` and
-    // `i < arrayLen xs`, and gives the proof in the branch where it holds
-    let get = "get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a\nget xs i = case arrayIndex xs i of\n  Just ok -> Just (arrayAt xs i ok)\n  Nothing -> Nothing\n\n";
+    // `Array.inBounds` is the comparison a program makes anyway, `0 <= i`
+    // and `i < Array.length xs`, and gives the proof in the branch where it holds
+    let get = "get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a\nget xs i = case Std.Collections.Array.inBounds xs i of\n  Just ok -> Just (Std.Collections.Array.atProved xs i ok)\n  Nothing -> Nothing\n\n";
     assert_eq!(value(&format!("{get}(get #[10; 20; 30] 2, get #[10; 20; 30] 3, get #[10; 20; 30] (0 - 1))")), "(Just 30, Nothing, Nothing)");
     // a sum in a loop, pure, with no `Abort`
-    let sum = "@terminating\nsumFrom : (xs : Array Int) -> (i : Int) -> (acc : Int) -> Int\nsumFrom xs i acc = case arrayIndex xs i of\n  Just ok -> sumFrom xs (i + 1) (acc + arrayAt xs i ok)\n  Nothing -> acc\n\n";
+    let sum = "@terminating\nsumFrom : (xs : Array Int) -> (i : Int) -> (acc : Int) -> Int\nsumFrom xs i acc = case Std.Collections.Array.inBounds xs i of\n  Just ok -> sumFrom xs (i + 1) (acc + Std.Collections.Array.atProved xs i ok)\n  Nothing -> acc\n\n";
     assert_eq!(value(&format!("{sum}sumFrom #[1; 2; 3; 4] 0 0")), "10");
     // the proof is for that array and that index: another's is refused
-    let index = "f : (xs : Array Int) -> (i : Int) -> Int\nf xs i = case arrayIndex xs i of\n  Just ok -> arrayAt xs (i + 1) ok\n  Nothing -> 0\n\n1\n";
+    let index = "f : (xs : Array Int) -> (i : Int) -> Int\nf xs i = case Std.Collections.Array.inBounds xs i of\n  Just ok -> Std.Collections.Array.atProved xs (i + 1) ok\n  Nothing -> 0\n\n1\n";
     assert!(rejected(index).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(index));
-    let array = "f : (xs : Array Int) -> (ys : Array Int) -> (i : Int) -> Int\nf xs ys i = case arrayIndex xs i of\n  Just ok -> arrayAt ys i ok\n  Nothing -> 0\n\n1\n";
+    let array = "f : (xs : Array Int) -> (ys : Array Int) -> (i : Int) -> Int\nf xs ys i = case Std.Collections.Array.inBounds xs i of\n  Just ok -> Std.Collections.Array.atProved ys i ok\n  Nothing -> 0\n\n1\n";
     assert!(rejected(array).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(array));
 }
 
@@ -500,7 +500,7 @@ fn mutable_arrays() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "Mut.Array.read: index 5 out of bounds\n"));
     assert!(!rejected("use Std.Collections.Mut.Array (marrayGet)\n\n1\n").is_empty());
-    let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (arrayFromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
+    let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (Std.Collections.Array.fromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
     assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
 
@@ -568,7 +568,7 @@ fn a_mutable_array_is_written_in_place() {
     let m = "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\n\
              fill : (m : MArray Int) -> (i : Int) -> MArray Int ! Div\n\
              fill m i = if i == 1000000 then m else fill (write m i i) (i + 1)\n\n";
-    assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
+    assert_eq!(value(&format!("{m}Std.Collections.Array.getOrAbort (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
 }
 
 /// `forEach` over each of Std's containers: `f` of every element, for what
@@ -706,12 +706,12 @@ fn either_sorting_and_comparing() {
 fn characters_are_their_own_type() {
     assert_eq!(value("'a'"), "'a'");
     assert_eq!(value("#['\\'', '\"', '\\n', 'é']"), "#['\\'', '\"', '\\n', 'é']");
-    assert_eq!(value("(charCode 'A', charFromCode 955)"), "(65, 'λ')");
+    assert_eq!(value("(Std.Char.code 'A', Std.Char.fromCode 955)"), "(65, 'λ')");
     // matched as literals are, by their code points
     let kind = "kind : (c : Char) -> String\nkind 'a' = \"a\"\nkind '\\n' = \"newline\"\nkind c = \"other\"\n\n";
     assert_eq!(value(&format!("{kind}(kind 'a', kind '\\n', kind 'z')")), "(\"a\", \"newline\", \"other\")");
     // and a code point that is no character stops the program
-    let out = pipeline::run("charFromCode 55296", &OPTS);
+    let out = pipeline::run("Std.Char.fromCode 55296", &OPTS);
     assert_eq!(out.evaluation, Some(Evaluation::Stopped("charFromCode: 55296 is not a Unicode scalar value".into())));
 }
 
@@ -844,7 +844,7 @@ const HASHED: &str = "use Std.Collections.HashMap (HashMap, HashMapBy)\nuse Std.
 #[test]
 fn an_array_is_a_key_as_a_list_is() {
     let src = "use Std.Collections.HashMap as HashMap\nuse Std.Hash (hash)\n\n\
-               (hash #[1; 2] == hash (arrayFromList (1 :: 2 :: Nil)), hash #[1; 2] == hash #[2; 1], \
+               (hash #[1; 2] == hash (Std.Collections.Array.fromList (1 :: 2 :: Nil)), hash #[1; 2] == hash #[2; 1], \
                HashMap.lookup #[\"a\"; \"b\"] (HashMap.fromList ((#[\"a\"; \"b\"], 1) :: (#[\"b\"; \"a\"], 2) :: Nil)))\n";
     assert_eq!(value(src), "(True, False, Just 1)");
 }
@@ -1034,11 +1034,11 @@ fn a_clock_of_ones_own_answers_the_time() {
 
 #[test]
 fn bytes_are_read_and_written() {
-    let src = "use Std.Bytes (bytesToHex, bytesToString, bytesFromHex, stringToBytes)\nuse Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
-               (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
-               Bytes.getU16LE b 0, Bytes.getU16BE b 0, bytesToHex (Bytes.setU32BE (stringToBytes \"abcd\") 0 305419896), \
+    let src = "use Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
+               (Bytes.toHex (Bytes.fromString \"hé!\"), Bytes.toString (Bytes.fromString \"hé\"), Bytes.fromHex \"0aFf\", Bytes.fromHex \"abc\", \
+               Bytes.getU16LE b 0, Bytes.getU16BE b 0, Bytes.toHex (Bytes.setU32BE (Bytes.fromString \"abcd\") 0 305419896), \
                Bytes.getOr (toUInt8 0) (Bytes.set b 0 511) 0, Bytes.get b 5, \
-               Bytes.getU64LE (Bytes.setU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (Bytes.setU16LE (stringToBytes \"ab\") 0 4660), \
+               Bytes.getU64LE (Bytes.setU64LE (Bytes.fromString \"12345678\") 0 (toUInt64 (0 - 1))) 0, Bytes.toHex (Bytes.setU16LE (Bytes.fromString \"ab\") 0 4660), \
                Bytes.length (Bytes.push b 4), Bytes.isEmpty Bytes.empty)\n";
     assert_eq!(
         value(src),
@@ -1056,7 +1056,7 @@ fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
                draw u = (nextInt (), secureToken 16)\n\n\
                same : (a : (Int, String)) -> (b : (Int, String)) -> (Bool, Bool)\n\
                same a b = case (a, b) of\n  ((n1, t1), (n2, t2)) -> (n1 == n2, t1 == t2)\n\n\
-               (arrayLen (secureBytes 16), arrayLen (secureBytes 0), stringByteLength (secureToken 16), secureToken 0, \
+               (Std.Collections.Array.length (secureBytes 16), Std.Collections.Array.length (secureBytes 0), Std.String.byteLength (secureToken 16), secureToken 0, \
                secureToken 16 == secureToken 16, secureInt () == secureInt (), \
                same (withSeed 42 draw) (withSeed 42 draw), \
                let n = secureBetween 10 20 in if n >= 10 then n < 20 else False, secureBetween 5 5, secureBetween 7 3, \
@@ -1068,7 +1068,7 @@ fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
 #[test]
 fn a_thread_draws_secure_bytes() {
     let src = "use Std.Thread as Thread\nuse Std.Random (secureToken)\n\n\
-               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (stringByteLength s, s == Thread.await t)\n";
+               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (Std.String.byteLength s, s == Thread.await t)\n";
     assert_eq!(value_on_both(src), "(16, True)");
 }
 
@@ -1076,9 +1076,9 @@ fn a_thread_draws_secure_bytes() {
 /// code that makes keys does to repeat itself.
 #[test]
 fn a_handler_of_entropy_answers_instead_of_the_system() {
-    let src = "use Std.Random (secureToken, secureInt, secureBetween)\nuse Std.Bytes (bytesFromHex, stringToBytes)\n\n\
+    let src = "use Std.Random (secureToken, secureInt, secureBetween)\n\n\
                answering : (hex : String) -> Array UInt8\n\
-               answering hex = case bytesFromHex hex of\n  Just b -> b\n  Nothing -> stringToBytes \"\"\n\n\
+               answering hex = case Std.Bytes.fromHex hex of\n  Just b -> b\n  Nothing -> Std.Bytes.fromString \"\"\n\n\
                (handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (answering \"0102\"),\n \
                handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"0102030405060708\"),\n \
                handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"ffffffffffffffff\"),\n \
@@ -1595,10 +1595,10 @@ fn a_linear_value_is_never_shared() {
     // an array of them is linear as they are: reading one twice would give
     // one array, written in place, two names
     let held = format!("{m}xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\n\n");
-    assert_eq!(linear(&format!("{held}f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)\nf ys = case arrayIndex ys 0 of\n  Just ok -> (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))\n  Nothing -> (#[;], #[;])\n\nf (xs 1)\n")), 1);
-    assert_eq!(linear(&format!("{held}let ys = xs 1 in (arrayToList ys, arrayToList ys)\n")), 1);
-    assert_eq!(value(&format!("{held}case arrayToList (xs 1) of\n  m :: rest -> freeze (write m 0 3)\n  Nil -> #[;]")), "#[3;]");
-    assert_eq!(value("let ys = #[#[1; 2]; #[3;]] in (arrayLen ys, arrayLen ys)"), "(2, 2)");
+    assert_eq!(linear(&format!("{held}f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)\nf ys = case Std.Collections.Array.inBounds ys 0 of\n  Just ok -> (freeze (write (Std.Collections.Array.atProved ys 0 ok) 0 1), freeze (Std.Collections.Array.atProved ys 0 ok))\n  Nothing -> (#[;], #[;])\n\nf (xs 1)\n")), 1);
+    assert_eq!(linear(&format!("{held}let ys = xs 1 in (Std.Collections.Array.toList ys, Std.Collections.Array.toList ys)\n")), 1);
+    assert_eq!(value(&format!("{held}case Std.Collections.Array.toList (xs 1) of\n  m :: rest -> freeze (write m 0 3)\n  Nil -> #[;]")), "#[3;]");
+    assert_eq!(value("let ys = #[#[1; 2]; #[3;]] in (Std.Collections.Array.length ys, Std.Collections.Array.length ys)"), "(2, 2)");
     // and what holds one many times over, and is no linear value itself,
     // is fine: a list of them, `Maybe` one, a pair
     assert_eq!(value(&format!("{m}case (Just (new 1 3), new 2 4 :: Nil) of\n  (Just a, b :: rest) -> (freeze a, freeze b)\n  other -> (#[0;], #[0;])")), "(#[3;], #[4; 4])");
@@ -2923,11 +2923,11 @@ fn a_stream_carries_what_is_written_to_it() {
                 \x20       let a = Net.writeText c \"hello\" in\n\
                 \x20       let b = Net.close c in\n\
                 \x20       let got = unwrapOr (Net.readText s 64) \"\" in\n\
-                \x20       let rest = unwrapOr (Net.read s 64) (Std.Bytes.stringToBytes \"?\") in\n\
+                \x20       let rest = unwrapOr (Net.read s 64) (Std.Bytes.fromString \"?\") in\n\
                 \x20       let x = Net.close s in\n\
                 \x20       let again = Net.close s in\n\
                 \x20       let y = Net.closeListener l in\n\
-                \x20       (got, arrayLen rest, Std.String.take peer 10)\n\n\
+                \x20       (got, Std.Collections.Array.length rest, Std.String.take peer 10)\n\n\
                 refused : () -> Bool ! Eff\n\
                 refused u = case Net.connect \"127.0.0.1\" 1 of\n\
                 \x20 Ok s -> let c = Net.close s in True\n\
@@ -3077,14 +3077,14 @@ fn bytes_and_what_a_file_is_and_where_the_program_is() {
     std::fs::create_dir_all(&dir).expect("a directory");
     let d = dir.display();
     let src = format!(
-        "use Std.Bytes (stringToBytes, bytesToHex)\n\n\
+        "\
          meta : Result String FileMeta -> (Bool, Bool, Int, Bool, Bool)\n\
          meta (Ok m) = (m.isFile, m.isDir, m.len, m.readonly, m.modified > 0)\n\
          meta (Err why) = (False, False, -1, False, False)\n\n\
          hex : Result String (Array UInt8) -> String\n\
-         hex (Ok b) = bytesToHex b\n\
+         hex (Ok b) = Std.Bytes.toHex b\n\
          hex (Err why) = why\n\n\
-         let w = writeBytes \"{d}/b.bin\" (stringToBytes \"\\0\\x01hi\\xff\") in (w, hex (readBytes \"{d}/b.bin\"), meta (metadata \"{d}/b.bin\"), meta (metadata \"{d}\"), meta (metadata \"{d}/nope\"), currentExe () == \"\")\n"
+         let w = writeBytes \"{d}/b.bin\" (Std.Bytes.fromString \"\\0\\x01hi\\xff\") in (w, hex (readBytes \"{d}/b.bin\"), meta (metadata \"{d}/b.bin\"), meta (metadata \"{d}\"), meta (metadata \"{d}/nope\"), currentExe () == \"\")\n"
     );
     assert_eq!(
         value_on_both(&src),
@@ -3223,40 +3223,36 @@ const PRELUDE: &str = "
     Element Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just
     List Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput
     Random Ref Rem Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread
-    Time abort appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex
-    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList charCode charFromCode charGe charGt
-    charLe charLt charString charsToString checkBounds conflictSignal copy createDir createDirAll
-    currentDir currentExe currentPid debug display envVar eprintln exists exit fail ffiAlloc
-    ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen ffiReadFloats
-    ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div float32Eq
-    float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
-    float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
-    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv holds int16Add int16Div
-    int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
+    Time abort appendString args argv conflictSignal copy createDir createDirAll currentDir currentExe
+    currentPid debug display envVar eprintln exists exit fail ffiAlloc ffiCall ffiFailure ffiFree
+    ffiOpen ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add
+    float32Div float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show
+    float32Sub float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt
+    floatMul floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv holds int16Add
+    int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
     int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
     int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
     int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
     intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
-    nextInt nextSeed now otherwise print println processStatus processStderr processStdout rawMode
-    readBytes readDir readExact readKey readLine readToString removeDir removeDirAll removeEnv
-    removeFile rename retrySignal secureBytes setEnv showInt sleep spawnCaptured spawnInherited
-    stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf stringLe stringLt
-    stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort tcpRead tcpTimeout
-    tcpWrite terminalSize tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64
-    toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq uint16FromInt uint16Ge
-    uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub uint16ToFloat uint16ToInt
-    uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le uint32Lt uint32Mod uint32Mul
-    uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div uint64Eq uint64FromInt uint64Ge
-    uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub uint64ToFloat uint64ToInt
-    uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show
-    uint8Sub uint8ToFloat uint8ToInt writeBytes writeError writeLine writeOutput writeString |>
+    nextInt nextSeed now otherwise print println rawMode readBytes readDir readExact readKey readLine
+    readToString removeDir removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv
+    showInt sleep spawnCaptured spawnInherited tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
+    tcpRead tcpTimeout tcpWrite terminalSize tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt
+    toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq
+    uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub
+    uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le
+    uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div
+    uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub
+    uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt
+    uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes writeError writeLine
+    writeOutput writeString |>
 ";
 
 /// The prelude's natives and operations take what they are given once, so
 /// that a linear program may hand them what it holds.
 #[test]
 fn the_preludes_operations_take_a_linear_argument() {
-    let src = "@linear\n\ntrait Holds (f : Type -> Type) where\n  items : f Int -> List Int\n\ninstance Holds Array where\n  items = \\xs -> arrayToList xs\n\n\
+    let src = "@linear\n\ntrait Holds (f : Type -> Type) where\n  items : f Int -> List Int\n\ninstance Holds Array where\n  items = \\xs -> Std.Collections.Array.toList xs\n\n\
                asked : (() -> Int ! Time) -> Int ! Time\nasked act = act ()\n\nlater : () -> Int ! Time\nlater u = now u\n\nonce : () -> Int ! Time\nonce () = asked now\n";
     let out = pipeline::check(src, &OPTS);
     assert!(!out.has_errors(), "{:#?}", out.diagnostics);

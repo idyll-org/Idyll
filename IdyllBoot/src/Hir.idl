@@ -449,7 +449,7 @@ orderedDump m after groups =
 dataAfterLines : List HData -> List Int -> List String ! Div
 dataAfterLines (d :: ds) (n :: ns) =
   let line = dataLine d
-  in (stringSlice line 0 (stringByteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
+  in (S.slice line 0 (S.byteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
 dataAfterLines ds ns = Nil
 
 groupLine : HGroup (HBind, Bool, Bool) -> String ! Div

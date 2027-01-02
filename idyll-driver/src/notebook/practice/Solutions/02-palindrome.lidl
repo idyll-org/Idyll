@@ -19,9 +19,10 @@ Reverse the string's characters, and see whether that gives the same list.
 
 ```idyll
 use Nat.*
+use Std.Collections.Array as Array
 use Std.Collections.List (reverse)
 use Std.Num.Nat as N
-use Std.String (chars, concat, repeat)
+use Std.String (chars, concat, repeat, toCharArray)
 
 slowIsPalindrome : String -> Bool
 slowIsPalindrome s = chars s == reverse (chars s)
@@ -61,15 +62,15 @@ it.)
 
 ```idyll
 isPalindrome : String -> Bool
-isPalindrome s = meet (N.fromInt (arrayLen cs / 2)) 0 (arrayLen cs - 1)
+isPalindrome s = meet (N.fromInt (Array.length cs / 2)) 0 (Array.length cs - 1)
   where
     cs : Array Char
-    cs = stringToChars s
+    cs = toCharArray s
 
     meet : Nat -> Int -> Int -> Bool
     meet Z i j = True
     meet (S pairs) i j
-      | arrayGetOr ' ' cs i != arrayGetOr ' ' cs j = False
+      | Array.getOr ' ' cs i != Array.getOr ' ' cs j = False
       | otherwise = meet pairs (i + 1) (j - 1)
 ```
 

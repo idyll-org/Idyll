@@ -83,20 +83,9 @@
   float32Lt, float32Show, float32ToFloat, float32Floor, floatToFloat32
   )
 
--- --- characters and strings --------------------------------------------------
-
-@pub use Std.Char (charCode, charFromCode, charLt, charGt, charLe, charGe)
-@pub use Std.String (
-  stringByteLength, stringByteAt, stringSlice, stringCompare, stringIndexOf, stringToChars,
-  charsToString, charString, stringLt, stringGt, stringLe, stringGe
-  )
-
 -- --- arrays, and proofs that an index is of one ------------------------------
 
-@pub use Std.Collections.Array (
-  Array, arrayLen, arrayAt, arrayIndex, arrayGet, arrayGetOr, arraySet, arrayPush, arrayPop,
-  arraySlice, arrayConcat, arrayFromList, arrayToList, InBounds, checkBounds
-  )
+@pub use Std.Collections.Array (Array, InBounds)
 @pub use Std.Dec (So, holds)
 
 -- What a literal, `#[a, b, c]`, can build besides a `List`.
@@ -108,10 +97,8 @@
 @pub use Std.Console (Console, Stdin, writeLine, print, println, eprintln)
 @pub use Std.Terminal (Terminal, TerminalEvent)
 @pub use Std.Fs (Fs, FileMeta, readDir)
-@pub use Std.Process (
-  Process, args, EnvVar, envVar, ProcessOutput, processStatus, processStdout, processStderr
-  )
-@pub use Std.Ffi (FfiArg, ffiArg, FfiAnswer, ffiAnswerInt, ffiAnswerFloat, ffiAnswerText)
+@pub use Std.Process (Process, args, EnvVar, envVar, ProcessOutput)
+@pub use Std.Ffi (FfiArg, FfiAnswer)
 @pub use Std.Net (Net)
 @pub use Std.Random (Random, Entropy)
 @pub use Std.Time (Time)

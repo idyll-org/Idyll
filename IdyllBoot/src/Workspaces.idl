@@ -14,6 +14,7 @@ use Manifests (Manifest, Dependency, DepSource, loadManifest, findManifest, stri
 use Manifests.DepSource.*
 use Std.String as S
 use Std.Collections.List as L
+use Std.Char as C
 
 -- A member: its name, its directory (canonical) and its manifest.
 @pub
@@ -52,8 +53,7 @@ isPattern p = S.contains "*" p or S.contains "?" p
 -- (any one).
 @pub
 wildcard : String -> String -> Bool ! Div
-wildcard pattern name =
-  matchChars (L.map charCode (S.chars pattern)) (L.map charCode (S.chars name))
+wildcard pattern name = matchChars (L.map C.code (S.chars pattern)) (L.map C.code (S.chars name))
 
 matchChars : List Int -> List Int -> Bool ! Div
 matchChars Nil n = L.isEmpty n
@@ -471,7 +471,7 @@ setAt (y :: ys) i x = y :: setAt ys (i - 1) x
 lastClose : String -> Int -> Int ! Div
 lastClose s i
   | i < 0 = -1
-  | stringByteAt s i == 93 = i
+  | S.byteOrStop s i == 93 = i
   | otherwise = lastClose s (i - 1)
 
 -- The white space a line starts with.

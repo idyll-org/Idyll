@@ -13,6 +13,7 @@
 
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
+use Std.Collections.Array as Array
 
 @pub
 data Buf a = Buf (Array a)
@@ -30,24 +31,24 @@ bufferFor slots = Buf #[;]
 -- How many slots have been pushed.
 @pub
 len : {a : Type} -> Buf a -> Int
-len (Buf xs) = arrayLen xs
+len (Buf xs) = Array.length xs
 
 -- Slot `i`, which must have been pushed (`d` where it was not).
 @pub
 at : {a : Type} -> a -> Buf a -> Int -> a
-at d (Buf xs) i = arrayGetOr d xs i
+at d (Buf xs) i = Array.getOr d xs i
 
 -- Write slot `i`, which must have been pushed.
 @pub
 put : {a : Type} -> Buf a -> Int -> a -> Buf a
 put (Buf xs) i x
-  | i < arrayLen xs = Buf (arraySet xs i x)
+  | i < Array.length xs = Buf (Array.replace xs i x)
   | otherwise = Buf xs
 
 -- `x` in the next slot. Its index is `len` before the push.
 @pub
 push : {a : Type} -> Buf a -> a -> Buf a
-push (Buf xs) x = Buf (arrayPush xs x)
+push (Buf xs) x = Buf (Array.push xs x)
 
 -- What has been pushed, as an `Array`.
 @pub
@@ -58,6 +59,6 @@ freeze (Buf xs) = xs
 @pub
 get : {a : Type} -> Buf a -> Int -> Maybe a
 get (Buf xs) i =
-  case arrayIndex xs i of
-    Just ok -> Just (arrayAt xs i ok)
+  case Array.inBounds xs i of
+    Just ok -> Just (Array.atProved xs i ok)
     Nothing -> Nothing

@@ -2,6 +2,7 @@
 -- Eratosthenes, in a mutable array changed in place.
 
 use Std.Collections.Mut.Array as M
+use Std.Collections.Array as Array
 
 limit : Int
 limit = 2000000
@@ -24,7 +25,7 @@ sumFrom : Array Bool -> Int -> Int -> Int ! Div
 sumFrom primes i acc =
   if i == limit
     then acc
-    else sumFrom primes (i + 1) (if arrayGetOr False primes i then acc + i else acc)
+    else sumFrom primes (i + 1) (if Array.getOr False primes i then acc + i else acc)
 
 answer : Int ! Div
 answer = sumFrom (M.freeze (sieve (M.new limit True) 2)) 2 0

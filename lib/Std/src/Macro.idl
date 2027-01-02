@@ -24,6 +24,7 @@ use Std.Elab (Data, Decl, Ctor, Param)
 use Std.Elab.Decl.*
 use Std.Elab.Param.*
 use Std.Elab as E
+use Std.Char as C
 
 -- Where a token was written: from one byte of the program to another, in the
 -- compiler's one address space for all its files. A token a macro makes up
@@ -174,13 +175,13 @@ escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
 
 escapeChar : Int -> Char -> String
 escapeChar q c
-  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ charString c
+  | k == q or (k == 92 or (q == 34 and k == 36)) = "\\" ++ C.toString c
   | k == 10 = "\\n"
   | k == 9 = "\\t"
   | k < 32 or k == 127 = "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
-  | otherwise = charString c
+  | otherwise = C.toString c
   where
-    k = charCode c
+    k = C.code c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)

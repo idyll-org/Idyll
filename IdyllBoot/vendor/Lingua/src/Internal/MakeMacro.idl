@@ -528,7 +528,7 @@ escapedChar : Char -> String
 escapedChar c
   | c == '"' = "\\\""
   | c == '\\' = "\\\\"
-  | otherwise = charString c
+  | otherwise = Std.Char.toString c
 
 -- A value as it was written: a choice's name by its type, or the caller's
 -- own tokens (`hole`).

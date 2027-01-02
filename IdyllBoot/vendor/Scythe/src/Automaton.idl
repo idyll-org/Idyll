@@ -43,10 +43,11 @@ use Std.Collections.HashMap (HashMap)
 use Std.String as S
 use Std.Sort (sort)
 use Std.Sort as Sort
-use Std.Bytes (stringToBytes, bytesToString)
 use Std.Bool (not)
 use Scythe.Regex (Re)
 use Scythe.Regex.Re.*
+use Std.Collections.Array as Array
+use Std.Bytes as B
 
 -- A nondeterministic automaton: for each state, the byte ranges it moves on
 -- and the states it reaches without reading anything.
@@ -83,7 +84,7 @@ dfaClasses (Dfa _ _ _ n) = n
 -- How many states the machine has: `accepts` has one entry each.
 @pub
 dfaStates : Dfa -> Int
-dfaStates d = arrayLen (dfaAccepts d)
+dfaStates d = Array.length (dfaAccepts d)
 
 -- --- a table, as text and back ---------------------------------------------------
 --
@@ -96,14 +97,15 @@ dfaStates d = arrayLen (dfaAccepts d)
 @pub
 readInts : String -> Array Int
 readInts s =
-  let bytes = stringToBytes s in V.toArray (readFrom bytes (arrayLen bytes) 0 V.empty 0 False False)
+  let bytes = B.fromString s
+  in V.toArray (readFrom bytes (Array.length bytes) 0 V.empty 0 False False)
 
 @terminating
 readFrom : Array UInt8 -> Int -> Int -> Vector Int -> Int -> Bool -> Bool -> Vector Int
 readFrom bytes n i out cur neg any
   | i >= n = if any then V.pushBack out (signed cur neg) else out
   | otherwise =
-    let b = toInt (arrayGetOr (toUInt8 0) bytes i)
+    let b = toInt (Array.getOr (toUInt8 0) bytes i)
     -- `,` ends a number, `-` opens a negative one, and anything else is a digit.
     in if b == 44
       then readFrom bytes n (i + 1) (V.pushBack out (signed cur neg)) 0 False False
@@ -117,14 +119,14 @@ signed cur neg
   | otherwise = cur
 
 -- The numbers in `s` as the bytes of a string: a table packed one byte to an
--- entry, where `readInts` spends a word on each. Read with `stringByteAt`,
+-- entry, where `readInts` spends a word on each. Read with `S.byteOrStop`,
 -- which is one load.
 --
 -- Every number has to be below 128. A string is UTF-8, and a byte above that
 -- on its own is not, so it would not survive the trip.
 @pub
 packBytes : String -> String
-packBytes s = bytesToString (V.toArray (V.map toUInt8 (V.fromArray (readInts s))))
+packBytes s = B.toString (V.toArray (V.map toUInt8 (V.fromArray (readInts s))))
 
 -- "there is no such state", in a transition table and in an accept table.
 @pub
@@ -626,7 +628,7 @@ columnKey trans wide states c =
 
 @pub
 bytesOf : String -> Array UInt8
-bytesOf input = stringToBytes input
+bytesOf input = B.fromString input
 
 -- A match packed into one word: where it ended and what it was.
 @pub
@@ -653,7 +655,7 @@ longest d input = longestFrom d (bytesOf input) 0
 @pub
 longestFrom : Dfa -> Array UInt8 -> Int -> (Int, Int)
 longestFrom (Dfa classOf trans accepts wide) bytes at =
-  let r = walkBytes classOf trans accepts wide bytes (arrayLen bytes) 0 at 0
+  let r = walkBytes classOf trans accepts wide bytes (Array.length bytes) 0 at 0
   in if r == 0 then (none, at) else (matchId r, matchEnd r)
 
 -- The longest match in `input` from byte `at`, packed: what a scanner calls,
@@ -662,7 +664,7 @@ longestFrom (Dfa classOf trans accepts wide) bytes at =
 @pub
 matchFrom : Dfa -> String -> Int -> Int
 matchFrom (Dfa classOf trans accepts wide) input at =
-  walk classOf trans accepts wide input (stringByteLength input) 0 at 0
+  walk classOf trans accepts wide input (S.byteLength input) 0 at 0
 
 -- The same, reading no byte at `end` or after it: the input as if it stopped
 -- there, without cutting it. `end` past the input is its end.
@@ -678,7 +680,7 @@ matchFromBefore (Dfa classOf trans accepts wide) input at end =
 @pub
 reachFrom : Dfa -> String -> Int -> Int
 reachFrom (Dfa classOf trans accepts wide) input at =
-  reachWalk classOf trans accepts wide input (stringByteLength input) 0 at 0 / 65536
+  reachWalk classOf trans accepts wide input (S.byteLength input) 0 at 0 / 65536
 
 -- The same, reading no byte at `end` or after it.
 @pub
@@ -690,18 +692,19 @@ reachFromBefore (Dfa classOf trans accepts wide) input at end =
 -- if that comes first.
 @pub
 bounded : String -> Int -> Int
-bounded input end = let n = stringByteLength input in if end < n then end else n
+bounded input end = let n = S.byteLength input in if end < n then end else n
 
 -- One state of the walk. The accept is read on entering a state, so the best
 -- match so far is always the last accepting state passed through.
 @terminating
 walk : Array Int -> Array Int -> Array Int -> Int -> String -> Int -> Int -> Int -> Int -> Int
 walk classOf trans accepts wide input n state i best =
-  let acc = arrayGetOr none accepts state
+  let acc = Array.getOr none accepts state
       best1 = if acc >= 0 then packMatch i acc else best
   in if i >= n
     then best1
-    else let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (stringByteAt input i))
+    else let to =
+               Array.getOr none trans (state * wide + Array.getOr 0 classOf (S.byteOrStop input i))
          in if to < 0 then best1 else walk classOf trans accepts wide input n to (i + 1) best1
 
 -- The walk `reachFrom` takes: as `walk`, but a state that does not accept
@@ -709,12 +712,13 @@ walk classOf trans accepts wide input n state i best =
 @terminating
 reachWalk : Array Int -> Array Int -> Array Int -> Int -> String -> Int -> Int -> Int -> Int -> Int
 reachWalk classOf trans accepts wide input n state i best =
-  let acc = arrayGetOr none accepts state
+  let acc = Array.getOr none accepts state
       here =
         if acc >= 0 then i * 65536 + acc + 1 else (if best % 65536 == 0 then i * 65536 else best)
   in if i >= n
     then here
-    else let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (stringByteAt input i))
+    else let to =
+               Array.getOr none trans (state * wide + Array.getOr 0 classOf (S.byteOrStop input i))
          in if to < 0 then here else reachWalk classOf trans accepts wide input n to (i + 1) here
 
 -- The same over bytes already in an array.
@@ -731,17 +735,17 @@ walkBytes
   -> Int
   -> Int
 walkBytes classOf trans accepts wide bytes n state i best =
-  let acc = arrayGetOr none accepts state
+  let acc = Array.getOr none accepts state
       best1 = if acc >= 0 then packMatch i acc else best
   in if i >= n
     then best1
     else let to =
-               arrayGetOr none trans (state * wide + arrayGetOr 0 classOf (toInt (arrayGetOr (toUInt8 0) bytes i)))
+               Array.getOr none trans (state * wide + Array.getOr 0 classOf (toInt (Array.getOr (toUInt8 0) bytes i)))
          in if to < 0 then best1 else walkBytes classOf trans accepts wide bytes n to (i + 1) best1
 
 -- Where `state` goes on reading `b`, or nothing.
 @pub
 next : Dfa -> Int -> Int -> Maybe Int
 next (Dfa classOf trans _ wide) state b =
-  let to = arrayGetOr none trans (state * wide + arrayGetOr 0 classOf b)
+  let to = Array.getOr none trans (state * wide + Array.getOr 0 classOf b)
   in if to < 0 then Nothing else Just to

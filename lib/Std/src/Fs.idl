@@ -4,6 +4,7 @@
 -- wants, which a `use` brings.
 
 use Std.Result (withDefault)
+use Std.Collections.Array as Array
 
 -- What `metadata` says of a path: whether it is a file, or a directory,
 -- its length in bytes, whether it may not be written, and when it was last
@@ -44,7 +45,7 @@ readDir : String -> Result String (List String) ! Fs
 readDir path =
   case listDir path of
     Err e -> Err e
-    Ok names -> Ok (arrayToList names)
+    Ok names -> Ok (Array.toList names)
 
 -- The file's text, or `fallback` if it cannot be read.
 @pub

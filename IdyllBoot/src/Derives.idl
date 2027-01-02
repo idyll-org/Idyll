@@ -558,8 +558,8 @@ raw dr fd t =
           Just (a, b) ->
             (case locate (Ref.get dr.drFiles) a of
               Just (f, at)
-                | b >= a and at + (b - a) <= stringByteLength f.sfText and boundary f.sfText at and boundary f.sfText (at + (b - a)) ->
-                  stringSlice f.sfText at (at + (b - a))
+                | b >= a and at + (b - a) <= S.byteLength f.sfText and boundary f.sfText at and boundary f.sfText (at + (b - a)) ->
+                  S.slice f.sfText at (at + (b - a))
                 | otherwise -> "_"
               Nothing -> "_")
           Nothing -> "_")

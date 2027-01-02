@@ -576,14 +576,14 @@ Before:
 
 ```idris
 vertices : {a : Type} -> Graph a -> List Int
-vertices g = g |> size |> below |> arrayToList
+vertices g = g |> size |> below |> A.toList
 ```
 
 After:
 
 ```idris
 vertices : {a : Type} -> Graph a -> List Int
-vertices = size >> below >> arrayToList
+vertices = size >> below >> A.toList
 ```
 
 The arguments before the last stay named, as the steps use them:

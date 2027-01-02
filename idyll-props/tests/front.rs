@@ -132,7 +132,7 @@ fn setting_a_changed_program_out_keeps_it() {
     assert!(kept.count() * 100 <= looked.count(), "{} of {} programs have an item kept as it was written", kept.count(), looked.count());
 }
 
-const LAMBDA: &str = "(f   (n    ) (\\s -> stringByteLength )      ( ) g   2.5 Float (  ), open go (Ex.Ex Float \n         (Obj.Obj 2.5 (\\x -> if x > 1.0 then 9 else 0))) go (Ex.Ex String (Obj.Obj \"abc\" (\\s ->  s))))";
+const LAMBDA: &str = "(f   (n    ) (\\s -> Std.String.byteLength )      ( ) g   2.5 Float (  ), open go (Ex.Ex Float \n         (Obj.Obj 2.5 (\\x -> if x > 1.0 then 9 else 0))) go (Ex.Ex String (Obj.Obj \"abc\" (\\s ->  s))))";
 
 #[test]
 #[ignore = "known bug: a line after the first of what the formatter keeps as it was written moves each time (the audit's FZ-7), and a `let` or a function is joined the second time"]

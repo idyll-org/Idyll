@@ -21,6 +21,7 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
 use Std.Bool (not)
+use Std.Bytes as B
 
 -- A piece of a declaration: a name, a mark, a string literal (its contents,
 -- unescaped), or what is inside a pair of parentheses.
@@ -29,7 +30,6 @@ use Std.Bool (not)
 data TokenTree = Word String | Punct String | Str String | Group (Vector TokenTree)
 
 use TokenTree.*
-use Std.Bytes (bytesToString, stringToBytes)
 
 -- --- looking at token trees ----------------------------------------------------
 
@@ -80,13 +80,13 @@ splitStep sep (done, current) t
 @pub
 tokenize : String -> Result String (Vector TokenTree)
 tokenize source =
-  case trees source (stringByteLength source) 0 V.empty of
+  case trees source (S.byteLength source) 0 V.empty of
     Err e -> Err e
-    Ok (ts, at) -> if at < stringByteLength source then Err "a `)` with no `(` before it" else Ok ts
+    Ok (ts, at) -> if at < S.byteLength source then Err "a `)` with no `(` before it" else Ok ts
 
 byteOf : String -> Int -> Int
 byteOf s i
-  | i >= 0 and i < stringByteLength s = stringByteAt s i
+  | i >= 0 and i < S.byteLength s = S.byteOrStop s i
   | otherwise = 0 - 1
 
 isWordStart : Int -> Bool
@@ -117,9 +117,8 @@ trees s n at sofar
       Err e -> Err e
       Ok (bytes, after) -> trees s n after (V.pushBack sofar (Str (bytesText bytes)))
   | isWordStart b or isDigit b =
-    let e = wordEnd s n at in trees s n e (V.pushBack sofar (Word (stringSlice s at e)))
-  | otherwise =
-    let e = at + charWidth b in trees s n e (V.pushBack sofar (Punct (stringSlice s at e)))
+    let e = wordEnd s n at in trees s n e (V.pushBack sofar (Word (S.slice s at e)))
+  | otherwise = let e = at + charWidth b in trees s n e (V.pushBack sofar (Punct (S.slice s at e)))
   where
     b = byteOf s at
 
@@ -146,7 +145,7 @@ bytesText : Vector Int -> String
 bytesText bytes = bytesToStringV (V.map toUInt8 bytes)
 
 bytesToStringV : Vector UInt8 -> String
-bytesToStringV v = bytesToString (V.toArray v)
+bytesToStringV v = B.toString (V.toArray v)
 
 -- A string literal's bytes, after its opening quote: answers them, unescaped,
 -- and where the literal ended.
@@ -312,7 +311,7 @@ attributeInt ts name =
           Just inner ->
             case V.toList inner of
               (Word w :: Nil) ->
-                if V.all isDigit (V.map toInt (V.fromArray (stringToBytes w)))
+                if V.all isDigit (V.map toInt (V.fromArray (B.fromString w)))
                   then Just (digitsValue w)
                   else acc
               _ -> acc
@@ -322,7 +321,7 @@ attributeInt ts name =
     (V.range 1 (V.len ts))
 
 digitsValue : String -> Int
-digitsValue w = w |> stringToBytes |> V.fromArray |> V.foldl (\acc b -> acc * 10 + (toInt b - 48)) 0
+digitsValue w = w |> B.fromString |> V.fromArray |> V.foldl (\acc b -> acc * 10 + (toInt b - 48)) 0
 
 -- The string inside `( "…" )`.
 literalIn : TokenTree -> Maybe String

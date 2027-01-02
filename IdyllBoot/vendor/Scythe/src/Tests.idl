@@ -12,6 +12,7 @@ use Scythe.Automaton (Dfa, compile, overlaps, longest, next, readInts, dfaClassO
 use Scythe.Automaton.Dfa.*
 use Scythe.Scan (Lexed, Error, scan, token, start, stop)
 use Scythe.Scan.Error.*
+use Std.Collections.Array as Array
 
 -- --- Regex -----------------------------------------------------------------------
 
@@ -174,8 +175,8 @@ bytesNoPatternTellsApartShareAColumn u =
 theClassTableCoversEveryByte : () -> () ! Test
 theClassTableCoversEveryByte u =
   let d = dfaOf #[(0, "[a-z]+")]
-      _ = assertEq (arrayLen (dfaClassOf d)) 256 "one entry per byte"
-  in assertEq (arrayLen (dfaTrans d)) (dfaStates d * dfaClasses d) "states by classes"
+      _ = assertEq (Array.length (dfaClassOf d)) 256 "one entry per byte"
+  in assertEq (Array.length (dfaTrans d)) (dfaStates d * dfaClasses d) "states by classes"
 
 @test
 aRunIsReadByTheFastLoop : () -> () ! Test
@@ -351,7 +352,7 @@ textOf id text = text
 aScanIsEveryTokenInOrder : () -> () ! Test
 aScanIsEveryTokenInOrder u =
   let d = dfaOf #[(0, "[0-9]+"), (1, "\\+"), (2, " +")]
-      out = scan d (arrayFromList #[2]) pairOf "1 + 23"
+      out = scan d (Array.fromList #[2]) pairOf "1 + 23"
   in assertEq (V.map tokenOf (unwrapTokens out)) (vec #[
     (0, "1"),
     (1, "+"),
@@ -362,13 +363,13 @@ aScanIsEveryTokenInOrder u =
 whatMatchesNothingIsAnError : () -> () ! Test
 whatMatchesNothingIsAnError u =
   let d = dfaOf #[(0, "[0-9]+")]
-  in assertEq (scan d (arrayFromList Nil) idOf "1?") (Err (Unexpected 1)) "the `?`"
+  in assertEq (scan d (Array.fromList Nil) idOf "1?") (Err (Unexpected 1)) "the `?`"
 
 @test
 aTokenKnowsWhereItWas : () -> () ! Test
 aTokenKnowsWhereItWas u =
   let d = dfaOf #[(0, "[0-9]+"), (1, " +")]
-      out = unwrapTokens (scan d (arrayFromList #[1]) textOf "12 345")
+      out = unwrapTokens (scan d (Array.fromList #[1]) textOf "12 345")
       _ = assertEq (V.map start out) (vec #[0, 3]) "where each began"
   in assertEq (V.map stop out) (vec #[2, 6]) "and where each ended"
 
@@ -376,7 +377,7 @@ aTokenKnowsWhereItWas u =
 anEmptyInputIsNoTokens : () -> () ! Test
 anEmptyInputIsNoTokens u =
   let d = dfaOf #[(0, "[0-9]+")]
-  in assertEq (scan d (arrayFromList Nil) idOf "") (Ok V.empty) "nothing"
+  in assertEq (scan d (Array.fromList Nil) idOf "") (Ok V.empty) "nothing"
 
 @test
 theTextIsTheBytesThatMatched : () -> () ! Test
@@ -384,5 +385,5 @@ theTextIsTheBytesThatMatched u =
   -- The slice comes out of the string where it is, so a token late in a long
   -- input costs no more than an early one.
   let d = dfaOf #[(0, "[a-z]+"), (1, " +")]
-      out = unwrapTokens (scan d (arrayFromList #[1]) textOf "alpha beta gamma")
+      out = unwrapTokens (scan d (Array.fromList #[1]) textOf "alpha beta gamma")
   in assertEq (V.map token out) (vec #["alpha", "beta", "gamma"]) "each one's own bytes"

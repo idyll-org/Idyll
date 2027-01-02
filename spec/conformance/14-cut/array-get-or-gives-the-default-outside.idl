@@ -1,6 +1,8 @@
 -- spec: §14.9.9 arrayGetOr
 -- expect: value (2, 0, 0) : (Int, Int, Int)
-xs : Array Int
-xs = arrayFromList (1 :: 2 :: 3 :: Nil)
+use Std.Collections.Array as Array
 
-(arrayGetOr 0 xs 1, arrayGetOr 0 xs 3, arrayGetOr 0 xs (0 - 1))
+xs : Array Int
+xs = Array.fromList (1 :: 2 :: 3 :: Nil)
+
+(Array.getOr 0 xs 1, Array.getOr 0 xs 3, Array.getOr 0 xs (0 - 1))

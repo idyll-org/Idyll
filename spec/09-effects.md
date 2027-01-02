@@ -532,8 +532,8 @@ Nothing with effects gets into a type. A type is checked by computing it,
 so a type with `Div` might never finish being checked, and a type with any
 other effect would not be the same type twice. "Pure" also means "cannot
 fail": a term that stops the program would be, to the types, a value of any
-type, so what can fail at run time has an effect that says so (`arrayGet :
-.. ! Abort`).
+type, so what can fail at run time has an effect that says so
+(`Std.Collections.Array.getOrAbort : .. ! Abort`).
 
 $$
 \dfrac{\Gamma \vdash A : \mathsf{Type}_\ell \mathbin{!} \varepsilon \qquad \varepsilon \not\equiv \{\}}

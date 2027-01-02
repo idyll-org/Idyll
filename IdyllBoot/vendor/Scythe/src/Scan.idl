@@ -9,7 +9,7 @@
 -- Two things logos does are done here as well:
 --
 -- * **the input is read where it is.** logos scans a `&[u8]` and indexes it;
---   an Idyll string is bytes already, and `stringByteAt` is one load, so the
+--   an Idyll string is bytes already, and `S.byteOrStop` is one load, so the
 --   string is never taken apart into an array at all.
 -- * **the text is cut only when somebody wants it.** logos's `Lexer::slice`
 --   is called from a token's callback, so a token nobody asks about never
@@ -20,6 +20,8 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Yield (Yield, yield)
 use Scythe.Automaton (Dfa, matchFrom, matchId, matchEnd)
+use Std.Collections.Array as Array
+use Std.String as S
 
 -- A token and where it was found, in bytes.
 @pub
@@ -61,7 +63,7 @@ scan
   -> (Int -> String -> a)
   -> String
   -> Result Error (Vector (Lexed a))
-scan d skip make input = scanFrom d skip make input (stringByteLength input) 0 V.empty
+scan d skip make input = scanFrom d skip make input (S.byteLength input) 0 V.empty
 
 @terminating
 scanFrom
@@ -87,7 +89,7 @@ scanFrom d skip make input n at sofar
       else if skipped skip id 0
         then scanFrom d skip make input n upto sofar
         -- The only place the text is cut, and only for a token that is kept.
-        else scanFrom d skip make input n upto (V.pushBack sofar (Lexed (make id (stringSlice input at upto)) at upto))
+        else scanFrom d skip make input n upto (V.pushBack sofar (Lexed (make id (S.slice input at upto)) at upto))
 
 -- The tokens of `input` one at a time, into `f acc token start stop`, without
 -- keeping them: logos's `Lexer`, which is an iterator, rather than a list
@@ -103,7 +105,7 @@ foldScan
   -> b
   -> String
   -> Result Error b
-foldScan d skip make f acc input = foldFrom d skip make f (stringByteLength input) input 0 acc
+foldScan d skip make f acc input = foldFrom d skip make f (S.byteLength input) input 0 acc
 
 @terminating
 foldFrom
@@ -127,15 +129,15 @@ foldFrom d skip make f n input at acc
       then Err (Unexpected at)
       else if skipped skip id 0
         then foldFrom d skip make f n input upto acc
-        else foldFrom d skip make f n input upto (f acc (make id (stringSlice input at upto)) at upto)
+        else foldFrom d skip make f n input upto (f acc (make id (S.slice input at upto)) at upto)
 
 -- Whether `id` is one of the numbers to drop. There are a handful of these at
 -- most -- one per skipped pattern -- so a walk over them beats anything cleverer.
 @terminating
 skipped : Array Int -> Int -> Int -> Bool
 skipped skip id i
-  | i >= arrayLen skip = False
-  | arrayGetOr (0 - 1) skip i == id = True
+  | i >= Array.length skip = False
+  | Array.getOr (0 - 1) skip i == id = True
   | otherwise = skipped skip id (i + 1)
 
 -- --- what a generated lexer calls ----------------------------------------------

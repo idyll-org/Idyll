@@ -667,7 +667,7 @@ fn what_uses_a_definition_with_effects_has_them() {
     // a definition that is no function runs once, before what uses it, and
     // may never have a value: so its effects are part of its type, worked
     // out where it has no signature...
-    let boom = "data Void\n\nboom = (arrayGet #[;] 0 : Void)\n\n";
+    let boom = "data Void\n\nboom = (Std.Collections.Array.getOrAbort #[;] 0 : Void)\n\n";
     let shown = |src: &str, name: &str| {
         let out = accepts(src);
         out.decls.iter().find(|(x, _)| x == name).unwrap_or_else(|| panic!("no {name}")).1.clone()
@@ -800,7 +800,7 @@ fn exit_and_a_failed_test_end_the_program() {
     assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
     // a U+001F of the program's own is kept, and is not taken for an exit
     let out = accepts(
-        "main () = let u = writeOutput (\"a\" ++ charString (charFromCode 31) ++ \"b\\n\") in let x = 10 / (arrayLen (argv ()) * 0) in writeLine (showInt x)\n",
+        "main () = let u = writeOutput (\"a\" ++ Std.Char.toString (Std.Char.fromCode 31) ++ \"b\\n\") in let x = 10 / (Std.Collections.Array.length (argv ()) * 0) in writeLine (showInt x)\n",
     );
     assert_eq!(out.printed, "a\u{1f}b\n");
     assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(_))), "{:?}", out.evaluation);
@@ -1061,13 +1061,13 @@ fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     // fine, and so is a use of it that says the same
     let src = format!(
         "{state}{run}user : (g : () -> Int ! {{St String | r}}) -> Int ! r\nuser g = runSt \"abc\" g\n\n\
-         runSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))"
+         runSt 40 (\\u -> let n = get () in user (\\v -> Std.String.byteLength (get ()) + n - 1))"
     );
     assert_eq!(value(&src), "42 : Int");
     // a use of it that says nothing of its own row variable may be given
     // one with a St in it
     rejects(
-        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n"),
+        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> Std.String.byteLength (get ()) + g ())\n"),
         &["nothing says r has no St in it: this puts r beside St, and a row has one St at most"],
     );
     // and a row given for one that is beside a St of another type is that
@@ -1075,7 +1075,7 @@ fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     let twice = "a row has one St at most: this has both St Int and St String, and a handler of either would answer the operations of both";
     rejects(
         &format!(
-            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = stringByteLength (get ()) + h ()\n\n\
+            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = Std.String.byteLength (get ()) + h ()\n\n\
              outer : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n"
         ),
         &[twice, twice],
@@ -1095,7 +1095,7 @@ fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
                  readToString p k -> k (if readable p then readToString p else Err (p ++ \" refused\"))\n  \
                  readBytes p k -> k (if readable p then readBytes p else Err p)\n  \
                  writeString p t k -> k (writeString p t)\n  \
-                 writeBytes p bs k -> k (if arrayLen bs == 0 then Ok () else writeBytes p bs)\n  \
+                 writeBytes p bs k -> k (if Std.Collections.Array.length bs == 0 then Ok () else writeBytes p bs)\n  \
                  appendString p t k -> k (appendString p t)\n  \
                  removeFile p k -> k (removeFile p)\n  \
                  createDir p k -> k (createDir p)\n  \

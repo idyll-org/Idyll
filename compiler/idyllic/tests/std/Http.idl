@@ -13,8 +13,8 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
 use Std.Maybe as M
-use Std.Bytes (stringToBytes, bytesToString)
 use Std.Bytes as Bytes
+use Std.Char as C
 
 -- --- checking ------------------------------------------------------------------
 
@@ -352,7 +352,7 @@ aHeaderLineThatIsNotOneIsRefused u =
     same (statusFor "POST / HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello") (400, True) "a space before the colon"
       :: same (statusFor "GET / HTTP/1.1\r\nX-A: a\r\n b\r\n\r\n") (400, True) "a line folded onto the one before"
       :: same (statusFor "POST / HTTP/1.1\r\nX-A: a\nContent-Length: 5\r\n\r\nhello") (400, True) "a bare line feed"
-      :: same (statusFor ("GET / HTTP/1.1\r\nX-A: a" ++ S.fromChars (charFromCode 127 :: Nil) ++ "b\r\n\r\n")) (400, True) "a delete"
+      :: same (statusFor ("GET / HTTP/1.1\r\nX-A: a" ++ S.fromChars (C.fromCode 127 :: Nil) ++ "b\r\n\r\n")) (400, True) "a delete"
       :: same (statusFor "GET / HTTP/2.0\r\n\r\n") (505, True) "another version"
       :: Nil)
 
@@ -424,7 +424,7 @@ writesRefused u =
       let w = writeResponse c splitHeader False
       in let v = writeResponse c (withHeader "X:Y" "z" (text 200 "hi")) False
       in let vt =
-               writeResponse c (withHeader "X" (S.fromChars (charFromCode 11 :: Nil)) (text 200 "")) False
+               writeResponse c (withHeader "X" (S.fromChars (C.fromCode 11 :: Nil)) (text 200 "")) False
       in let st = writeResponse c (text 600 "hi") False
       in let x = Net.close c
       in let y = Net.closeListener l
@@ -452,7 +452,7 @@ framingGiven =
   Http.Response.Response
     200
     (pairs (("Content-Length", "999") :: ("Transfer-Encoding", "chunked") :: ("Connection", "keep-alive, X-Hop") :: ("X-Hop", "1") :: ("Upgrade", "h2c") :: ("Proxy-Authenticate", "Basic") :: ("X-Kept", "yes") :: Nil))
-    (stringToBytes "hello")
+    (Bytes.fromString "hello")
 
 framingSeen
    : (got : (Result String Response, Bool))
@@ -493,7 +493,7 @@ statusAndText r = (r.status, bodyText r)
 noBodyAnswersAHead : () -> List String ! Eff
 noBodyAnswersAHead u =
   let head = rawAnswer (hosted "HEAD /h HTTP/1.1\r\nConnection: close\r\n\r\n")
-  in let empty = Http.Response.Response 204 V.empty (stringToBytes "ignored")
+  in let empty = Http.Response.Response 204 V.empty (Bytes.fromString "ignored")
   in let b =
            same (statusLengthAfter (served defaultLimits (\(r : Request) ->
              empty) (hosted "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))) (Just (204, Nothing, True)) "204"
@@ -623,7 +623,7 @@ servedOnAThread handler headers =
 aClientsHeadersAreItsOwnOrInPlaceOfThem : () -> List String ! Eff
 aClientsHeadersAreItsOwnOrInPlaceOfThem u =
   all (
-    same (errorOf (request "POST" "http://127.0.0.1:1/" (pairs (("content-length", "3") :: Nil)) (stringToBytes "abc"))) "`content-length` is the client's to say, not a header to give it" "a length"
+    same (errorOf (request "POST" "http://127.0.0.1:1/" (pairs (("content-length", "3") :: Nil)) (Bytes.fromString "abc"))) "`content-length` is the client's to say, not a header to give it" "a length"
       :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Transfer-Encoding", "chunked") :: Nil)) Bytes.empty)) "`Transfer-Encoding` is the client's to say, not a header to give it" "an encoding"
       :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a") :: ("host", "b") :: Nil)) Bytes.empty)) "two Host headers" "two hosts"
       :: same (M.map bodyText (resultMaybe (servedOnAThread hostsAndAgents (pairs (("Host", "h.example") :: ("User-Agent", "mine") :: Nil))))) (Just "h.example,mine") "in place of the client's"
@@ -639,8 +639,8 @@ aHandlersInterimStatusIsNoAnswer u =
 
 aClientWantsAStatusAndNoChunksFromHttp10 : () -> List String ! Eff
 aClientWantsAStatusAndNoChunksFromHttp10 u =
-  let turn = S.fromChars (charFromCode 8238 :: Nil)
-  in let c1 = S.fromChars (charFromCode 133 :: Nil)
+  let turn = S.fromChars (C.fromCode 8238 :: Nil)
+  in let c1 = S.fromChars (C.fromCode 133 :: Nil)
   in all (
     holds (refusedResponse "HTTP/1.1 600 Beyond\r\n\r\n") "600"
       :: holds (refusedResponse "HTTP/1.1 099 Below\r\n\r\n") "099"

@@ -4,6 +4,6 @@
 use Std.Collections.Array as A
 
 codes : String -> Array Int
-codes s = A.map charCode (stringToChars s)
+codes s = A.map Std.Char.code (Std.String.toCharArray s)
 
 codes "\n\r\t\0\a\b\f\v\\\'\"\$\x41\u00e9\u{1F600}\U0001F600"

@@ -1386,7 +1386,7 @@ that thread, §14.14.1):
 | `charFromCode` of a non-scalar | `charFromCode: 55296 is not a Unicode scalar value` |
 | `floor` of NaN or ±∞ | `` `floor` of a non-finite Float: NaN `` |
 | `compact` of something mutable or a function; a `Ref`, mutable array or continuation passed to another thread or stored in a `TVar` | `thread: cannot pass a Ref to another thread; threads share only immutable data` |
-| `abort` (and so `Std.Exn.abort` unhandled, an index read through the prelude's `arrayGet`) | the message given |
+| `abort` (and so `Std.Exn.abort` unhandled, an index read through `Std.Collections.Array.getOrAbort`) | the message given |
 | `Test.fail` | the message given |
 | a deadlock: every thread waits and none can wake another | `deadlock: every thread is waiting on a channel or a thread that will never answer` |
 | a cancelled thread's next operation (in that thread) | `cancelled` |

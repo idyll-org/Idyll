@@ -40,6 +40,7 @@ use Std.Sort as Sort
 use Std.Num.Int (compare)
 use Std.Ordering (Ordering)
 use Std.Tuple (fst, snd)
+use Std.Collections.Array as Array
 
 -- A query found in a text: how well, and which characters of the text its
 -- letters are, in order.
@@ -90,7 +91,7 @@ never = 0 - 1000000
 found : String -> String -> Maybe Found
 found query text =
   let words = L.filter (\w -> not (S.isEmpty w)) (S.split " " query)
-      cs = stringToChars text
+      cs = S.toCharArray text
   in L.foldl (\acc w -> addWord cs acc w) (Just (Found 0 V.empty)) words
 
 -- One more word of a query, found in the text's characters `cs`, added to
@@ -100,7 +101,7 @@ addWord cs acc w =
   case acc of
     Nothing -> Nothing
     Just (Found total ps) ->
-      case foundWord (stringToChars w) cs of
+      case foundWord (S.toCharArray w) cs of
         Just (Found s qs) -> Just (Found (total + s) (merged ps qs))
         Nothing -> Nothing
 
@@ -126,15 +127,15 @@ same q t = q == t or (C.isLower q and C.toLower t == q)
 
 -- The character at `i`, where `i` is known to be one of `cs`'s.
 charAt : Array Char -> Int -> Char
-charAt cs i = arrayGetOr ' ' cs i
+charAt cs i = Array.getOr ' ' cs i
 
 -- Whether the letters of `q` are in `t` in order at all: what most texts are
 -- told apart by, before anything is scored.
 @terminating
 within : Array Char -> Array Char -> Int -> Int -> Bool
 within q t i j
-  | i >= arrayLen q = True
-  | j >= arrayLen t = False
+  | i >= Array.length q = True
+  | j >= Array.length t = False
   | same (charAt q i) (charAt t j) = within q t (i + 1) (j + 1)
   | otherwise = within q t i (j + 1)
 
@@ -171,8 +172,8 @@ foundWord q t
           then Nothing
           else Just (Found (V.getOr never lastRow last) (wayBack from (m - 1) last V.empty))
   where
-    m = arrayLen q
-    n = arrayLen t
+    m = Array.length q
+    n = Array.length t
 
 -- The rows from `i` on, each made from the one before it.
 @terminating

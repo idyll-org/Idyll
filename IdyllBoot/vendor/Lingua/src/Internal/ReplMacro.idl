@@ -255,7 +255,7 @@ escaped c
   | c == '"' = "\\\""
   | c == '\\' = "\\\\"
   | c == '$' = "\\$"
-  | otherwise = charString c
+  | otherwise = Std.Char.toString c
 
 -- What feature `k` was given, if it was.
 given : Vector ReplFeature -> String -> Maybe String
