@@ -58,13 +58,13 @@ fn a_program_with_a_goal_for_a_proof_is_not_run() {
     assert_eq!(out.evaluation, None);
 }
 
-/// Nor is a package with one, as a dependency or not.
+/// Nor is a package with one lowered, as a dependency or not.
 #[test]
 fn a_package_with_a_goal_does_not_compile() {
     let lib = PackageSource::single("Lib", "Lib.idl", "@pub\nlemma : Int -> Int\nlemma n = ?todo\n");
     let out = pipeline::compile_package(&lib, &OPTIONS);
     assert!(out.has_errors(), "{:#?}", out.diagnostics);
-    assert!(out.checked.and_then(|c| c.compiled).is_none());
+    assert!(out.cut.is_none());
 }
 
 #[test]

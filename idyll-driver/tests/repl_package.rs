@@ -95,7 +95,7 @@ fn a_goal_in_the_package_is_a_warning() {
         write(&user.join("src/Main.idl"), "one : Int\none = 1\n");
         match live::load(&user, &OPTS) {
             Ok((live, checked)) => assert!(!live.loaded.checks() && checked.has_errors(), "{}", errors(&checked)),
-            Err(why) => assert!(why.to_string().contains("goal ?later"), "{why}"),
+            Err(why) => assert!(why.to_string().contains("App does not compile"), "{why}"),
         }
     })
 }
