@@ -1756,7 +1756,7 @@ fn a_macro_that_never_ends_holds_up_no_answer() {
     std::fs::write(app.join("Mac/Idyll.toml"), "[package]\nname = \"Mac\"\nversion = \"0.1.0\"\n").unwrap();
     let mac = "use Std.Macro (TokenTree, Expand)\n\n@terminating\nspin : Int -> Int\nspin n = spin (n + 1)\n\n@pub\nloop : List TokenTree -> List TokenTree ! Expand\nloop ts = if spin 0 == 0 then ts else ts\n";
     std::fs::write(app.join("Mac/src/Lib.idl"), mac).unwrap();
-    let main = "use Mac (loop)\n\nloop! { limit }\n\ndouble : Int -> Int\ndouble n = n * limit\n\nmain : () -> () ! Eff\nmain () = printInt (double 3)\n";
+    let main = "use Mac (loop)\n\nloop! { limit }\n\ndouble : Int -> Int\ndouble n = n * limit\n\nmain : () -> () ! Eff\nmain () = println (double 3)\n";
     let file = app.join("src/Main.idl");
     std::fs::write(&file, main).unwrap();
     let uri = uri(&file);
