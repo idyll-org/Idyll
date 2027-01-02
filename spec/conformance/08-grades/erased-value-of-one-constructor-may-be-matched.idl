@@ -1,0 +1,10 @@
+-- spec: §8.5.5 G-CaseErased
+-- expect: value 1
+data One = Only Int
+
+use One.*
+
+f : (t : [0] One) -> Int
+f (Only n) = 1
+
+f (Only 3)

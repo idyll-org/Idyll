@@ -1,0 +1,6 @@
+-- spec: §12.3.4 evaluation contexts; §12.4.1 R-Let
+-- expect: output
+-- | right-hand side
+-- | body
+main : () -> () ! Eff
+main () = let u = putStrLn "right-hand side" in putStrLn "body"

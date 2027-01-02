@@ -1,0 +1,13 @@
+-- spec: §3.3.1 Lay-Mark-Herald
+-- expect: value 1 : Int
+codata Pair2 where
+  Fst : Pair2 -> Int
+  Snd : Pair2 -> Int
+
+p : Pair2
+p =
+  cocase
+    Fst -> 1
+    Snd -> 2
+
+p.Fst

@@ -1,0 +1,9 @@
+-- spec: §13.2.4
+-- expect: reject rename
+@cfg(any())
+module Extra where
+  @pub
+  extra : Int
+  extra = 1
+
+Extra.extra

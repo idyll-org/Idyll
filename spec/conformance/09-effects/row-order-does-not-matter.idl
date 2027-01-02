@@ -1,0 +1,13 @@
+-- spec: §9.3.3 Eq-Row
+-- expect: accept
+effect Ask where
+  ask : () -> Int
+
+effect Log where
+  log : Int -> ()
+
+f : () -> Int ! {Ask, Log}
+f u = let _ = log 1 in ask ()
+
+g : () -> Int ! {Log, Ask}
+g = f

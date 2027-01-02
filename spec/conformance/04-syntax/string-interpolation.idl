@@ -1,0 +1,9 @@
+-- spec: §4.5.13
+-- expect: value "a 5 b \"s\" c"
+x : Int
+x = 5
+
+s : String
+s = "s"
+
+"a ${x} b ${s:?} c"

@@ -1,0 +1,15 @@
+-- spec: §7.5.3 Eq-Unfold, §7.11.4
+-- expect: accept
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+
+step : Eq (nats 0).Tail (nats 1)
+step = Eq.Refl

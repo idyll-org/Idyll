@@ -1,0 +1,6 @@
+-- spec: §11.6.2 El-U-Pattern
+-- expect: value 1 : Int
+f : (b : [0] Int -> Type) -> ((n : Int) -> b n) -> Int
+f b g = 1
+
+f _ (\(n : Int) -> n)

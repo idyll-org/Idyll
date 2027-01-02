@@ -1,0 +1,32 @@
+-- spec: §10.4
+-- expect: value 12586269025
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+
+use Stream.*
+
+tail : Stream a -> Stream a
+tail (Cons x t) = t
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+nth : Int -> Stream a -> a
+nth n (Cons x t)
+  | n < 1 = x
+  | otherwise = nth (n - 1) t
+
+use Std.Thunk (fix, force)
+
+zipWith : (a -> b -> c) -> Stream a -> Stream b -> Stream c
+zipWith f (Cons x s) (Cons y t) = Cons (f x y) (zipWith f s t)
+
+knot : Thunk (Stream Int) -> Stream Int
+knot self = Cons 0 (Cons 1 (zipWith (\x y -> x + y) self (tail self)))
+
+fibs : () -> Stream Int ! Div
+fibs u = force (fix knot)
+
+nth 50 (fibs ())

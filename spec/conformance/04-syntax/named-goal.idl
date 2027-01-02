@@ -1,0 +1,6 @@
+-- spec: §4.5.13
+-- expect: value 1
+f : Int -> Int
+f x = ?todo
+
+1

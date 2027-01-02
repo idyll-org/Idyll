@@ -1,0 +1,6 @@
+-- spec: §11.4.10 El-Sub-Open; §11.6.5
+-- expect: reject type
+id : {a : Type} -> a -> a
+id x = x
+
+id id

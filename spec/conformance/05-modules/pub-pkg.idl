@@ -1,0 +1,11 @@
+-- spec: §5.9.2 (N-Vis-Pkg)
+-- expect: value 4
+module Outer where
+  module Inner where
+    @pub(pkg)
+    z : Int
+    z = 4
+
+use Outer.Inner (z)
+
+z

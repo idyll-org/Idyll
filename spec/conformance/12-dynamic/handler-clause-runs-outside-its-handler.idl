@@ -1,0 +1,9 @@
+-- spec: §12.4.6 R-Handle-Op (the clause replaces the whole handle)
+-- expect: value 11
+effect Ask where
+  ask : () -> Int
+
+inner : () -> Int ! Ask
+inner u = handle ask () with ask _ k -> k (ask () + 1)
+
+handle inner () with ask _ k -> k 10

@@ -1,0 +1,6 @@
+-- spec: §13.4.1
+-- expect: value 2 : Int
+f : Int -> Int ! {}
+f x = x + 1
+
+f 1

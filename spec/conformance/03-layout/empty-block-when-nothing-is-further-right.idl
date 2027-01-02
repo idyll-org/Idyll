@@ -1,0 +1,10 @@
+-- spec: §3.4 Lay-Empty
+-- expect: value 1 : Int
+-- `where` with nothing further right on the lines after it opens an
+-- empty block; the next line is a new declaration.
+data Void where
+
+x : Int
+x = 1
+
+x

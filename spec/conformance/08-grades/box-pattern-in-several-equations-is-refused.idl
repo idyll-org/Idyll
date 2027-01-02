@@ -1,0 +1,7 @@
+-- spec: §8.6
+-- expect: reject
+pick : Int [0..1] -> Bool -> Int
+pick [d] True = d
+pick [d] False = 0
+
+0

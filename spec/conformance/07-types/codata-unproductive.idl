@@ -1,0 +1,9 @@
+-- spec: §7.11.4
+-- expect: reject termination
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+bad : Stream Int
+bad.Head = bad.Head
+bad.Tail = bad

@@ -1,0 +1,12 @@
+-- spec: §5.11.1
+-- expect: value 4
+a : Int
+a = b + 1
+
+b : Int
+b = c * 3
+
+c : Int
+c = 1
+
+a

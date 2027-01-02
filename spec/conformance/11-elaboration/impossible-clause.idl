@@ -1,0 +1,23 @@
+-- spec: §11.12.3 El-M-Impossible, El-M-SplitCon
+-- expect: value 1 : Int
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Fin : Nat -> Type where
+  FZ : Fin (S n)
+  FS : Fin n -> Fin (S n)
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+noFin : Fin Z -> Int
+noFin i impossible
+
+head : Vec (S n) a -> a
+head (Cons x xs) = x
+
+head (Cons 1 Nil)

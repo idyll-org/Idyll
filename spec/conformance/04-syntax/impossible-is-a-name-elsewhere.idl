@@ -1,0 +1,6 @@
+-- spec: §4.1.4
+-- expect: value 4
+impossible : Int
+impossible = 4
+
+impossible

@@ -60,14 +60,14 @@ fn rejects(src: &str, expected: &[&str]) {
 #[test]
 fn a_constructor_lives_under_its_type() {
     let nat = "data Nat = Z | S Nat\n\n";
-    assert_eq!(value(&format!("{nat}Nat.S (Nat.S Nat.Z)\n")), "S (S Z)");
+    assert_eq!(value(&format!("{nat}Nat.S (Nat.S Nat.Z)\n")), "2");
     rejects(
         &format!("{nat}S Z\n"),
         &["name not in scope: S: a constructor lives under its type: Nat.S", "name not in scope: Z: a constructor lives under its type: Nat.Z"],
     );
     // `use T.*` brings them all, `use T (C)` the ones named
-    assert_eq!(value(&format!("{nat}use Nat.*\n\nS (S Z)\n")), "S (S Z)");
-    assert_eq!(value(&format!("{nat}use Nat (S)\n\nS (S Nat.Z)\n")), "S (S Z)");
+    assert_eq!(value(&format!("{nat}use Nat.*\n\nS (S Z)\n")), "2");
+    assert_eq!(value(&format!("{nat}use Nat (S)\n\nS (S Nat.Z)\n")), "2");
     rejects(&format!("{nat}use Nat (Q)\n\nNat.Z\n"), &["Nat has no constructor Q: used here"]);
 }
 
@@ -83,8 +83,8 @@ fn two_types_may_share_a_constructor_name() {
 
 #[test]
 fn the_preludes_constructors_are_in_scope() {
-    assert_eq!(value("Just (1 :: Nil)\n"), "Just (1 :: Nil)");
-    assert_eq!(value("List.Nil : List Int\n").as_str(), "Nil");
+    assert_eq!(value("Just (1 :: Nil)\n"), "Just #[1]");
+    assert_eq!(value("List.Nil : List Int\n").as_str(), "#[]");
     // and a program's own `use` puts its constructors ahead of them
     let maybe = "data Maybe a = Nothing | Just a\n\nuse Maybe.*\n\n";
     let out = pipeline::run(&format!("{maybe}Just 3\n"), &OPTIONS);

@@ -1,0 +1,7 @@
+-- spec: §7.8.5
+-- expect: reject coverage
+data Nat = Z | S Nat
+use Nat.*
+
+nope : Nat -> Int
+nope n impossible

@@ -1,0 +1,6 @@
+-- spec: §11.12.3 El-M-Impossible
+-- expect: reject coverage
+data Nat = Z | S Nat
+
+nope : Nat -> Int
+nope n impossible

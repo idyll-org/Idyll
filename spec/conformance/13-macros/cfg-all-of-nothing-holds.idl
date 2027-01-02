@@ -1,0 +1,15 @@
+-- spec: §13.2.3 M-Cfg-All M-Cfg-Any
+-- expect: value (1, 2) : (Int, Int)
+@cfg(all())
+x : Int
+x = 1
+
+@cfg(any())
+x : Int
+x = 10
+
+@cfg(not(any()))
+y : Int
+y = 2
+
+(x, y)

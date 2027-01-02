@@ -1,0 +1,6 @@
+-- spec: §9.5 E-Let
+-- expect: value 3
+f : () -> Int ! Abort
+f u = let n = (if 1 == 1 then 3 else abort "no" : Int) in n
+
+f ()

@@ -1,0 +1,16 @@
+-- spec: §11.12.3 El-M-SplitLit
+-- expect: value ("bonjour", "hi", 'b', 3628800) : (String, String, Char, Int)
+greeting : String -> String
+greeting "en" = "hello"
+greeting "fr" = "bonjour"
+greeting _ = "hi"
+
+next : Char -> Char
+next 'a' = 'b'
+next c = c
+
+fact : Int -> Int ! Div
+fact 0 = 1
+fact n = n * fact (n - 1)
+
+(greeting "fr", greeting "de", next 'a', fact 10)

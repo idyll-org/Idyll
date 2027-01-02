@@ -1,0 +1,13 @@
+-- spec: §4.5.8
+-- expect: value 7
+codata Pair2 where
+  Fst : Pair2 -> Int
+  Snd : Pair2 -> Int
+
+p : Pair2
+p =
+  cocase
+    Fst -> 3
+    Snd -> 4
+
+p.Fst + p.Snd

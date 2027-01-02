@@ -1,0 +1,6 @@
+-- spec: §8.1.4 G-Fits; §8.5.2 G-Lam
+-- expect: reject grade
+once : (n : [2] Int) -> Int
+once n = n
+
+once 1

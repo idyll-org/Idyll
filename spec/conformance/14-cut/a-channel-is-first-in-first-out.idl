@@ -1,0 +1,15 @@
+-- spec: §14.14.2 channelSend channelReceive
+-- expect: output
+-- | 123
+use Std.Thread as Thread
+
+main : () -> () ! Eff
+main () =
+  let ch = Thread.newChannel ()
+      a = Thread.send ch 1
+      b = Thread.send ch 2
+      c = Thread.send ch 3
+      x = Thread.receive ch
+      y = Thread.receive ch
+      z = Thread.receive ch
+  in printInt (x * 100 + y * 10 + z)

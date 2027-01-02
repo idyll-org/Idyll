@@ -1,0 +1,3 @@
+-- spec: §6.8.2 T-Field
+-- expect: reject type
+data U = U Type

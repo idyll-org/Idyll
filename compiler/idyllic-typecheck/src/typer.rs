@@ -178,6 +178,9 @@ pub enum ShownField {
 }
 
 /// A program's types after checking: see the module docs.
+/// The largest literal [`Typer::counted_literal`] works out.
+pub const COUNTED_LITERAL: i64 = 1 << 10;
+
 pub struct Typer {
     chk: Checker,
     /// what each [`Rep::Of`] is of: the family, by its variable's level,
@@ -360,6 +363,30 @@ impl Typer {
     /// The type of a term in `s`.
     pub fn type_of(&mut self, s: &Scope, c: &Rc<Core>) -> Option<Rc<Value>> {
         self.ty(s, c)
+    }
+
+    /// A number literal at a type of natural numbers (see `CtorInfo::nat`),
+    /// `fromInt 5` as the literal `5` elaborates there, as the number it
+    /// computes to, where checking can tell: its instance's `fromInt` is
+    /// worked out as checking works out a term in a type, which unfolds only
+    /// what is seen to end. So it is what the program would compute, once,
+    /// when compiled. Only a literal up to [`COUNTED_LITERAL`], which takes
+    /// checking few steps to count out; a larger one is left to run.
+    pub fn counted_literal(&mut self, s: &Scope, c: &Rc<Core>) -> Option<u128> {
+        let Core::App(_, arg) = &**c else { return None };
+        let Core::Lit(idyllic_ast::Lit::Int(k)) = &**arg else { return None };
+        if !(0..=COUNTED_LITERAL).contains(k) {
+            return None;
+        }
+        let ty = self.ty(s, c)?;
+        let Value::Opaque(data, _, sp) = &*self.chk.force(ty) else { return None };
+        if !sp.is_empty() || self.chk.nat_zero_succ(*data).is_none() {
+            return None;
+        }
+        match &*self.chk.force(self.chk.eval(&s.ctx.env, c)) {
+            Value::Nat(n) if n.data == *data && n.atoms.is_empty() => Some(n.constant),
+            _ => None,
+        }
     }
 
     /// How a value of a term in `s` is represented: [`Rep::Any`] if its

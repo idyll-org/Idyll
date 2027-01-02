@@ -220,6 +220,26 @@ fn a_nat_is_a_num_whose_minus_stops_at_zero() {
     assert_eq!(value(&format!("{nat}{types}1\n")).0, "1");
 }
 
+#[test]
+fn a_nat_is_shown_as_the_number_it_counts() {
+    // the notebook's `fib 10`, which was a tower of fifty-five `S`s
+    let fib = "use Std.Num.Nat (Nat)\n\n\
+               fib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\n";
+    assert_eq!(value(&format!("{fib}fib 10\n")), ("55".into(), "Nat".into()));
+    assert_eq!(value(&format!("{fib}fib 0\n")).0, "0");
+    // inside other values, where a number needs no parentheses
+    assert_eq!(value(&format!("{fib}(fib 3, Just (fib 4), fib 5 :: fib 6 :: Nil, #[fib 7; fib 1])\n")).0, "(2, Just 3, #[5, 8], #[13; 1])");
+    // a type of naturals of a program's own is one too, whatever its
+    // constructors are called
+    let own = "data N = Zz | Ss N\n\nuse N.*\n\n";
+    assert_eq!(value(&format!("{own}(Zz, Ss (Ss Zz), Just (Ss Zz))\n")).0, "(0, 2, Just 1)");
+    // and one that only looks like it is not
+    let other = "data T = Zt | St Int\n\nuse T.*\n\n";
+    assert_eq!(value(&format!("{other}(Zt, St 2)\n")).0, "(Zt, St 2)");
+    // a large one is counted along, not down a stack
+    assert_eq!(value(&format!("{fib}fib 25\n")).0, "75025");
+}
+
 // ---------------------------------------------------------------------------
 // Negative literals
 // ---------------------------------------------------------------------------
@@ -234,7 +254,7 @@ fn a_minus_right_before_a_number_is_its_sign() {
     assert_eq!(out.diagnostics[0].labels[0].message, "-9223372036854775809 does not fit in an Int, which is 64 bits");
     // an argument, an element, an operand
     let f = "f : Int -> Int\nf n = n * 2\n\n";
-    assert_eq!(value(&format!("{f}(f -3, #[1, -2], 5 - -1, (-4))\n")).0, "(-6, 1 :: -2 :: Nil, 6, -4)");
+    assert_eq!(value(&format!("{f}(f -3, #[1, -2], 5 - -1, (-4))\n")).0, "(-6, #[1, -2], 6, -4)");
 }
 
 #[test]

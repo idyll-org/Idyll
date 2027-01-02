@@ -1,0 +1,6 @@
+-- spec: §11.3.5 El-D-Tuple; §11.10
+-- expect: value (6, 3) : (Int, Int)
+third : {a b c : Type} -> (t : [0..1] (a, b, c)) -> c
+third (x, y, z) = z
+
+(case (1, 2, 3) of Pair a (Pair b c) -> a + b + c, third (1, "two", 3))

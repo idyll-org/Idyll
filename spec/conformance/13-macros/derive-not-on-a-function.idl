@@ -1,0 +1,7 @@
+-- spec: §13.8.1
+-- expect: reject parse
+@derive(PartialEq)
+f : Int
+f = 1
+
+f

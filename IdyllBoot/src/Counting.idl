@@ -1,0 +1,272 @@
+-- Recursive functions on natural numbers that need not count, as
+-- `compiler/idyllic-typecheck/src/counting.rs` has them.
+--
+-- A function that recurses down a natural number takes as many steps as
+-- the number is large, if it is run as written: Std's `plus` counts `n + m`
+-- out one successor at a time. But some case trees say, by their shape,
+-- what the function comes to in one step, and those are worked out in one
+-- step, both when a program runs (where a natural number is held as the
+-- number it counts: see `Nats`) and when checking works out a term in a
+-- type (`Eval.unfoldCounted`). Nothing is trusted: a function of any other
+-- shape computes as it is written.
+--
+-- - Down one argument. `f` takes its argument `n` apart, and of the
+--   successor of `n` makes the same of `n` with something added, the same
+--   each time: `S` some number of times (`plus (S n) m = S (plus n m)`,
+--   `double`), another of its arguments by an addition (`times (S n) m =
+--   plus m (times n m)`), a number of an `Int` (`toInt (S n) = 1 + toInt
+--   n`), or the successor inside a box (`copied`). Then `f n xs` is `f 0
+--   xs` with `n` times that added.
+-- - Down two at once. `f` takes both of its two arguments apart, and of
+--   two successors makes the same of the two numbers they follow, with `S`
+--   put round it some number of times: `equal`, `lessThan`, `compare`,
+--   `minus`, `max`, `min`. Then `f a b` is `f (a - k) (b - k)`, where `k`
+--   is the smaller of the two, with that many `S`s put round it; and one of
+--   those is `0`, so it takes no step more.
+
+use Core (Core, CaseAlt, Head)
+use Core.Core (Var, Opaque, App, Let, Unbox, BoxIntro, Case, Runtime)
+use Core.CaseAlt.*
+use Core.Head (Con)
+use Syntax (Lit)
+use Std.Bool (not)
+use Fast (Down, Both)
+use Step (Succ, Plus, Boxed)
+use Value as V
+
+-- What is added, each successor, by a function that recurses down one of
+-- its arguments: the successor, this many times; another of its
+-- arguments, by its place among them; this `Int`, the function answering
+-- an `Int`; the successor, this many times, inside a box.
+@pub
+data Step = Succ Int | Plus Int | Int Int | Boxed Int
+
+-- A function that need not count: recursing down the argument at a place,
+-- adding a step each time; or recursing down both of its two arguments at
+-- once, putting so many successors round what the two smaller ones give.
+@pub
+data Fast = Down Int Step | Both Int
+
+-- What is asked of whoever looks at a definition: of a constructor,
+-- whether it is a type of natural numbers' zero (`False`) or successor
+-- (`True`), and the type; whether a definition is an addition of natural
+-- numbers; whether the variable of this index, in the context of the
+-- successor's alternative (`Var 0` its field), is `Int`'s `+`.
+@pub
+record Asked = {
+  askNat : Int -> Maybe (Int, Bool) ! {Mut, Div},
+  askPlus : Int -> Bool ! {Mut, Div},
+  askIntAdd : Int -> Bool ! {Mut, Div}
+}
+
+-- Through notes for whoever runs a term, which mean nothing here.
+bare : Core -> Core
+bare c =
+  case c of
+    Runtime n inner -> bare inner
+    _ -> c
+
+isVar : Core -> Int -> Bool
+isVar c i =
+  case bare c of
+    Var j x -> j == i
+    _ -> False
+
+-- What the definition `u`, whose case tree under its `arity` parameters is
+-- `body`, is, if it need not count.
+@pub
+recognise : Int -> Int -> Core -> Asked -> Maybe Fast ! {Mut, Div}
+recognise u arity body asked
+  | arity == 0 = Nothing
+  | otherwise =
+    case down u arity body asked of
+      Just f -> Just f
+      Nothing -> both u arity body asked
+
+-- Whether the definition `u`, of the same, is the addition of a type of
+-- natural numbers: `plus Z m = m; plus (S n) m = S (plus n m)`, or the
+-- same down its second argument.
+@pub
+isAddition : Int -> Int -> Core -> Asked -> Bool ! {Mut, Div}
+isAddition u arity body asked
+  | arity != 2 = False
+  | otherwise =
+    case split body arity 0 asked of
+      Nothing -> False
+      Just (sp, d, CaseAlt zh zn zvs zbody, sa)
+        | isVar zbody sp ->
+          case down u arity body asked of
+            Just (Down at (Succ 1)) -> at == sp
+            _ -> False
+        | otherwise -> False
+
+-- `case` on a parameter: which one (by its place), the type, and the
+-- zero's alternative and the successor's.
+split : Core -> Int -> Int -> Asked -> Maybe (Int, Int, CaseAlt, CaseAlt) ! {Mut, Div}
+split c arity under asked =
+  case bare c of
+    Case scrutinee alts ->
+      (case bare scrutinee of
+        Var i0 x
+          | i0 - under < 0 or i0 - under >= arity -> Nothing
+          -- (a parameter, `under` variables further out)
+          | otherwise ->
+            case alts of
+              a :: b :: Nil ->
+                (case ofAlt asked a of
+                  Nothing -> Nothing
+                  Just (d, da) ->
+                    (case ofAlt asked b of
+                      Nothing -> Nothing
+                      Just (e, db)
+                        | d != e -> Nothing
+                        | not da and db -> splitOn arity (i0 - under) d a b
+                        | da and not db -> splitOn arity (i0 - under) d b a
+                        | otherwise -> Nothing))
+              _ -> Nothing
+        _ -> Nothing)
+    _ -> Nothing
+
+splitOn : Int -> Int -> Int -> CaseAlt -> CaseAlt -> Maybe (Int, Int, CaseAlt, CaseAlt) ! Div
+splitOn arity i d (CaseAlt zh zn zvs zbody) (CaseAlt sh sn svs sbody)
+  | V.lengthL zvs == 0 and V.lengthL svs == 1 =
+    Just (arity - 1 - i, d, CaseAlt zh zn zvs zbody, CaseAlt sh sn svs sbody)
+  | otherwise = Nothing
+
+ofAlt : Asked -> CaseAlt -> Maybe (Int, Bool) ! {Mut, Div}
+ofAlt asked (CaseAlt h n vs body) =
+  case h of
+    Con c -> asked.askNat c
+    Head.Bool b -> Nothing
+
+-- Whether `c` is `u` given its `arity` arguments, each the parameter in its
+-- place (`under` variables further out) but for those `given` says.
+recursion : Core -> Int -> Int -> Int -> List (Int, Int) -> Bool ! Div
+recursion c u arity under given =
+  case appsOf (bare c) Nil of
+    (Opaque g n, args) -> g == u and V.lengthL args == arity and argsAre args 0 arity under given
+    _ -> False
+
+appsOf : Core -> List Core -> (Core, List Core) ! Div
+appsOf c args =
+  case c of
+    App f x -> appsOf (bare f) (x :: args)
+    _ -> (c, args)
+
+argsAre : List Core -> Int -> Int -> Int -> List (Int, Int) -> Bool ! Div
+argsAre Nil p arity under given = True
+argsAre (a :: rest) p arity under given =
+  (case givenAt given p of
+    Just i -> isVar a i
+    Nothing -> isVar a (arity - 1 - p + under))
+    and argsAre rest (p + 1) arity under given
+
+givenAt : List (Int, Int) -> Int -> Maybe Int
+givenAt Nil p = Nothing
+givenAt ((q, i) :: rest) p
+  | q == p = Just i
+  | otherwise = givenAt rest p
+
+-- A successor of the type `data` round `c` some number of times: how many,
+-- and what is inside.
+succs : Core -> Int -> Asked -> (Int, Core) ! {Mut, Div}
+succs c d asked = succsFrom (bare c) d asked 0
+
+succsFrom : Core -> Int -> Asked -> Int -> (Int, Core) ! {Mut, Div}
+succsFrom at d asked n =
+  case at of
+    App f x ->
+      (case bare f of
+        Opaque s name ->
+          (case asked.askNat s of
+            Just (e, True)
+              | e == d -> succsFrom (bare x) d asked (n + 1)
+              | otherwise -> (n, at)
+            _ -> (n, at))
+        _ -> (n, at))
+    _ -> (n, at)
+
+down : Int -> Int -> Core -> Asked -> Maybe Fast ! {Mut, Div}
+down u arity body asked =
+  case split body arity 0 asked of
+    Nothing -> Nothing
+    Just (sp, d, za, CaseAlt sh sn svs b) ->
+      -- (under the successor's field, `n`, which is `Var 0`)
+      let rec = (\(c : Core) -> recursion c u arity 1 ((sp, 0) :: Nil))
+      in case succs b d asked of
+        (n, inner)
+          | rec inner -> Just (Down sp (Succ n))
+          | otherwise -> downOther u arity sp d b asked rec
+
+downOther
+   : Int
+  -> Int
+  -> Int
+  -> Int
+  -> Core
+  -> Asked
+  -> (Core -> Bool ! Div)
+  -> Maybe Fast ! {Mut, Div}
+downOther u arity sp d b asked rec =
+  case bare b of
+    Let x e rest ->
+      -- `let [k] = f n .. in [S (S .. k)]`
+      (case (bare e, bare rest) of
+        (Unbox e2, BoxIntro made) ->
+          (case succs made d asked of
+            (n, inner)
+              | rec e2 and isVar inner 0 -> Just (Down sp (Boxed n))
+              | otherwise -> Nothing)
+        _ -> Nothing)
+    App f y ->
+      (case bare f of
+        App g x ->
+          (case bare g of
+            Opaque p pn
+              | asked.askPlus p ->
+                -- `plus m (f n ..)`, or `plus (f n ..) m`, `m` another of
+                -- its arguments
+                let other = (if rec y then Just x else if rec x then Just y else Nothing)
+                in (case other of
+                  Just o ->
+                    (case bare o of
+                      Var i n
+                        | i - 1 < 0 or i - 1 >= arity -> Nothing
+                        | arity - 1 - (i - 1) == sp -> Nothing
+                        | otherwise -> Just (Down sp (Plus (arity - 1 - (i - 1))))
+                      _ -> Nothing)
+                  Nothing -> Nothing)
+              | otherwise -> Nothing
+            -- `1 + f n ..`, in `Int`s
+            Var i n
+              | asked.askIntAdd i ->
+                (case (bare x, bare y) of
+                  (Core.Lit (Lit.Int c), _)
+                    | rec y -> Just (Down sp (Step.Int c))
+                    | otherwise -> Nothing
+                  (_, Core.Lit (Lit.Int c))
+                    | rec x -> Just (Down sp (Step.Int c))
+                    | otherwise -> Nothing
+                  _ -> Nothing)
+              | otherwise -> Nothing
+            _ -> Nothing)
+        _ -> Nothing)
+    _ -> Nothing
+
+both : Int -> Int -> Core -> Asked -> Maybe Fast ! {Mut, Div}
+both u arity body asked
+  | arity != 2 = Nothing
+  | otherwise =
+    case split body 2 0 asked of
+      Nothing -> Nothing
+      Just (first, d, za, CaseAlt sh sn svs sbody) ->
+        (case split sbody 2 1 asked of
+          Nothing -> Nothing
+          Just (second, e, zb, CaseAlt th tn tvs tbody)
+            | first == second or d != e -> Nothing
+            | otherwise ->
+              -- (under both fields: the first's, then the second's)
+              case succs tbody d asked of
+                (wrap, inner)
+                  | recursion inner u 2 2 ((first, 1) :: (second, 0) :: Nil) -> Just (Both wrap)
+                  | otherwise -> Nothing)

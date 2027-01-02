@@ -1,0 +1,31 @@
+-- spec: §3.3.2 Lay-Mark-With
+-- expect: value 2 : Nat
+-- An equation's `with`: its scrutinee runs to the end of the line, and its
+-- equations are a block opened at the first token of the next.
+data Nat = Z | S Nat
+
+use Nat.*
+
+double : Nat -> Nat
+double Z = Z
+double (S k) = S (S (double k))
+
+data Parity : Nat -> Type where
+  Even : (k : Nat) -> Parity (double k)
+  Odd : (k : Nat) -> Parity (S (double k))
+
+use Parity.*
+
+parity : (n : Nat) -> Parity n
+parity Z = Even Z
+parity (S Z) = Odd Z
+parity (S (S n)) with parity n
+  ... | Even k = Even (S k)
+  ... | Odd k = Odd (S k)
+
+half : Nat -> Nat
+half n with parity n
+  ... | Even k = k
+  ... | Odd k = k
+
+half (S (S (S (S (S Z)))))

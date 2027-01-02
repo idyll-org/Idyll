@@ -1,0 +1,11 @@
+-- spec: §2.8.4 L-Neg
+-- expect: value (-5, 4, 6, -1.5) : (Int, Int, Int, Float)
+-- A `-` right before a number, and not right after an operand, is its
+-- sign; `x-1` and `x - 1` subtract.
+f : Int -> Int
+f n = n
+
+x : Int
+x = 5
+
+(f -5, x-1, x - -1, -1.5)

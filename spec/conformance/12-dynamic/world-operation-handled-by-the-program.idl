@@ -1,0 +1,13 @@
+-- spec: §12.5.1 (an operation of the world a handler takes is not the world's)
+-- expect: value 2
+greet : () -> Int ! Console
+greet u =
+  let a = putStrLn "hello"
+      b = putStrLn "world"
+  in 0
+
+handle greet () with
+  return x -> x
+  putStr s k -> let w = putErr s in 1 + k ()
+  putErr s k -> let w = putErr s in k ()
+  readLine u k -> k Nothing

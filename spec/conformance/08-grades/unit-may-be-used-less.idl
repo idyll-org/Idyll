@@ -1,0 +1,6 @@
+-- spec: §8.5.2 G-LamUnit
+-- expect: value 3
+u : (x : [1] ()) -> Int
+u x = 3
+
+u ()

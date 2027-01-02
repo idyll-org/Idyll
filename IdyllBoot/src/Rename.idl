@@ -3055,7 +3055,8 @@ renameIn r name modules deps first root visMentioned siblings =
       mexports = getRef r.rExports,
       membedded = getRef r.rEmbedded,
       mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)),
-      mjudged = ownKeys 0 (M.toList (getRef r.rJudged))
+      mjudged = ownKeys 0 (M.toList (getRef r.rJudged)),
+      mshown = False
     }), firstSaid)
 
 -- The module that says what is in scope with no `use`: `Prelude` of the

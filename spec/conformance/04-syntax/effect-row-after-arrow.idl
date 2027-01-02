@@ -1,0 +1,6 @@
+-- spec: §4.7.1
+-- expect: value 3
+f : {e : Effect} -> (() -> Int ! e) -> Int ! e
+f g = g ()
+
+f (\_ -> 3)

@@ -1,0 +1,5 @@
+-- spec: §11.9.2 El-D-RecordLit
+-- expect: reject rename
+record Point = { x : Int, y : Int }
+
+Point { x = 1 }

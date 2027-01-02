@@ -1,0 +1,6 @@
+-- spec: §11.5.2 El-ImpApp
+-- expect: reject type
+f : Int -> Int
+f x = x
+
+f {Int} 3

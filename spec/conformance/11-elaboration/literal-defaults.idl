@@ -1,0 +1,6 @@
+-- spec: §11.16.3 El-Num-Defer, El-Num-Default
+-- expect: value (5, 1.5) : (Int, Float)
+id : {a : Type} -> a -> a
+id x = x
+
+(id 5, id 1.5)

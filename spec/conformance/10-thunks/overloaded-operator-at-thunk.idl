@@ -1,0 +1,12 @@
+-- spec: §10.3.1
+-- expect: value 43
+-- divergence: D-10.1
+use Std.Thunk (Thunk)
+
+later : Thunk Int
+later = 6 * 7
+
+f : (t : Thunk Int) -> Int
+f t = t + 1
+
+f later

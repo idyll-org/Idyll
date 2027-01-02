@@ -1,0 +1,17 @@
+-- spec: §11.11.2 El-D-Cocase; §11.11.3 El-D-Copattern; §11.11.4 El-Proj; §11.12.3 El-M-Result
+-- expect: value (5, 1, 1) : (Int, Int, Int)
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)
+
+ones : Stream Int
+ones =
+  cocase
+    Head -> 1
+    Tail -> ones
+
+((nats 3).Tail.Tail.Head, ones.Tail.Head, Stream.Head ones)

@@ -1,0 +1,7 @@
+-- spec: §4.4.5
+-- expect: reject
+data Box a = Box a
+
+data T = T Box Int
+
+1

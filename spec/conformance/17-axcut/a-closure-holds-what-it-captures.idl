@@ -1,0 +1,8 @@
+-- spec: §17.6 AX-New AX-Invoke; §17.7.3 AX-L-New
+-- expect: value 60
+adder : Int -> Int -> Int
+adder n = \x -> x + n
+
+let add10 = adder 10
+    add20 = adder 20
+in add10 (add20 (add10 20))

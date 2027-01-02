@@ -1,0 +1,6 @@
+-- spec: §8.1.2 Note; §8.1.4 G-Fits
+-- expect: reject grade
+thrice : (x : [∞] Int) -> Int
+thrice x = x + x + x
+
+thrice 2

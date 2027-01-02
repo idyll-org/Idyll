@@ -1,0 +1,24 @@
+-- spec: §2.11 L-Literate
+-- expect: value 42 : Int
+
+A literate module: Markdown, whose `idyll` cells are its code. These header
+lines are prose, as is everything outside a code cell.
+
+```idyll
+x : Int
+x = 40
+```
+
+A fence in another language is prose, and so is a sketch:
+
+```haskell
+this is not compiled
+```
+
+```idyll skip
+neither is this
+```
+
+```idyll
+x + 2
+```

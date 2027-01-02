@@ -1,0 +1,15 @@
+-- spec: §9.6 E-SubRow
+-- expect: reject effect
+effect Ask where
+  ask : () -> Int
+
+effect Log where
+  log : Int -> ()
+
+addAsk : Int -> Int ! Ask
+addAsk n = n + ask ()
+
+f : Int -> Int ! Log
+f n = addAsk n
+
+0

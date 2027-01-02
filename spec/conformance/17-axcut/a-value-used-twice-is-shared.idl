@@ -1,0 +1,12 @@
+-- spec: §17.4 AX-WF-Subst; §17.7.3 AX-L-Share AX-L-Rename
+-- expect: value (#[0, 1, 2], #[3, 1, 2], 2)
+size : List Int -> Int
+size xs =
+  case xs of
+    Nil -> 0
+    _ :: ys -> 1 + size ys
+
+twice : List Int -> (List Int, List Int, Int)
+twice xs = (0 :: xs, 3 :: xs, size xs)
+
+twice (1 :: 2 :: Nil)

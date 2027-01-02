@@ -1,0 +1,17 @@
+-- spec: §4.4.5
+-- expect: value 2
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+
+use Vec.*
+
+len : {n : Nat} -> {a : Type} -> Vec n a -> Int
+len Nil = 0
+len (Cons _ xs) = 1 + len xs
+
+len (Cons 1 (Cons 2 Nil))

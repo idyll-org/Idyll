@@ -1,0 +1,12 @@
+-- spec: §3.3.3 Lay-Mark-Handle, §3.6 Lay-Handle
+-- expect: value 42 : Int
+effect Ask where
+  ask : () -> Int
+
+answer : Int
+answer =
+  handle ask () + ask () with
+    return v -> v
+    ask _ k -> k 21
+
+answer

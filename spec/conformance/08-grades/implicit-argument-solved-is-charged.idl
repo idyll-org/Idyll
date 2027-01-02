@@ -1,0 +1,13 @@
+-- spec: §8.5.3 G-App
+-- expect: reject grade
+-- divergence: D-8.6
+data Tag : Int -> Type where
+  MkTag : (n : Int) -> Tag n
+
+k : {n : [1] Int} -> (t : [0] Tag n) -> Int
+k {n} t = n
+
+h : (y : [0] Int) -> (t : [0] Tag y) -> Int
+h y t = k t
+
+h 5 (Tag.MkTag 5)
