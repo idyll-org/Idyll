@@ -65,10 +65,17 @@ impl Checker {
     /// `force`, unfolding definitions or not.
     fn force_head(&self, mut v: Rc<Value>, unfold: bool) -> Rc<Value> {
         loop {
-            if !self.step() {
-                return Rc::new(Value::Error);
-            }
             let next = match &*v {
+                // (no step: a metavariable solved with another, and so on,
+                // is as long a way round each time a literal is looked at,
+                // and makes nothing)
+                Value::Flex(m, sp) if sp.is_empty() => match &self.metas[*m] {
+                    MetaEntry::Solved(sol, _) => {
+                        v = sol.clone();
+                        continue;
+                    }
+                    MetaEntry::Unsolved(_) => return v,
+                },
                 Value::Flex(m, sp) => match &self.metas[*m] {
                     MetaEntry::Solved(sol, _) => self.apply_spine(sol.clone(), sp),
                     MetaEntry::Unsolved(_) => return v,
@@ -124,6 +131,9 @@ impl Checker {
                 },
                 _ => return v,
             };
+            if !self.step() {
+                return Rc::new(Value::Error);
+            }
             v = next;
         }
     }

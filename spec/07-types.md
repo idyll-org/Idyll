@@ -434,7 +434,7 @@ error is made of what was not worked out:
   to itself and to no literal.
 - *Steps.* Checking one declaration (a top-level definition or group of
   mutually recursive ones, a data type, an effect, a native, or the
-  program's expression) may take fifty million steps of evaluation,
+  program's expression) may take thirty million steps of evaluation,
   reading back and comparison, copying 32 bytes of a string being one, and
   240 MiB of stack. One that takes more is refused, `checking p takes too
   much work`, where it is defined; whatever was found
@@ -442,7 +442,7 @@ error is made of what was not worked out:
   checked. What a step is, is the implementation's: a program is not to
   depend on where the limit lies, only on there being one. (The largest
   declaration in Std, the examples, the benchmarks and the published
-  packages takes 3.3 million steps, and the largest in `IdyllBoot/` eight
+  packages takes 1.6 million steps, and the largest in `IdyllBoot/` 3.1
   million; none takes more than 5 MiB of stack.)
 
 (`compiler/idyllic-typecheck/src/work.rs`.) IdyllBoot has none of these

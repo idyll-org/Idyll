@@ -8,12 +8,12 @@
 //! ([`STACK`]), and one that takes more is an error that names it
 //! ([`TypeErrorKind::TooMuchWork`](super::TypeErrorKind)).
 //!
-//! A step is a term evaluated, a value's head forced, read back or renamed,
-//! or two values compared: whatever a term can make more of than it has
-//! parts. Once they are spent, each of those gives an error value at once,
-//! which everything takes, so that whatever asked for it soon ends; and
-//! what is then said to be wrong is not, as it is said of those
-//! ([`Checker::finish_work`]).
+//! A step is a term evaluated, a value's head unfolded, a value read back or
+//! renamed, or two compared: whatever a term can make more of than it has
+//! parts. Finding what a metavariable is solved with is none. Once they are
+//! spent, each of those gives an error value at once, which everything takes,
+//! so that whatever asked for it soon ends; and what is then said to be wrong
+//! is not, as it is said of those ([`Checker::finish_work`]).
 //!
 //! What a program is lowered from was checked within its steps, and the
 //! [`Typer`](super::typer::Typer) is stopped by nothing: a representation
@@ -24,11 +24,12 @@ use idyllic_ast::Lit;
 use idyllic_hir::NodeId;
 use std::cell::{Cell, RefCell};
 
-/// How many steps a declaration may take: fifteen times what the largest in
+/// How many steps a declaration may take: eighteen times what the largest in
 /// Std, the examples, the benchmarks and the published packages does
-/// (3,300,928, Lingua's `jsonDatum`), six times the largest in `IdyllBoot/`
-/// (8,012,632, `lift`), and some nine seconds and a gigabyte and a half of memory.
-pub const STEPS: u64 = 50_000_000;
+/// (1,611,345, Lingua's `jsonDatum`), nine times the largest in
+/// `IdyllBoot/` (3,110,096, `checkType`), and some five seconds and a gigabyte
+/// and a half of memory.
+pub const STEPS: u64 = 30_000_000;
 
 /// How much stack, in bytes, checking may take: what the commands run on
 /// (`STACK` in `idyllic`'s and the driver's `main.rs`, 256 MiB) but for some
