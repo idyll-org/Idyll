@@ -466,7 +466,7 @@ impl Extractor<'_> {
                 }
             }
             Value::Rigid(_, x, _) => Err(format!("of the type {x}, a variable: a function generic in a type is extracted only once it is given one")),
-            Value::Pi { .. } => Err("a function: closures are not extracted, only first-order functions".into()),
+            Value::Pi { .. } | Value::Once(_) => Err("a function: closures are not extracted, only first-order functions".into()),
             Value::Opaque(u, x, _) => {
                 let _ = u;
                 Err(format!("{x}, data or a trait's dictionary: only machine integers, Bool, () and buffers are extracted, and a function generic in a type only once it is given one"))

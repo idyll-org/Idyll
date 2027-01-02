@@ -316,7 +316,7 @@ fn a_closure_generic_in_a_type_takes_what_the_type_is_of() {
     assert_eq!(result(&format!("{both}both 2.5 Int 7\n")), "(7, 2.5) : (Int, Float)");
     let nested = "outer : (k : [] Int) -> (a : Type) -> a -> (b : Type) -> b -> (a, (b, Int))\nouter k = \\a x -> \\b y -> (x, (y, k))\n\n";
     assert_eq!(result(&format!("{nested}outer 9 Float 1.5 Bool False\n")), "(1.5, False, 9) : (Float, Bool, Int)");
-    let run = "effect Ask where\n  ask : () -> Int\n\nrun : (u : ()) -> (a : Type) -> a -> (a, Int)\nrun u = handle ask () with\n  return n -> \\(a : Type) (x : a) -> (x, n)\n  ask _ k -> \\(a : Type) (x : a) -> k 5 a x\n\n";
+    let run = "effect Ask where\n  ask : () -> Int\n\nrun : (u : ()) -> (a : Type) -> a -> (a, Int)\nrun u b y = ((handle ask () with\n  return n -> \\(a : Type) (x : a) -> (x, n)\n  ask _ k -> \\(a : Type) (x : a) -> k 5 a x) : (a : Type) -> a -> (a, Int)) b y\n\n";
     assert_eq!(result(&format!("{run}run () Float 0.5\n")), "(0.5, 5) : (Float, Int)");
     // (and one calling a recursive definition that uses what it is inside of)
     let times = "times : (k : [] Int) -> (a : Type) -> (x : [] a) -> List a\ntimes k =\n  let go : {b : Type} -> (n : Int) -> (x : [] b) -> List b\n      go n x = if n <= 0 then Nil else if k == 0 then Nil else x :: go (n - 1) x\n   in \\a x -> go 2 x\n\n";

@@ -1687,9 +1687,9 @@ times : (k : Int) -> (a : Type) -> (x : a) -> List a
 |
 | -- a closure that resumes
 | run : (u : ()) -> (a : Type) -> a -> (a, Int)
-| run u = handle ask () with
+| run u b y = ((handle ask () with
 |   return n -> \(a : Type) (x : a) -> (x, n)
-|   ask _ k -> \(a : Type) (x : a) -> k 5 a x
+|   ask _ k -> \(a : Type) (x : a) -> k 5 a x) : (a : Type) -> a -> (a, Int)) b y
 |
 | effect Cell (s : Type) where
 |   get : () -> s
@@ -1698,9 +1698,9 @@ times : (k : Int) -> (a : Type) -> (x : a) -> List a
 | bump u = get () + 1
 |
 | held : (u : ()) -> (a : Type) -> a -> (a, Int)
-| held u = handle bump () with
+| held u b y = ((handle bump () with
 |   return n -> \(a : Type) (x : a) -> (x, n)
-|   get _ k -> \(a : Type) (x : a) -> k 5 a x
+|   get _ k -> \(a : Type) (x : a) -> k 5 a x) : (a : Type) -> a -> (a, Int)) b y
 |
 | (run () Bool True, held () Float 0.5)
 Ask : Effect
@@ -1817,9 +1817,9 @@ get : (_ : [0..1] T) -> Int
 | bump u = get () + 1
 |
 | held : (u : ()) -> (a : Type) -> a -> (a, Int)
-| held u = handle bump () with
+| held u b y = ((handle bump () with
 |   return n -> \(a : Type) (x : a) -> (x, n)
-|   get _ k -> \(a : Type) (x : a) -> k 5 a x
+|   get _ k -> \(a : Type) (x : a) -> k 5 a x) : (a : Type) -> a -> (a, Int)) b y
 |
 | held () Float 0.5
 Cell : (s : Type) -> Effect
@@ -1833,9 +1833,9 @@ held : (u : ()) -> (a : Type) -> a -> (a, Int)
 |   ask : () -> Int
 |
 | run : (u : ()) -> (a : Type) -> a -> (a, Int)
-| run u = handle ask () with
+| run u b y = ((handle ask () with
 |   return n -> \(a : Type) (x : a) -> (x, n)
-|   ask _ k -> \(a : Type) (x : a) -> k 5 a x
+|   ask _ k -> \(a : Type) (x : a) -> k 5 a x) : (a : Type) -> a -> (a, Int)) b y
 |
 | run () Float 0.5
 Ask : Effect
@@ -8987,10 +8987,10 @@ g : (b : [1] Bool) -> W b -> Int
 | fd d Nil (Ac.Wt k) = d
 | fd d (x :: xs) (Ac.Wt k) = fd d xs (k x)
 | st : {s r : Type} -> (f : () -> r ! St s) -> s -> (r, s)
-| st f = handle f () with
+| st f s0 = ((handle f () with
 |   return r -> \s -> (r, s)
 |   gt u k -> \(s : [] s) -> (let j = k in app j s s)
-|   pt x k -> \s -> app k () x
+|   pt x k -> \s -> app k () x) : s -> (r, s)) s0
 | cnt : () -> Int ! St Int
 | cnt u = (let v = pt (gt () + 1) in gt () * 10)
 | p : (b : [] Bool) -> Of b ! Fa Of

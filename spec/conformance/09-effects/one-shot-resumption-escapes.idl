@@ -1,6 +1,6 @@
 -- spec: §9.8.3 E-Handle; §8.10.3 G-LinClosure
 -- expect: reject
--- divergence: D-9.2
+-- divergence: D-9.2 (IdyllBoot)
 effect Ask where
   ask : () -> Int
 
