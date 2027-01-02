@@ -19,7 +19,7 @@ fn package(modules: &[(&str, &str)]) -> PackageSource {
     PackageSource { name: "App".into(), version: Some("0.1.0".into()), linear: false, modules, cfg: Default::default(), root: None }
 }
 
-const MAIN: &str = "use Shapes (area)\nuse Report (line)\n\nmain : () -> () ! Console\nmain u = putStrLn (line (area 3))\n";
+const MAIN: &str = "use Shapes (area)\nuse Report (line)\n\nmain : () -> () ! Console\nmain u = writeLine (line (area 3))\n";
 const SHAPES: &str = "@pub\narea : Int -> Int\narea n = n * n\n";
 const REPORT: &str = "use Shapes (area)\n\n@pub\nline : Int -> String\nline n = \"area ${n}\"\n";
 const NOTES: &str = "@pub\nnote : String\nnote = \"unused\"\n";
@@ -265,7 +265,7 @@ fn an_effect_nothing_handles_is_said_in_a_module_of_std() {
     let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
     let (maybe, bytes) = (at("Maybe"), at("Bytes"));
     std.modules[maybe].text.push_str("\neffect Foo where\n  foo : () -> Int\n\nedited = foo ()\n");
-    std.modules[bytes].text.push_str("\nedited = newRef 0\n");
+    std.modules[bytes].text.push_str("\nedited = Std.Ref.new 0\n");
     let mut memory = Memory::default();
     assert_eq!(said_of(&std, &mut memory, bytes), Vec::<String>::new());
     assert_eq!(said_of(&std, &mut memory, maybe).len(), 1);
@@ -279,7 +279,7 @@ fn what_is_kept_is_of_the_parts_there_are() {
     let void = std.modules.iter().position(|m| m.path.join(".") == "Void").expect("a module of Std");
     let text = std.modules[void].text.clone();
     let mut memory = Memory::default();
-    for more in ["", "yy : Int\nyy = 1\n", "yy = threadSpawn\n", "yy = display\n"] {
+    for more in ["", "yy : Int\nyy = 1\n", "yy = writeLine\n", "yy = display\n"] {
         std.modules[void].text = format!("{text}\n{more}");
         editing::diagnose(&std, Deps::default(), &mut memory, &mut || false).expect("read in parts").expect("not stopped");
         let kept = memory.compiled();

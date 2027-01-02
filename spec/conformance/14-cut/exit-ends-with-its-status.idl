@@ -3,6 +3,6 @@
 -- | before
 main : () -> () ! Eff
 main () =
-  let u = putStrLn "before"
+  let u = writeLine "before"
       v = exit 3
-  in putStrLn "after"
+  in writeLine "after"

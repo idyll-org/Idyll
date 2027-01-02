@@ -424,10 +424,10 @@ pub enum Native {
     /// `{a : Type} -> Channel a -> a ! Thread`
     ChannelReceive,
     /// `{a : Type} -> a -> TVar a ! Stm`, inside a transaction, and
-    /// `stmNewIO`, the same with `Thread`, outside one: both the runtime's
+    /// `stmNewNow`, the same with `Thread`, outside one: both the runtime's
     /// `stmNew`
     StmNew,
-    StmNewIO,
+    StmNewNow,
     /// `{a : Type} -> TVar a -> Maybe a ! Stm`: `Nothing` is a conflict
     StmRead,
     /// `{a : Type} -> TVar a -> a -> () ! Stm`
@@ -543,7 +543,7 @@ impl Native {
         Native::ChannelSend,
         Native::ChannelReceive,
         Native::StmNew,
-        Native::StmNewIO,
+        Native::StmNewNow,
         Native::StmRead,
         Native::StmWrite,
         Native::StmBegin,
@@ -593,9 +593,9 @@ impl Native {
             Native::MArrayFreeze => "marrayFreeze",
             Native::MArrayThaw => "marrayThaw",
             Native::Ref => "Ref",
-            Native::NewRef => "newRef",
-            Native::GetRef => "getRef",
-            Native::SetRef => "setRef",
+            Native::NewRef => "new",
+            Native::GetRef => "get",
+            Native::SetRef => "set",
             Native::StringByteLength => "stringByteLength",
             Native::StringByteAt => "stringByteAt",
             Native::StringSlice => "stringSlice",
@@ -639,7 +639,7 @@ impl Native {
             Native::ChannelSend => "channelSend",
             Native::ChannelReceive => "channelReceive",
             Native::StmNew => "stmNew",
-            Native::StmNewIO => "stmNewIO",
+            Native::StmNewNow => "stmNewNow",
             Native::StmRead => "stmRead",
             Native::StmWrite => "stmWrite",
             Native::StmBegin => "stmBegin",
@@ -695,7 +695,7 @@ impl Native {
             | Native::ChannelNew
             | Native::ChannelSend
             | Native::ChannelReceive
-            | Native::StmNewIO
+            | Native::StmNewNow
             | Native::StmBegin
             | Native::StmCommit
             | Native::StmWait => "Thread",
@@ -725,7 +725,11 @@ impl Native {
     pub fn prim_name(self) -> &'static str {
         match self {
             Native::ArrayAt => "arrayGet",
-            Native::StmNewIO => "stmNew",
+            Native::StmNewNow => "stmNew",
+            // a cell's, `Std.Ref`'s `new`, `get` and `set`
+            Native::NewRef => "newRef",
+            Native::GetRef => "getRef",
+            Native::SetRef => "setRef",
             Native::ThreadFail => "abort",
             n => n.name(),
         }
@@ -747,7 +751,7 @@ impl Native {
             | Native::ChannelNew
             | Native::ChannelReceive
             | Native::StmNew
-            | Native::StmNewIO
+            | Native::StmNewNow
             | Native::StmRead
             | Native::StmBegin
             | Native::StmCommit

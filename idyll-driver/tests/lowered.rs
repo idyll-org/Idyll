@@ -94,7 +94,7 @@ fn an_unchanged_program_runs_the_cut_it_was_lowered_to_before() {
     let compiled = std::fs::read_dir(&images).map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".image")).count());
     assert_eq!(compiled.ok(), Some(1), "{}", images.display());
     // a `main`, whose `()` is not shown
-    write(&root.join("src/Main.idl"), "use Util (double)\n\nmain : () -> () ! Eff\nmain u = printInt (double 4)\n");
+    write(&root.join("src/Main.idl"), "use Util (double)\n\nmain : () -> () ! Eff\nmain u = println (double 4)\n");
     let (first, lowered) = run(&root, &[]);
     assert!(lowered, "a change lowers again");
     let (second, lowered) = run(&root, &[]);
@@ -140,7 +140,7 @@ fn the_cut_is_not_kept_with_the_cache_turned_off() {
 #[test]
 fn emitted_cut_is_what_is_kept_for_native_code() {
     let dir = scratch("emit");
-    let root = package(&dir, "use Util (double)\n\nmain : () -> () ! Eff\nmain u = printInt (double 4)\n", UTIL);
+    let root = package(&dir, "use Util (double)\n\nmain : () -> () ! Eff\nmain u = println (double 4)\n", UTIL);
     let emit = |expect_lowered: bool| {
         let out = idyll(&root, &["build", "--emit", "cut"], &[]);
         let stderr = text(&out.stderr);

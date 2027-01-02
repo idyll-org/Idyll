@@ -36,7 +36,7 @@ use Std.Collections.List as L
 use Std.String as S
 use Std.Char as C
 use Std.Bool (not)
-use Std.Sort (sortVectorBy)
+use Std.Sort as Sort
 use Std.Num.Int (compare)
 use Std.Ordering (Ordering)
 use Std.Tuple (fst, snd)
@@ -284,4 +284,4 @@ dropRest (x, f, _, _) = (x, f)
 rank : {a : Type} -> String -> (a -> String) -> Vector a -> Vector (a, Found)
 rank query text items =
   let hits = V.concatMap (\i -> hit query text items i) (V.range 0 (V.len items))
-  in V.map dropRest (sortVectorBy order hits)
+  in V.map dropRest (Sort.vectorBy order hits)

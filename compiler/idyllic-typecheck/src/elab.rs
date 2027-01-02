@@ -2313,7 +2313,7 @@ impl Checker {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
                 // A right-hand side that calls something is run, once,
-                // whether its value is used or not: `let u = putStr s in ..`
+                // whether its value is used or not: `let u = writeOutput s in ..`
                 // uses `s`.
                 if rhs.calls() {
                     if let Some(g) = n.as_constant() {

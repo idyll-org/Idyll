@@ -29,6 +29,7 @@ use Value as V
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- Where a continuation takes what it is given: a binder of this
 -- representation, the result of the `def` being looked at, or somewhere
@@ -91,17 +92,17 @@ lookedAt p sure =
           ccVals = valsBy p.pgVals M.empty,
           ccCtors = ctorsBy p.pgDatas M.empty,
           ccOps = opsBy p.pgEffects M.empty,
-          ccGives = newRef M.empty,
-          ccErrors = newRef Nil,
-          ccAt = newRef Nothing,
-          ccDescs = newRef M.empty
+          ccGives = Ref.new M.empty,
+          ccErrors = Ref.new Nil,
+          ccAt = Ref.new Nothing,
+          ccDescs = Ref.new M.empty
         }
       -- what each `def` gives its continuation, first: a jump is checked
       -- against it
       _ = givesOf c p.pgDefs
       _ = eachDef c p p.pgDefs
       _ = eachVal c p.pgVals
-  in getRef c.ccErrors
+  in Ref.get c.ccErrors
 
 defsBy : List Def -> Map String Def -> Map String Def ! Div
 defsBy Nil acc = acc
@@ -129,7 +130,7 @@ opsOf s (o :: rest) acc = opsOf s rest (M.insert (symbolText (child s o.odName))
 
 enter : Ck -> Def -> () ! Checks
 enter c d =
-  let _ = setRef c.ccAt (Just d.dfSymbol) in setRef c.ccDescs (descsOf d.dfRepVars M.empty)
+  let _ = Ref.set c.ccAt (Just d.dfSymbol) in Ref.set c.ccDescs (descsOf d.dfRepVars M.empty)
 
 -- The first continuation of `d` taking what it is given as `dest` says.
 firstCont : Def -> Dest -> Map String Dest
@@ -149,12 +150,12 @@ givesOf c (d :: rest) =
           scConts = firstCont d Dest.Result,
           scHalt = Nothing
         }
-      flows = newRef Nil
-      before = getRef c.ccErrors
+      flows = Ref.new Nil
+      before = Ref.get c.ccErrors
       _ = statement c d.dfBody env flows
-      _ = setRef c.ccErrors before
+      _ = Ref.set c.ccErrors before
       _ =
-        setRef c.ccGives (M.insert (symbolText d.dfSymbol) (V.reverseL (getRef flows)) (getRef c.ccGives))
+        Ref.set c.ccGives (M.insert (symbolText d.dfSymbol) (V.reverseL (Ref.get flows)) (Ref.get c.ccGives))
   in givesOf c rest
 
 eachDef : Ck -> Program -> List Def -> () ! Checks
@@ -167,7 +168,7 @@ eachDef c p (d :: rest) =
       dest = (if entry and p.pgAnswerStr then Known Str else Dest.Result)
       env =
         Scope { scVars = bndsInto d.dfParams M.empty, scConts = firstCont d dest, scHalt = Nothing }
-      _ = statement c d.dfBody env (newRef Nil)
+      _ = statement c d.dfBody env (Ref.new Nil)
   in eachDef c p rest
 
 descsOf : List (String, String) -> Map String String -> Map String String
@@ -177,14 +178,14 @@ descsOf ((a, d) :: rest) acc = descsOf rest (M.insert d a acc)
 eachVal : Ck -> List Val -> () ! Checks
 eachVal c Nil = ()
 eachVal c (v :: rest) =
-  let _ = setRef c.ccAt (Just v.vlSymbol)
-      _ = setRef c.ccDescs M.empty
+  let _ = Ref.set c.ccAt (Just v.vlSymbol)
+      _ = Ref.set c.ccDescs M.empty
       _ =
         statement c v.vlBody (Scope {
           scVars = M.empty,
           scConts = M.empty,
           scHalt = Just v.vlRep
-        }) (newRef Nil)
+        }) (Ref.new Nil)
   in eachVal c rest
 
 bndsInto : List Bnd -> Map String Rep -> Map String Rep
@@ -198,11 +199,11 @@ contsInto (k :: rest) d acc = contsInto rest d (M.insert k d acc)
 -- Something wrong, said once, with where.
 wrong : Ck -> String -> () ! Checks
 wrong c what =
-  let at = (case getRef c.ccAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
+  let at = (case Ref.get c.ccAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
       said = at ++ what
-  in if anyString said (getRef c.ccErrors)
+  in if anyString said (Ref.get c.ccErrors)
     then ()
-    else setRef c.ccErrors (V.snoc (getRef c.ccErrors) said)
+    else Ref.set c.ccErrors (V.snoc (Ref.get c.ccErrors) said)
 
 anyString : String -> List String -> Bool
 anyString x Nil = False
@@ -252,7 +253,7 @@ described c p =
   case p of
     Desc r -> Just r
     Producer.Var d ->
-      (case M.lookup d (getRef c.ccDescs) of
+      (case M.lookup d (Ref.get c.ccDescs) of
         Just a -> Just (Var a)
         Nothing -> Just (Var ("=" ++ d)))
     _ -> Nothing
@@ -312,7 +313,7 @@ eachMethod c Nil env = ()
 eachMethod c (m :: rest) env =
   let inner =
         { env | scVars = bndsInto m.mtParams env.scVars, scConts = contsInto m.mtConts Elsewhere env.scConts }
-      _ = statement c m.mtBody inner (newRef Nil)
+      _ = statement c m.mtBody inner (Ref.new Nil)
   in eachMethod c rest env
 
 -- (a data type's parameter is whatever is put there, the same wherever it
@@ -369,7 +370,7 @@ seenAsAny c p held want what =
   let ptrOrStr = (case held of { Just Ptr -> True; Just Str -> True; _ -> False })
       varOrNone = (case p of { Nothing -> True; Just (Producer.Var x) -> True; _ -> False })
       seen = (if c.ccCertain then False else True) and repEq want Any and ptrOrStr and varOrNone
-      kept = (case getRef c.ccAt of { Just s -> keeps s; Nothing -> False })
+      kept = (case Ref.get c.ccAt of { Just s -> keeps s; Nothing -> False })
   in if seen and (if kept then False else True)
     then wrong c (what ++ " is `any`, and is given what may be a word where it is not reached")
     else ()
@@ -452,7 +453,7 @@ toResult k env =
     _ -> False
 
 push : Ref (List Given) -> Given -> () ! Checks
-push flows g = setRef flows (g :: getRef flows)
+push flows g = Ref.set flows (g :: Ref.get flows)
 
 -- A value held as `held` given to `k`.
 give : Ck -> Maybe Producer -> Maybe Rep -> Consumer -> Scope -> Ref (List Given) -> () ! Checks
@@ -580,10 +581,10 @@ isPairs ((a, r) :: rest) = (a ++ "=" ++ repText r) :: isPairs rest
 results : Ck -> Symbol -> Map String Rep -> Ref (List String) -> List (Maybe Rep, Bool) ! Checks
 results c f is seen =
   let this = symbolText f ++ " " ++ isKey is
-  in if anyString this (getRef seen)
+  in if anyString this (Ref.get seen)
     then Nil
-    else let _ = setRef seen (V.snoc (getRef seen) this)
-         in resultsOf c (M.getOr Nil (symbolText f) (getRef c.ccGives)) is seen
+    else let _ = Ref.set seen (V.snoc (Ref.get seen) this)
+         in resultsOf c (M.getOr Nil (symbolText f) (Ref.get c.ccGives)) is seen
 
 resultsOf
    : Ck
@@ -683,7 +684,7 @@ callConts c f is (k :: rest) env flows =
 
 callCont : Ck -> Symbol -> Map String Rep -> Consumer -> Scope -> Ref (List Given) -> () ! Checks
 callCont c f is k env flows =
-  let gives = results c f is (newRef Nil)
+  let gives = results c f is (Ref.new Nil)
       asAny = (if keeps f then Nothing else firstAsAny gives)
       heldOnly = heldsOf gives
       -- (what it gives may differ from one alternative of it to another, as

@@ -4,10 +4,10 @@
 --
 --   serve : () -> () ! Eff
 --   serve u = case Net.listen "127.0.0.1" 8080 of
---     Err why -> putStrLn ("cannot listen: " ++ why)
+--     Err why -> writeLine ("cannot listen: " ++ why)
 --     Ok l -> case Net.accept l of
 --       Ok (s, peer) -> let r = Net.writeText s ("hello, " ++ peer ++ "\n") in ()
---       Err why -> putStrLn why
+--       Err why -> writeLine why
 --
 -- A `Listener` takes connections and a `Stream` carries bytes both ways.
 -- Every operation answers `Err` with what went wrong -- a peer that went

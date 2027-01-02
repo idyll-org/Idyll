@@ -62,7 +62,7 @@ use Std.Maybe as M
 use Std.Bool (not)
 use Std.Tuple (fst, snd)
 use Std.Cmp (max, min)
-use Std.Sort (sortOn)
+use Std.Sort as Sort
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Lingua.Internal.Green (Green)
@@ -441,7 +441,7 @@ regions st g =
     |> ruled st
     |> V.concatMap nodeRegions
     |> V.toList
-    |> sortOn regionStart compareInts
+    |> Sort.byKey regionStart compareInts
     |> V.fromList
 
 -- --- lines -------------------------------------------------------------------

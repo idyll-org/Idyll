@@ -96,7 +96,7 @@ error: parse error
 |   let s = f ", " $ map show $ do
 |        x <- [1,2,3,4]
 |        return (x, y)
-|   putStrLn s
+|   writeLine s
 |   return ()
 error: parse error
   2:3-6 found 'let'
@@ -643,30 +643,30 @@ sum3 : () -> Int ! {Div, Ask}
 : Int
 
 | count : (n : [] Int) -> () ! Eff
-| count n = if n == 0 then putStrLn "liftoff" else let u = printInt n in count (n - 1)
+| count n = if n == 0 then writeLine "liftoff" else let u = println n in count (n - 1)
 |
 | main : () -> () ! Eff
-| main () = let u = putStr "counting: " in count 3
+| main () = let u = writeOutput "counting: " in count 3
 count : (n : Int) -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | greet : () -> () ! Console
-| greet () = let u = putStrLn "hello" in putStrLn "world"
+| greet () = let u = writeLine "hello" in writeLine "world"
 |
 | handle greet () with
 |   return _ -> 0
-|   putStr s k -> let u = putStr s in k ()
-|   putStrLn s k -> let u = putStrLn s in 1 + k ()
-|   printInt n k -> let u = printInt n in k ()
-error: putStrLn is not an operation
-  7:3-11 a handler's clauses are for the operations of an effect, and return
+|   writeOutput s k -> let u = writeOutput s in k ()
+|   writeLine s k -> let u = writeLine s in 1 + k ()
+|   println n k -> let u = println n in k ()
+error: writeLine is not an operation
+  7:3-12 a handler's clauses are for the operations of an effect, and return
 
 | roll : (n : [] Int) -> () ! {Random, Console, Div}
-| roll n = if n == 0 then () else let u = printInt (intBetween 1 7) in roll (n - 1)
+| roll n = if n == 0 then () else let u = println (intBetween 1 7) in roll (n - 1)
 |
 | main : () -> () ! Eff
 | main () = let u = roll 3 in case readLine () of
-|   Just s -> putStrLn s
+|   Just s -> writeLine s
 |   Nothing -> exit 4
 roll : (n : Int) -> () ! {Div, Console, Random}
 main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
@@ -777,17 +777,17 @@ table : (xs : List Int) -> (ys : List Int) -> List (List Int)
 |
 | main : () -> () ! Eff
 | main () =
-|   let u1 = putStrLn (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
-|   let u2 = printInt (charCode 'é') in
-|   let u3 = putStrLn (charsToString (stringToChars "héllo, wörld")) in
-|   let u4 = printInt (arrayLen (stringToChars "héllo")) in
-|   let u5 = printInt (stringByteLength "héllo") in
-|   let u6 = printInt (stringByteAt "abc" 2) in
-|   let u7 = putStrLn (stringSlice "hello" 1 4) in
-|   let u8 = putStrLn (stringSlice "héllo" 0 2) in
-|   let u9 = printInt (stringCompare "apple" "apricot") in
-|   let u10 = printInt (stringIndexOf "a,b,c" "," 2) in
-|   putStrLn (charsToString #[charFromCode 955; 'x'])
+|   let u1 = writeLine (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
+|   let u2 = println (charCode 'é') in
+|   let u3 = writeLine (charsToString (stringToChars "héllo, wörld")) in
+|   let u4 = println (arrayLen (stringToChars "héllo")) in
+|   let u5 = println (stringByteLength "héllo") in
+|   let u6 = println (stringByteAt "abc" 2) in
+|   let u7 = writeLine (stringSlice "hello" 1 4) in
+|   let u8 = writeLine (stringSlice "héllo" 0 2) in
+|   let u9 = println (stringCompare "apple" "apricot") in
+|   let u10 = println (stringIndexOf "a,b,c" "," 2) in
+|   writeLine (charsToString #[charFromCode 955; 'x'])
 kind : (c : Char) -> String
 main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
@@ -1371,7 +1371,7 @@ e : Int
 | b : Array UInt8
 | b = #[0x34; 0x12; 0xff]
 |
-| (bytesToHex (stringToBytes "hé!"), bytesToString (stringToBytes "hé"), bytesFromHex "0aFf", bytesFromHex "abc", bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes "abcd") 0 305419896), bytesGetU64LE (bytesSetU64LE (stringToBytes "12345678") 0 (toUInt64 (0 - 1))) 0)
+| (bytesToHex (stringToBytes "hé!"), bytesToString (stringToBytes "hé"), bytesFromHex "0aFf", bytesFromHex "abc", getU16LE b 0, getU16BE b 0, bytesToHex (setU32BE (stringToBytes "abcd") 0 305419896), getU64LE (setU64LE (stringToBytes "12345678") 0 (toUInt64 (0 - 1))) 0)
 b : Array UInt8
 : (String, String, Maybe (Array UInt8), Maybe (Array UInt8), UInt16, UInt16, String, UInt64)
 
@@ -1385,7 +1385,7 @@ b : Array UInt8
 |
 | errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String
 | errorOf (Ok x) = "no error"
-| errorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)
+| errorOf (Err e) = S.trimEnd (P.errorText e)
 |
 | sc : Parser String ()
 | sc = L.space C.space1 (L.skipLineComment "--") (P.empty : Parser String ())
@@ -1400,9 +1400,9 @@ b : Array UInt8
 | times = P.mapTo (\(a : Int) (b : Int) -> a * b) (L.symbol sc "*")
 |
 | expr : Parser String Int
-| expr = P.chainl1 (P.chainl1 number times) minus
+| expr = P.chainLeft (P.chainLeft number times) minus
 |
-| (P.runParser (P.thenSkip (P.skipThen sc expr) P.eof) " 10 - 2 * 3 -- a comment\n - 1", errorOf (P.runParser (P.alt (P.single 'a') (P.single 'b')) "c"), errorOf (P.runParser (P.thenSkip (P.many (P.label "a digit" (P.satisfy isDigit))) P.eof) "12x"), P.parse (P.skipThen (P.chunk "let x = ") (P.chunk "1")) "let x = y", P.runParser L.hexadecimal "fF", P.runParser L.float "2.5e-1")
+| (P.run (P.thenSkip (P.skipThen sc expr) P.eof) " 10 - 2 * 3 -- a comment\n - 1", errorOf (P.run (P.alt (P.single 'a') (P.single 'b')) "c"), errorOf (P.run (P.thenSkip (P.many (P.label "a digit" (P.satisfy isDigit))) P.eof) "12x"), P.parse (P.skipThen (P.chunk "let x = ") (P.chunk "1")) "let x = y", P.run L.hexadecimal "fF", P.run L.float "2.5e-1")
 errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String
 sc : Parser String ()
 number : Parser String Int
@@ -1453,29 +1453,29 @@ error: name not in scope: Foo
 | shown : (t : Ty) -> String ! Mut
 | shown TInt = "Int"
 | shown (TArrow a b) = "(" ++ shown a ++ " -> " ++ shown b ++ ")"
-| shown (TVar r) = case getRef r of
+| shown (TVar r) = case Std.Ref.get r of
 |   Unbound n -> "t" ++ showInt n
 |   Link t -> shown t
 |
 | tied : (n : Int) -> Int ! Mut
 | tied n =
-|   let cell = newRef {Int -> Int ! Mut} (\(k : Int) -> 0) in
-|   let f = \(k : Int) -> if k <= 0 then 0 else k + (getRef cell) (k - 1) in
-|   let u = setRef cell f in
+|   let cell = Std.Ref.new {Int -> Int ! Mut} (\(k : Int) -> 0) in
+|   let f = \(k : Int) -> if k <= 0 then 0 else k + (Std.Ref.get cell) (k - 1) in
+|   let u = Std.Ref.set cell f in
 |   f n
 |
 | check : () -> (String, String, Int, Int, Int, Int) ! Mut
 | check u =
-|   let a = newRef (Unbound 0) in
-|   let b = newRef (Unbound 1) in
+|   let a = Std.Ref.new (Unbound 0) in
+|   let b = Std.Ref.new (Unbound 1) in
 |   let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in
 |   let before = shown t in
-|   let x = setRef a (Link TInt) in
-|   let y = setRef b (Link (TVar a)) in
-|   let c = newRef 1 in
+|   let x = Std.Ref.set a (Link TInt) in
+|   let y = Std.Ref.set b (Link (TVar a)) in
+|   let c = Std.Ref.new 1 in
 |   let ignored = repeatN 5 (\(v : ()) -> modify c (\(k : Int) -> k * 2)) in
 |   let old = swap c 100 in
-|   (before, shown t, tied 10, old, bump c 1, getRef c)
+|   (before, shown t, tied 10, old, bump c 1, Std.Ref.get c)
 |
 | check ()
 Ty : Type
@@ -1558,7 +1558,7 @@ shared : Array Int
 | bad1 u = dup (new 2 0)
 |
 | bad2 : () -> Ref (MArray Int) ! Mut
-| bad2 u = newRef (new 2 0)
+| bad2 u = Std.Ref.new (new 2 0)
 |
 | bad3 : () -> (Grid, Grid)
 | bad3 u = let g = Grid (new 1 0) 0 in (g, g)
@@ -1574,7 +1574,7 @@ error: a linear type for a type parameter that is shared
   22:10-13 MArray Int is linear, but this may hold a value of type a more than once
   help: MArray Int is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once
 error: a linear type for a type parameter that is shared
-  25:10-16 MArray Int is linear, but this may hold a value of type a more than once
+  25:10-21 MArray Int is linear, but this may hold a value of type a more than once
   help: MArray Int is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once
 error: a linear value used more than once
   28:10-44 g is of type Grid, which is linear, but is used 2 times
@@ -1732,7 +1732,7 @@ error: this is not a function
 | use Std.Log as Log
 |
 | main : () -> () ! Eff
-| main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in putStrLn "done"
+| main u = let a = Log.info "starting" in let b = Log.error "something went wrong" in writeLine "done"
 main : () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 | -- a constructor with an implicit argument boxed inside a pair: given its argument, then boxed
@@ -2050,9 +2050,9 @@ error: main has the wrong type
 | effect Ask where
 |   ask : () -> Int
 |
-| main () = printInt (ask ())
+| main () = println (ask ())
 error: main has the wrong type
-  4:1-28 main is () -> () ! {Console, Ask}
+  4:1-27 main is () -> () ! {Console, Ask}
   help: main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff
 
 | (\(x : [1] Int) -> x) : (x : [2] Int) -> Int
@@ -3049,7 +3049,7 @@ error: @native is for Std
 | run b = handle b () with
 |   return x -> x
 |   ask p n k -> k (n + 1)
-|   say x q k -> let u = putStr "said " in k ()
+|   say x q k -> let u = writeOutput "said " in k ()
 |
 | run (\(u : ()) -> let a = ap ask in let b = ap1 (ask 2) in let c = sayIt (say "x") in let d = sayIt (say 7) in a * 100 + b)
 Ask : Effect
@@ -4105,9 +4105,15 @@ g : Int
 main : () -> ()
 
 | -- and what is wrong in one is said once
-| f () = printInt (area 3)
+| f () = println (area 3)
 error: name not in scope: area
-  2:18-22 used here
+  2:17-21 used here
+error: cannot tell what to look for
+  2:8-15 an auto argument of type Display (?0 x) is wanted here, and what it is is never worked out
+  help: say more of the type, with an annotation
+error: unsolved metavariable
+  2:8-15 could not infer the implicit argument a
+  help: add a type annotation to pin it down
 
 | -- a circle through what an operation takes: its effect to the left of an arrow
 | data Void
@@ -4373,7 +4379,7 @@ error: effects not allowed
   help: a type with no row means none; say so with ! Abort
 
 | -- being `main` says what it takes
-| main _ = printInt 3
+| main _ = println 3
 main : (_ : [0..1] ()) -> () ! Console
 
 | -- a recursion under what is given back, or through a `let`

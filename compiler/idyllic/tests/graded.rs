@@ -612,7 +612,7 @@ fn a_function_with_tighter_grades_fits_inside_a_data_type_too() {
     assert_eq!(plain(src), Vec::<String>::new(), "{src}");
     // but not where the type may be written to: a reference holds what it is
     // given only until something else is put in it
-    let src = format!("{size}r : Ref (Int -> String -> Int) ! Mut\nr = newRef size\n");
+    let src = format!("{size}r : Ref (Int -> String -> Int) ! Mut\nr = Std.Ref.new size\n");
     assert_eq!(plain(&src).len(), 1, "{src}");
     // nor one with looser grades, or more effects
     let src = "twice : Int -> Int\ntwice n = n + n\n\nm : Maybe ((n : [1] Int) -> Int)\nm = Just twice\n";
@@ -636,7 +636,7 @@ fn a_recursion_handed_to_a_function_with_a_grade_variable_is_worked_out() {
         let diags: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
         assert_eq!((out.body_type.as_deref(), diags), (Some("Int -> Int"), vec![]), "{src}");
         // and it runs
-        let src = format!("{def}main : () -> () ! Console\nmain () = putStrLn (if count 4 == 10 then \"ok\" else \"bad\")\n");
+        let src = format!("{def}main : () -> () ! Console\nmain () = writeLine (if count 4 == 10 then \"ok\" else \"bad\")\n");
         let out = pipeline::run(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
         assert!(out.diagnostics.is_empty(), "{src}\nunexpected diagnostics: {:#?}", plain(&src));
         assert_eq!((out.ran_main, out.printed.as_str()), (true, "ok\n"), "{src}");

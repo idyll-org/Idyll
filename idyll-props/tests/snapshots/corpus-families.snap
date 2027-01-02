@@ -3703,7 +3703,7 @@ go : (b : Bool) -> Int
 | use Nat.*
 |
 | cell : {b : Nat -> Type} -> (x : [] b Z) -> (y : [] b Z) -> (b Z, b Z) ! Mut
-| cell {b} x y = let r = newRef x in let a = getRef r in let u = setRef r y in (a, getRef r)
+| cell {b} x y = let r = Std.Ref.new x in let a = Std.Ref.get r in let u = Std.Ref.set r y in (a, Std.Ref.get r)
 | (cell {\k -> Float} 1.5 2.5, cell {\k -> String} "a" "b", cell {\k -> Int} 7 140698833649664)
 Nat : Type
 Nat.Z : Nat
@@ -3743,7 +3743,7 @@ rgt : {f : Type -> Type} -> {a : Type} -> (_ : [0..1] Fix2 f a) -> f (f a)
 | get False s = 0
 |
 | r : (b : Bool) -> (x : [] Of b) -> Int ! Mut
-| r b x = let c = newRef x in get b (getRef c)
+| r b x = let c = Std.Ref.new x in get b (Std.Ref.get c)
 | r True 41
 Of : (b : [1] Bool) -> Type
 get : (b : [1] Bool) -> (_ : [0..1] Of b) -> Int
@@ -3995,7 +3995,7 @@ go : () -> Int ! Ask
 | arrs : (b : Bool) -> Int
 | arrs b = let xs = #[pick b; pick b] in get b (arrayGetOr (pick b) xs 1) + arrayLen xs
 | refs : (b : Bool) -> Int ! Mut
-| refs b = let r = newRef (pick b) in let u = setRef r (pick b) in get b (getRef r)
+| refs b = let r = Std.Ref.new (pick b) in let u = Std.Ref.set r (pick b) in get b (Std.Ref.get r)
 | (arrs True, arrs False, refs True, refs False)
 Of : (b : [1] Bool) -> Type
 pick : (b : [1] Bool) -> Of b
@@ -7877,7 +7877,7 @@ r : () -> Int
 | snd' : {a : Type} -> (Int, a) -> Int
 | snd' p = case p of (n, x) -> n
 | say : String -> Int ! Console
-| say s = let u = putStr (s ++ "\n") in 3
+| say s = let u = writeOutput (s ++ "\n") in 3
 |
 | -- dropped resumption before an argument whose type divides
 | g : (n : [] Int) -> Int
@@ -7925,7 +7925,7 @@ g : (n : Int) -> Int
 | snd' : {a : Type} -> (Int, a) -> Int
 | snd' p = case p of (n, x) -> n
 | say : String -> Int ! Console
-| say s = let u = putStr (s ++ "\n") in 3
+| say s = let u = writeOutput (s ++ "\n") in 3
 |
 | g : (n : [] Int) -> Int
 | g n = handle snd' (stop (), pick (10 / n == 5)) with
@@ -9120,7 +9120,7 @@ size : {a : Type} -> (_ : [0..1] L a) -> Int
 | data T = A | B | C Int
 | use T.*
 | t : (n : [] Int) -> Int ! Console
-| t n = let u = putStr "${n};" in n
+| t n = let u = writeOutput "${n};" in n
 | app : {a b : Type} -> {e : Effect []} -> (a -> b ! e) -> a -> b ! e
 | app f x = f x
 | len : {a : Type} -> List a -> Int

@@ -1,9 +1,10 @@
 -- spec: §12.9.3 copies (nothing mutable is shared)
 -- expect: stop
 use Std.Thread as Thread
+use Std.Ref as Ref
 
 main : () -> () ! Eff
 main () =
-  let r = newRef 1
-      t = Thread.spawn (\u -> getRef r)
-  in printInt (Thread.await t)
+  let r = Ref.new 1
+      t = Thread.spawn (\u -> Ref.get r)
+  in println (Thread.await t)

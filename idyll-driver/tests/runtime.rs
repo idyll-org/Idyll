@@ -133,17 +133,17 @@ fn logged(dir: &Path, name: &str) -> Vec<String> {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default().lines().map(str::to_string).collect()
 }
 
-const HELLO: &str = "main : () -> () ! Eff\nmain u = putStrLn \"hello\"\n";
+const HELLO: &str = "main : () -> () ! Eff\nmain u = writeLine \"hello\"\n";
 
 /// A package's tests: two of them, as the fake executable lists them.
 const TESTED: &str = "use Std.Test (assertEq)\n\n\
                       @test\nadds : () -> () ! Test\nadds u = assertEq (1 + 2) 3 \"sums\"\n\n\
                       @test\nbreaks : () -> () ! Test\nbreaks u = assertEq (2 * 2) 5 \"doubling\"\n\n\
-                      main : () -> () ! Eff\nmain u = putStrLn \"not a test\"\n";
+                      main : () -> () ! Eff\nmain u = writeLine \"not a test\"\n";
 
 /// A program that exports a function to C, as a game's script for Mira does.
 const EXPORTS: &str = "@export\ntwice : (n : Int32) -> Int32\ntwice n = n * 2\n\n\
-                       main : () -> () ! Eff\nmain u = putStrLn \"a library\"\n";
+                       main : () -> () ! Eff\nmain u = writeLine \"a library\"\n";
 
 #[test]
 fn a_program_runs_where_idyll_was_started() {
@@ -337,7 +337,7 @@ fn needs_runtimes_a_program_opens_a_relative_path_where_it_was_started() {
     let root = package(
         &dir,
         "Reader",
-        "main : () -> () ! Eff\nmain u = case readToString \"data/x.txt\" of\n  Ok s -> putStr s\n  Err e -> fail e\n",
+        "main : () -> () ! Eff\nmain u = case readToString \"data/x.txt\" of\n  Ok s -> writeOutput s\n  Err e -> fail e\n",
     );
     write(&root.join("data/x.txt"), "read from here\n");
     for release in [false, true] {

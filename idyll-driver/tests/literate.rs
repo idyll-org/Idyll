@@ -54,7 +54,7 @@ forever n = forever n
 
 ```idyll
 main : () -> () ! {Console, Div}
-main u = putStrLn \"${steps 27}\"
+main u = writeLine \"${steps 27}\"
 ```
 ";
 
@@ -138,7 +138,7 @@ fn a_module_is_one_file_or_the_other() {
 fn a_literate_file_alone_is_a_package_of_one() {
     let dir = scratch("alone");
     let file = dir.join("hello.lidl");
-    common::write(&file, "Say hello.\n\n```idyll\nmain : () -> () ! Console\nmain u = putStrLn \"hello\"\n```\n");
+    common::write(&file, "Say hello.\n\n```idyll\nmain : () -> () ! Console\nmain u = writeLine \"hello\"\n```\n");
     let out = pipeline::build(&file, Profile::Debug, &common::OPTS);
     assert!(said(&out).is_empty(), "{}", rendered(&out));
     assert_eq!(common::printed(&out), "hello\n");

@@ -125,7 +125,7 @@ pub enum Value {
     /// The rest of a handled computation, from where it performed an
     /// operation up to and including its handler: frames to put back.
     Resumption(Rc<Vec<Frame>>),
-    /// A mutable cell (`newRef`), which may be shared: every value that is
+    /// A mutable cell (`Ref.new`), which may be shared: every value that is
     /// it sees what is put in it.
     Ref(Rc<std::cell::RefCell<Rc<Value>>>),
     /// A thunk (`delay`), which may be shared: what is put off until it is
@@ -605,7 +605,7 @@ impl Program<'_> {
                 // as a program that gives up does: said on standard error,
                 // then exit status 1
                 Control::Goal(name) => {
-                    let _ = world.perform("putErr", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
+                    let _ = world.perform("writeError", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
                     return Err(EvalError::Exited(1));
                 }
             };
@@ -1025,7 +1025,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::ChannelSend
         | Native::ChannelReceive
         | Native::StmNew
-        | Native::StmNewIO
+        | Native::StmNewNow
         | Native::StmRead
         | Native::StmWrite
         | Native::StmBegin
@@ -1082,14 +1082,14 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {
             Value::Ref(cell) => cell.borrow().as_ref().clone(),
-            _ => return stuck("getRef is given something that is not a cell"),
+            _ => return stuck("Ref.get is given something that is not a cell"),
         },
         Native::SetRef => match &*args[0] {
             Value::Ref(cell) => {
                 *cell.borrow_mut() = args[1].clone();
                 Value::Unit
             }
-            _ => return stuck("setRef is given something that is not a cell"),
+            _ => return stuck("Ref.set is given something that is not a cell"),
         },
         Native::ArrayLen => Value::Int(array(&args[0])?.len() as i64),
         Native::ArrayAt => {

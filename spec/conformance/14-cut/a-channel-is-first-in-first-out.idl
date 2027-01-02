@@ -12,4 +12,4 @@ main () =
       x = Thread.receive ch
       y = Thread.receive ch
       z = Thread.receive ch
-  in printInt (x * 100 + y * 10 + z)
+  in println (x * 100 + y * 10 + z)

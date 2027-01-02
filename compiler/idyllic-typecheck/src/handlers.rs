@@ -717,7 +717,7 @@ impl Checker {
         );
         // (a clause may have made it more already: one that gives back a
         // function, calling the resumption and performing the handled effect
-        // itself, `\st -> let u = putStr s in k () st`, has made resuming
+        // itself, `\st -> let u = writeOutput s in k () st`, has made resuming
         // that function's effects; claiming more than it does is sound)
         if !self.unify(ctx.lvl, resumed.clone(), total.clone()) && !self.effects_fit(ctx.lvl, total.clone(), resumed) {
             let row = self.quote(ctx.lvl, total.clone());

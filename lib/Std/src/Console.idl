@@ -1,7 +1,8 @@
 -- The console: writing, reading, and running a program with the console
 -- handled by its own code rather than the runtime's. The `Console` effect
--- itself (`putStr`, `putErr`, `readLine`), and `putStrLn` and `printInt`,
--- are in scope everywhere, through the prelude; a `use` brings the rest.
+-- itself (`writeOutput`, `writeError`, `readLine`), `writeLine`, `print`,
+-- `println` and `eprintln` are in scope everywhere, through the prelude; a
+-- `use` brings the rest.
 --
 --   use Std.Console (prompt, println)
 --
@@ -33,8 +34,8 @@ use Std.Collections.Vector (Vector)
 
 @pub
 effect Console where
-  putStr : (text : [1] String) -> ()
-  putErr : (text : [1] String) -> ()
+  writeOutput : (text : [1] String) -> ()
+  writeError : (text : [1] String) -> ()
   readLine : (u : [1] ()) -> Maybe String
 
 -- Standard input by the byte rather than the line, as `Std.Console` reads
@@ -45,13 +46,12 @@ effect Console where
 effect Stdin where
   readExact : Int -> Maybe String
 
+-- A string and a newline: `println` for a `String`, which takes it once
+-- (as a handler's operation gives it), where `println` takes any value it
+-- can display.
 @pub
-putStrLn : String -> () ! Console
-putStrLn s = putStr (s ++ "\n")
-
-@pub
-printInt : Int -> () ! Console
-printInt n = putStrLn (showInt n)
+writeLine : String -> () ! Console
+writeLine s = writeOutput (s ++ "\n")
 
 -- --- writing -----------------------------------------------------------------
 
@@ -59,32 +59,28 @@ printInt n = putStrLn (showInt n)
 -- writes `42`, and `print "hi"` writes `hi`, not `"hi"`.
 @pub
 print : {a : Type} -> Display a => a -> () ! Console
-print value = putStr (display value)
+print value = writeOutput (display value)
 
 -- `print`, then a newline.
 @pub
 println : {a : Type} -> Display a => a -> () ! Console
-println value = putStr (display value ++ "\n")
+println value = writeOutput (display value ++ "\n")
 
 -- A value and a newline, to standard error.
 @pub
 eprintln : {a : Type} -> Display a => a -> () ! Console
-eprintln value = putErr (display value ++ "\n")
+eprintln value = writeError (display value ++ "\n")
 
 -- Each string on a line of its own.
 @pub
 printLines : List String -> () ! Console
 printLines Nil = ()
-printLines (s :: rest) = let u = putStrLn s in printLines rest
+printLines (s :: rest) = let u = writeLine s in printLines rest
 
 -- A list, as `String.fromList` writes it, on a line.
 @pub
 printList : {a : Type} -> (a -> String) -> List a -> () ! Console
-printList show xs = putStrLn (Std.String.fromList show xs)
-
-@pub
-printBool : Bool -> () ! Console
-printBool b = putStrLn (if b then "True" else "False")
+printList show xs = writeLine (Std.String.fromList show xs)
 
 -- --- reading -----------------------------------------------------------------
 
@@ -178,8 +174,8 @@ fed : {a : Type} -> Vector String -> (() -> a ! {Console | e}) -> Int -> a ! {Co
 fed lines body start =
   ((handle body () with
     return x -> \(next : Int) -> x
-    putStr s k -> \(next : Int) -> let u = putStr s in k () next
-    putErr s k -> \(next : Int) -> let u = putErr s in k () next
+    writeOutput s k -> \(next : Int) -> let u = writeOutput s in k () next
+    writeError s k -> \(next : Int) -> let u = writeError s in k () next
     readLine u k -> \(next : Int) -> k (V.get lines next) (next + 1)) : Int -> a ! {Console | e})
     start
 
@@ -198,8 +194,8 @@ collected
 collected body start =
   ((handle body () with
     return x -> \(written : String) -> (x, written)
-    putStr s k -> \(written : String) -> k () (written ++ s)
-    putErr s k -> \(written : String) -> let u = putErr s in k () written
+    writeOutput s k -> \(written : String) -> k () (written ++ s)
+    writeError s k -> \(written : String) -> let u = writeError s in k () written
     readLine u k -> \(written : String) -> k (readLine ()) written)
      : (written : [1] String)
     -> (a, String) ! {Console | e})

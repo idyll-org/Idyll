@@ -181,13 +181,13 @@ fn integers_clamped_counted_and_their_multiples() {
 /// `Std.State`'s ways to run a state, and to read and replace it.
 #[test]
 fn a_state_is_run_for_its_answer_or_its_end() {
-    let s = "use Std.State (State, get, put, modify, gets, swap, runState, evalState, execState)\n\n\
+    let s = "use Std.State (State, get, put, modify, getWith, swap)\nuse Std.State as State\n\n\
              tick : () -> Int ! State Int\ntick u = let n = get () in let v = put (n + 1) in n\n\n";
-    assert_eq!(value(&format!("{s}evalState 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
-    assert_eq!(value(&format!("{s}execState 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
-    assert_eq!(value(&format!("{s}evalState 5 (\\(u : ()) -> gets (\\(n : Int) -> n * 2))")), "10");
-    assert_eq!(value(&format!("{s}runState 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
-    assert_eq!(value(&format!("{s}runState 7 (\\(u : ()) -> 1)")), "(1, 7)");
+    assert_eq!(value(&format!("{s}State.eval 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
+    assert_eq!(value(&format!("{s}State.final 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
+    assert_eq!(value(&format!("{s}State.eval 5 (\\(u : ()) -> getWith (\\(n : Int) -> n * 2))")), "10");
+    assert_eq!(value(&format!("{s}State.run 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
+    assert_eq!(value(&format!("{s}State.run 7 (\\(u : ()) -> 1)")), "(1, 7)");
 }
 
 /// The integers from one to another, the last of them included.
@@ -277,8 +277,8 @@ fn exceptions_state_and_generators_are_effects_with_handlers() {
     assert_eq!(value(&format!("{throw}withDefault 5 (\\(u : ()) -> safeDiv 7 0)")), "5");
     assert_eq!(value(&format!("{throw}threw (\\(u : ()) -> ensure (1 < 0) \"no\")")), "True");
     // a state threaded through, from a first one
-    let state = "use Std.State (State, get, put, modify, runState)\n\ncount : () -> Int ! State Int\ncount u = let v = modify (\\(n : [] Int) -> n + 1) in let w = modify (\\(n : [] Int) -> n * 10) in get ()\n\n";
-    assert_eq!(value(&format!("{state}runState 4 count")), "(50, 50)");
+    let state = "use Std.State (State, get, put, modify)\nuse Std.State as State\n\ncount : () -> Int ! State Int\ncount u = let v = modify (\\(n : [] Int) -> n + 1) in let w = modify (\\(n : [] Int) -> n * 10) in get ()\n\n";
+    assert_eq!(value(&format!("{state}State.run 4 count")), "(50, 50)");
     // every value yielded, gathered into a list
     let yield_ = "use Std.Yield (Yield, yield, collect, each)\n\n";
     assert_eq!(value(&format!("{yield_}collect (\\(u : ()) -> each #[1, 2, 3])")), "#[1, 2, 3]");
@@ -345,11 +345,11 @@ fn arrays() {
 fn an_index_outside_an_array_aborts_and_proves_nothing() {
     // the prelude's `arrayGet` checks, and aborts with the index and the
     // length: an effect, which a handler can take
-    let out = pipeline::run("main : () -> () ! Eff\nmain () = printInt (arrayGet #[1; 2] 5)\n", &OPTS);
+    let out = pipeline::run("main : () -> () ! Eff\nmain () = println (arrayGet #[1; 2] 5)\n", &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
     assert_eq!(out.errors, "arrayGet: index 5 out of bounds (len 2)\n");
-    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = putErr m in 0 - 1\n"), "-1");
+    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = writeError m in 0 - 1\n"), "-1");
     assert_eq!(value("arrayGet #[1; 2] 1"), "2");
     // so a pure term cannot be made of it, and nothing false can be proved
     // by one that stops
@@ -434,16 +434,16 @@ fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
     assert_eq!(value_on_both(&format!("{division}(app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\\(p : [0] So (0 != 0)) -> 4 / 0))")), "(2, -1, -1)");
     // and one with an effect does it each time it is applied, not once
     // before
-    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = putStr \"before \" in h 1 + h 2\n\n\
-                  f : (p : [0] Int) -> Int ! Console\nf p = let u = putStr \"ran \" in 1\n\n";
-    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = printInt (app f) in printInt (app (\\(p : [0] Int) -> let u = putStr \"lam \" in 1))\n"));
+    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = writeOutput \"before \" in h 1 + h 2\n\n\
+                  f : (p : [0] Int) -> Int ! Console\nf p = let u = writeOutput \"ran \" in 1\n\n";
+    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = println (app f) in println (app (\\(p : [0] Int) -> let u = writeOutput \"lam \" in 1))\n"));
     assert_eq!(said, "before ran ran 2\nbefore lam lam 2\n");
 }
 
 #[test]
 fn an_array_read_with_a_default_is_total_on_every_runtime() {
     let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = arrayGetOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
-               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.bytesGetOr 3 xs (0 - 1))";
+               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.getOr 3 xs (0 - 1))";
     assert_eq!(value_on_both(src), "(4, 5, 9, 9, 9, 495, 9, 3)");
 }
 
@@ -472,9 +472,9 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
                double : Int -> Int\ndouble n = n + n\n\n\
                (map double #[1, 2], foldr (\\x acc -> if x < acc then acc else x) 0 #[3, 1], all (\\x -> 0 < x + x) #[1])";
     assert_eq!(value(src), "(#[2, 4], 3, True)");
-    let state = "use Std.State (State, get, put, runState)\n\n\
+    let state = "use Std.State (State, get, put)\nuse Std.State as State\n\n\
                  bump : () -> Int ! State Int\nbump u = let n = get () in let v = put (n + n) in n\n\n\
-                 runState 4 bump";
+                 State.run 4 bump";
     assert_eq!(value(state), "(4, 8)");
 }
 
@@ -496,7 +496,7 @@ fn mutable_arrays() {
     // `read` checks the index, and aborts outside the array; the runtime's
     // read, which does not, is the module's own, and a pure read of an
     // empty `MArray Void` cannot be written
-    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in printInt x\n"), &OPTS);
+    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in println x\n"), &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "Mut.Array.read: index 5 out of bounds\n"));
     assert!(!rejected("use Std.Collections.Mut.Array (marrayGet)\n\n1\n").is_empty());
@@ -694,11 +694,11 @@ fn either_sorting_and_comparing() {
     let e = "use Std.Either (Either, either, partitionEithers, lefts)\nuse Std.Either.Either.*\n\n";
     assert_eq!(value(&format!("{e}either (\\(n : Int) -> n + 1) (\\(m : Int) -> m * 2) (Left 41 : Either Int Int)")), "42");
     assert_eq!(value(&format!("{e}lefts #[Left 1, Right \"a\", Left 2]")), "#[1, 2]");
-    let s = "use Std.Sort (sortBy, sort, sortDesc, isSorted, sortArray)\n\n";
+    let s = "use Std.Sort (sort, isSorted)\nuse Std.Sort as Sort\n\n";
     assert_eq!(value(&format!("{s}sort #[5, 3, 9, 1, 3]")), "#[1, 3, 3, 5, 9]");
-    assert_eq!(value(&format!("{s}sortDesc #[5, 3, 9]")), "#[9, 5, 3]");
+    assert_eq!(value(&format!("{s}Sort.descending #[5, 3, 9]")), "#[9, 5, 3]");
     assert_eq!(value(&format!("{s}isSorted (sort #[4, 2, 8, 6])")), "True");
-    assert_eq!(value(&format!("{s}sortArray #[3; 1; 2]")), "#[1; 2; 3]");
+    assert_eq!(value(&format!("{s}Sort.array #[3; 1; 2]")), "#[1; 2; 3]");
     assert_eq!(value("Std.Cmp.lexicographic Std.Num.Int.compare #[1, 2] #[1, 3]"), "Less");
 }
 
@@ -739,8 +739,8 @@ fn strings_are_taken_apart_by_bytes_and_characters() {
 
 #[test]
 fn files_and_the_process() {
-    assert_eq!(printed("main : () -> () ! {Fs, Console}\nmain () = putStrLn (Std.Fs.readToStringOr \"none\" \"/no/such/file\")"), "none\n");
-    assert_eq!(printed("main : () -> () ! {Process, Console}\nmain () = printInt (Std.Process.argCount ())"), "0\n");
+    assert_eq!(printed("main : () -> () ! {Fs, Console}\nmain () = writeLine (Std.Fs.readToStringOr \"none\" \"/no/such/file\")"), "none\n");
+    assert_eq!(printed("main : () -> () ! {Process, Console}\nmain () = println (Std.Process.argCount ())"), "0\n");
 }
 
 #[test]
@@ -1034,12 +1034,12 @@ fn a_clock_of_ones_own_answers_the_time() {
 
 #[test]
 fn bytes_are_read_and_written() {
-    let src = "use Std.Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
+    let src = "use Std.Bytes (bytesToHex, bytesToString, bytesFromHex, stringToBytes)\nuse Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
                (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
-               bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes \"abcd\") 0 305419896), \
-               bytesGetOr (toUInt8 0) (bytesSet b 0 511) 0, bytesGet b 5, \
-               bytesGetU64LE (bytesSetU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (bytesSetU16LE (stringToBytes \"ab\") 0 4660), \
-               bytesLength (bytesPush b 4), bytesIsEmpty bytesEmpty)\n";
+               Bytes.getU16LE b 0, Bytes.getU16BE b 0, bytesToHex (Bytes.setU32BE (stringToBytes \"abcd\") 0 305419896), \
+               Bytes.getOr (toUInt8 0) (Bytes.set b 0 511) 0, Bytes.get b 5, \
+               Bytes.getU64LE (Bytes.setU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (Bytes.setU16LE (stringToBytes \"ab\") 0 4660), \
+               Bytes.length (Bytes.push b 4), Bytes.isEmpty Bytes.empty)\n";
     assert_eq!(
         value(src),
         "(\"68c3a921\", \"hé\", Just #[10; 255], Nothing, 4660, 13330, \"12345678\", 255, Nothing, 18446744073709551615, \"3412\", 4, True)"
@@ -1092,18 +1092,18 @@ fn a_handler_of_entropy_answers_instead_of_the_system() {
 const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, ParseError)\nuse Std.String.Parse.Char as C\n\
                      use Std.String.Parse.Lexer as L\nuse Std.Char (isDigit)\nuse Std.Collections.Vector as V\nuse Std.String as S\n\n\
                      errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String\n\
-                     errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)\n\n";
+                     errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.errorText e)\n\n";
 
 #[test]
 fn parsers_say_what_they_found_and_wanted() {
     let src = format!(
         "{PARSE}digit : Parser String Char\ndigit = P.label \"a digit\" (P.satisfy isDigit)\n\n\
-         (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.runParser (P.chunk \"ab\") \"abc\", P.runParser (P.takeWhile1P \"a digit\" isDigit) \"123x\", \
-         errorOf (P.runParser (P.single 'a') \"b\"), errorOf (P.runParser (P.chunk \"let\") \"lex\"), \
-         errorOf (P.runParser (P.alt (P.single 'a') (P.single 'b')) \"c\"), errorOf (P.runParser (P.single 'a') \"\\n\"), \
-         errorOf (P.runParser (P.thenSkip (P.many digit) P.eof) \"12x\"), errorOf (P.runParser (P.skipThen (P.optional (P.single '-')) digit) \"x\"), \
+         (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.run (P.chunk \"ab\") \"abc\", P.run (P.takeWhile1 \"a digit\" isDigit) \"123x\", \
+         errorOf (P.run (P.single 'a') \"b\"), errorOf (P.run (P.chunk \"let\") \"lex\"), \
+         errorOf (P.run (P.alt (P.single 'a') (P.single 'b')) \"c\"), errorOf (P.run (P.single 'a') \"\\n\"), \
+         errorOf (P.run (P.thenSkip (P.many digit) P.eof) \"12x\"), errorOf (P.run (P.skipThen (P.optional (P.single '-')) digit) \"x\"), \
          P.parse (P.skipThen (P.chunk \"let x = \") (P.chunk \"1\")) \"let x = y\", \
-         P.runParser (P.alt (P.try (P.skipThen (P.single 'l') (P.single 'z'))) (P.single 'l')) \"let\")\n"
+         P.run (P.alt (P.try (P.skipThen (P.single 'l') (P.single 'z'))) (P.single 'l')) \"let\")\n"
     );
     assert_eq!(
         value(&src),
@@ -1118,14 +1118,14 @@ fn lexemes_numbers_and_indentation() {
     let src = format!(
         "{PARSE}use Std.Ordering.Ordering.*\n\n\
          sc : Parser String ()\nsc = L.space C.space1 (L.skipLineComment \"--\") (L.skipBlockCommentNested \"{{-\" \"-}}\")\n\n\
-         ok : {{a : Type}} -> (p : Parser String a) -> (text : String) -> Result (ParseError String) a\nok p text = P.runParser (P.thenSkip p P.eof) text\n\n"
+         ok : {{a : Type}} -> (p : Parser String a) -> (text : String) -> Result (ParseError String) a\nok p text = P.run (P.thenSkip p P.eof) text\n\n"
     );
     let src = format!(
         "{src}(ok (P.map V.toList (P.skipThen sc (P.many (L.lexeme sc L.decimal)))) \" 1 -- one\\n 2 {{- two {{- nested -}} -}} 3\", \
          ok L.hexadecimal \"fF\", ok L.octal \"755\", ok (L.signed sc L.decimal) \"- 7\", ok L.float \"2.5e-1\", errorOf (ok L.float \"3\"), \
          ok (P.map V.toList (P.skipThen (C.char '\"') (P.manyTill L.charLiteral (C.char '\"')))) \"\\\"\\\\x41\\\\u{{e9}}\\\"\", \
-         errorOf (P.runParser (P.skipThen (C.string \"x:\\n\") (L.indentGuard C.space Greater 1)) \"x:\\ny\"), \
-         P.runParser (C.stringCI \"LeT\") \"lEt\")\n"
+         errorOf (P.run (P.skipThen (C.string \"x:\\n\") (L.indentGuard C.space Greater 1)) \"x:\\ny\"), \
+         P.run (C.stringIgnoreCase \"LeT\") \"lEt\")\n"
     );
     assert_eq!(
         value(&src),
@@ -1153,10 +1153,10 @@ fn streams_are_yielded_and_consumed() {
 
 #[test]
 fn assertions_fail_when_they_should_and_say_what_failed() {
-    let src = "use Std.Test (assert, assertEq, assertNeq, assertTrue, assertFalse, refuteThat, failWith, didFail, failure, assertFails)\n\n\
+    let src = "use Std.Test (assert, assertEq, assertNeq, assertTrue, assertFalse, refute, failWith, didFail, failure, assertFails)\n\n\
                inner : () -> Int ! Test\ninner u = let ignored = assertEq 1 2 \"inner\" in 0\n\n\
                (didFail (\\u -> assertEq 1 1 \"fine\"), didFail (\\u -> assert False \"x\"), didFail (\\u -> assertNeq 1 1 \"x\"), \
-               didFail (\\u -> assertTrue False \"x\"), didFail (\\u -> assertFalse False \"x\"), didFail (\\u -> refuteThat True \"x\"), \
+               didFail (\\u -> assertTrue False \"x\"), didFail (\\u -> assertFalse False \"x\"), didFail (\\u -> refute True \"x\"), \
                didFail (\\u -> failWith \"x\"), didFail (\\u -> 1 + 2 * inner ()), didFail (\\u -> assertFails (\\v -> failWith \"e\") \"f\"), \
                failure (\\u -> assertEq (1 :: 2 :: Nil) (1 :: 3 :: Nil) \"lists\"), failure (\\u -> assertEq (Just \"a\") Nothing \"maybes\"))\n";
     assert_eq!(
@@ -1516,9 +1516,9 @@ fn json_trees_are_looked_into() {
 #[test]
 fn cells_are_shared_and_changed() {
     let src = "use Std.Ref (modify, swap, bump, repeatN, getAndModify, modifyAndGet)\nuse Std.Tuple (fst)\n\n\
-               countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = newRef 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  getRef r\n\n\
-               check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = newRef 10 in\n  let s = newRef \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
-               let g = getAndModify s (\\(t : String) -> t ++ \"b\") in\n  let both = (r, r) in\n  let m = modifyAndGet (fst both) (\\(x : Int) -> x * 2) in\n  (countUp 7, old, b, getRef r, getRef s, m)\n\n\
+               countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = Std.Ref.new 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  Std.Ref.get r\n\n\
+               check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = Std.Ref.new 10 in\n  let s = Std.Ref.new \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
+               let g = getAndModify s (\\(t : String) -> t ++ \"b\") in\n  let both = (r, r) in\n  let m = modifyAndGet (fst both) (\\(x : Int) -> x * 2) in\n  (countUp 7, old, b, Std.Ref.get r, Std.Ref.get s, m)\n\n\
                check ()\n";
     assert_eq!(value(src), "(7, 10, 25, 50, \"ab\", 50)");
 }
@@ -1528,13 +1528,13 @@ fn cells_make_a_union_find_and_tie_a_knot() {
     // MiniML's uses: type variables as cells linked as unification goes,
     // and a function that calls itself through a cell it is put in
     let src = "data Ty = TInt | TArrow Ty Ty | TVar (Ref Tv)\n\ndata Tv = Unbound Int | Link Ty\n\nuse Ty.*\nuse Tv.*\n\n\
-               @terminating\nprune : (t : Ty) -> Ty ! Mut\nprune (TVar r) = case getRef r of\n  Link t -> prune t\n  Unbound n -> TVar r\nprune t = t\n\n\
+               @terminating\nprune : (t : Ty) -> Ty ! Mut\nprune (TVar r) = case Std.Ref.get r of\n  Link t -> prune t\n  Unbound n -> TVar r\nprune t = t\n\n\
                @terminating\nshown : (t : Ty) -> String ! Mut\nshown t = case prune t of\n  TInt -> \"Int\"\n  TArrow a b -> \"(\" ++ shown a ++ \" -> \" ++ shown b ++ \")\"\n  \
-               TVar r -> case getRef r of\n    Unbound n -> \"t\" ++ showInt n\n    Link u -> \"?\"\n\n\
-               tied : (n : Int) -> Int ! Mut\ntied n =\n  let cell = newRef {Int -> Int ! Mut} (\\(k : Int) -> 0) in\n  \
-               let f = \\(k : Int) -> if k <= 0 then 0 else k + (getRef cell) (k - 1) in\n  let u = setRef cell f in\n  f n\n\n\
-               check : () -> (String, String, Int) ! Mut\ncheck u =\n  let a = newRef (Unbound 0) in\n  let b = newRef (Unbound 1) in\n  \
-               let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in\n  let x = shown t in\n  let y = setRef a (Link TInt) in\n  let z = setRef b (Link (TVar a)) in\n  (x, shown t, tied 10)\n\n\
+               TVar r -> case Std.Ref.get r of\n    Unbound n -> \"t\" ++ showInt n\n    Link u -> \"?\"\n\n\
+               tied : (n : Int) -> Int ! Mut\ntied n =\n  let cell = Std.Ref.new {Int -> Int ! Mut} (\\(k : Int) -> 0) in\n  \
+               let f = \\(k : Int) -> if k <= 0 then 0 else k + (Std.Ref.get cell) (k - 1) in\n  let u = Std.Ref.set cell f in\n  f n\n\n\
+               check : () -> (String, String, Int) ! Mut\ncheck u =\n  let a = Std.Ref.new (Unbound 0) in\n  let b = Std.Ref.new (Unbound 1) in\n  \
+               let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in\n  let x = shown t in\n  let y = Std.Ref.set a (Link TInt) in\n  let z = Std.Ref.set b (Link (TVar a)) in\n  (x, shown t, tied 10)\n\n\
                check ()\n";
     assert_eq!(value(src), "(\"(t0 -> (t1 -> t0))\", \"(Int -> (Int -> Int))\", 55)");
 }
@@ -1543,7 +1543,7 @@ fn cells_make_a_union_find_and_tie_a_knot() {
 fn a_cell_is_seen_in_a_type() {
     // making, reading or writing one is the effect `Mut`: a function that
     // says nothing of it may not
-    let out = pipeline::run("peek : (n : Int) -> Int\npeek n = getRef (newRef n)\n\npeek 1\n", &OPTS);
+    let out = pipeline::run("peek : (n : Int) -> Int\npeek n = Std.Ref.get (Std.Ref.new n)\n\npeek 1\n", &OPTS);
     assert!(out.diagnostics.iter().any(|d| d.message.contains("effect")), "{:#?}", out.diagnostics);
 }
 
@@ -1582,7 +1582,7 @@ fn a_linear_value_is_never_shared() {
     assert_eq!(linear(&format!("{m}f : () -> MArray Int []\nf u = [new 1 0]\n\n1\n")), 1);
     // not given for a type parameter something may use more than once
     assert_eq!(linear(&format!("{m}dup : {{a : Type}} -> (x : [] a) -> (a, a)\ndup x = (x, x)\n\nf : () -> (MArray Int, MArray Int)\nf u = dup (new 2 0)\n\n1\n")), 1);
-    assert_eq!(linear(&format!("{m}f : () -> Ref (MArray Int) ! Mut\nf u = newRef (new 2 0)\n\n1\n")), 1);
+    assert_eq!(linear(&format!("{m}f : () -> Ref (MArray Int) ! Mut\nf u = Std.Ref.new (new 2 0)\n\n1\n")), 1);
     // a data type of the program's own that holds one is linear too, its
     // other fields copied out of it as often as wanted
     let grid = format!("{m}data Grid = Grid (MArray Int) Int\n\nuse Grid.*\n\npoke : (g : Grid) -> Grid\npoke (Grid m n) = Grid (write m 0 n) (n + n)\n\ndone : (g : Grid) -> Array Int\ndone (Grid m n) = freeze m\n\n");
@@ -1900,7 +1900,7 @@ fn properties() {
     assert_eq!(run("V.len (P.sample 7 (\\(u : ()) -> P.vector 3 (\\(w : ()) -> P.bool ()))) <= 3"), "True");
 }
 
-/// `Std.Test.Fuzz`, `fuzz`: inputs made by changing examples, and
+/// `Std.Test.Fuzz`, `check`: inputs made by changing examples, and
 /// the one that fails shrunk to the fewest changes of the earliest example.
 #[test]
 fn fuzzing() {
@@ -1914,7 +1914,7 @@ fn fuzzing() {
         ))
     };
     assert_eq!(
-        run("failure (\\(u : ()) -> F.fuzz (V.fromList (\"(a (b) c)\" :: \"()\" :: Nil)) (V.fromList (\"(\" :: \")\" :: Nil)) (\\(s : String) -> assertTrue (balanced s) \"balanced\"))"),
+        run("failure (\\(u : ()) -> F.check (V.fromList (\"(a (b) c)\" :: \"()\" :: Nil)) (V.fromList (\"(\" :: \")\" :: Nil)) (\\(s : String) -> assertTrue (balanced s) \"balanced\"))"),
         "(True, \"balanced: expected True, got False\\n  for \\\"a (b) c)\\\"\\n  after 1 cases, on draws #[0, 1, 0, 0, 0]\")",
         "the first example less a bracket"
     );
@@ -2340,11 +2340,11 @@ fn threads_channels_and_transactions() {
         "499500"
     );
     assert_eq!(
-        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modifyTVar tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readTVarIO tv)")),
+        value_on_both(&format!("{uses}let tv = Stm.newNow 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modify tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readNow tv)")),
         "(#[(), (), (), ()], 10)"
     );
     assert_eq!(
-        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.readTVar tv > 5) in 1) (\\v -> let w = Stm.writeTVar tv 9 in 2)) + Stm.readTVarIO tv")),
+        value_on_both(&format!("{uses}let tv = Stm.newNow 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.read tv > 5) in 1) (\\v -> let w = Stm.write tv 9 in 2)) + Stm.readNow tv")),
         "11"
     );
 }
@@ -2373,18 +2373,18 @@ fn evaluation_on_both(src: &str) -> Option<Evaluation> {
 fn a_threads_releases_run_however_it_ends() {
     let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
                 note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
-                note log n = setRef log (getRef log * 10 + n)\n\n\
+                note log n = Std.Ref.set log (Std.Ref.get log * 10 + n)\n\n\
                 spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
                 dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
                 dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
     // in place, newest first, the deferred one before both
     assert_eq!(
-        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        value_on_both(&format!("{uses}let log = Std.Ref.new 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, Std.Ref.get log)")),
         "(3, 321)"
     );
     // a handler that drops the rest of a bracket: released by the one around it
     assert_eq!(
-        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        value_on_both(&format!("{uses}let log = Std.Ref.new 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in Std.Ref.get log")),
         "321"
     );
     // a thread that fails: both, newest first
@@ -2424,7 +2424,7 @@ fn an_abort_fails_its_thread() {
                   Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
     assert_eq!(value_on_both(caught), "Err \"kept\"");
     let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
-                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+                main u = Thread.finally (\\w -> writeLine \"released\") (\\w -> let x = writeLine \"body\" in abort \"main gave up\")\n";
     assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
     assert_eq!(printed(main), "body\nreleased\n");
 }
@@ -2475,7 +2475,7 @@ fn a_thread_does_only_what_the_runtime_answers() {
 #[test]
 fn a_guest_uses_its_hosts_handlers() {
     let uses = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Log as Log\nuse Std.State as State\n\
-                use Std.State (get, put, modify, runState, State)\nuse Std.Yield as Yield\nuse Std.Collections.List (sum, length)\n\n\
+                use Std.State (get, put, modify, State)\nuse Std.Yield as Yield\nuse Std.Collections.List (sum, length)\n\n\
                 effect Ask where\n  ask : () -> Int\n\n\
                 forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}\n\
                 forwardAsk p body = handle body () with\n  ask u k -> k (Thread.remote p (\\v -> ask ()))\n\n\
@@ -2494,12 +2494,12 @@ fn a_guest_uses_its_hosts_handlers() {
     );
     // one state, the host's: a guest's `put` is the host's to see
     assert_eq!(
-        value_on_both(&format!("{uses}runState 10 (\\u -> let a = hosted (\\p -> State.forward p (\\v -> let w = put (get () + 5) in get ())) in (a, get ()))")),
+        value_on_both(&format!("{uses}State.run 10 (\\u -> let a = hosted (\\p -> State.forward p (\\v -> let w = put (get () + 5) in get ())) in (a, get ()))")),
         "((15, 15), 15)"
     );
     // a change asked for whole is never split by another guest's
     assert_eq!(
-        value_on_both(&format!("{uses}runState 100 (\\u -> sum (Thread.parMapHosted (\\p n -> let w = Thread.remote p (\\v -> modify (\\s -> s + n)) in n) (1 :: 2 :: 3 :: 4 :: Nil)))")),
+        value_on_both(&format!("{uses}State.run 100 (\\u -> sum (Thread.parMapHosted (\\p n -> let w = Thread.remote p (\\v -> modify (\\s -> s + n)) in n) (1 :: 2 :: 3 :: 4 :: Nil)))")),
         "(10, 110)"
     );
     // what a guest yields, the host's `collect` gathers
@@ -2518,7 +2518,7 @@ fn a_guest_uses_its_hosts_handlers() {
             "{uses}effect Shared = {{Log, State Int}}\n\n\
              step : Int -> Int ! {{Log, State Int}}\nstep n = let u = Log.info (\"adding \" ++ showInt n) in let v = put (get () + n) in get ()\n\n\
              both : (p : [] Remote Shared) -> Int -> Int ! Runtime\nboth p n = Log.forward p (\\u -> State.forward p (\\v -> step n))\n\n\
-             runState 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
+             State.run 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
         )),
         "((15, #[(Info, \"adding 5\")]), 15)"
     );
@@ -3161,7 +3161,7 @@ fn compact_regions_refuse_what_changes_or_runs() {
     };
     refused("Std.Compact.make (\\(x : Int) -> x + 1)", "a function");
     refused("Std.Compact.make (Just (\\(x : Int) -> x))", "a function");
-    refused("f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()", "a Ref");
+    refused("f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (Std.Ref.new 1 :: Nil)\n\nf ()", "a Ref");
     refused("Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)", "a function");
     // through a data type's parameter, and a function of the caller's that
     // answers a `Compact` of what it is given
@@ -3184,7 +3184,7 @@ fn compact_regions_refuse_what_changes_or_runs() {
 fn compact_regions_refuse_a_cell_when_they_copy_it() {
     let out = pipeline::run(
         "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\n\
-         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()\n",
+         f : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()\n",
         &OPTS,
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
@@ -3219,39 +3219,37 @@ fn the_prelude_gives_these_names() {
 }
 
 const PRELUDE: &str = "
-    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff Element
-    Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
-    Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
-    Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
-    appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
-    arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode
-    charFromCode charGe charGt charLe charLt charString charsToString checkBounds conflictSignal copy
-    createDir createDirAll currentDir currentExe currentPid debug display envVar exists exit fail
-    ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen
-    ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div
-    float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
+    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff
+    Element Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just
+    List Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput
+    Random Ref Rem Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread
+    Time abort appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex
+    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList charCode charFromCode charGe charGt
+    charLe charLt charString charsToString checkBounds conflictSignal copy createDir createDirAll
+    currentDir currentExe currentPid debug display envVar eprintln exists exit fail ffiAlloc
+    ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen ffiReadFloats
+    ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div float32Eq
+    float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
     float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
-    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv getRef holds int16Add
-    int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
+    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv holds int16Add int16Div
+    int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
     int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
     int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
     int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
     intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
-    newRef nextInt nextSeed now otherwise printInt processStatus processStderr processStdout putErr
-    putStr putStrLn rawMode readBytes readDir readExact readKey readLine readToString removeDir
-    removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv setRef showInt sleep
-    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewIO stmRead stmRollback
-    stmWait stmWrite stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf
-    stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
-    tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel threadCancelled threadDefer
-    threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt
-    toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq
-    uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub
-    uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le
-    uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div
-    uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub
-    uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt
-    uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes writeString |>
+    nextInt nextSeed now otherwise print println processStatus processStderr processStdout rawMode
+    readBytes readDir readExact readKey readLine readToString removeDir removeDirAll removeEnv
+    removeFile rename retrySignal secureBytes setEnv showInt sleep spawnCaptured spawnInherited
+    stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf stringLe stringLt
+    stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort tcpRead tcpTimeout
+    tcpWrite terminalSize tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64
+    toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq uint16FromInt uint16Ge
+    uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub uint16ToFloat uint16ToInt
+    uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le uint32Lt uint32Mod uint32Mul
+    uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div uint64Eq uint64FromInt uint64Ge
+    uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub uint64ToFloat uint64ToInt
+    uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show
+    uint8Sub uint8ToFloat uint8ToInt writeBytes writeError writeLine writeOutput writeString |>
 ";
 
 /// The prelude's natives and operations take what they are given once, so

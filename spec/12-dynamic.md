@@ -271,7 +271,7 @@ arguments they have been given after their erased ones (`Value::Op`,
 `Value::Native`, `lib.rs:115, 120`). A `cocase`'s methods are terms, closed
 by the substitutions that brought them there: nothing in them is computed
 until a destructor observes them (§12.4.4). A store location is a cell
-(`newRef`) or a thunk (`delay`, `fix`); its contents are in the store.
+(`Ref.new`) or a thunk (`delay`, `fix`); its contents are in the store.
 `#[v̄]` is an array, persistent: the natives that change one give a new one
 (§12.6). A resumption holds a captured evaluation context (§12.3.4).
 
@@ -547,8 +547,10 @@ $$
 \dfrac{\sigma(\ell) = \mathsf{ref}\;w}{\langle \mathit{setRef}^{k}(\ell)\;v,\ \sigma\rangle \longrightarrow \langle (),\ \sigma[\ell \mapsto \mathsf{ref}\;v]\rangle}\;\textsf{(R-Ref-Set)}
 $$
 
-(in each, `k = N(n) − 1`; `lib.rs:1039–1050`). A cell is shared: every
-value that is `ℓ` sees what is put in it.
+(in each, `k = N(n) − 1`; `lib.rs:1039–1050`). A cell is shared: every value
+that is `ℓ` sees what is put in it. These are the natives `new`, `get` and
+`set` of `Std.Ref` (used as `Ref.new`, `Ref.get`, `Ref.set`), whose runtime
+primitives are `newRef`, `getRef` and `setRef` (§14).
 
 A **thunk** is a location whose cell holds the function it was made with
 until it is first forced, and from then on what that gave. The caching is
@@ -685,7 +687,7 @@ decomposition of §12.4.0 makes this `handle` the redex: no handler inside
 ### 12.4.7 Goals and `⊥`
 
 $$
-\dfrac{}{\langle \mathsf{goal}\;\mathit{name},\ \sigma\rangle \xrightarrow{\ \mathit{putErr}(\text{“reached the goal ?}\mathit{name}\text{\textbackslash n”})\ } \mathsf{exit}\;1}\;\textsf{(R-Goal)}\ \textbf{[D-12.3]}
+\dfrac{}{\langle \mathsf{goal}\;\mathit{name},\ \sigma\rangle \xrightarrow{\ \mathit{writeError}(\text{“reached the goal ?}\mathit{name}\text{\textbackslash n”})\ } \mathsf{exit}\;1}\;\textsf{(R-Goal)}\ \textbf{[D-12.3]}
 $$
 
 Reaching a goal (§11, `?name`) writes that it was reached to standard
@@ -767,7 +769,7 @@ The operations of the world, as they end a program:
 
 | Operation | Does | Ending |
 | --- | --- | --- |
-| `putStr s`, `putErr s` | writes `s` to standard output, resp. standard error (after flushing standard output, §14.11.4) | answers `()` |
+| `writeOutput s`, `writeError s` | writes `s` to standard output, resp. standard error (after flushing standard output, §14.11.4) | answers `()` |
 | `exit n` (`Process`) | | `exit n` (status outside 0..255: [D-14.5]) |
 | `fail m` (`Test`) | | `stop m` |
 | `abort m` (`Abort`), unhandled | writes `m` and a newline to standard error | `exit 1` (§14.12.2; `idyllic-world/src/lib.rs:513–519`) |
@@ -822,7 +824,7 @@ one, or **infinite**.
 ### 12.5.4 Outcomes
 
 The **observable outcome** of a run is the triple of §14.1.3: the bytes
-the run wrote to standard output (the `putStr`s of its labels, in order),
+the run wrote to standard output (the `writeOutput`s of its labels, in order),
 the bytes it wrote to standard error, and its **ending**:
 
 | The run | Ending | Conformance header (§1.5) |
@@ -1256,7 +1258,7 @@ channel waits.
 
 ### 12.9.5 Transactions
 
-`Std.Stm`'s `atomically`, `retry`, `orElse`, `readTVar`, `writeTVar` are
+`Std.Stm`'s `atomically`, `retry`, `orElse`, `read`, `write` are
 Idyll code (`lib/Std/src/Stm.idl`): a transaction is a function of effect
 `Stm` alone, run by `atomically` under a handler of `Stm`'s operations
 `retrySignal`, `conflictSignal`, which are never resumed. The runtime

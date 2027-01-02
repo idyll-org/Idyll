@@ -617,7 +617,7 @@ fn an_effect_alias_can_have_parameters() {
 
 #[test]
 fn the_runtime_handles_the_console() {
-    let out = accepts("let u = putStrLn \"hello\" in printInt 42\n");
+    let out = accepts("let u = writeLine \"hello\" in println 42\n");
     assert_eq!(out.printed, "hello\n42\n");
     assert_eq!(out.evaluation, Some(Evaluation::Value("()".into())));
     // and only the console, and divergence: the effects in `Eff`
@@ -630,15 +630,15 @@ fn the_runtime_handles_the_console() {
 #[test]
 fn a_program_with_a_main_runs_it() {
     let src = "count : (n : [] Int) -> () ! Eff\n\
-               count n = if n == 0 then putStrLn \"liftoff\" else let u = printInt n in count (n - 1)\n\n\
-               main : () -> () ! Eff\nmain () = let u = putStr \"counting: \" in count 2\n";
+               count n = if n == 0 then writeLine \"liftoff\" else let u = println n in count (n - 1)\n\n\
+               main : () -> () ! Eff\nmain () = let u = writeOutput \"counting: \" in count 2\n";
     let out = accepts(src);
     assert!(out.ran_main);
     assert_eq!(out.printed, "counting: 2\n1\nliftoff\n");
     // what is shown is what it printed, and nothing of its `()`
     assert_eq!(out.display("m", src, OutputStyle::PLAIN), "counting: 2\n1\nliftoff");
     // with no signature, its effects are inferred, and they are the console's
-    let out = accepts("main () = putStrLn \"hi\"\n");
+    let out = accepts("main () = writeLine \"hi\"\n");
     assert_eq!((out.ran_main, out.printed.as_str()), (true, "hi\n"));
 }
 
@@ -646,7 +646,7 @@ fn a_program_with_a_main_runs_it() {
 fn a_program_gives_up_with_abort() {
     // unhandled, `abort` writes its message as an error and exits with 1,
     // after whatever was printed before
-    let src = "main : () -> () ! Eff\nmain () = let u = putStrLn \"before\" in abort \"gave up\"\n";
+    let src = "main : () -> () ! Eff\nmain () = let u = writeLine \"before\" in abort \"gave up\"\n";
     let out = accepts(src);
     assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
     assert_eq!((out.printed.as_str(), out.errors.as_str()), ("before\n", "gave up\n"));
@@ -655,10 +655,10 @@ fn a_program_gives_up_with_abort() {
     let out = accepts(half);
     assert!(out.decls.contains(&("half".into(), "(n : Int) -> Int ! Abort".into())), "{:?}", out.decls);
     // and like any effect it can be handled
-    assert_eq!(value(&format!("{half}handle half 7 with\n  abort m k -> let u = putErr m in 0 - 1\n")), "-1 : Int");
-    assert_eq!(value(&format!("{half}handle half 8 with\n  abort m k -> let u = putErr m in 0 - 1\n")), "4 : Int");
-    // `putErr` writes to standard error
-    let out = accepts("main () = putErr \"careful\\n\"\n");
+    assert_eq!(value(&format!("{half}handle half 7 with\n  abort m k -> let u = writeError m in 0 - 1\n")), "-1 : Int");
+    assert_eq!(value(&format!("{half}handle half 8 with\n  abort m k -> let u = writeError m in 0 - 1\n")), "4 : Int");
+    // `writeError` writes to standard error
+    let out = accepts("main () = writeError \"careful\\n\"\n");
     assert_eq!((out.printed.as_str(), out.errors.as_str()), ("", "careful\n"));
 }
 
@@ -723,18 +723,18 @@ fn main_is_a_function_of_unit_with_the_runtimes_effects() {
     let wrong = |ty: &str| format!("main has the wrong type: main is {ty}");
     rejects("main : Int\nmain = 3\n", &[&wrong("Int")]);
     rejects("main : () -> Int\nmain () = 3\n", &[&wrong("() -> Int")]);
-    rejects(&format!("{ASK}main () = printInt (ask ())\n"), &[&wrong("() -> () ! {Console, Ask}")]);
+    rejects(&format!("{ASK}main () = println (ask ())\n"), &[&wrong("() -> () ! {Console, Ask}")]);
 }
 
 #[test]
 fn a_handler_of_ones_own_can_take_the_console() {
-    // counting what is written (`putStrLn` is the prelude's, over
-    // `putStr`), and passing each on to the runtime
-    let src = "greet : () -> () ! Console\ngreet () = let u = putStrLn \"hello\" in putStrLn \"world\"\n\n\
+    // counting what is written (`writeLine` is the prelude's, over
+    // `writeOutput`), and passing each on to the runtime
+    let src = "greet : () -> () ! Console\ngreet () = let u = writeLine \"hello\" in writeLine \"world\"\n\n\
                handle greet () with\n  \
                  return _ -> 0\n  \
-                 putStr s k -> let u = putStr s in 1 + k ()\n  \
-                 putErr s k -> let u = putErr s in k ()\n  \
+                 writeOutput s k -> let u = writeOutput s in 1 + k ()\n  \
+                 writeError s k -> let u = writeError s in k ()\n  \
                  readLine _ k -> k Nothing\n";
     let out = accepts(src);
     assert_eq!(out.printed, "hello\nworld\n");
@@ -777,7 +777,7 @@ fn files_are_written_read_and_listed() {
                b = writeString \"{dir}/a.txt\" \"first\"\n      \
                c = appendString \"{dir}/a.txt\" \" line\"\n  \
            in case readToString \"{dir}/a.txt\" of\n       \
-                Ok s -> putStrLn s\n       \
+                Ok s -> writeLine s\n       \
                 Err e -> fail e\n"
     );
     let out = accepts(&src);
@@ -792,20 +792,20 @@ fn files_are_written_read_and_listed() {
 
 #[test]
 fn exit_and_a_failed_test_end_the_program() {
-    let out = accepts("main () = let u = putStrLn \"bye\" in exit 3\n");
+    let out = accepts("main () = let u = writeLine \"bye\" in exit 3\n");
     assert_eq!((out.printed.as_str(), &out.evaluation), ("bye\n", &Some(Evaluation::Exited(3))));
     // a program that says why on standard error and exits 1 itself is not
     // stopped by its runtime, though a stop is said the same way
-    let out = accepts("main () = let u = putErr \"usage: it\\n\" in exit 1\n");
+    let out = accepts("main () = let u = writeError \"usage: it\\n\" in exit 1\n");
     assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
     // a U+001F of the program's own is kept, and is not taken for an exit
     let out = accepts(
-        "main () = let u = putStr (\"a\" ++ charString (charFromCode 31) ++ \"b\\n\") in let x = 10 / (arrayLen (argv ()) * 0) in putStrLn (showInt x)\n",
+        "main () = let u = writeOutput (\"a\" ++ charString (charFromCode 31) ++ \"b\\n\") in let x = 10 / (arrayLen (argv ()) * 0) in writeLine (showInt x)\n",
     );
     assert_eq!(out.printed, "a\u{1f}b\n");
     assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(_))), "{:?}", out.evaluation);
     // and what it says on standard error is left as it says it
-    let out = accepts("main () = putErr \"x\\n\\n\\n\"\n");
+    let out = accepts("main () = writeError \"x\\n\\n\\n\"\n");
     assert_eq!(out.errors, "x\n\n\n");
     let out = accepts("main () = fail \"two is not three\"\n");
     // with the message, as the runtime words it

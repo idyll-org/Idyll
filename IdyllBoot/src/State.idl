@@ -21,6 +21,7 @@ use Hir (HTerm)
 use Counting (Fast)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- What checking does: change the checker's cells, and walk trees.
 @pub
@@ -368,20 +369,20 @@ record DtorInfo = {
 -- Every declared destructor of a codata type, by unique (docs/CODATA.md).
 @pub
 dtorsOf : Tc -> Map Int DtorInfo ! Checks
-dtorsOf t = (getRef t.aside).aDtors
+dtorsOf t = (Ref.get t.aside).aDtors
 
 @pub
 setDtors : Tc -> Map Int DtorInfo -> () ! Checks
-setDtors t m = let a = getRef t.aside in setRef t.aside { a | aDtors = m }
+setDtors t m = let a = Ref.get t.aside in Ref.set t.aside { a | aDtors = m }
 
 -- Every declared codata type, by unique: its destructors, in order.
 @pub
 codatasOf : Tc -> Map Int (List Int) ! Checks
-codatasOf t = (getRef t.aside).aCodatas
+codatasOf t = (Ref.get t.aside).aCodatas
 
 @pub
 setCodatas : Tc -> Map Int (List Int) -> () ! Checks
-setCodatas t m = let a = getRef t.aside in setRef t.aside { a | aCodatas = m }
+setCodatas t m = let a = Ref.get t.aside in Ref.set t.aside { a | aCodatas = m }
 
 -- The destructor `u` is, if it is one.
 @pub
@@ -393,11 +394,11 @@ dtorInfo t u = M.lookup u (dtorsOf t)
 -- `Recursions`).
 @pub
 recursionsOf : Tc -> Map Int RecDef ! Checks
-recursionsOf t = (getRef t.aside).aRecursions
+recursionsOf t = (Ref.get t.aside).aRecursions
 
 @pub
 setRecursions : Tc -> Map Int RecDef -> () ! Checks
-setRecursions t m = let a = getRef t.aside in setRef t.aside { a | aRecursions = m }
+setRecursions t m = let a = Ref.get t.aside in Ref.set t.aside { a | aRecursions = m }
 
 -- Which of each data type's and effect's parameters one of it may be
 -- widened in, as subtyping does (the Rust `covariant_params`, see
@@ -406,18 +407,18 @@ setRecursions t m = let a = getRef t.aside in setRef t.aside { a | aRecursions =
 -- only.
 @pub
 covariantOf : Tc -> Map Int (List Bool) ! Checks
-covariantOf t = (getRef t.aside).aCovariant
+covariantOf t = (Ref.get t.aside).aCovariant
 
 @pub
 setCovariant : Tc -> Map Int (List Bool) -> () ! Checks
-setCovariant t m = let a = getRef t.aside in setRef t.aside { a | aCovariant = m }
+setCovariant t m = let a = Ref.get t.aside in Ref.set t.aside { a | aCovariant = m }
 
 -- Whether `u` is a native type that holds what it is given, and is never
 -- changed in place as seen: an array or a thunk.
 @pub
 holdsAsSeen : Tc -> Int -> Bool ! Checks
 holdsAsSeen t u =
-  case M.lookup u (getRef t.natives) of
+  case M.lookup u (Ref.get t.natives) of
     Just name -> name == "Array" or name == "Thunk"
     Nothing -> False
 
@@ -438,11 +439,11 @@ data RowWant = RowWant Ctx Wanted
 -- Those noted, latest first.
 @pub
 rowWantsOf : Tc -> List RowWant ! Checks
-rowWantsOf t = (getRef t.aside).aRowWants
+rowWantsOf t = (Ref.get t.aside).aRowWants
 
 @pub
 setRowWants : Tc -> List RowWant -> () ! Checks
-setRowWants t ws = let a = getRef t.aside in setRef t.aside { a | aRowWants = ws }
+setRowWants t ws = let a = Ref.get t.aside in Ref.set t.aside { a | aRowWants = ws }
 
 -- The arguments the last application was given (`handlers.rs`'s
 -- `last_given`), and those of the application just elaborated, for an
@@ -450,29 +451,29 @@ setRowWants t ws = let a = getRef t.aside in setRef t.aside { a | aRowWants = ws
 -- is computed (see `Elab.noteHeld`).
 @pub
 lastGivenOf : Tc -> List Value ! Checks
-lastGivenOf t = (getRef t.aside).aLastGiven
+lastGivenOf t = (Ref.get t.aside).aLastGiven
 
 @pub
 setLastGiven : Tc -> List Value -> () ! Checks
-setLastGiven t vs = let a = getRef t.aside in setRef t.aside { a | aLastGiven = vs }
+setLastGiven t vs = let a = Ref.get t.aside in Ref.set t.aside { a | aLastGiven = vs }
 
 @pub
 givenAppOf : Tc -> Maybe (List Value) ! Checks
-givenAppOf t = (getRef t.aside).aGivenApp
+givenAppOf t = (Ref.get t.aside).aGivenApp
 
 @pub
 setGivenApp : Tc -> Maybe (List Value) -> () ! Checks
-setGivenApp t vs = let a = getRef t.aside in setRef t.aside { a | aGivenApp = vs }
+setGivenApp t vs = let a = Ref.get t.aside in Ref.set t.aside { a | aGivenApp = vs }
 
 -- The values held while something with effects runs (`handlers.rs`'s
 -- `Wanted::Held`), latest first: where, of what type, and the effects.
 @pub
 heldOf : Tc -> List (Ctx, Value, Value) ! Checks
-heldOf t = (getRef t.aside).aHeld
+heldOf t = (Ref.get t.aside).aHeld
 
 @pub
 setHeld : Tc -> List (Ctx, Value, Value) -> () ! Checks
-setHeld t hs = let a = getRef t.aside in setRef t.aside { a | aHeld = hs }
+setHeld t hs = let a = Ref.get t.aside in Ref.set t.aside { a | aHeld = hs }
 
 -- A recursive definition inside another definition or a type (`around.rs`):
 -- where it is defined, and where the slots start there that are not of the
@@ -485,20 +486,20 @@ record Inner = { inCtx : Ctx, inFrom : Int, inAround : List Int, inTy : Value }
 -- how much a reference to each is applied to first.
 @pub
 aroundOf : Tc -> Map Int Int ! Checks
-aroundOf t = (getRef t.aside).aAround
+aroundOf t = (Ref.get t.aside).aAround
 
 @pub
 setAround : Tc -> Map Int Int -> () ! Checks
-setAround t m = let a = getRef t.aside in setRef t.aside { a | aAround = m }
+setAround t m = let a = Ref.get t.aside in Ref.set t.aside { a | aAround = m }
 
 -- Those of this package, where each is.
 @pub
 innerOf : Tc -> Map Int Inner ! Checks
-innerOf t = (getRef t.aside).aInner
+innerOf t = (Ref.get t.aside).aInner
 
 @pub
 setInner : Tc -> Map Int Inner -> () ! Checks
-setInner t m = let a = getRef t.aside in setRef t.aside { a | aInner = m }
+setInner t m = let a = Ref.get t.aside in Ref.set t.aside { a | aInner = m }
 
 -- The effects of a part of a term, left for a context of `outer` variables
 -- while something in them was still to be found (`handlers.rs`'s
@@ -510,11 +511,11 @@ data LeftOut = LeftOut String Value Int
 -- The effects left so, latest first.
 @pub
 leftOf : Tc -> List LeftOut ! Checks
-leftOf t = (getRef t.aside).aLeft
+leftOf t = (Ref.get t.aside).aLeft
 
 @pub
 setLeft : Tc -> List LeftOut -> () ! Checks
-setLeft t ls = let a = getRef t.aside in setRef t.aside { a | aLeft = ls }
+setLeft t ls = let a = Ref.get t.aside in Ref.set t.aside { a | aLeft = ls }
 
 -- What a constant is to the natural numbers of a data type, by its unique
 -- (`nats.rs`'s `NatRole`): its zero, its successor, its addition, or none
@@ -574,77 +575,77 @@ record Definition = {
 
 @pub
 consingOf : Tc -> Maybe Consing ! Checks
-consingOf t = (getRef t.aside).aConsing
+consingOf t = (Ref.get t.aside).aConsing
 
 @pub
 setConsing : Tc -> Maybe Consing -> () ! Checks
-setConsing t c = let a = getRef t.aside in setRef t.aside { a | aConsing = c }
+setConsing t c = let a = Ref.get t.aside in Ref.set t.aside { a | aConsing = c }
 
 @pub
 topsOf : Tc -> Map Int Int ! Checks
-topsOf t = (getRef t.aside).aTops
+topsOf t = (Ref.get t.aside).aTops
 
 @pub
 setTops : Tc -> Map Int Int -> () ! Checks
-setTops t m = let a = getRef t.aside in setRef t.aside { a | aTops = m }
+setTops t m = let a = Ref.get t.aside in Ref.set t.aside { a | aTops = m }
 
 @pub
 delayedOf : Tc -> Map Int Value ! Checks
-delayedOf t = (getRef t.aside).aDelayed
+delayedOf t = (Ref.get t.aside).aDelayed
 
 @pub
 setDelayed : Tc -> Map Int Value -> () ! Checks
-setDelayed t m = let a = getRef t.aside in setRef t.aside { a | aDelayed = m }
+setDelayed t m = let a = Ref.get t.aside in Ref.set t.aside { a | aDelayed = m }
 
 @pub
 natRolesOf : Tc -> Map Int NatRole ! Checks
-natRolesOf t = (getRef t.aside).aNatRoles
+natRolesOf t = (Ref.get t.aside).aNatRoles
 
 @pub
 setNatRoles : Tc -> Map Int NatRole -> () ! Checks
-setNatRoles t m = let a = getRef t.aside in setRef t.aside { a | aNatRoles = m }
+setNatRoles t m = let a = Ref.get t.aside in Ref.set t.aside { a | aNatRoles = m }
 
 @pub
 natPlusOf : Tc -> Map Int (Int, String) ! Checks
-natPlusOf t = (getRef t.aside).aNatPlus
+natPlusOf t = (Ref.get t.aside).aNatPlus
 
 @pub
 setNatPlus : Tc -> Map Int (Int, String) -> () ! Checks
-setNatPlus t m = let a = getRef t.aside in setRef t.aside { a | aNatPlus = m }
+setNatPlus t m = let a = Ref.get t.aside in Ref.set t.aside { a | aNatPlus = m }
 
 @pub
 countedOf : Tc -> Map Int (Maybe Fast) ! Checks
-countedOf t = (getRef t.aside).aCounted
+countedOf t = (Ref.get t.aside).aCounted
 
 @pub
 setCounted : Tc -> Map Int (Maybe Fast) -> () ! Checks
-setCounted t m = let a = getRef t.aside in setRef t.aside { a | aCounted = m }
+setCounted t m = let a = Ref.get t.aside in Ref.set t.aside { a | aCounted = m }
 
 -- A number for a `let`'s slot, never given before (see `Aside`).
 @pub
 nextDelayed : Tc -> Int ! Checks
 nextDelayed t =
-  let a = getRef t.aside
-      _ = setRef t.aside { a | aNextDelayed = a.aNextDelayed + 1 }
+  let a = Ref.get t.aside
+      _ = Ref.set t.aside { a | aNextDelayed = a.aNextDelayed + 1 }
   in a.aNextDelayed
 
 -- How many terms put off have had their meaning chosen.
 @pub
 settledOf : Tc -> Int ! Checks
-settledOf t = (getRef t.aside).aSettled
+settledOf t = (Ref.get t.aside).aSettled
 
 -- One more term put off has had its meaning chosen.
 @pub
 settledOne : Tc -> () ! Checks
-settledOne t = let a = getRef t.aside in setRef t.aside { a | aSettled = a.aSettled + 1 }
+settledOne t = let a = Ref.get t.aside in Ref.set t.aside { a | aSettled = a.aSettled + 1 }
 
 @pub
 globals : Tc -> Map Int Value ! Checks
-globals t = (getRef t.aside).aGlobals
+globals t = (Ref.get t.aside).aGlobals
 
 @pub
 setGlobals : Tc -> Map Int Value -> () ! Checks
-setGlobals t m = let a = getRef t.aside in setRef t.aside { a | aGlobals = m }
+setGlobals t m = let a = Ref.get t.aside in Ref.set t.aside { a | aGlobals = m }
 
 -- What a check on a type parameter wants of the type given for it (the
 -- Rust `compact::Want`): no linear type, for something that may hold a
@@ -680,27 +681,27 @@ record Linears = { lDatas : Map Int Bool, lWants : List LinearWant, lUndecided :
 
 @pub
 linearDatas : Tc -> Map Int Bool ! Checks
-linearDatas t = (getRef t.linears).lDatas
+linearDatas t = (Ref.get t.linears).lDatas
 
 @pub
 setLinearDatas : Tc -> Map Int Bool -> () ! Checks
-setLinearDatas t m = let l = getRef t.linears in setRef t.linears { l | lDatas = m }
+setLinearDatas t m = let l = Ref.get t.linears in Ref.set t.linears { l | lDatas = m }
 
 @pub
 linearWants : Tc -> List LinearWant ! Checks
-linearWants t = (getRef t.linears).lWants
+linearWants t = (Ref.get t.linears).lWants
 
 @pub
 setLinearWants : Tc -> List LinearWant -> () ! Checks
-setLinearWants t ws = let l = getRef t.linears in setRef t.linears { l | lWants = ws }
+setLinearWants t ws = let l = Ref.get t.linears in Ref.set t.linears { l | lWants = ws }
 
 @pub
 undecided : Tc -> List Undecided ! Checks
-undecided t = (getRef t.linears).lUndecided
+undecided t = (Ref.get t.linears).lUndecided
 
 @pub
 setUndecided : Tc -> List Undecided -> () ! Checks
-setUndecided t us = let l = getRef t.linears in setRef t.linears { l | lUndecided = us }
+setUndecided t us = let l = Ref.get t.linears in Ref.set t.linears { l | lUndecided = us }
 
 -- The meaning chosen for each use of a name with several, by its number
 -- (`Hir.HTerm`); for one in a pattern; and the terms put off. And (here,
@@ -718,12 +719,12 @@ record Overloads = {
 -- The definitions `@match_pattern` lets a pattern name (docs/VIEWS.md).
 @pub
 matchPatterns : Tc -> Map Int Bool ! Checks
-matchPatterns t = (getRef t.overloads).oMatchPatterns
+matchPatterns t = (Ref.get t.overloads).oMatchPatterns
 
 @pub
 setMatchPatterns : Tc -> List Int -> () ! Checks
 setMatchPatterns t us =
-  let o = getRef t.overloads in setRef t.overloads { o | oMatchPatterns = trueKeys us M.empty }
+  let o = Ref.get t.overloads in Ref.set t.overloads { o | oMatchPatterns = trueKeys us M.empty }
 
 trueKeys : List Int -> Map Int Bool -> Map Int Bool
 trueKeys Nil acc = acc
@@ -731,27 +732,27 @@ trueKeys (u :: rest) acc = trueKeys rest (M.insert u True acc)
 
 @pub
 forced : Tc -> Map Int Int ! Checks
-forced t = (getRef t.overloads).oForced
+forced t = (Ref.get t.overloads).oForced
 
 @pub
 setForced : Tc -> Map Int Int -> () ! Checks
-setForced t m = let o = getRef t.overloads in setRef t.overloads { o | oForced = m }
+setForced t m = let o = Ref.get t.overloads in Ref.set t.overloads { o | oForced = m }
 
 @pub
 patternChoice : Tc -> Map Int Int ! Checks
-patternChoice t = (getRef t.overloads).oPatternChoice
+patternChoice t = (Ref.get t.overloads).oPatternChoice
 
 @pub
 setPatternChoice : Tc -> Map Int Int -> () ! Checks
-setPatternChoice t m = let o = getRef t.overloads in setRef t.overloads { o | oPatternChoice = m }
+setPatternChoice t m = let o = Ref.get t.overloads in Ref.set t.overloads { o | oPatternChoice = m }
 
 @pub
 deferred : Tc -> List Deferred ! Checks
-deferred t = (getRef t.overloads).oDeferred
+deferred t = (Ref.get t.overloads).oDeferred
 
 @pub
 setDeferred : Tc -> List Deferred -> () ! Checks
-setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
+setDeferred t ds = let o = Ref.get t.overloads in Ref.set t.overloads { o | oDeferred = ds }
 
 -- The hints declared ahead, each with whether it is still to be checked,
 -- the top-level group being checked, the uses a search made of those hints
@@ -775,104 +776,104 @@ data DivPart = Lambda Core | Methods Core (List (Int, Int))
 
 @pub
 aheadSigns : Tc -> Map Int Bool ! Checks
-aheadSigns t = (getRef t.aside).aAheads.aSigns
+aheadSigns t = (Ref.get t.aside).aAheads.aSigns
 
 @pub
 setAheadSigns : Tc -> Map Int Bool -> () ! Checks
 setAheadSigns t m =
-  let s = getRef t.aside
+  let s = Ref.get t.aside
       a = s.aAheads
-  in setRef t.aside { s | aAheads = { a | aSigns = m } }
+  in Ref.set t.aside { s | aAheads = { a | aSigns = m } }
 
 @pub
 topGroup : Tc -> List Int ! Checks
-topGroup t = (getRef t.aside).aAheads.aGroup
+topGroup t = (Ref.get t.aside).aAheads.aGroup
 
 @pub
 setTopGroup : Tc -> List Int -> () ! Checks
 setTopGroup t g =
-  let s = getRef t.aside
+  let s = Ref.get t.aside
       a = s.aAheads
-  in setRef t.aside { s | aAheads = { a | aGroup = g } }
+  in Ref.set t.aside { s | aAheads = { a | aGroup = g } }
 
 @pub
 aheadUses : Tc -> List (Int, Int, Bool) ! Checks
-aheadUses t = (getRef t.aside).aAheads.aUses
+aheadUses t = (Ref.get t.aside).aAheads.aUses
 
 @pub
 setAheadUses : Tc -> List (Int, Int, Bool) -> () ! Checks
 setAheadUses t us =
-  let s = getRef t.aside
+  let s = Ref.get t.aside
       a = s.aAheads
-  in setRef t.aside { s | aAheads = { a | aUses = us } }
+  in Ref.set t.aside { s | aAheads = { a | aUses = us } }
 
 @pub
 divParts : Tc -> List DivPart ! Checks
-divParts t = (getRef t.aside).aAheads.aDivParts
+divParts t = (Ref.get t.aside).aAheads.aDivParts
 
 @pub
 setDivParts : Tc -> List DivPart -> () ! Checks
 setDivParts t cs =
-  let s = getRef t.aside
+  let s = Ref.get t.aside
       a = s.aAheads
-  in setRef t.aside { s | aAheads = { a | aDivParts = cs } }
+  in Ref.set t.aside { s | aAheads = { a | aDivParts = cs } }
 
 @pub
 newTc : Map String Int -> Int -> Tc ! Checks
 newTc prelude firstUnique =
   Tc {
-    metas = newRef M.empty,
-    metaCount = newRef 0,
-    errors = newRef Nil,
-    unsup = newRef Nothing,
-    holes = newRef Nil,
-    goals = newRef Nil,
-    localFrom = newRef 0,
-    recDefs = newRef Nil,
-    nextUnique = newRef firstUnique,
-    ctors = newRef M.empty,
-    datas = newRef M.empty,
-    terminating = newRef M.empty,
-    linear = newRef False,
-    constants = newRef M.empty,
-    nextKey = newRef 4611686018427387904,
-    mainUnique = newRef (0 - 1),
+    metas = Ref.new M.empty,
+    metaCount = Ref.new 0,
+    errors = Ref.new Nil,
+    unsup = Ref.new Nothing,
+    holes = Ref.new Nil,
+    goals = Ref.new Nil,
+    localFrom = Ref.new 0,
+    recDefs = Ref.new Nil,
+    nextUnique = Ref.new firstUnique,
+    ctors = Ref.new M.empty,
+    datas = Ref.new M.empty,
+    terminating = Ref.new M.empty,
+    linear = Ref.new False,
+    constants = Ref.new M.empty,
+    nextKey = Ref.new 4611686018427387904,
+    mainUnique = Ref.new (0 - 1),
     prelude = prelude,
-    lets = newRef 0,
-    postponed = newRef Nil,
-    closed = newRef 0,
-    opened = newRef Nil,
-    prunes = newRef Nil,
-    inferred = newRef M.empty,
-    joins = newRef Nil,
-    inferSpine = newRef 0,
-    hints = newRef M.empty,
-    traits = newRef M.empty,
-    methods = newRef M.empty,
-    quantified = newRef Nil,
-    generalised = newRef M.empty,
-    naming = newRef False,
-    large = newRef M.empty,
-    deferredLits = newRef Nil,
-    placeholders = newRef M.empty,
-    recorded = newRef M.empty,
-    printLinear = newRef False,
-    natives = newRef M.empty,
-    seqs = newRef M.empty,
-    unsaidWhat = newRef M.empty,
-    methodNames = newRef M.empty,
-    positiveParams = newRef M.empty,
-    effectInfos = newRef M.empty,
-    opInfos = newRef M.empty,
-    transparent = newRef M.empty,
-    deferredAutos = newRef Nil,
-    chosen = newRef M.empty,
-    supers = newRef M.empty,
-    instanceFields = newRef M.empty,
-    hintNames = newRef M.empty,
-    autoGiven = newRef False,
-    opening = newRef Nil,
-    aside = newRef (Aside {
+    lets = Ref.new 0,
+    postponed = Ref.new Nil,
+    closed = Ref.new 0,
+    opened = Ref.new Nil,
+    prunes = Ref.new Nil,
+    inferred = Ref.new M.empty,
+    joins = Ref.new Nil,
+    inferSpine = Ref.new 0,
+    hints = Ref.new M.empty,
+    traits = Ref.new M.empty,
+    methods = Ref.new M.empty,
+    quantified = Ref.new Nil,
+    generalised = Ref.new M.empty,
+    naming = Ref.new False,
+    large = Ref.new M.empty,
+    deferredLits = Ref.new Nil,
+    placeholders = Ref.new M.empty,
+    recorded = Ref.new M.empty,
+    printLinear = Ref.new False,
+    natives = Ref.new M.empty,
+    seqs = Ref.new M.empty,
+    unsaidWhat = Ref.new M.empty,
+    methodNames = Ref.new M.empty,
+    positiveParams = Ref.new M.empty,
+    effectInfos = Ref.new M.empty,
+    opInfos = Ref.new M.empty,
+    transparent = Ref.new M.empty,
+    deferredAutos = Ref.new Nil,
+    chosen = Ref.new M.empty,
+    supers = Ref.new M.empty,
+    instanceFields = Ref.new M.empty,
+    hintNames = Ref.new M.empty,
+    autoGiven = Ref.new False,
+    opening = Ref.new Nil,
+    aside = Ref.new (Aside {
       aGlobals = M.empty,
       aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil, aDivParts = Nil },
       aConsing = Nothing,
@@ -895,17 +896,17 @@ newTc prelude firstUnique =
       aDtors = M.empty,
       aCodatas = M.empty
     }),
-    nested = newRef Nil,
-    recClosed = newRef 0,
-    reportedEnd = newRef M.empty,
-    nodeOfCopy = newRef M.empty,
-    overloads = newRef (Overloads {
+    nested = Ref.new Nil,
+    recClosed = Ref.new 0,
+    reportedEnd = Ref.new M.empty,
+    nodeOfCopy = Ref.new M.empty,
+    overloads = Ref.new (Overloads {
       oForced = M.empty,
       oPatternChoice = M.empty,
       oDeferred = Nil,
       oMatchPatterns = M.empty
     }),
-    linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil })
+    linears = Ref.new (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil })
   }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -913,68 +914,68 @@ newTc prelude firstUnique =
 copyTc : Tc -> Tc ! Checks
 copyTc t =
   Tc {
-    metas = newRef (getRef t.metas),
-    metaCount = newRef (getRef t.metaCount),
-    errors = newRef (getRef t.errors),
-    unsup = newRef (getRef t.unsup),
-    holes = newRef (getRef t.holes),
-    goals = newRef (getRef t.goals),
-    localFrom = newRef (getRef t.localFrom),
-    recDefs = newRef (getRef t.recDefs),
-    nextUnique = newRef (getRef t.nextUnique),
-    ctors = newRef (getRef t.ctors),
-    datas = newRef (getRef t.datas),
-    terminating = newRef (getRef t.terminating),
-    linear = newRef (getRef t.linear),
-    constants = newRef (getRef t.constants),
-    nextKey = newRef (getRef t.nextKey),
-    mainUnique = newRef (getRef t.mainUnique),
+    metas = Ref.new (Ref.get t.metas),
+    metaCount = Ref.new (Ref.get t.metaCount),
+    errors = Ref.new (Ref.get t.errors),
+    unsup = Ref.new (Ref.get t.unsup),
+    holes = Ref.new (Ref.get t.holes),
+    goals = Ref.new (Ref.get t.goals),
+    localFrom = Ref.new (Ref.get t.localFrom),
+    recDefs = Ref.new (Ref.get t.recDefs),
+    nextUnique = Ref.new (Ref.get t.nextUnique),
+    ctors = Ref.new (Ref.get t.ctors),
+    datas = Ref.new (Ref.get t.datas),
+    terminating = Ref.new (Ref.get t.terminating),
+    linear = Ref.new (Ref.get t.linear),
+    constants = Ref.new (Ref.get t.constants),
+    nextKey = Ref.new (Ref.get t.nextKey),
+    mainUnique = Ref.new (Ref.get t.mainUnique),
     prelude = t.prelude,
-    lets = newRef (getRef t.lets),
-    postponed = newRef (getRef t.postponed),
-    closed = newRef (getRef t.closed),
-    opened = newRef (getRef t.opened),
-    prunes = newRef (getRef t.prunes),
-    inferred = newRef (getRef t.inferred),
-    joins = newRef (getRef t.joins),
-    inferSpine = newRef (getRef t.inferSpine),
-    hints = newRef (getRef t.hints),
-    traits = newRef (getRef t.traits),
-    methods = newRef (getRef t.methods),
-    quantified = newRef (getRef t.quantified),
-    generalised = newRef (getRef t.generalised),
-    naming = newRef (getRef t.naming),
-    large = newRef (getRef t.large),
-    deferredLits = newRef (getRef t.deferredLits),
-    placeholders = newRef (getRef t.placeholders),
-    recorded = newRef M.empty,
-    printLinear = newRef (getRef t.printLinear),
-    natives = newRef (getRef t.natives),
-    seqs = newRef (getRef t.seqs),
-    unsaidWhat = newRef (getRef t.unsaidWhat),
-    methodNames = newRef (getRef t.methodNames),
-    positiveParams = newRef (getRef t.positiveParams),
-    effectInfos = newRef (getRef t.effectInfos),
-    opInfos = newRef (getRef t.opInfos),
-    transparent = newRef (getRef t.transparent),
-    deferredAutos = newRef (getRef t.deferredAutos),
-    chosen = newRef (getRef t.chosen),
-    supers = newRef (getRef t.supers),
-    instanceFields = newRef (getRef t.instanceFields),
-    hintNames = newRef (getRef t.hintNames),
-    autoGiven = newRef (getRef t.autoGiven),
-    opening = newRef (getRef t.opening),
-    aside = newRef (Aside {
+    lets = Ref.new (Ref.get t.lets),
+    postponed = Ref.new (Ref.get t.postponed),
+    closed = Ref.new (Ref.get t.closed),
+    opened = Ref.new (Ref.get t.opened),
+    prunes = Ref.new (Ref.get t.prunes),
+    inferred = Ref.new (Ref.get t.inferred),
+    joins = Ref.new (Ref.get t.joins),
+    inferSpine = Ref.new (Ref.get t.inferSpine),
+    hints = Ref.new (Ref.get t.hints),
+    traits = Ref.new (Ref.get t.traits),
+    methods = Ref.new (Ref.get t.methods),
+    quantified = Ref.new (Ref.get t.quantified),
+    generalised = Ref.new (Ref.get t.generalised),
+    naming = Ref.new (Ref.get t.naming),
+    large = Ref.new (Ref.get t.large),
+    deferredLits = Ref.new (Ref.get t.deferredLits),
+    placeholders = Ref.new (Ref.get t.placeholders),
+    recorded = Ref.new M.empty,
+    printLinear = Ref.new (Ref.get t.printLinear),
+    natives = Ref.new (Ref.get t.natives),
+    seqs = Ref.new (Ref.get t.seqs),
+    unsaidWhat = Ref.new (Ref.get t.unsaidWhat),
+    methodNames = Ref.new (Ref.get t.methodNames),
+    positiveParams = Ref.new (Ref.get t.positiveParams),
+    effectInfos = Ref.new (Ref.get t.effectInfos),
+    opInfos = Ref.new (Ref.get t.opInfos),
+    transparent = Ref.new (Ref.get t.transparent),
+    deferredAutos = Ref.new (Ref.get t.deferredAutos),
+    chosen = Ref.new (Ref.get t.chosen),
+    supers = Ref.new (Ref.get t.supers),
+    instanceFields = Ref.new (Ref.get t.instanceFields),
+    hintNames = Ref.new (Ref.get t.hintNames),
+    autoGiven = Ref.new (Ref.get t.autoGiven),
+    opening = Ref.new (Ref.get t.opening),
+    aside = Ref.new (Aside {
       aGlobals = globals t,
-      aAheads = (getRef t.aside).aAheads,
+      aAheads = (Ref.get t.aside).aAheads,
       aConsing = consingOf t,
       aTops = topsOf t,
       aDelayed = delayedOf t,
-      aNextDelayed = (getRef t.aside).aNextDelayed,
+      aNextDelayed = (Ref.get t.aside).aNextDelayed,
       aNatRoles = natRolesOf t,
       aNatPlus = natPlusOf t,
       aCounted = countedOf t,
-      aSettled = (getRef t.aside).aSettled,
+      aSettled = (Ref.get t.aside).aSettled,
       aLeft = leftOf t,
       aAround = aroundOf t,
       aInner = innerOf t,
@@ -982,17 +983,17 @@ copyTc t =
       aRecursions = recursionsOf t,
       aCovariant = covariantOf t,
       aRowWants = rowWantsOf t,
-      aGivenApp = (getRef t.aside).aGivenApp,
-      aLastGiven = (getRef t.aside).aLastGiven,
+      aGivenApp = (Ref.get t.aside).aGivenApp,
+      aLastGiven = (Ref.get t.aside).aLastGiven,
       aDtors = dtorsOf t,
       aCodatas = codatasOf t
     }),
-    nested = newRef (getRef t.nested),
-    recClosed = newRef (getRef t.recClosed),
-    reportedEnd = newRef (getRef t.reportedEnd),
-    nodeOfCopy = newRef (getRef t.nodeOfCopy),
-    overloads = newRef (getRef t.overloads),
-    linears = newRef (getRef t.linears)
+    nested = Ref.new (Ref.get t.nested),
+    recClosed = Ref.new (Ref.get t.recClosed),
+    reportedEnd = Ref.new (Ref.get t.reportedEnd),
+    nodeOfCopy = Ref.new (Ref.get t.nodeOfCopy),
+    overloads = Ref.new (Ref.get t.overloads),
+    linears = Ref.new (Ref.get t.linears)
   }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
@@ -1002,72 +1003,72 @@ copyTc t =
 @pub
 restoreTc : Tc -> Tc -> () ! Checks
 restoreTc t s =
-  let _ = setRef t.metas (getRef s.metas)
-      _ = setRef t.metaCount (getRef s.metaCount)
-      _ = setRef t.errors (getRef s.errors)
-      _ = (case getRef t.unsup of { Nothing -> setRef t.unsup (getRef s.unsup); Just w -> () })
-      _ = setRef t.holes (getRef s.holes)
-      _ = setRef t.goals (getRef s.goals)
-      _ = setRef t.localFrom (getRef s.localFrom)
-      _ = setRef t.recDefs (getRef s.recDefs)
-      _ = setRef t.nextUnique (getRef s.nextUnique)
-      _ = setRef t.ctors (getRef s.ctors)
-      _ = setRef t.datas (getRef s.datas)
-      _ = setRef t.terminating (getRef s.terminating)
-      _ = setRef t.linear (getRef s.linear)
-      _ = setRef t.constants (getRef s.constants)
-      _ = setRef t.nextKey (getRef s.nextKey)
-      _ = setRef t.mainUnique (getRef s.mainUnique)
-      _ = setRef t.lets (getRef s.lets)
-      _ = setRef t.postponed (getRef s.postponed)
-      _ = setRef t.closed (getRef s.closed)
-      _ = setRef t.opened (getRef s.opened)
-      _ = setRef t.prunes (getRef s.prunes)
-      _ = setRef t.inferred (getRef s.inferred)
-      _ = setRef t.joins (getRef s.joins)
-      _ = setRef t.inferSpine (getRef s.inferSpine)
-      _ = setRef t.hints (getRef s.hints)
-      _ = setRef t.traits (getRef s.traits)
-      _ = setRef t.methods (getRef s.methods)
-      _ = setRef t.quantified (getRef s.quantified)
-      _ = setRef t.generalised (getRef s.generalised)
-      _ = setRef t.naming (getRef s.naming)
-      _ = setRef t.large (getRef s.large)
-      _ = setRef t.deferredLits (getRef s.deferredLits)
-      _ = setRef t.placeholders (getRef s.placeholders)
-      _ = setRef t.printLinear (getRef s.printLinear)
-      _ = setRef t.natives (getRef s.natives)
-      _ = setRef t.seqs (getRef s.seqs)
-      _ = setRef t.unsaidWhat (getRef s.unsaidWhat)
-      _ = setRef t.methodNames (getRef s.methodNames)
-      _ = setRef t.positiveParams (getRef s.positiveParams)
-      _ = setRef t.effectInfos (getRef s.effectInfos)
-      _ = setRef t.opInfos (getRef s.opInfos)
-      _ = setRef t.transparent (getRef s.transparent)
-      _ = setRef t.deferredAutos (getRef s.deferredAutos)
-      _ = setRef t.chosen (getRef s.chosen)
-      _ = setRef t.supers (getRef s.supers)
-      _ = setRef t.instanceFields (getRef s.instanceFields)
-      _ = setRef t.hintNames (getRef s.hintNames)
-      _ = setRef t.opening (getRef s.opening)
-      _ = setRef t.nested (getRef s.nested)
-      _ = setRef t.recClosed (getRef s.recClosed)
-      _ = setRef t.reportedEnd (getRef s.reportedEnd)
-      _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy)
-      _ = setRef t.overloads (getRef s.overloads)
-      _ = setRef t.linears (getRef s.linears)
+  let _ = Ref.set t.metas (Ref.get s.metas)
+      _ = Ref.set t.metaCount (Ref.get s.metaCount)
+      _ = Ref.set t.errors (Ref.get s.errors)
+      _ = (case Ref.get t.unsup of { Nothing -> Ref.set t.unsup (Ref.get s.unsup); Just w -> () })
+      _ = Ref.set t.holes (Ref.get s.holes)
+      _ = Ref.set t.goals (Ref.get s.goals)
+      _ = Ref.set t.localFrom (Ref.get s.localFrom)
+      _ = Ref.set t.recDefs (Ref.get s.recDefs)
+      _ = Ref.set t.nextUnique (Ref.get s.nextUnique)
+      _ = Ref.set t.ctors (Ref.get s.ctors)
+      _ = Ref.set t.datas (Ref.get s.datas)
+      _ = Ref.set t.terminating (Ref.get s.terminating)
+      _ = Ref.set t.linear (Ref.get s.linear)
+      _ = Ref.set t.constants (Ref.get s.constants)
+      _ = Ref.set t.nextKey (Ref.get s.nextKey)
+      _ = Ref.set t.mainUnique (Ref.get s.mainUnique)
+      _ = Ref.set t.lets (Ref.get s.lets)
+      _ = Ref.set t.postponed (Ref.get s.postponed)
+      _ = Ref.set t.closed (Ref.get s.closed)
+      _ = Ref.set t.opened (Ref.get s.opened)
+      _ = Ref.set t.prunes (Ref.get s.prunes)
+      _ = Ref.set t.inferred (Ref.get s.inferred)
+      _ = Ref.set t.joins (Ref.get s.joins)
+      _ = Ref.set t.inferSpine (Ref.get s.inferSpine)
+      _ = Ref.set t.hints (Ref.get s.hints)
+      _ = Ref.set t.traits (Ref.get s.traits)
+      _ = Ref.set t.methods (Ref.get s.methods)
+      _ = Ref.set t.quantified (Ref.get s.quantified)
+      _ = Ref.set t.generalised (Ref.get s.generalised)
+      _ = Ref.set t.naming (Ref.get s.naming)
+      _ = Ref.set t.large (Ref.get s.large)
+      _ = Ref.set t.deferredLits (Ref.get s.deferredLits)
+      _ = Ref.set t.placeholders (Ref.get s.placeholders)
+      _ = Ref.set t.printLinear (Ref.get s.printLinear)
+      _ = Ref.set t.natives (Ref.get s.natives)
+      _ = Ref.set t.seqs (Ref.get s.seqs)
+      _ = Ref.set t.unsaidWhat (Ref.get s.unsaidWhat)
+      _ = Ref.set t.methodNames (Ref.get s.methodNames)
+      _ = Ref.set t.positiveParams (Ref.get s.positiveParams)
+      _ = Ref.set t.effectInfos (Ref.get s.effectInfos)
+      _ = Ref.set t.opInfos (Ref.get s.opInfos)
+      _ = Ref.set t.transparent (Ref.get s.transparent)
+      _ = Ref.set t.deferredAutos (Ref.get s.deferredAutos)
+      _ = Ref.set t.chosen (Ref.get s.chosen)
+      _ = Ref.set t.supers (Ref.get s.supers)
+      _ = Ref.set t.instanceFields (Ref.get s.instanceFields)
+      _ = Ref.set t.hintNames (Ref.get s.hintNames)
+      _ = Ref.set t.opening (Ref.get s.opening)
+      _ = Ref.set t.nested (Ref.get s.nested)
+      _ = Ref.set t.recClosed (Ref.get s.recClosed)
+      _ = Ref.set t.reportedEnd (Ref.get s.reportedEnd)
+      _ = Ref.set t.nodeOfCopy (Ref.get s.nodeOfCopy)
+      _ = Ref.set t.overloads (Ref.get s.overloads)
+      _ = Ref.set t.linears (Ref.get s.linears)
       _ =
-        setRef t.aside (Aside {
+        Ref.set t.aside (Aside {
           aGlobals = globals s,
-          aAheads = (getRef s.aside).aAheads,
+          aAheads = (Ref.get s.aside).aAheads,
           aConsing = consingOf s,
           aTops = topsOf s,
           aDelayed = delayedOf s,
-          aNextDelayed = (getRef t.aside).aNextDelayed,
+          aNextDelayed = (Ref.get t.aside).aNextDelayed,
           aNatRoles = natRolesOf s,
           aNatPlus = natPlusOf s,
           aCounted = countedOf s,
-          aSettled = (getRef s.aside).aSettled,
+          aSettled = (Ref.get s.aside).aSettled,
           aLeft = leftOf s,
           aAround = aroundOf s,
           aInner = innerOf s,
@@ -1075,12 +1076,12 @@ restoreTc t s =
           aRecursions = recursionsOf s,
           aCovariant = covariantOf s,
           aRowWants = rowWantsOf s,
-          aGivenApp = (getRef s.aside).aGivenApp,
-          aLastGiven = (getRef s.aside).aLastGiven,
+          aGivenApp = (Ref.get s.aside).aGivenApp,
+          aLastGiven = (Ref.get s.aside).aLastGiven,
           aDtors = dtorsOf s,
           aCodatas = codatasOf s
         })
-  in setRef t.autoGiven (getRef s.autoGiven)
+  in Ref.set t.autoGiven (Ref.get s.autoGiven)
 
 -- ---------------------------------------------------------------------------
 -- Errors, and what this checker cannot do
@@ -1088,19 +1089,19 @@ restoreTc t s =
 
 @pub
 report : Tc -> String -> () ! Checks
-report t kind = setRef t.errors (kind :: getRef t.errors)
+report t kind = Ref.set t.errors (kind :: Ref.get t.errors)
 
 -- Say that this checker cannot check the program (the first reason is kept).
 @pub
 unsupported : Tc -> String -> () ! Checks
 unsupported t why =
-  case getRef t.unsup of
-    Nothing -> setRef t.unsup (Just why)
+  case Ref.get t.unsup of
+    Nothing -> Ref.set t.unsup (Just why)
     Just w -> ()
 
 @pub
 isUnsupported : Tc -> Bool ! Checks
-isUnsupported t = case getRef t.unsup of { Nothing -> False; Just w -> True }
+isUnsupported t = case Ref.get t.unsup of { Nothing -> False; Just w -> True }
 
 -- ---------------------------------------------------------------------------
 -- Metavariables
@@ -1109,15 +1110,15 @@ isUnsupported t = case getRef t.unsup of { Nothing -> False; Just w -> True }
 @pub
 newMeta : Tc -> Origin -> Maybe MetaTy -> List Int -> Int ! Checks
 newMeta t origin ty spine =
-  let m = getRef t.metaCount
-      _ = setRef t.metaCount (m + 1)
-      _ = setRef t.metas (M.insert m (Unsolved (MetaInfo origin ty spine)) (getRef t.metas))
+  let m = Ref.get t.metaCount
+      _ = Ref.set t.metaCount (m + 1)
+      _ = Ref.set t.metas (M.insert m (Unsolved (MetaInfo origin ty spine)) (Ref.get t.metas))
   in m
 
 @pub
 metaEntry : Tc -> Int -> MetaEntry ! Checks
 metaEntry t m =
-  case M.lookup m (getRef t.metas) of
+  case M.lookup m (Ref.get t.metas) of
     Just e -> e
     Nothing -> Unsolved (MetaInfo (Inferred "?") Nothing Nil)
 
@@ -1137,13 +1138,13 @@ isUnsolved t m =
 
 @pub
 setSolved : Tc -> Int -> Value -> MetaInfo -> () ! Checks
-setSolved t m v info = setRef t.metas (M.insert m (Solved v info) (getRef t.metas))
+setSolved t m v info = Ref.set t.metas (M.insert m (Solved v info) (Ref.get t.metas))
 
 @pub
 freshKey : Tc -> Int ! Checks
 freshKey t =
-  let k = getRef t.nextKey - 1
-      _ = setRef t.nextKey k
+  let k = Ref.get t.nextKey - 1
+      _ = Ref.set t.nextKey k
   in k
 
 -- ---------------------------------------------------------------------------

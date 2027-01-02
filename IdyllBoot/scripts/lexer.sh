@@ -62,7 +62,7 @@ main u =
     _ -> stop "usage: Generate DECLARATION OUTPUT"
 
 stop : String -> () ! Eff
-stop msg = let _ = putErr (msg ++ "\n") in exit 1
+stop msg = let _ = writeError (msg ++ "\n") in exit 1
 END
 
 out="$work/LexMachine.idl"

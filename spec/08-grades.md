@@ -469,7 +469,7 @@ $$
 
 `calls(M)` holds when `M` contains an application or an operation outside
 any lambda: such a right-hand side runs once whether or not its value is
-used, so `let u = putStr s in ..` uses `s` even if `u` is never used
+used, so `let u = writeOutput s in ..` uses `s` even if `u` is never used
 **[D-8.7]**. If `x` is of a linear type, `q ⊑ 0..1` is also required
 (§8.10).
 

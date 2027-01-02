@@ -290,5 +290,5 @@ render width d =
 printDoc : {a : Type} -> Int -> Doc a -> Result String () ! Console
 printDoc width d =
   case render width d of
-    Ok text -> Ok (putStr text)
+    Ok text -> Ok (writeOutput text)
     Err e -> Err e

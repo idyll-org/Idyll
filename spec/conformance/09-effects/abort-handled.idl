@@ -5,4 +5,4 @@ half n
   | n % 2 == 0 = n / 2
   | otherwise = abort "odd"
 
-handle half 7 with abort m k -> let _ = putErr m in 0
+handle half 7 with abort m k -> let _ = writeError m in 0

@@ -32,6 +32,7 @@ use Eval as E
 use Eval (force, forceNamed, eval, quote, apply, vapp, vproj, row, rowParts, toPoly, constantOf, rowKind, polyCore, secondsOf, pushVars)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- Subtyping: conversion, and cumulativity at the top
@@ -88,7 +89,7 @@ widens t v =
 -- Whether a type constructor holds what its parameters are, and no more: a
 -- data type, an array or a thunk.
 holdsItsParams : Tc -> Int -> Bool ! Checks
-holdsItsParams t u = M.member u (getRef t.datas) or T.holdsAsSeen t u
+holdsItsParams t u = M.member u (Ref.get t.datas) or T.holdsAsSeen t u
 
 allApps : List Elim -> Bool
 allApps Nil = True
@@ -254,7 +255,7 @@ sibling t tail =
       in (case info of
         MetaInfo origin ty spine ->
           let fresh = T.newMeta t origin ty spine
-              _ = setRef t.opened (V.snoc (getRef t.opened) (fresh, V.lengthL sp))
+              _ = Ref.set t.opened (V.snoc (Ref.get t.opened) (fresh, V.lengthL sp))
           in Just (Flex fresh sp))
     _ -> Nothing
 
@@ -423,8 +424,8 @@ unify t l t0 u0 =
 -- if that one cannot be solved, its spine not a pattern, as before.
 flexFlex : Tc -> Int -> Int -> List Elim -> Int -> List Elim -> Value -> Value -> Bool ! Checks
 flexFlex t l m sp m2 sp2 t0 u0
-  | M.member m2 (getRef t.inferred) = solve t l m sp u0
-  | M.member m (getRef t.inferred) = solve t l m2 sp2 t0 or solve t l m sp u0
+  | M.member m2 (Ref.get t.inferred) = solve t l m sp u0
+  | M.member m (Ref.get t.inferred) = solve t l m2 sp2 t0 or solve t l m sp u0
   | otherwise = solve t l m sp u0
 
 -- What is left once neither side's head matched the other's.
@@ -589,7 +590,7 @@ lift p name =
 @pub
 solve : Tc -> Int -> Int -> List Elim -> Value -> Bool ! Checks
 solve t gamma m sp rhs =
-  case (sp, findAuto (getRef t.deferredAutos) m) of
+  case (sp, findAuto (Ref.get t.deferredAutos) m) of
     (Nil, Just (ctx, wanted, later)) -> solveDeferredAuto t gamma m ctx rhs
     _ -> solvePattern t gamma m sp rhs
 
@@ -620,20 +621,20 @@ solveDeferredAuto t gamma m ctx rhs =
           pmap = identityMap 0 (if lvl < gamma then lvl else gamma) M.empty,
           pnames = Nil
         }
-      _ = setRef t.naming True
+      _ = Ref.set t.naming True
       named = rename t m pren rhs
-      _ = setRef t.naming False
-      _ = setRef t.prunes Nil
+      _ = Ref.set t.naming False
+      _ = Ref.set t.prunes Nil
       body = (case named of { Just b -> Just b; Nothing -> rename t m pren rhs })
-      _ = setRef t.prunes Nil
+      _ = Ref.set t.prunes Nil
   in case body of
     Nothing -> False
     Just b ->
       (case T.metaEntry t m of
         Unsolved info ->
           let _ = T.setSolved t m (eval t ctx.env b) info
-              _ = setRef t.chosen (M.insert m (b, lvl) (getRef t.chosen))
-              _ = setRef t.deferredAutos (removeAuto (getRef t.deferredAutos) m)
+              _ = Ref.set t.chosen (M.insert m (b, lvl) (Ref.get t.chosen))
+              _ = Ref.set t.deferredAutos (removeAuto (Ref.get t.deferredAutos) m)
           in True
         Solved v info -> False)
 
@@ -642,11 +643,11 @@ solvePattern t gamma m sp rhs =
   case invert t gamma sp of
     Nothing -> False
     Just pren ->
-      let _ = setRef t.prunes Nil
-          _ = setRef t.naming True
+      let _ = Ref.set t.prunes Nil
+          _ = Ref.set t.naming True
           named = rename t m pren rhs
-          _ = setRef t.naming False
-          _ = setRef t.prunes Nil
+          _ = Ref.set t.naming False
+          _ = Ref.set t.prunes Nil
       in (case solveBody t m pren rhs named of
         Nothing -> False
         Just body ->
@@ -668,8 +669,8 @@ solveBody t m pren rhs named =
       (case rename t m pren rhs of
         Just body -> Just body
         Nothing ->
-          let prunes = getRef t.prunes
-              _ = setRef t.prunes Nil
+          let prunes = Ref.get t.prunes
+              _ = Ref.set t.prunes Nil
           in (case prunes of
             Nil -> Nothing
             _
@@ -704,7 +705,7 @@ prune t n keep =
         Just (MetaTy types mspine ty) ->
           let closed = Pren { pdom = 0, pcod = T.typesCount types, pmap = M.empty, pnames = Nil }
               isClosed = (case rename t n closed ty of { Just c -> True; Nothing -> False })
-              _ = setRef t.prunes Nil
+              _ = Ref.set t.prunes Nil
           in if isClosed and V.lengthL mspine == V.lengthL keep
             then (let _ = pruneTo t n keep in True)
             else False)
@@ -721,7 +722,7 @@ pruneTo t n keep =
               Just (MetaTy types msp mt) -> Just (MetaTy types (kept msp keep) mt); Nothing ->
                 Nothing })
           fresh = T.newMeta t origin ty (kept spine keep)
-          _ = setRef t.opened (replaceOpened (getRef t.opened) n fresh (countTrue keep))
+          _ = Ref.set t.opened (replaceOpened (Ref.get t.opened) n fresh (countTrue keep))
           len = V.lengthL keep
           body = keptApps (Meta fresh) keep 0 len
           solution = lamsX 0 len body
@@ -948,7 +949,7 @@ invertFrom t (e :: rest) dom m names gamma = Nothing
 @pub
 rename : Tc -> Int -> Pren -> Value -> Maybe Core ! Checks
 rename t m pren v0 =
-  let v = (if getRef t.naming then forceNamed t v0 else force t v0)
+  let v = (if Ref.get t.naming then forceNamed t v0 else force t v0)
   in case v of
     Universe n -> Just (Core.Universe n)
     LitTy b -> Just (Core.LitTy b)
@@ -963,7 +964,7 @@ rename t m pren v0 =
       | m2 == m -> Nothing
       | otherwise ->
         case prunable t pren sp of
-          Just keep -> let _ = setRef t.prunes (V.snoc (getRef t.prunes) (m2, keep)) in Nothing
+          Just keep -> let _ = Ref.set t.prunes (V.snoc (Ref.get t.prunes) (m2, keep)) in Nothing
           Nothing -> renameSpine t m pren (Meta m2) sp
     Rigid k n sp ->
       (case M.lookup k pren.pmap of

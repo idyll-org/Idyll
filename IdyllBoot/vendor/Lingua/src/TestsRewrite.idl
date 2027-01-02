@@ -66,7 +66,7 @@ piecesOutOfTheSourcesOrderAreGraftedTogether u =
 -- Every node child a rebuild asks about, counted.
 counting : Origin String String -> Green String -> Int
 counting src tree =
-  Std.Tuple.snd (State.runState 0 (\(v : ()) ->
+  Std.Tuple.snd (State.run 0 (\(v : ()) ->
     rebuild src (\(c : Syntax String) ->
       let _ = State.put (State.get {Int} () + 1) in kept c) (R.root tree)))
 

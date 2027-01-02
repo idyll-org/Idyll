@@ -25,7 +25,7 @@ const MAIN: &str = "use Syntax (Expr)\n\n\
                     eval (Expr.Add a b) = eval a + eval b\n\n\
                     secret : Int\n\
                     secret = 41\n\n\
-                    main () = printInt (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
+                    main () = println (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
 
 /// A package `App` of two modules, the root using the other, in `dir`.
 fn app(dir: &Path) -> PathBuf {

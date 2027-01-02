@@ -6,8 +6,8 @@
 --
 --   main : () -> () ! Eff
 --   main () = case run "git" #["rev-parse", "HEAD"] of
---     Ok out -> if out.status == 0 then putStr out.stdout else putErr out.stderr
---     Err why -> putErr ("git did not start: " ++ why ++ "\n")
+--     Ok out -> if out.status == 0 then writeOutput out.stdout else writeError out.stderr
+--     Err why -> writeError ("git did not start: " ++ why ++ "\n")
 --
 -- `run` waits for the program to end and keeps what it wrote: its exit
 -- status, its standard output and its standard error, each as text (bytes

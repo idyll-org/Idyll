@@ -49,6 +49,7 @@ use Eval as E
 use Eval (withoutAround, withoutAroundOf, withAround, appSpine)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- What metavariables were solved with
@@ -151,9 +152,9 @@ knownBy t ctx ((x0, u0) :: more) members =
         a :: as ->
           let by = goesBy first (uniquesOf ((x0, u0) :: more))
               _ = goesMembers t by members
-          in if getRef by.gbUnknown
+          in if Ref.get by.gbUnknown
             then ctx
-            else let vars = getRef by.gbVars
+            else let vars = Ref.get by.gbVars
                      around = keptAround first.inAround vars
                  in redeclare t ctx ((x0, u0) :: more) around)
 
@@ -178,7 +179,7 @@ keptAround (l :: rest) vars = (if M.member l vars then Just l else Nothing) :: k
 redeclare : Tc -> Ctx -> List (Int, Int) -> List (Maybe Int) -> Ctx ! Checks
 redeclare t ctx Nil around = ctx
 redeclare t ctx ((x, u) :: rest) around =
-  case M.lookup u (getRef t.constants) of
+  case M.lookup u (Ref.get t.constants) of
     Just ty -> redeclare t (T.declareOpaque ctx x u ty around) rest around
     Nothing -> redeclare t ctx rest around
 
@@ -187,11 +188,11 @@ redeclare t ctx ((x, u) :: rest) around =
 @pub
 namesIn : Tc -> Int -> Maybe (List Int) ! Checks
 namesIn t u =
-  case (M.lookup u (T.innerOf t), lastDef u (getRef t.recDefs) Nothing) of
+  case (M.lookup u (T.innerOf t), lastDef u (Ref.get t.recDefs) Nothing) of
     (Just inner, Just core) ->
       let by = goesBy inner Nil
           _ = term t by core
-      in Just (M.keys (getRef by.gbConstants))
+      in Just (M.keys (Ref.get by.gbConstants))
     _ -> Nothing
 
 lastDef : Int -> List RecDef -> Maybe Core -> Maybe Core
@@ -225,11 +226,11 @@ goesBy at own =
     gbCtx = at.inCtx,
     gbFrom = at.inFrom,
     gbOwn = own,
-    gbVars = newRef M.empty,
-    gbConstants = newRef M.empty,
-    gbUnknown = newRef False,
-    gbSeen = newRef M.empty,
-    gbMetas = newRef M.empty
+    gbVars = Ref.new M.empty,
+    gbConstants = Ref.new M.empty,
+    gbUnknown = Ref.new False,
+    gbSeen = Ref.new M.empty,
+    gbMetas = Ref.new M.empty
   }
 
 -- `c`, a term of the context.
@@ -240,12 +241,12 @@ term t by c = go t by c by.gbCtx.lvl
 -- a definition.
 slot : Tc -> GoesBy -> Int -> () ! Checks
 slot t by l
-  | l < by.gbFrom or l >= by.gbCtx.lvl or M.member l (getRef by.gbSeen) = ()
+  | l < by.gbFrom or l >= by.gbCtx.lvl or M.member l (Ref.get by.gbSeen) = ()
   | otherwise =
-    let _ = setRef by.gbSeen (M.insert l True (getRef by.gbSeen))
+    let _ = Ref.set by.gbSeen (M.insert l True (Ref.get by.gbSeen))
         b = T.binderAt by.gbCtx l
     in if T.unknownInfo b.bInfo
-      then setRef by.gbVars (M.insert l True (getRef by.gbVars))
+      then Ref.set by.gbVars (M.insert l True (Ref.get by.gbVars))
       else (case b.bDef of
         Just def -> go t by def l
         Nothing -> term t by (quote t by.gbCtx.lvl (V.envGet by.gbCtx.env (by.gbCtx.lvl - l - 1))))
@@ -256,7 +257,7 @@ go : Tc -> GoesBy -> Core -> Int -> () ! Checks
 go t by c lvl =
   case c of
     Var i x -> slot t by (lvl - i - 1)
-    Opaque u n -> setRef by.gbConstants (M.insert u True (getRef by.gbConstants))
+    Opaque u n -> Ref.set by.gbConstants (M.insert u True (Ref.get by.gbConstants))
     Meta m -> application t by c lvl
     App f a -> application t by c lvl
     Core.Runtime n inner -> go t by inner lvl
@@ -324,18 +325,18 @@ instantiateVar body j x =
 -- put off which it stands for, and how many variables that is under.
 metaSolution : Tc -> GoesBy -> Int -> Maybe (Core, Maybe Int) ! Checks
 metaSolution t by m =
-  case M.lookup m (getRef by.gbMetas) of
+  case M.lookup m (Ref.get by.gbMetas) of
     Just known -> known
     Nothing ->
       let found =
-            (case M.lookup m (getRef t.chosen) of
+            (case M.lookup m (Ref.get t.chosen) of
               Just (term, at) -> Just (term, Just at)
               Nothing ->
                 (case T.metaEntry t m of
                   Solved v info
-                    | M.member m (getRef t.placeholders) -> Nothing
+                    | M.member m (Ref.get t.placeholders) -> Nothing
                     | otherwise -> Just (solution t v info, Nothing)
                   Unsolved info -> Nothing))
-          _ = (case found of { Nothing -> setRef by.gbUnknown True; Just f -> () })
-          _ = setRef by.gbMetas (M.insert m found (getRef by.gbMetas))
+          _ = (case found of { Nothing -> Ref.set by.gbUnknown True; Just f -> () })
+          _ = Ref.set by.gbMetas (M.insert m found (Ref.get by.gbMetas))
       in found

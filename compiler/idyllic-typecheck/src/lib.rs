@@ -1268,7 +1268,7 @@ impl TypeError {
                 .label(here, format!("{name} is {ty}: {why}"))
                 .help("an @export takes and gives numbers, Bool, Char or (), with at most the effects the runtime handles: f : Int -> Int32 ! Process"),
             TypeErrorKind::NoTestRunner => Diagnostic::error("nothing to run the tests with")
-                .help("idyll test runs them with Std.Test's testWanted, testsBegin, testAt and testsEnd"),
+                .help("idyll test runs them with Std.Test's wanted, begin, at and end"),
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
                 .label(here, format!("main is {ty}"))
                 .help("main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"),
@@ -2611,7 +2611,7 @@ fn check_module_as(
     // every name the program declares, by unique, with the package it is in
     // and its path there, for the symbols a back end names things by:
     // `Math.double`, `Nat.Z`. What the prelude gives is `Prelude`'s, by the
-    // name every program has it by (`List.Nil`, `Console.putStr`), whichever
+    // name every program has it by (`List.Nil`, `Console.writeOutput`), whichever
     // module of Std defines it: the runtimes and the lowering know it so.
     let mut symbols: HashMap<usize, (String, String)> = HashMap::new();
     {

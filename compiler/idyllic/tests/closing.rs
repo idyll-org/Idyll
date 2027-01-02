@@ -291,11 +291,11 @@ fn an_unknown_functions_effects_are_charged() {
 /// Being `main` is part of a declaration: it takes `()`.
 #[test]
 fn main_takes_unit_where_nothing_says() {
-    for src in ["main _ = printInt 3\n", "main x = printInt 3\n", "main x = case x of\n  () -> printInt 3\n", "main = \\_ -> printInt 3\n"] {
+    for src in ["main _ = println 3\n", "main x = println 3\n", "main x = case x of\n  () -> println 3\n", "main = \\_ -> println 3\n"] {
         says(src, &[]);
     }
-    assert!(errors("main x = printInt x\n")[0].starts_with("main has the wrong type"));
-    says("other _ = printInt 3\n\nmain () = other ()\n", &["unsolved metavariable: could not infer the type of the binder _"]);
+    assert!(errors("main x = println x\n")[0].starts_with("main has the wrong type"));
+    says("other _ = println 3\n\nmain () = other ()\n", &["unsolved metavariable: could not infer the type of the binder _"]);
 }
 
 /// A function that is no `case` at its head is compiled as it is written, not

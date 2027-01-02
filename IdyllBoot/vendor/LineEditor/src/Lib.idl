@@ -4,7 +4,7 @@
 --
 --   repl : Vector String -> () ! {Terminal, Console}
 --   repl history = case readEntry (withPrompt "> " editor) history of
---     Outcome.Entered text -> let u = putStrLn (eval text) in repl (V.pushBack history text)
+--     Outcome.Entered text -> let u = writeLine (eval text) in repl (V.pushBack history text)
 --     Outcome.Interrupted -> repl history
 --     Outcome.Ended -> ()
 --
@@ -503,7 +503,7 @@ editing : {r : Effect} -> Editor r -> State -> Int -> Outcome ! {Terminal, Conso
 editing ed st above =
   case drawn ed st (columns ()) above of
     (text, row) ->
-      let u = putStr text
+      let u = writeOutput text
       in case T.nextEvent () of
         Event.Closed -> let w = finish ed st row in Outcome.Ended
         Event.Resized -> editing ed st row
@@ -523,7 +523,7 @@ pressed : {r : Effect} -> Editor r -> State -> Signal -> Int -> Outcome ! {Termi
 pressed ed st2 sig row =
   case sig of
     Signal.GoOn -> editing ed st2 row
-    Signal.Clear -> let w = putStr (escape ++ "[2J" ++ escape ++ "[H") in editing ed st2 0
+    Signal.Clear -> let w = writeOutput (escape ++ "[2J" ++ escape ++ "[H") in editing ed st2 0
     Signal.Submit -> let w = finish ed st2 row in Outcome.Entered (textOf st2)
     Signal.GiveUp -> let w = finish ed st2 row in Outcome.Interrupted
     Signal.NoMore -> let w = finish ed st2 row in Outcome.Ended
@@ -532,7 +532,7 @@ pressed ed st2 sig row =
 finish : {r : Effect} -> Editor r -> State -> Int -> () ! {Terminal, Console | r}
 finish ed st above =
   let done = moved st (V.len (charsOf st))
-  in putStr (fst (drawn ed done (columns ()) above) ++ "\n\r")
+  in writeOutput (fst (drawn ed done (columns ()) above) ++ "\n\r")
 
 -- With no terminal: lines as they come, until the text is finished.
 @terminating

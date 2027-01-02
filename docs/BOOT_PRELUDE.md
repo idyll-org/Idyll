@@ -67,7 +67,7 @@ reads the prelude from there:
   definitions: a linked program's `let`s are its packages', in order.
 - The symbols of what the prelude gives stay `idyll:Prelude/<name>`, with
   constructors and operations under their type or effect (`Prelude/List.Nil`,
-  `Prelude/Console.putStr`), though a module of Std defines them. Anything
+  `Prelude/Console.writeOutput`), though a module of Std defines them. Anything
   else of Std's is `Std/<Module>.<name>`: so the instances, and the private
   helpers that were in the prelude, are now `Std/Num.Int.digitFuel` and the
   like.
