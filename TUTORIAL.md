@@ -1128,9 +1128,10 @@ function applied where it is written is called that once, so a handler that
 gives back a function of the state to come says so with the function's
 type, `((handle body () with ..) : s -> (a, s) ! e) first`, as Std's do.
 
-One way round this is not refused yet: a function given a linear value can
-be called again when an operation resumes twice (the README's [Known
-gaps](README.md#known-gaps)).
+One way round this is not refused yet: a function that holds a linear value,
+made outside a `handle` or passed in at grade `1`, and called after an
+`@many` operation, is called again when that operation is resumed twice (the
+README's [Known gaps](README.md#known-gaps)).
 
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
@@ -3470,7 +3471,9 @@ halve : Int -> Int
 A local definition's signature, in a `where` or a `let`, may have it too.
 That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
-isn't computed inside a type, which only a recursion seen to end is.
+isn't computed inside a type, which only a recursion seen to end is. But a
+proof made with one that never ends proves nothing, and the checker takes it
+as a proof (the README's [Known gaps](README.md#known-gaps)).
 
 An instance is held to the same: a method that calls itself, or is called
 by what it calls, must give it something smaller each time round. `show
@@ -3478,7 +3481,8 @@ by what it calls, must give it something smaller each time round. `show
 which calls it with pieces of `kids`. What a function gives, as in `show
 (reverse kids)`, is not known to be made of such pieces. A method that may
 not end says `! Div` in the trait, and `@terminating`, on the line before
-`instance`, vouches for one that does. What `@derive` writes needs neither.
+`instance`, vouches for one that does. What `@derive` writes needs neither:
+it is taken to end, unchecked.
 
 ### Types are total
 
@@ -6157,7 +6161,9 @@ These aren't implemented yet. This section shrinks as they land.
   quadratic time.
 - **Arithmetic in types.** No arithmetic laws are applied when comparing
   types that mention `Int`s: `x + 1` and `1 + x` are different there. (Grades
-  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.)
+  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.) A `Nat`
+  in a type is exact only below 2^128: any two from there up are taken to be
+  equal.
 - **More of modules.** A module declared at the REPL's prompt
   (`module M where`) is known only in the entry that declares it. There is no
   registry: a dependency is a directory or a git repository.
@@ -6181,8 +6187,8 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of effects.** Another program run with `Std.Process` is waited for
   to its end: its input can't be written, nor its output read, as it runs.
   Rows are sets, so a handler can't handle one `State Int` and leave another.
-  A handler's `return` clause is counted as running once, even where an
-  operation clause aborts.
+  What a `handle`'s body and its `return` clause use is counted as used
+  once, even where an operation clause doesn't resume.
 - **Other kinds of grade.** Grades count uses. Granule's other semirings
   (security levels, …) and its graded *effects* (`a <IO>`) aren't here.
 - **Grade approximation.** Types must match grades exactly: an `a [1]` is
