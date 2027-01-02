@@ -22,7 +22,8 @@
 //! Renaming and type checking then see one module, and hold what a derive
 //! wrote to every rule that what is written by hand is held to.
 
-use crate::pipeline::{self, Deps, Options, PackageSource, Stage};
+use crate::compile_time::{self, Ran};
+use crate::pipeline::{self, Deps, Options, PackageSource};
 use idyllic_ast::{Ctor, Data, Ident, Icit, LAttr, LData, LTerm, Lit, Program, Term, Visibility};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_parser::Fixities;
@@ -92,7 +93,7 @@ pub(crate) fn expand(
         return;
     }
     let (written, before) = (sources.files().len(), diagnostics.len());
-    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0, foreign: Vec::new() };
+    let mut run = Runner { package, deps, opts, found, fixities, sources, diagnostics, fresh: 0, foreign: Vec::new(), ran_away: false };
     for (m, program) in package.modules.iter().zip(programs.iter_mut()) {
         run.module(&mut m.path.clone(), program);
     }
@@ -124,6 +125,8 @@ struct Runner<'a, 'd> {
     /// which of `diagnostics` the lexer and the parser said of what a
     /// derive wrote (for [`recording`])
     foreign: Vec<usize>,
+    /// whether one of the package's derives ran away
+    ran_away: bool,
 }
 
 /// The package the program that runs a derive finds its function in, which
@@ -185,6 +188,9 @@ impl Runner<'_, '_> {
     fn derive(&mut self, module: &[String], data: &LData, name: &Ident, i: usize) -> Option<Program> {
         let (unique, function) = self.function(module, name)?;
         let at = name.span;
+        if self.ran_away {
+            return None;
+        }
         let reflected = match reflect_data(&data.node, self.sources) {
             Ok(r) => r,
             Err((span, why)) => {
@@ -199,30 +205,26 @@ impl Runner<'_, '_> {
         let source = PackageSource::single(&format!("{}'derive", self.package.name), "<derive>", &text);
         let runs = running(unique);
         let direct: Vec<(&str, &CompiledPackage)> = self.deps.direct.iter().copied().chain([(RUN, &runs)]).collect();
-        let checked = pipeline::build(&source, Deps { direct: &direct, ..self.deps }, self.opts, false, Stage::Link);
-        if let Some(problem) = checked.diagnostics.iter().find(|d| d.is_error()) {
-            self.diagnostics.push(
-                Diagnostic::error(format!("@derive({}) could not run {function}: {}", name.node, problem.message))
-                    .label(at, format!("{function} should be a Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab"))
-                    .help(problem.labels.first().map(|l| l.message.clone()).unwrap_or_default()),
-            );
-            return None;
-        }
-        let checked = checked.checked?;
-        let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut crate::macros::watch()) {
-            Some(Ok(outcome)) => outcome,
-            Some(Err(e)) => {
-                let why = match e {
-                    idyll_eval::EvalError::OutOfFuel => format!("it took more than {FUEL} steps"),
-                    e => e.to_string(),
-                };
-                self.diagnostics.push(Diagnostic::error(format!("@derive({}) did not finish: {why}", name.node)).label(at, format!("{function} stopped here")));
+        let answer = match compile_time::run(&source, Deps { direct: &direct, ..self.deps }, self.opts, unique, FUEL) {
+            Ran::Answered(answer) => answer,
+            Ran::Wrong(problem) => {
+                self.diagnostics.push(
+                    Diagnostic::error(format!("@derive({}) could not run {function}: {}", name.node, problem.message))
+                        .label(at, format!("{function} should be a Std.Elab.Data -> List Std.Elab.Decl ! Std.Elab.Elab"))
+                        .help(problem.labels.first().map(|l| l.message.clone()).unwrap_or_default()),
+                );
                 return None;
             }
-            None => return None,
+            stopped => {
+                // (as of a macro: once one has run away, no more are run)
+                self.ran_away = matches!(stopped, Ran::RanAway(_));
+                if let Ran::Stopped(why) | Ran::RanAway(why) = stopped {
+                    self.diagnostics.push(Diagnostic::error(format!("@derive({}) did not finish: {why}", name.node)).label(at, format!("{function} stopped here")));
+                }
+                return None;
+            }
         };
-        match read_result(&outcome.value) {
+        match read_result(&answer) {
             Err(Answer::Failed(None, why)) => {
                 self.diagnostics.push(Diagnostic::error(format!("derive {}: {why}", name.node)).label(at, why));
                 None

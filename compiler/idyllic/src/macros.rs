@@ -21,7 +21,8 @@
 //! set aside and run again once a round has defined something; when nothing
 //! more can be, it is answered that there is none.
 
-use crate::pipeline::{self, Deps, Lexed, Options, PackageSource, Stage};
+use crate::compile_time;
+use crate::pipeline::{self, Deps, Lexed, Options, PackageSource};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_lexer::keyword::Soft;
 use idyllic_lexer::token::Token;
@@ -30,8 +31,9 @@ use std::rc::Rc;
 
 /// The steps one call may take: what runs at compile time runs in every
 /// build and in the editor, so one that runs away is stopped, and said to
-/// have, rather than waited on. A macro of this repository's takes fewer
-/// than 10^5 (a derive may take more: see `crate::derive::FUEL`).
+/// have, rather than waited on; and no call of the package is run after it.
+/// A macro of this repository's takes fewer than 10^5, the largest of Cut's
+/// 7.4 · 10^7 (a derive may take more: see `crate::derive::FUEL`).
 const FUEL: u64 = 200_000_000;
 
 /// How many macro calls a package's expansion may make, each nested one
@@ -46,33 +48,6 @@ const TOKENS: usize = 200_000;
 /// What the environment variable `name` says a budget is, or `default`.
 fn budget(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
-}
-
-/// How much more memory a macro's or a derive's run may take than the
-/// process held when it started, before it is stopped, where that can be
-/// read (it is the whole process's, so it is generous).
-const MEMORY: u64 = 2 << 30;
-
-/// What watches a compile-time run (see `idyll_eval::evaluate_watched`):
-/// it is stopped once it has taken [`MEMORY`] more than there was when it
-/// started.
-pub(crate) fn watch() -> impl FnMut(u64) -> Option<String> {
-    let start = resident();
-    move |_| {
-        let (Some(start), Some(now)) = (start, resident()) else { return None };
-        (now > start + MEMORY).then(|| format!("it took more than {} MiB of memory", MEMORY >> 20))
-    }
-}
-
-/// How much memory the process holds, in bytes, where that can be read.
-fn resident() -> Option<u64> {
-    if cfg!(target_os = "linux") {
-        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-        Some(pages * 4096)
-    } else {
-        None
-    }
 }
 
 /// How deep expansions may nest: a macro's answer may call macros, whose
@@ -521,8 +496,8 @@ impl Expander<'_, '_> {
             self.fresh,
         );
         let source = PackageSource::single(&format!("{}'macro", self.package.name), "<macro>", &text);
-        let checked = pipeline::build(&source, self.deps, self.opts, false, Stage::Link);
-        if let Some(problem) = checked.diagnostics.iter().find(|d| d.is_error()) {
+        let ran = compile_time::run(&source, self.deps, self.opts, 0, FUEL);
+        if let compile_time::Ran::Wrong(problem) = &ran {
             let simple = call.name.rsplit('.').next().unwrap_or(&call.name);
             let not_found = problem.message.contains("not in scope") && problem.message.contains(simple);
             // a macro's answer may still declare a pattern macro of that name
@@ -541,21 +516,24 @@ impl Expander<'_, '_> {
             self.diagnostics.push(report);
             return Ran::Failed;
         }
-        let Some(checked) = checked.checked else { return Ran::Failed };
-        let mut world = idyllic_world::World::captured();
-        let outcome = match idyll_eval::evaluate_watched(&checked, FUEL, &mut world, &mut watch()) {
-            Some(Ok(outcome)) => outcome,
-            Some(Err(e)) => {
-                let why = match e {
-                    idyll_eval::EvalError::OutOfFuel => format!("it took more than {FUEL} steps"),
-                    e => e.to_string(),
-                };
-                self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {why}", call.name)).label(call.at, "this call"));
+        let answer = match ran {
+            compile_time::Ran::Answered(answer) => answer,
+            stopped => {
+                // (one that ran away has spent what the package had: no
+                // call after it is run, each to run away in turn)
+                if let compile_time::Ran::RanAway(_) = stopped {
+                    self.spent = Some(None);
+                }
+                if let compile_time::Ran::Stopped(why) | compile_time::Ran::RanAway(why) = stopped {
+                    self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {why}", call.name)).label(call.at, "this call"));
+                }
                 return Ran::Failed;
             }
-            None => return Ran::Failed,
         };
-        match read_expansion(&outcome.value) {
+        if std::env::var_os("TRACE").is_some() {
+            eprintln!("CALL {} {} depth={depth} tokens={}", self.package.name, call.name, call.end - call.start);
+        }
+        match read_expansion(&answer) {
             Some(Expansion::Waiting) => Ran::Waiting,
             Some(Expansion::Failed(at, why)) => {
                 let span = at.map(|(a, b)| Span::new(a, b)).unwrap_or(call.at);
