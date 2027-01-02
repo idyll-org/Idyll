@@ -148,10 +148,7 @@ impl Checker {
         // names them by
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
-                if !self.globals.contains_key(&key) {
-                    let v = ctx.value(self, level);
-                    self.globals.insert(key, v);
-                }
+                self.globals.entry(key).or_insert_with(|| ctx.env.outer(ctx.lvl - level - 1));
             }
         }
         for p in deps {
@@ -160,8 +157,7 @@ impl Checker {
                 let x = hir::Ident { unique: Some(c.unique), text: c.name.clone() };
                 ctx = self.declare_constant(&ctx, &x, ty);
                 if let Some(v) = &c.value {
-                    let v = self.eval(&empty, v);
-                    self.globals.insert(c.unique, v);
+                    self.globals.insert(c.unique, empty.push_later(v.clone()));
                 }
                 if let Some((arity, body)) = &c.unfold {
                     self.transparent.insert(c.unique, Unfold::closed(*arity, body.clone(), c.unfold_on_case));
@@ -263,6 +259,7 @@ impl Checker {
             }
             for b in binds {
                 let Some(unique) = b.name.unique else { continue };
+                self.work_on_again(b.id, super::work::called(&b.name.text));
                 match ctx.names.get(&unique) {
                     Some(super::Entry::Local(level)) => {
                         base.get_or_insert(*level);

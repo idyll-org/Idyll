@@ -71,31 +71,31 @@ shapes =
 
 main : () -> () ! Eff
 main () =
-  let u1 = putStrLn "== shapes: data types, records, matching"
+  let u1 = writeLine "== shapes: data types, records, matching"
       u2 =
         V.forEach (\(s : Shape) ->
-          putStrLn (describe s ++ " with area " ++ display (area s))) shapes
+          writeLine (describe s ++ " with area " ++ display (area s))) shapes
       u3 =
-        putStrLn ("degenerate: " ++ debug (V.filter (\(d : Maybe String) ->
+        writeLine ("degenerate: " ++ debug (V.filter (\(d : Maybe String) ->
           d != Nothing) (V.map degenerate shapes)))
       u4 =
-        putStrLn ("distance from (0, 0) to (3, 4): " ++ display (distance (Point {
+        writeLine ("distance from (0, 0) to (3, 4): " ++ display (distance (Point {
           x = 0.0,
           y = 0.0
         }) (Point { x = 3.0, y = 4.0 })))
-      u5 = putStrLn "== numbers"
-      u6 = putStrLn ("factorial 20 as an Int: " ++ display (factorial 20))
-      u7 = putStrLn ("factorial 30 as an Int, wrapping: " ++ display (factorial 30))
-      u7b = putStrLn ("factorial 30 as a BigInt, exact: " ++ display (factorial (Big.fromInt 30)))
-      u8 = putStrLn ("factorial 5 as a UInt8: " ++ display (factorial (toUInt8 5)))
-      u9 = putStrLn ("200 + 100 as a UInt8: " ++ display (toUInt8 200 + 100))
+      u5 = writeLine "== numbers"
+      u6 = writeLine ("factorial 20 as an Int: " ++ display (factorial 20))
+      u7 = writeLine ("factorial 30 as an Int, wrapping: " ++ display (factorial 30))
+      u7b = writeLine ("factorial 30 as a BigInt, exact: " ++ display (factorial (Big.fromInt 30)))
+      u8 = writeLine ("factorial 5 as a UInt8: " ++ display (factorial (toUInt8 5)))
+      u9 = writeLine ("200 + 100 as a UInt8: " ++ display (toUInt8 200 + 100))
       u10 =
-        putStrLn ("a third as a Float32 and a Float: " ++ debug (toFloat32 1.0 / 3.0, 1.0 / 3.0))
-      u11 = putStrLn "== mutation in place"
-      u12 = putStrLn ("primes below 50: " ++ debug (primesBelow 50))
-      u13 = putStrLn "== sequences and maps"
+        writeLine ("a third as a Float32 and a Float: " ++ debug (toFloat32 1.0 / 3.0, 1.0 / 3.0))
+      u11 = writeLine "== mutation in place"
+      u12 = writeLine ("primes below 50: " ++ debug (primesBelow 50))
+      u13 = writeLine "== sequences and maps"
       counts = wordCounts "the cat and the hat and the bat"
-  in putStrLn ("\"the\" appears " ++ display (H.getOr 0 "the" counts) ++ " times, \"cat\" " ++ display (H.getOr 0 "cat" counts))
+  in writeLine ("\"the\" appears " ++ display (H.getOr 0 "the" counts) ++ " times, \"cat\" " ++ display (H.getOr 0 "cat" counts))
 
 -- --- tests -------------------------------------------------------------------
 

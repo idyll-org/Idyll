@@ -4,7 +4,7 @@
 -- | second
 -- | 12
 say : String -> Int ! Console
-say s = let u = putStrLn s in 6
+say s = let u = writeLine s in 6
 
 main : () -> () ! Eff
-main () = case Pair (say "first") (say "second") of Pair a b -> printInt (a + b)
+main () = case Pair (say "first") (say "second") of Pair a b -> println (a + b)

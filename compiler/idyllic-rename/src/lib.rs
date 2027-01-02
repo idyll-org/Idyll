@@ -78,9 +78,8 @@ pub enum RenameError {
     /// `includeStr "path"` where that file cannot be read: the path it
     /// looked for, and why
     IncludeStrUnreadable { path: String, why: String, missing: bool, span: Span },
-    /// `includeStr "path"` where that file is outside the repository (or
-    /// package) the module is in (see [`include_root`]): the file, and
-    /// where it had to be
+    /// `includeStr "path"` where that file is outside the package the
+    /// module is in (see [`include_root`]): the file, and where it had to be
     IncludeStrOutside { path: String, root: String, span: Span },
 }
 
@@ -126,8 +125,8 @@ impl RenameError {
             }
             RenameError::IncludeStrOutside { path, root, span } => {
                 Diagnostic::error(format!("cannot embed {path}: it is outside {root}"))
-                    .label(*span, "a file outside the repository this module is in")
-                    .help("includeStr reads the files of the repository the module is in (or, outside one, of its package)")
+                    .label(*span, "a file outside the package this module is in")
+                    .help("includeStr reads the files of the module's own package (for a file of no package, of its folder)")
             }
             RenameError::DuplicateModule { path, span } => Diagnostic::error(format!("the package has a module {path} already"))
                 .label(*span, "a second module of this name")
@@ -233,20 +232,52 @@ pub fn embedded_digest(text: &str) -> u64 {
 /// read until memory runs out.
 pub const MOST_EMBEDDED: u64 = 16 * 1024 * 1024;
 
-/// Where `includeStr` in a module whose file is in `dir` may read: the
-/// repository the file is in (the nearest directory above it with a
-/// `.git`); outside one, its package (the nearest with an `Idyll.toml` or
-/// `Idyll.pkg`, or the one holding the `src` it is under); and failing both,
-/// `dir` itself. A dependency's files, which are a repository of their own,
-/// so read only what that repository holds, and nothing else on the machine.
+/// Where `includeStr` in a module whose file is in `dir` may read: its
+/// package (the nearest directory above it with an `Idyll.toml` or
+/// `Idyll.pkg`), or, for a file of no package, `dir` itself. Never above the
+/// package: what is around it (a home folder kept in git, a repository it was
+/// copied into) is not the package's, nor the business of whoever wrote it.
+/// (Std's sources are read from anywhere: see [`read_embedded`].)
 pub fn include_root(dir: &std::path::Path) -> std::path::PathBuf {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let found = dir
-        .ancestors()
-        .find(|a| std::fs::symlink_metadata(a.join(".git")).is_ok())
-        .or_else(|| dir.ancestors().find(|a| a.join("Idyll.toml").is_file() || a.join("Idyll.pkg").is_file()))
-        .or_else(|| dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "src")).and_then(std::path::Path::parent));
+    let found = dir.ancestors().find(|a| a.join("Idyll.toml").is_file() || a.join("Idyll.pkg").is_file());
     found.map_or(dir.clone(), std::path::Path::to_path_buf)
+}
+
+/// Whether `real`, a path with every link resolved, is a file of the sources
+/// of the standard library: under the `src` of a directory whose manifest
+/// names its package `Std`. Those are in every build already, and are
+/// public, so any module may embed them (the bootstrap, `IdyllBoot/`, reads
+/// them from beside it).
+fn of_std_sources(real: &std::path::Path) -> bool {
+    real.ancestors().skip(1).any(|a| {
+        a.file_name().is_some_and(|n| n == "src") && a.parent().is_some_and(|p| names_std(&p.join("Idyll.toml")))
+    })
+}
+
+/// Whether the manifest at `at` (a file, of a manifest's size) has `name =
+/// "Std"` in its `[package]` section.
+fn names_std(at: &std::path::Path) -> bool {
+    use std::io::Read;
+    if !std::fs::metadata(at).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut text = String::new();
+    if std::fs::File::open(at).and_then(|f| f.take(64 * 1024).read_to_string(&mut text)).is_err() {
+        return false;
+    }
+    let mut section = "";
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+        } else if section == "[package]" {
+            let mut kv = line.splitn(2, '=').map(str::trim);
+            if kv.next() == Some("name") {
+                return kv.next() == Some("\"Std\"");
+            }
+        }
+    }
+    false
 }
 
 /// Why a file could not be embedded.
@@ -261,14 +292,15 @@ pub enum Unembeddable {
 /// The text of the file at `at`, for `includeStr`, with where it is,
 /// symlinks resolved. It has to be a file -- not a directory, a device or a
 /// pipe -- of at most [`MOST_EMBEDDED`] bytes, and, when `within` is given,
-/// under that directory once every link and `..` is resolved.
+/// under that directory once every link and `..` is resolved (or one of
+/// Std's sources, which every build has anyway).
 pub fn read_embedded(at: &std::path::Path, within: Option<&std::path::Path>) -> Result<(std::path::PathBuf, String), Unembeddable> {
     use std::io::Read;
     let io = |e: std::io::Error| Unembeddable::Unreadable(e.to_string(), e.kind() == std::io::ErrorKind::NotFound);
     let real = std::fs::canonicalize(at).map_err(io)?;
     if let Some(root) = within {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        if !real.starts_with(&root) {
+        if !real.starts_with(&root) && !of_std_sources(&real) {
             return Err(Unembeddable::Outside(root));
         }
     }
@@ -2198,7 +2230,7 @@ impl Renamer {
     /// program has is a string literal, with no trace at run time that it
     /// came from anywhere. The path is taken beside the file that wrote it
     /// (see [`ModuleSource::dir`]), and an absolute one as it is; either way
-    /// it is a file of the repository that file is in (see [`include_root`]
+    /// it is a file of the package that file is in (see [`include_root`]
     /// and [`read_embedded`]). A module with no file, as the REPL's entries
     /// are, is what someone typed, and reads where they are.
     fn include_str(&mut self, sp: Span, arg: &LTerm) -> hir::Term {

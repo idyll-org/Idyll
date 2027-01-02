@@ -12,4 +12,4 @@ Idyll.toml
 
 src/Main.idl
 | main : () -> () ! Eff
-| main () = putStrLn "Hello, world!"
+| main () = println "Hello, world!"

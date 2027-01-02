@@ -469,7 +469,7 @@ row variable of the context in it must itself be known to have none. Inside
 the function, `ρ` is in the context with its beside set, and is known to
 have none of those heads. That is what H4 (§9.8.2) consults: a handler of
 `State` around something whose row ends in `e` is accepted where the
-signature puts `State` beside `e` (`runState : s -> (() -> a ! {State s |
+signature puts `State` beside `e` (`State.run : s -> (() -> a ! {State s |
 e}) -> (a, s) ! e`), and refused where it says nothing of it (`(() -> Int !
 e) -> Int ! e`), since a caller could give that `e` a `State String`.
 
@@ -604,7 +604,7 @@ any of them instead.
 
 | Effect | Operations (types as declared in `Std`) |
 | --- | --- |
-| `Console` | `putStr`, `putErr : String -> ()`, `readLine : () -> Maybe String` |
+| `Console` | `writeOutput`, `writeError : String -> ()`, `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String` |
 | `Terminal` | `rawMode : Bool -> Bool`, `readKey : () -> TerminalEvent`, `terminalSize : () -> (Int, Int)` |
 | `Fs` | `readToString`, `readBytes`, `writeBytes`, `writeString`, `appendString`, `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll`, `rename`, `copy`, `listDir`, `exists`, `isFile`, `isDir`, `metadata` (strings and bytes at ω) |
@@ -616,7 +616,7 @@ any of them instead.
 | `Test` | `fail : String -> ()` |
 | `Abort` | `abort : {a : Type} -> (message : [1] String) -> a` |
 | `Log` | `logAt : Int -> String -> ()` |
-| `Mut` | none a handler can take: the natives `newRef`, `getRef`, `setRef` |
+| `Mut` | none a handler can take: the natives `Std.Ref`'s `new`, `get`, `set` |
 | `Thread` | none a handler can take: the natives of `Std.Thread` and `Std.Stm` |
 | `Div` | none (§9.11) |
 
@@ -678,7 +678,7 @@ transactions. As far as typing goes:
   Thread`; `Remote`'s row is of kind `Effect`, so an effect with a `@many`
   operation has no host. What is asked and answered crosses threads and is
   taken at ω, so an operation that takes its argument at `[1]` (as
-  `putStr` does) cannot be forwarded.
+  `writeOutput` does) cannot be forwarded.
 
 ## 9.15 Dynamic meaning of handlers (informative)
 

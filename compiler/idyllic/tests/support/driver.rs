@@ -517,7 +517,7 @@ fn parted(dir: &Path) {
          name : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\nname three = \"three\"\nname four = \"four\"\n\
          name (succ2 n) = \"many\"\nname (S n) = \"one\"\n\n\
          main : () -> () ! Console\n\
-         main u = putStrLn (name Z ++ \", \" ++ name (S Z) ++ \", \" ++ name two ++ \", \" ++ name three ++ \", \" ++ name four ++ \", \" ++ name (S four))\n",
+         main u = writeLine (name Z ++ \", \" ++ name (S Z) ++ \", \" ++ name two ++ \", \" ++ name three ++ \", \" ++ name four ++ \", \" ++ name (S four))\n",
     );
 }
 
@@ -1091,7 +1091,7 @@ fn shop(root: &Path) {
         &root.join("app/Idyll.toml"),
         "[package]\nname = \"App\"\nversion.workspace = true\n\n[dependencies]\nUtil = { workspace = true }\nText = { workspace = true }\n",
     );
-    write(&root.join("app/src/Main.idl"), "use Util (double)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = printInt (label 5)\n");
+    write(&root.join("app/src/Main.idl"), "use Util (double)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = println (label 5)\n");
 }
 
 /// Manifests, modules and workspaces as the driver's tests do not write

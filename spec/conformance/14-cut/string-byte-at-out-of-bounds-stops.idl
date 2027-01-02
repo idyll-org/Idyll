@@ -1,4 +1,4 @@
 -- spec: §14.9.7 stringByteAt, §14.11.2
 -- expect: stop
 main : () -> () ! Eff
-main () = printInt (stringByteAt "é" 2)
+main () = println (stringByteAt "é" 2)

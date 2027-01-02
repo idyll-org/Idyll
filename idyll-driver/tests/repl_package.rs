@@ -25,7 +25,7 @@ const MAIN: &str = "use Syntax (Expr)\n\n\
                     eval (Expr.Add a b) = eval a + eval b\n\n\
                     secret : Int\n\
                     secret = 41\n\n\
-                    main () = printInt (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
+                    main () = println (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))\n";
 
 /// A package `App` of two modules, the root using the other, in `dir`.
 fn app(dir: &Path) -> PathBuf {
@@ -74,6 +74,29 @@ fn the_roots_definitions_and_its_modules_are_in_scope() {
         assert_eq!(type_of(&mut session, "Syntax.helper 1"), "Int");
         // and Std, as every package has it
         assert!(type_of(&mut session, "Std.Collections.List.reverse").ends_with("List a) -> List a"));
+    })
+}
+
+/// A goal in the package worked on is a warning, as one entered is, so that
+/// the REPL can be used to fill it; one in what it depends on is an error.
+#[test]
+fn a_goal_in_the_package_is_a_warning() {
+    on_big_stack(|| {
+        let dir = scratch("goals");
+        let root = app(&dir);
+        write(&root.join("src/Main.idl"), &MAIN.replace("secret = 41", "secret = ?later"));
+        let (live, checked) = live::load(&root, &OPTS).unwrap_or_else(|why| panic!("{why}"));
+        assert!(!checked.has_errors() && errors(&checked).contains("goal ?later"), "{}", errors(&checked));
+        let mut session = Session::in_package(live.loaded.clone());
+        assert_eq!(type_of(&mut session, "secret"), "Int");
+        // a package that depends on it does not load
+        let user = dir.join("user");
+        write(&user.join("Idyll.toml"), "[package]\nname = \"User\"\nversion = \"0.1.0\"\n\n[dependencies]\nApp = { path = \"../app\" }\n");
+        write(&user.join("src/Main.idl"), "one : Int\none = 1\n");
+        match live::load(&user, &OPTS) {
+            Ok((live, checked)) => assert!(!live.loaded.checks() && checked.has_errors(), "{}", errors(&checked)),
+            Err(why) => assert!(why.to_string().contains("App does not compile"), "{why}"),
+        }
     })
 }
 

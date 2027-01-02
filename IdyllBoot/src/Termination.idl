@@ -41,6 +41,7 @@ use Around (byOwnArguments)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- How a call's argument relates to a parameter: 0 unknown, 1 the same,
 -- 2 smaller.
@@ -212,7 +213,7 @@ normalEach t env base (c :: rest) =
 -- Whether there is still something to be found in them: each part shared
 -- gone into once.
 anyUnknown : List Core -> Bool ! {Mut, Div}
-anyUnknown cs = let seen = newRef M.empty in anyMeta seen cs
+anyUnknown cs = let seen = Ref.new M.empty in anyMeta seen cs
 
 anyMeta : Ref (Map Int Bool) -> List Core -> Bool ! {Mut, Div}
 anyMeta seen Nil = False
@@ -234,11 +235,11 @@ hasMeta seen c =
     GradeRange a b -> hasMeta seen a or hasMeta seen b
     Case s alts -> hasMeta seen s or altsMeta seen alts
     Core.Runtime (Shared i) a ->
-      (case M.lookup i (getRef seen) of
+      (case M.lookup i (Ref.get seen) of
         Just b -> b
         Nothing ->
           let b = hasMeta seen a
-              _ = setRef seen (M.insert i b (getRef seen))
+              _ = Ref.set seen (M.insert i b (Ref.get seen))
           in b)
     Core.Runtime n a -> hasMeta seen a
     Comp a e -> hasMeta seen a or hasMeta seen e
@@ -335,7 +336,7 @@ not b
 -- of it.
 @pub
 isInside : Tc -> Ctx -> Bool ! Checks
-isInside t ctx = unknownFrom ctx (getRef t.localFrom)
+isInside t ctx = unknownFrom ctx (Ref.get t.localFrom)
 
 unknownFrom : Ctx -> Int -> Bool ! Div
 unknownFrom ctx l
@@ -352,7 +353,7 @@ makeTransparent t ctx ((u, core) :: rest) =
   case lambdasOf core of
     (arity, body) ->
       let _ =
-            setRef t.transparent (M.insert u (Unfold ctx.env arity body False) (getRef t.transparent))
+            Ref.set t.transparent (M.insert u (Unfold ctx.env arity body False) (Ref.get t.transparent))
       in makeTransparent t ctx rest
 
 -- The same of their bodies, normal in a context of `base`.
@@ -361,12 +362,12 @@ allEnd : Tc -> Int -> List (Int, Core) -> List Core -> Bool ! Checks
 allEnd t base members bodies =
   let index = indexOf members 0 M.empty
       arities = aritiesOf members 0 M.empty
-      calls = newRef Nil
-      mentions = newRef M.empty
-      closed = newRef M.empty
-      corecursive = newRef False
+      calls = Ref.new Nil
+      mentions = Ref.new M.empty
+      closed = Ref.new M.empty
+      corecursive = Ref.new False
       _ = walkAll t mentions closed base index arities bodies 0 calls corecursive
-  in terminates (getRef calls) (sizesOf members arities 0) (\(i : Int) -> True)
+  in terminates (Ref.get calls) (sizesOf members arities 0) (\(i : Int) -> True)
 
 indexOf : List (Int, Core) -> Int -> Map Int Int -> Map Int Int
 indexOf Nil i acc = acc
@@ -401,22 +402,22 @@ walkAll t mentions closed base index arities (body :: rest) f calls corecursive 
             Walk {
               wT = t,
               wMentions = mentions,
-              wWalked = newRef M.empty,
+              wWalked = Ref.new M.empty,
               wClosed = closed,
               wBase = base,
-              wOrigin = newRef (originsFrom 0 n M.empty),
-              wSize = newRef n,
-              wSplits = newRef Nil,
-              wFacts = newRef Nil,
-              wCounted = newRef 0,
+              wOrigin = Ref.new (originsFrom 0 n M.empty),
+              wSize = Ref.new n,
+              wSplits = Ref.new Nil,
+              wFacts = Ref.new Nil,
+              wCounted = Ref.new 0,
               wIndex = index,
               wArities = arities,
               wFrom = f,
               wParams = n,
               wCalls = calls,
               wGraph = Nothing,
-              wLost = newRef False,
-              wCredit = newRef (Just 0),
+              wLost = Ref.new False,
+              wCredit = Ref.new (Just 0),
               wCorecursive = corecursive
             }
           _ = term w inner (base + n)
@@ -429,8 +430,8 @@ originsFrom p n acc
 
 originAt : Walk -> Int -> Maybe (Int, Int) ! {Mut, Div}
 originAt w at
-  | at < 0 or at >= getRef w.wSize = Nothing
-  | otherwise = M.getOr Nothing at (getRef w.wOrigin)
+  | at < 0 or at >= Ref.get w.wSize = Nothing
+  | otherwise = M.getOr Nothing at (Ref.get w.wOrigin)
 
 originOf : Walk -> Core -> Int -> Maybe (Int, Int) ! Checks
 originOf w c lvl =
@@ -440,7 +441,7 @@ originOf w c lvl =
     c2 ->
       (case spineOf c2 Nil of
         (Opaque u x, args) ->
-          (case splitOrigin (getRef w.wSplits) u args lvl of
+          (case splitOrigin (Ref.get w.wSplits) u args lvl of
             Just o -> Just o
             Nothing -> madeOfPieces w u args lvl)
         _ -> Nothing)
@@ -450,7 +451,7 @@ originOf w c lvl =
 -- more than the deepest of what it has.)
 madeOfPieces : Walk -> Int -> List Core -> Int -> Maybe (Int, Int) ! Checks
 madeOfPieces w u args lvl =
-  case M.lookup u (getRef w.wT.ctors) of
+  case M.lookup u (Ref.get w.wT.ctors) of
     Just info
       | V.lengthL args == info.ciParams + info.ciFields ->
         case piecesOf w (E.dropL info.ciParams args) lvl of
@@ -478,7 +479,7 @@ isConstant : Walk -> Core -> Bool ! Checks
 isConstant w c =
   case E.spineC c of
     (Opaque u x, args) ->
-      (case M.lookup u (getRef w.wT.ctors) of
+      (case M.lookup u (Ref.get w.wT.ctors) of
         Just info -> info.ciFields == 0 and V.lengthL args == info.ciParams
         Nothing -> False)
     _ -> False
@@ -565,11 +566,11 @@ closedAt w c depth =
     Case s alts -> closedAt w s depth and altsClosed w alts depth
     Core.Runtime (Shared i) a ->
       let key = showInt i ++ "@" ++ showInt depth
-      in (case M.lookup key (getRef w.wClosed) of
+      in (case M.lookup key (Ref.get w.wClosed) of
         Just b -> b
         Nothing ->
           let b = closedAt w a depth
-              _ = setRef w.wClosed (M.insert key b (getRef w.wClosed))
+              _ = Ref.set w.wClosed (M.insert key b (Ref.get w.wClosed))
           in b)
     _ -> allClosed w (childrenOf c) depth
 
@@ -668,7 +669,7 @@ smallest = 0 - 9223372036854775807 - 1
 -- Whether a test around here says `p` is above a number.
 below : Walk -> Int -> Bool ! {Mut, Div}
 below w p =
-  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of { Fact lo hi strict -> isNumber lo and factParam w hi == Just p })
 
 -- Whether one says it is above a number far enough from the smallest `Int`
@@ -676,7 +677,7 @@ below w p =
 -- nothing is called.)
 belowBy : Walk -> Int -> Int -> Bool ! {Mut, Div}
 belowBy w p k =
-  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of
       Fact (Number c) hi strict ->
         factParam w hi == Just p and (if strict and c == largest
@@ -687,14 +688,14 @@ belowBy w p k =
 -- Whether one says it is below a number.
 above : Walk -> Int -> Bool ! {Mut, Div}
 above w p =
-  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of { Fact lo hi strict -> factParam w lo == Just p and isNumber hi })
 
 -- Whether one says it is below a number far enough from the largest `Int`
 -- that `p` plus `k` is not past it.
 aboveBy : Walk -> Int -> Int -> Bool ! {Mut, Div}
 aboveBy w p k =
-  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of
       Fact lo (Number c) strict ->
         factParam w lo == Just p and (if strict and c == smallest
@@ -705,7 +706,7 @@ aboveBy w p k =
 -- Whether one says it is below another parameter.
 underParam : Walk -> Int -> Bool ! {Mut, Div}
 underParam w p =
-  anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of { Fact lo hi strict -> factParam w lo == Just p and isJustI (factParam w hi) })
 
 -- Whether one says, strictly, that it is below the parameter `q`, or below
@@ -713,7 +714,7 @@ underParam w p =
 -- `Int`, whatever that parameter is: where `k` is `1`.
 underParamBy : Walk -> Int -> Maybe Int -> Int -> Bool ! {Mut, Div}
 underParamBy w p q k =
-  k == 1 and anyFact w (getRef w.wFacts) (\(f : Fact) ->
+  k == 1 and anyFact w (Ref.get w.wFacts) (\(f : Fact) ->
     case f of
       Fact lo hi strict ->
         strict and factParam w lo == Just p and (case q of
@@ -765,17 +766,17 @@ countEach w Nil = ()
 countEach w ((j, Just (p, k)) :: rest) =
   let _ =
         (if k < 0 and (if below w p then False else True)
-          then setRef w.wCounted 1
+          then Ref.set w.wCounted 1
           else if k > 0 and (if above w p then False else True) and (if underParam w p
             then False
-            else True) and getRef w.wCounted == 0
-            then setRef w.wCounted 2
-            else if getRef w.wCounted == 0
+            else True) and Ref.get w.wCounted == 0
+            then Ref.set w.wCounted 2
+            else if Ref.get w.wCounted == 0
               then (let bounded =
                           (if k < 0
                             then belowBy w p (0 - k)
                             else aboveBy w p k or underParamBy w p Nothing k)
-                    in if bounded then () else setRef w.wCounted 3)
+                    in if bounded then () else Ref.set w.wCounted 3)
               else ())
   in countEach w rest
 countEach w ((j, Nothing) :: rest) = countEach w rest
@@ -797,7 +798,7 @@ slotsSummary w m n origins params steps c total
           (case slotOf c m of
             Slot k j q
               | k == 4 ->
-                case getRef w.wCredit of
+                case Ref.get w.wCredit of
                   Just 0 -> from (Slot 4 0 0) n 1
                   Just cr
                     | cr > 0 -> from (Slot 4 0 0) n 2
@@ -847,11 +848,11 @@ from s n rel = case place s n of { Just i -> Just (i, rel); Nothing -> Nothing }
 
 under : Walk -> Int -> Maybe (Int, Int) -> Core -> Int -> () ! {Mut, Div}
 under w n origin body lvl =
-  let size = getRef w.wSize
-      _ = setRef w.wOrigin (fillOrigins (getRef w.wOrigin) size n origin)
-      _ = setRef w.wSize (size + n)
+  let size = Ref.get w.wSize
+      _ = Ref.set w.wOrigin (fillOrigins (Ref.get w.wOrigin) size n origin)
+      _ = Ref.set w.wSize (size + n)
       _ = term w body (lvl + n)
-  in setRef w.wSize size
+  in Ref.set w.wSize size
 
 fillOrigins
    : Map Int (Maybe (Int, Int))
@@ -869,17 +870,17 @@ fillOrigins m at n o
 -- would find the same calls (`termination.rs`'s `walked`).
 term : Walk -> Core -> Int -> () ! Checks
 term w c lvl =
-  let credit = getRef w.wCredit
+  let credit = Ref.get w.wCredit
       _ = termIn w c lvl
-  in setRef w.wCredit credit
+  in Ref.set w.wCredit credit
 
 -- `term`, at `credit`.
 termAt : Walk -> Maybe Int -> Core -> Int -> () ! Checks
 termAt w credit c lvl =
-  let around = getRef w.wCredit
-      _ = setRef w.wCredit credit
+  let around = Ref.get w.wCredit
+      _ = Ref.set w.wCredit credit
       _ = termIn w c lvl
-  in setRef w.wCredit around
+  in Ref.set w.wCredit around
 
 termIn : Walk -> Core -> Int -> () ! Checks
 termIn w c lvl =
@@ -887,9 +888,9 @@ termIn w c lvl =
     Core.Runtime (Shared i) a
       | mentionsMember w c ->
         let key = showInt i ++ "@" ++ showInt lvl ++ knownKey w
-        in if M.member key (getRef w.wWalked)
+        in if M.member key (Ref.get w.wWalked)
           then ()
-          else (let _ = setRef w.wWalked (M.insert key True (getRef w.wWalked)) in term w a lvl)
+          else (let _ = Ref.set w.wWalked (M.insert key True (Ref.get w.wWalked)) in term w a lvl)
       | otherwise -> ()
     _ ->
       -- (what is run first gives nothing: it is run as often as what it is
@@ -915,7 +916,7 @@ termHere w c lvl =
       -- (what a function gives, given its argument, is what it gives)
       under w 1 Nothing body lvl
     Pi x i g it dom cod ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w g lvl
           _ = term w it lvl
           _ = term w dom lvl
@@ -934,41 +935,41 @@ termHere w c lvl =
           in termAlts w alts lvl whole o test)
     App f a -> termApp w c lvl
     Opaque u x -> termApp w c lvl
-    Row ls ts -> let _ = setRef w.wCredit Nothing in termAll w (V.appendL ls ts) lvl
+    Row ls ts -> let _ = Ref.set w.wCredit Nothing in termAll w (V.appendL ls ts) lvl
     Handle b r ops ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w b lvl
       in term w r lvl
     BoxTy a b ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w a lvl
       in term w b lvl
     Comp a b ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w a lvl
       in term w b lvl
     GradeAdd a b ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w a lvl
       in term w b lvl
     GradeMul a b ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w a lvl
       in term w b lvl
     GradeRange a b ->
-      let _ = setRef w.wCredit Nothing
+      let _ = Ref.set w.wCredit Nothing
           _ = term w a lvl
       in term w b lvl
     BoxIntro a -> termAt w Nothing a lvl
     Unbox a -> termAt w Nothing a lvl
     Core.Runtime n a -> term w a lvl
     -- what is observed is observed once more than what that gives
-    Core.Proj a d n -> termAt w (minusOne (getRef w.wCredit)) a lvl
+    Core.Proj a d n -> termAt w (minusOne (Ref.get w.wCredit)) a lvl
     -- a call in a method is made when the method is observed: once more
     -- than what the `cocase` gives is
     Core.Cocase ms ->
-      let credit = getRef w.wCredit
-          _ = (case credit of { Just k -> setRef w.wCorecursive True; Nothing -> () })
+      let credit = Ref.get w.wCredit
+          _ = (case credit of { Just k -> Ref.set w.wCorecursive True; Nothing -> () })
       in termAllAt w (plusOne credit) (E.methodBodies ms) lvl
     _ -> ()
 
@@ -991,11 +992,11 @@ mentionsMember w c =
   case c of
     Opaque u x -> M.member u w.wIndex
     Core.Runtime (Shared i) a ->
-      (case M.lookup i (getRef w.wMentions) of
+      (case M.lookup i (Ref.get w.wMentions) of
         Just b -> b
         Nothing ->
           let b = mentionsMember w a
-              _ = setRef w.wMentions (M.insert i b (getRef w.wMentions))
+              _ = Ref.set w.wMentions (M.insert i b (Ref.get w.wMentions))
           in b)
     _ -> anyMentions w (childrenOf c)
 
@@ -1017,8 +1018,8 @@ chosen w s alts =
 -- and the tests (whatever order they came in).
 knownKey : Walk -> String ! {Mut, Div}
 knownKey w =
-  let size = getRef w.wSize
-  in creditKey (getRef w.wCredit) ++ "|" ++ originsKey (getRef w.wOrigin) 0 size ++ "|" ++ splitsKey (getRef w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (getRef w.wFacts)))
+  let size = Ref.get w.wSize
+  in creditKey (Ref.get w.wCredit) ++ "|" ++ originsKey (Ref.get w.wOrigin) 0 size ++ "|" ++ splitsKey (Ref.get w.wSplits) ++ "|" ++ S.join ";" (sortStrings (factKeys (Ref.get w.wFacts)))
 
 creditKey : Maybe Int -> String
 creditKey (Just k) = showInt k
@@ -1079,7 +1080,7 @@ termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
       _ =
         (case h of {
           Con c ->
-            setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); Head.Bool b ->
+            Ref.set w.wSplits ((c, levelsFrom lvl n, whole) :: Ref.get w.wSplits); Head.Bool b ->
             () })
       fact =
         (case (h, test) of
@@ -1090,12 +1091,13 @@ termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
       pushed =
         (case fact of
           Just f
-            | anyFactIs f (getRef w.wFacts) -> False
-            | otherwise -> let _ = setRef w.wFacts (f :: getRef w.wFacts) in True
+            | anyFactIs f (Ref.get w.wFacts) -> False
+            | otherwise -> let _ = Ref.set w.wFacts (f :: Ref.get w.wFacts) in True
           Nothing -> False)
       _ = under w n o body lvl
-      _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ())
-      _ = (case h of { Con c -> setRef w.wSplits (dropOne (getRef w.wSplits)); Head.Bool b -> () })
+      _ = (if pushed then Ref.set w.wFacts (dropOne (Ref.get w.wFacts)) else ())
+      _ =
+        (case h of { Con c -> Ref.set w.wSplits (dropOne (Ref.get w.wSplits)); Head.Bool b -> () })
   in termAlts w rest lvl whole o test
 
 anyFactIs : Fact -> List Fact -> Bool
@@ -1125,9 +1127,9 @@ termApp w c lvl = case spineOf c Nil of (head, args) -> termSpine w head args lv
 -- given once more than what it gives)
 termSpine : Walk -> Core -> List Core -> Int -> () ! {Mut, Div}
 termSpine w (Opaque u x) (ty :: t :: Nil) lvl
-  | M.lookup u (getRef w.wT.natives) == Just "delay" = delayed w (Opaque u x) ty t (unnoted t) lvl
-  | M.lookup u (getRef w.wT.natives) == Just "force" =
-    let _ = term w ty lvl in termAt w (minusOne (getRef w.wCredit)) t lvl
+  | M.lookup u (Ref.get w.wT.natives) == Just "delay" = delayed w (Opaque u x) ty t (unnoted t) lvl
+  | M.lookup u (Ref.get w.wT.natives) == Just "force" =
+    let _ = term w ty lvl in termAt w (minusOne (Ref.get w.wCredit)) t lvl
 termSpine w head args lvl = termCall w head args lvl
 
 -- `delay` given `t`, and `t` without its notes: a function's body is
@@ -1135,12 +1137,12 @@ termSpine w head args lvl = termCall w head args lvl
 -- any other.
 delayed : Walk -> Core -> Core -> Core -> Core -> Int -> () ! {Mut, Div}
 delayed w head ty t (Lam y body) lvl =
-  let credit = getRef w.wCredit
+  let credit = Ref.get w.wCredit
       _ = term w ty lvl
-      _ = (case credit of { Just k -> setRef w.wCorecursive True; Nothing -> () })
-      _ = setRef w.wCredit (plusOne credit)
+      _ = (case credit of { Just k -> Ref.set w.wCorecursive True; Nothing -> () })
+      _ = Ref.set w.wCredit (plusOne credit)
       _ = under w 1 Nothing body lvl
-  in setRef w.wCredit credit
+  in Ref.set w.wCredit credit
 delayed w head ty t fn lvl = termCall w head (ty :: t :: Nil) lvl
 
 -- A term without the notes on it, which mean nothing here (`bare` in
@@ -1161,10 +1163,10 @@ termCall w head args lvl =
             (case (w.wGraph, M.lookup u w.wIndex) of
               (Nothing, Just to) ->
                 let s = summary w (M.getOr 0 to w.wArities) (somes args) lvl
-                    _ = setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
+                    _ = Ref.set w.wCalls (Call w.wFrom to s :: Ref.get w.wCalls)
                 in Nothing
               _
-                | M.member u (getRef w.wT.ctors) -> getRef w.wCredit
+                | M.member u (Ref.get w.wT.ctors) -> Ref.get w.wCredit
                 | otherwise -> Nothing)
           _ -> let _ = term w head lvl in Nothing)
   in termAllAt w given args lvl
@@ -1353,7 +1355,12 @@ wayKey f g = f * 65536 + g
 closure : List Call -> (Int -> Bool ! {Mut, Div}) -> Bool ! {Mut, Div}
 closure calls judged =
   let c =
-        Closure { cWays = newRef M.empty, cFresh = newRef Nil, cNext = newRef 0, cJudged = judged }
+        Closure {
+          cWays = Ref.new M.empty,
+          cFresh = Ref.new Nil,
+          cNext = Ref.new 0,
+          cJudged = judged
+        }
   in if foundAll c calls then drain c calls else False
 
 foundAll : Closure -> List Call -> Bool ! {Mut, Div}
@@ -1363,16 +1370,16 @@ foundAll c (Call f g m :: rest) = found c f g m and foundAll c rest
 found : Closure -> Int -> Int -> List (Maybe (Int, Int)) -> Bool ! {Mut, Div}
 found c f g m =
   let key = wayKey f g
-      known = M.getOr Nil key (getRef c.cWays)
+      known = M.getOr Nil key (Ref.get c.cWays)
   in if anyLess known m
     then True
     else if f == g and c.cJudged f and (if shrinksRound m then False else True)
       then False
-      else let id = getRef c.cNext
-               _ = setRef c.cNext (id + 1)
+      else let id = Ref.get c.cNext
+               _ = Ref.set c.cNext (id + 1)
                kept = retainNot known m
-               _ = setRef c.cWays (M.insert key (V.snoc kept (id, m)) (getRef c.cWays))
-               _ = setRef c.cFresh ((f, g, id, m) :: getRef c.cFresh)
+               _ = Ref.set c.cWays (M.insert key (V.snoc kept (id, m)) (Ref.get c.cWays))
+               _ = Ref.set c.cFresh ((f, g, id, m) :: Ref.get c.cFresh)
            in True
 
 anyLess : List (Int, List (Maybe (Int, Int))) -> List (Maybe (Int, Int)) -> Bool
@@ -1390,11 +1397,11 @@ retainNot ((i, k) :: rest) m
 
 drain : Closure -> List Call -> Bool ! {Mut, Div}
 drain c calls =
-  case getRef c.cFresh of
+  case Ref.get c.cFresh of
     Nil -> True
     (f, g, id, m) :: rest ->
-      let _ = setRef c.cFresh rest
-      in if stillKnown (M.getOr Nil (wayKey f g) (getRef c.cWays)) id
+      let _ = Ref.set c.cFresh rest
+      in if stillKnown (M.getOr Nil (wayKey f g) (Ref.get c.cWays)) id
         then (if composeAll c f g m calls then drain c calls else False)
         else drain c calls
 
@@ -1518,22 +1525,22 @@ follow t ctx group bodies =
               fgCtx = ctx,
               fgGroup = { group | gArities = arities },
               fgBodies = bodies,
-              fgNodes = newRef M.empty,
-              fgSize = newRef 0,
-              fgKnown = newRef M.empty,
-              fgCount = newRef M.empty,
-              fgMethods = newRef M.empty,
-              fgDepth = newRef 0,
-              fgNext = newRef ctx.lvl
+              fgNodes = Ref.new M.empty,
+              fgSize = Ref.new 0,
+              fgKnown = Ref.new M.empty,
+              fgCount = Ref.new M.empty,
+              fgMethods = Ref.new M.empty,
+              fgDepth = Ref.new 0,
+              fgNext = Ref.new ctx.lvl
             }
       in if startAll g judged
-        then let calls = newRef Nil
-                 lost = newRef False
-                 mentions = newRef M.empty
-                 closed = newRef M.empty
+        then let calls = Ref.new Nil
+                 lost = Ref.new False
+                 mentions = Ref.new M.empty
+                 closed = Ref.new M.empty
              in if walkNodes g arities mentions closed calls lost 0
-               then not (getRef lost) and terminates (getRef calls) (nodeSizes g 0) (\(i : Int) ->
-                 (case M.lookup i (getRef g.fgNodes) of
+               then not (Ref.get lost) and terminates (Ref.get calls) (nodeSizes g 0) (\(i : Int) ->
+                 (case M.lookup i (Ref.get g.fgNodes) of
                    Just nd -> T.member (targetOf nd.ndTarget) judged
                    Nothing -> False))
                else False
@@ -1542,14 +1549,14 @@ follow t ctx group bodies =
 keptArities : Tc -> List (Int, Int) -> List (Int, Int) ! Checks
 keptArities t Nil = Nil
 keptArities t ((u, n) :: rest)
-  | not (M.member u (getRef t.terminating)) or M.member u (getRef t.hints) =
+  | not (M.member u (Ref.get t.terminating)) or M.member u (Ref.get t.hints) =
     (u, n) :: keptArities t rest
   | otherwise = keptArities t rest
 
 judgedOf : Tc -> Map Int Int -> List (Int, Core) -> List Int ! Checks
 judgedOf t arities Nil = Nil
 judgedOf t arities ((u, c) :: rest)
-  | M.member u arities and not (M.member u (getRef t.terminating)) = u :: judgedOf t arities rest
+  | M.member u arities and not (M.member u (Ref.get t.terminating)) = u :: judgedOf t arities rest
   | otherwise = judgedOf t arities rest
 
 startAll : Graph -> List Int -> Bool ! Checks
@@ -1558,9 +1565,9 @@ startAll g (u :: rest) = start g u and startAll g rest
 
 nodeSizes : Graph -> Int -> List Int ! Checks
 nodeSizes g i
-  | i >= getRef g.fgSize = Nil
+  | i >= Ref.get g.fgSize = Nil
   | otherwise =
-    case M.lookup i (getRef g.fgNodes) of
+    case M.lookup i (Ref.get g.fgNodes) of
       Just nd -> slots nd.ndParams :: nodeSizes g (i + 1)
       Nothing -> nodeSizes g (i + 1)
 
@@ -1575,24 +1582,24 @@ walkNodes
   -> Int
   -> Bool ! Checks
 walkNodes g arities mentions closed calls lost at
-  | at >= getRef g.fgSize = True
+  | at >= Ref.get g.fgSize = True
   | otherwise =
     case nodeBody g at of
       Nothing -> False
       Just body ->
-        let n = (case M.lookup at (getRef g.fgNodes) of { Just nd -> nd.ndParams; Nothing -> 0 })
+        let n = (case M.lookup at (Ref.get g.fgNodes) of { Just nd -> nd.ndParams; Nothing -> 0 })
             w =
               Walk {
                 wT = g.fgT,
                 wMentions = mentions,
-                wWalked = newRef M.empty,
+                wWalked = Ref.new M.empty,
                 wClosed = closed,
                 wBase = g.fgCtx.lvl,
-                wOrigin = newRef (originsFrom 0 n M.empty),
-                wSize = newRef n,
-                wSplits = newRef Nil,
-                wFacts = newRef Nil,
-                wCounted = newRef 0,
+                wOrigin = Ref.new (originsFrom 0 n M.empty),
+                wSize = Ref.new n,
+                wSplits = Ref.new Nil,
+                wFacts = Ref.new Nil,
+                wCounted = Ref.new 0,
                 wIndex = arities,
                 wArities = M.empty,
                 wFrom = at,
@@ -1600,8 +1607,8 @@ walkNodes g arities mentions closed calls lost at
                 wCalls = calls,
                 wGraph = Just g,
                 wLost = lost,
-                wCredit = newRef (Just 0),
-                wCorecursive = newRef False
+                wCredit = Ref.new (Just 0),
+                wCorecursive = Ref.new False
               }
             _ = term w body (g.fgCtx.lvl + n)
         in walkNodes g arities mentions closed calls lost (at + 1)
@@ -1669,23 +1676,23 @@ varsAt l n
 node : Graph -> Target -> List Given -> Maybe Int ! {Mut, Div}
 node g tg given =
   let key = targetKey tg ++ givenKeys given
-  in case M.lookup key (getRef g.fgKnown) of
+  in case M.lookup key (Ref.get g.fgKnown) of
     Just at -> Just at
     Nothing ->
-      let count = M.getOr 0 (targetKey tg) (getRef g.fgCount)
+      let count = M.getOr 0 (targetKey tg) (Ref.get g.fgCount)
           n = M.size g.fgGroup.gArities
-          size = getRef g.fgSize
+          size = Ref.get g.fgSize
       in if size >= mostNodes n or count >= mostOfOne n
         then Nothing
-        else let _ = setRef g.fgCount (M.insert (targetKey tg) (count + 1) (getRef g.fgCount))
-                 _ = setRef g.fgKnown (M.insert key size (getRef g.fgKnown))
+        else let _ = Ref.set g.fgCount (M.insert (targetKey tg) (count + 1) (Ref.get g.fgCount))
+                 _ = Ref.set g.fgKnown (M.insert key size (Ref.get g.fgKnown))
                  _ =
-                   setRef g.fgNodes (M.insert size (Node {
+                   Ref.set g.fgNodes (M.insert size (Node {
                      ndTarget = tg,
                      ndGiven = given,
                      ndParams = paramsOf given
-                   }) (getRef g.fgNodes))
-                 _ = setRef g.fgSize (size + 1)
+                   }) (Ref.get g.fgNodes))
+                 _ = Ref.set g.fgSize (size + 1)
              in Just size
 
 givenKeys : List Given -> String
@@ -1701,21 +1708,21 @@ paramsOf (Fixed c l free key :: rest) = V.lengthL free + paramsOf rest
 -- `go`, while the group is judged (see `E.judging`).
 evaluated : {a : Type} -> Graph -> (List Value -> a ! Checks) -> a ! Checks
 evaluated g go =
-  case E.judgingFrom g.fgT g.fgCtx g.fgGroup (getRef g.fgNext) go of
-    (out, next) -> let _ = setRef g.fgNext next in out
+  case E.judgingFrom g.fgT g.fgCtx g.fgGroup (Ref.get g.fgNext) go of
+    (out, next) -> let _ = Ref.set g.fgNext next in out
 
 -- The body of a node, under its parameters: its own first, and then those
 -- of what it is made for.
 nodeBody : Graph -> Int -> Maybe Core ! Checks
 nodeBody g at =
-  case M.lookup at (getRef g.fgNodes) of
+  case M.lookup at (Ref.get g.fgNodes) of
     Nothing -> Nothing
     Just nd ->
       let base = g.fgCtx.lvl
           own = ownOf nd.ndGiven
       in evaluated g (\(env : List Value) ->
-        (let next = newRef base
-             inner = newRef (base + own)
+        (let next = Ref.new base
+             inner = Ref.new (base + own)
              args = givenValues g env base next inner nd.ndGiven
              value =
                (case nd.ndTarget of
@@ -1747,8 +1754,8 @@ givenValues g env base next inner (gv :: rest) =
 
 bound : Ref Int -> Value ! Mut
 bound next =
-  let l = getRef next
-      _ = setRef next (l + 1)
+  let l = Ref.get next
+      _ = Ref.set next (l + 1)
   in V.vvar l "_"
 
 fixedEnv : List Value -> Int -> Int -> List Int -> Ref Int -> List Value ! {Mut, Div}
@@ -1831,9 +1838,9 @@ record g env u args =
     Just v ->
       (case E.force g.fgT v of
         Value.Opaque ctor x sp ->
-          (case M.lookup ctor (getRef g.fgT.ctors) of
+          (case M.lookup ctor (Ref.get g.fgT.ctors) of
             Just info
-              | M.member info.ciData (getRef g.fgT.traits) and V.lengthL sp == info.ciParams + info.ciFields ->
+              | M.member info.ciData (Ref.get g.fgT.traits) and V.lengthL sp == info.ciParams + info.ciFields ->
                 E.appsOf (E.dropL info.ciParams sp)
               | otherwise -> Nothing
             Nothing -> Nothing)
@@ -1843,7 +1850,7 @@ record g env u args =
 methodTakes : Graph -> Int -> Int -> Maybe Int ! Checks
 methodTakes g u k =
   let key = showInt u ++ "." ++ showInt k
-  in case M.lookup key (getRef g.fgMethods) of
+  in case M.lookup key (Ref.get g.fgMethods) of
     Just n -> Just n
     Nothing ->
       (case graphTakes g u of
@@ -1858,7 +1865,7 @@ methodTakes g u k =
               Nothing -> Nothing)) of
             Just field ->
               let m = n + E.pairFst (lambdasOf field)
-                  _ = setRef g.fgMethods (M.insert key m (getRef g.fgMethods))
+                  _ = Ref.set g.fgMethods (M.insert key m (Ref.get g.fgMethods))
               in Just m
             Nothing -> Nothing))
 
@@ -1975,9 +1982,9 @@ instanceOf g c lvl =
     Again Nothing -> Nothing
     Again (Just made) ->
       -- (one that is what it is taken out of again is not known)
-      let _ = setRef g.fgDepth (getRef g.fgDepth + 1)
-          found = (if getRef g.fgDepth > mostDeep then Nothing else instanceOf g made lvl)
-          _ = setRef g.fgDepth (getRef g.fgDepth - 1)
+      let _ = Ref.set g.fgDepth (Ref.get g.fgDepth + 1)
+          found = (if Ref.get g.fgDepth > mostDeep then Nothing else instanceOf g made lvl)
+          _ = Ref.set g.fgDepth (Ref.get g.fgDepth - 1)
       in found
 
 instanceStep : Graph -> Core -> Int -> Step ! Checks
@@ -1985,7 +1992,7 @@ instanceStep g c lvl =
   let t = g.fgT
   in case E.spineC c of
     (Opaque u x, args) ->
-      (case M.lookup u (getRef t.ctors) of
+      (case M.lookup u (Ref.get t.ctors) of
         Just info ->
           Found (if V.lengthL args == info.ciParams + info.ciFields
             then Just (Written (E.dropL info.ciParams args))
@@ -2048,12 +2055,12 @@ varsOnto env l lvl
 -- key says which is which.
 fixed : Graph -> Core -> Int -> Maybe Given ! Checks
 fixed g term lvl =
-  let free = newRef Nil
-      parts = newRef 0
+  let free = Ref.new Nil
+      parts = Ref.new 0
   in case keyOf g lvl free parts term 0 of
     Nothing -> Nothing
     Just key ->
-      let fs = getRef free
+      let fs = Ref.get free
           sorted = E.sortUnique fs
       in Just (Fixed term lvl sorted (key ++ "[" ++ S.join "," (intKeys (orderOf sorted fs)) ++ "]"))
 
@@ -2066,7 +2073,7 @@ orderOf (l :: rest) fs =
 
 keyOf : Graph -> Int -> Ref (List Int) -> Ref Int -> Core -> Int -> Maybe String ! Checks
 keyOf g lvl free parts c0 depth =
-  let _ = setRef parts (getRef parts + 1)
+  let _ = Ref.set parts (Ref.get parts + 1)
       c = E.bareC c0
       -- (what is around it would not be found again)
       fine =
@@ -2076,7 +2083,7 @@ keyOf g lvl free parts c0 depth =
               Just a -> True
               Nothing -> (case graphTakes g u of { Just n -> False; Nothing -> True }))
           _ -> True)
-  in if getRef parts > mostParts or not fine
+  in if Ref.get parts > mostParts or not fine
     then Nothing
     else (case c of
       Var i x
@@ -2117,11 +2124,11 @@ atDepth (c :: rest) d = (c, d) :: atDepth rest d
 
 freeAt : Ref (List Int) -> Int -> Int ! Mut
 freeAt free l =
-  case positionOf l (getRef free) 0 of
+  case positionOf l (Ref.get free) 0 of
     Just i -> i
     Nothing ->
-      let fs = getRef free
-          _ = setRef free (V.snoc fs l)
+      let fs = Ref.get free
+          _ = Ref.set free (V.snoc fs l)
       in V.lengthL fs
 
 nodeKey : Core -> String ! Div
@@ -2184,9 +2191,9 @@ followedMethods w g u (Just k :: rest) args lvl =
 -- The same, of that call, with the instances it is given made first.
 followedCall : Walk -> Graph -> FCall -> Int -> Bool ! Checks
 followedCall w g call lvl =
-  let made = newRef Nil
+  let made = Ref.new Nil
       f = callOf w g call lvl made
-      _ = (if f then makingAll w g (V.reverseL (getRef made)) lvl else ())
+      _ = (if f then makingAll w g (V.reverseL (Ref.get made)) lvl else ())
   in f
 
 makingAll : Walk -> Graph -> List Core -> Int -> () ! Checks
@@ -2216,12 +2223,12 @@ callOf w g call lvl made =
                        Nothing -> Nothing
                    | otherwise -> Nothing)
          in (case found of -- (a member with too many nodes: not seen to end)
-           Nothing -> let _ = (if member then setRef w.wLost True else ()) in member
+           Nothing -> let _ = (if member then Ref.set w.wLost True else ()) in member
            Just (to, given2) ->
              let own = ownArgs w call.fcArgs given2 0 lvl
                  all = V.appendL own (innerArgs given2 lvl)
                  s = summary w (V.lengthL all) all lvl
-                 _ = setRef w.wCalls (Call w.wFrom to s :: getRef w.wCalls)
+                 _ = Ref.set w.wCalls (Call w.wFrom to s :: Ref.get w.wCalls)
              in True)
 
 givenOf : Walk -> Graph -> List Core -> Int -> Int -> Int -> Ref (List Core) -> List Given ! Checks
@@ -2282,9 +2289,9 @@ isValue w g c lvl made
                             _ =
                               (if instance and (case E.madeWith w.wT u of {
                                 Nil -> False; k :: more -> True })
-                                then setRef made (c :: getRef made)
+                                then Ref.set made (c :: Ref.get made)
                                 else ())
-                        in instance or M.member u (getRef w.wT.ctors) or waits g c lvl or (case (aroundFirst g u args, graphTakes g u) of {
+                        in instance or M.member u (Ref.get w.wT.ctors) or waits g c lvl or (case (aroundFirst g u args, graphTakes g u) of {
                           (Just a, Just n) -> V.lengthL a < n; _ -> False })
                     -- (a method, or a superclass)
                     Case s alts ->
@@ -2301,8 +2308,8 @@ allValues w g (c :: rest) lvl made = isValue w g c lvl made and allValues w g re
 -- The calls of a term whose value is thrown away.
 thrownAway : Walk -> Graph -> Core -> Int -> () ! Checks
 thrownAway w g c lvl =
-  let made = newRef Nil
-  in if isValue w g c lvl made then makingAll w g (V.reverseL (getRef made)) lvl else term w c lvl
+  let made = Ref.new Nil
+  in if isValue w g c lvl made then makingAll w g (V.reverseL (Ref.get made)) lvl else term w c lvl
 
 -- The calls of making the instance a term is.
 making : Walk -> Graph -> Core -> Int -> () ! Checks
@@ -2317,5 +2324,9 @@ makingEach : Walk -> Graph -> Int -> List Int -> List Core -> Int -> Int -> () !
 makingEach w g u Nil args takes lvl = ()
 makingEach w g u (k :: rest) args takes lvl =
   let _ =
-        callOf w g (FCall { fcTarget = Field u k, fcArgs = args, fcTakes = takes }) lvl (newRef Nil)
+        callOf w g (FCall {
+          fcTarget = Field u k,
+          fcArgs = args,
+          fcTakes = takes
+        }) lvl (Ref.new Nil)
   in makingEach w g u rest args takes lvl

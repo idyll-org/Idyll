@@ -37,6 +37,7 @@ use Around (namesIn)
 use OrdMap as M
 use OrdMap (Map)
 use Std.Collections.Graph as G
+use Std.Ref as Ref
 
 -- A part of what a data type is made of: the constructor, which part
 -- (`0` a field, `1` an index, `2` what an operation takes, `3` what it
@@ -94,7 +95,7 @@ checkPositivity t shapes =
 insertAll : Tc -> List DataShape -> () ! Checks
 insertAll t Nil = ()
 insertAll t (d :: rest) =
-  let _ = setRef t.positiveParams (M.insert d.sUnique (trues d.sParams) (getRef t.positiveParams))
+  let _ = Ref.set t.positiveParams (M.insert d.sUnique (trues d.sParams) (Ref.get t.positiveParams))
   in insertAll t rest
 
 indexShapes : List DataShape -> Int -> Map Int DataShape -> Map Int DataShape
@@ -161,7 +162,7 @@ startCovariant t byIndex (i :: rest) =
   let _ =
         (case M.lookup i byIndex of
           Just d ->
-            (case M.lookup d.sUnique (getRef t.positiveParams) of
+            (case M.lookup d.sUnique (Ref.get t.positiveParams) of
               Just ps -> T.setCovariant t (M.insert d.sUnique ps (T.covariantOf t))
               Nothing -> ())
           Nothing -> ())
@@ -193,7 +194,7 @@ demoteParams t d table p changed
 
 -- What is known of each type's parameters, of the kind `table` says.
 polarities : Tc -> Table -> Map Int (List Bool) ! Checks
-polarities t Positive = getRef t.positiveParams
+polarities t Positive = Ref.get t.positiveParams
 polarities t Covariant = T.covariantOf t
 
 paramPositive : Tc -> Table -> Int -> Int -> Bool ! Checks
@@ -212,7 +213,7 @@ setParam : Tc -> Table -> Int -> Int -> () ! Checks
 setParam t table u p =
   case (M.lookup u (polarities t table), table) of
     (Just ps, Positive) ->
-      setRef t.positiveParams (M.insert u (setNth ps p) (getRef t.positiveParams))
+      Ref.set t.positiveParams (M.insert u (setNth ps p) (Ref.get t.positiveParams))
     (Just ps, Covariant) -> T.setCovariant t (M.insert u (setNth ps p) (T.covariantOf t))
     (Nothing, _) -> ()
 
@@ -260,7 +261,7 @@ positive t l v0 target =
         BoxTy g a -> positive t l a target
         Opaque u n sp
           | isType target u -> notInArguments t l sp target
-          | M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos) ->
+          | M.member u (Ref.get t.datas) or M.member u (Ref.get t.natives) or M.member u (Ref.get t.effectInfos) ->
             -- (deciding which parameters a type may be widened in, the
             -- other type's own that it may be)
             nestedPositive t l (M.lookup u (polarities t (tableOf target))) sp 0 target found
@@ -321,10 +322,10 @@ indexMentions t l v0 target =
   let v = force t v0
   in case v of
     Opaque u n sp ->
-      (case M.lookup u (getRef t.ctors) of
+      (case M.lookup u (Ref.get t.ctors) of
         Just info ->
           let params =
-                (case M.lookup info.ciData (getRef t.positiveParams) of {
+                (case M.lookup info.ciData (Ref.get t.positiveParams) of {
                   Just ps -> V.lengthL ps; Nothing -> 0 })
           in indexSpine t l (dropE params sp) target
         Nothing -> mentions t l v target)
@@ -452,7 +453,7 @@ entries edges v n
 -- The first occurrence of `target` in what is stuck, read back.
 written : Tc -> Int -> Value -> Target -> Maybe Int ! Checks
 written t l v target =
-  let found = newRef Nothing
+  let found = Ref.new Nothing
       _ =
         C.transform (\(c : Core) (d : Int) ->
           let here =
@@ -465,10 +466,10 @@ written t l v target =
                     | otherwise -> Nothing
                   _ -> Nothing)
               _ =
-                (case (here, getRef found) of {
-                  (Just h, Nothing) -> setRef found (Just h); _ -> () })
+                (case (here, Ref.get found) of {
+                  (Just h, Nothing) -> Ref.set found (Just h); _ -> () })
           in Nothing) 0 (quote t l v)
-  in getRef found
+  in Ref.get found
 
 -- ---------------------------------------------------------------------------
 -- Effects
@@ -500,7 +501,7 @@ idT (Id text u) = text
 opFields : Tc -> Int -> Int -> List HOp -> List Field ! Checks
 opFields t lvl n Nil = Nil
 opFields t lvl n (HOp x many ty :: rest) =
-  case M.lookup (idU x) (getRef t.constants) of
+  case M.lookup (idU x) (Ref.get t.constants) of
     Nothing -> opFields t lvl n rest
     Just opTy -> V.appendL (opParts t (idT x) lvl n lvl opTy) (opFields t lvl n rest)
 

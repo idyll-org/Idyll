@@ -703,7 +703,7 @@ impl Checker {
         } else {
             (false, settled)
         };
-        if settled {
+        if settled && !self.spent() {
             let kept = HintHead { ty: ty.clone(), unfoldings: self.unfoldings, head, in_error };
             self.hint_heads.borrow_mut().heads.insert(u, kept);
         }
@@ -928,6 +928,7 @@ impl Checker {
                 continue;
             }
             let node = node_of.get(&u).copied().unwrap_or(NodeId(0));
+            self.work_on_again(node, "this instance");
             if !kin(trait_u) && !head.is_some_and(kin) {
                 let instance = self.quote(ctx.lvl, ty.clone());
                 let trait_name = self.homes.get(&trait_u).map_or_else(|| "its trait".to_string(), |h| format!("the trait, from {h},"));
@@ -940,6 +941,7 @@ impl Checker {
             if !own(u) {
                 continue;
             }
+            self.work_on_again(node, "this instance");
             for j in 0..i {
                 let (v, there, s) = instances[j];
                 if s != t {

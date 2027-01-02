@@ -56,6 +56,38 @@ fn the_local_functions_of_packages_are_linked_with_their_types() {
     }
 }
 
+/// A goal (`?name`) is an error in the package it is in, in any profile, and
+/// one in a dependency stops what depends on it: standing for an erased
+/// proof it is never reached, so the program would run on a false proof
+/// (TC2-02).
+#[test]
+fn a_goal_is_not_built_in_a_package_or_a_dependency() {
+    let dir = scratch("goals");
+    let (proofs, app) = (dir.join("Goals/Proofs"), dir.join("Goals/App"));
+    let lemma = |is: &str| {
+        let text = format!("@pub\nlemma : (n : Int) -> Int\nlemma n = {is}\n\n@pub\nonly : (p : [0] Int) -> Int -> Int\nonly p n = n\n");
+        common::write(&proofs.join("src/Lib.idl"), &text);
+    };
+    common::write(&proofs.join("Idyll.toml"), "[package]\nname = \"Proofs\"\nversion = \"0.1.0\"\n");
+    common::write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nProofs = { path = \"../Proofs\" }\n");
+    common::write(&app.join("src/Main.idl"), "use Proofs (lemma, only)\n\nonly (lemma 1) 3\n");
+    lemma("?later");
+    for profile in [Profile::Debug, Profile::Release] {
+        for package in [&proofs, &app] {
+            let out = pipeline::build(package, profile, &common::OPTS);
+            assert!(out.errors() > 0 && !out.runnable(), "{profile:?} {}", package.display());
+            assert!(said(&out).iter().any(|d| d == "goal ?later: ?later : Int"), "{:?}", said(&out));
+        }
+    }
+    // filled, it builds
+    lemma("n");
+    for profile in [Profile::Debug, Profile::Release] {
+        let out = pipeline::build(&app, profile, &common::OPTS);
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+        assert_eq!(common::value(&out), "3");
+    }
+}
+
 /// A package has one root, as the compiler's own loader says: `Main.idl`
 /// and `Lib.idl` side by side are refused, where both used to be taken as
 /// the root and one of them lost (`run` found no `main`, `use P.Main` no
@@ -66,7 +98,7 @@ fn a_package_has_one_root() {
     let two = dir.join("TwoRoots");
     common::write(&two.join("Idyll.toml"), "[package]\nname = \"TwoRoots\"\nversion = \"0.1.0\"\n");
     common::write(&two.join("src/Lib.idl"), "@pub\nuse TwoRoots.Parts\n");
-    common::write(&two.join("src/Main.idl"), "use TwoRoots.Parts (answer)\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n");
+    common::write(&two.join("src/Main.idl"), "use TwoRoots.Parts (answer)\n\nmain : () -> () ! Console\nmain u = writeLine \"answer ${answer}\"\n");
     common::write(&two.join("src/Parts.idl"), "@pub\nanswer : Int\nanswer = 42\n");
     let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
     let got = said(&out);
@@ -86,7 +118,7 @@ fn a_package_has_one_root() {
     std::fs::remove_file(two.join("src/Main.idl")).unwrap();
     common::write(
         &two.join("src/Lib.idl"),
-        "@pub\nuse TwoRoots.Parts\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n",
+        "@pub\nuse TwoRoots.Parts\n\nmain : () -> () ! Console\nmain u = writeLine \"answer ${answer}\"\n",
     );
     let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
     assert!(said(&out).is_empty(), "{:?}", said(&out));
@@ -386,11 +418,11 @@ fn only_std_is_called_std() {
         ("mid/Idyll.toml", manifest("Mid", "Rogue = { path = \"../rogue\" }\n")),
         ("mid/src/Lib.idl", "@pub\none : Int\none = 1\n".to_string()),
         ("app/Idyll.toml", manifest("App", "Mid = { path = \"../mid\" }\n")),
-        ("app/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+        ("app/src/Main.idl", "main : () -> () ! Eff\nmain () = writeLine \"ran\"\n".to_string()),
         ("other/Idyll.toml", manifest("Other", "")),
         ("other/src/Lib.idl", native.to_string()),
         ("alias/Idyll.toml", manifest("Alias", "Std = { path = \"../other\" }\n")),
-        ("alias/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+        ("alias/src/Main.idl", "main : () -> () ! Eff\nmain () = writeLine \"ran\"\n".to_string()),
     ] {
         common::write(&dir.join(path), &text);
     }
@@ -412,7 +444,7 @@ fn two_packages_may_each_declare_a_type_of_one_name() {
     let both = two_shapes(
         "both",
         "use Shapes (shapesArea, shapesUnit)\nuse Figures (figuresArea, figuresUnit)\n\n\
-         main : () -> () ! Eff\nmain () = let u = printInt (shapesArea shapesUnit) in printInt (figuresArea figuresUnit)\n",
+         main : () -> () ! Eff\nmain () = let u = println (shapesArea shapesUnit) in println (figuresArea figuresUnit)\n",
     );
     assert_eq!(run_app(&both), "1\n3\n");
     // One package's value is no value of the other's type.
@@ -448,7 +480,7 @@ fn a_type_of_the_package_itself_shadows_one_of_the_same_name_elsewhere() {
         "data Shape = Dot\n\ndata Maybe = Maybe Int\n\n\
          f : Shape -> Int\nf s = case s of\n  Shape.Dot -> 7\n\n\
          g : Maybe -> Int\ng m = case m of\n  Maybe.Maybe n -> n\n\n\
-         main : () -> () ! Eff\nmain () = let u = printInt (f Shape.Dot) in printInt (g (Maybe.Maybe 2))\n",
+         main : () -> () ! Eff\nmain () = let u = println (f Shape.Dot) in println (g (Maybe.Maybe 2))\n",
     );
     assert_eq!(run_app(&local), "7\n2\n");
 }

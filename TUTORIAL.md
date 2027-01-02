@@ -1100,7 +1100,8 @@ array, is, and so is a data type with a field of a linear type, or applied to
 one (`Pair (Int []) (MArray Int)`), and an `Array` of them. In every module,
 linear or not:
 
-- a variable of a linear type is used at most once, whatever its grade;
+- a variable of a linear type is used at most once, whatever its grade and
+  whatever binds it: a parameter, a `let`, or a pattern, `Just m` or `(b, m)`;
 - a binder of one that says no grade is `[1]`, so a constructor's field
   or a parameter of one charges what it is given once;
 - a value of one is never boxed, `[e]`, to be used more often;
@@ -1127,9 +1128,10 @@ function applied where it is written is called that once, so a handler that
 gives back a function of the state to come says so with the function's
 type, `((handle body () with ..) : s -> (a, s) ! e) first`, as Std's do.
 
-One way round this is not refused yet: a function given a linear value can
-be called again when an operation resumes twice (the README's [Known
-gaps](README.md#known-gaps)).
+One way round this is not refused yet: a function that holds a linear value,
+made outside a `handle` or passed in at grade `1`, and called after an
+`@many` operation, is called again when that operation is resumed twice (the
+README's [Known gaps](README.md#known-gaps)).
 
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
@@ -1946,9 +1948,9 @@ nothing. That is how one effect follows another. There is no `do`: an
 effect is not a monad, so there is nothing to bind through.
 
 ```idris
-> let _ = putStrLn "one"
-    _ = putStrLn "two"
-in putStrLn "three"
+> let _ = writeLine "one"
+    _ = writeLine "two"
+in writeLine "three"
 
 one
 two
@@ -3469,7 +3471,9 @@ halve : Int -> Int
 A local definition's signature, in a `where` or a `let`, may have it too.
 That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
-isn't computed inside a type, which only a recursion seen to end is.
+isn't computed inside a type, which only a recursion seen to end is. But a
+proof made with one that never ends proves nothing, and the checker takes it
+as a proof (the README's [Known gaps](README.md#known-gaps)).
 
 An instance is held to the same: a method that calls itself, or is called
 by what it calls, must give it something smaller each time round. `show
@@ -3477,7 +3481,8 @@ by what it calls, must give it something smaller each time round. `show
 which calls it with pieces of `kids`. What a function gives, as in `show
 (reverse kids)`, is not known to be made of such pieces. A method that may
 not end says `! Div` in the trait, and `@terminating`, on the line before
-`instance`, vouches for one that does. What `@derive` writes needs neither.
+`instance`, vouches for one that does. What `@derive` writes needs neither:
+it is taken to end, unchecked.
 
 ### Types are total
 
@@ -3776,7 +3781,7 @@ So a row variable beside an effect, `{State s | e}`, stands for effects
 with no other `State` in them, and the signature that binds it is what
 says so: every use of a function gives `e` such a row. A handler of
 `State` around something whose row ends in a variable is fine where the
-signature puts `State` beside that variable, as `Std.State`'s `runState`
+signature puts `State` beside that variable, as `Std.State`'s `run`
 does, `s -> (() -> a ! {State s | e}) -> (a, s) ! e`, and an error where it
 says nothing of it, as `(() -> Int ! e) -> Int ! e` says nothing: a caller
 could give that `e` a `State String`, whose `get`s the handler would answer
@@ -3933,7 +3938,7 @@ Ok a`):
 
 | Effect | Operations |
 | --- | --- |
-| `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
+| `Console` | `writeOutput : String -> ()`, `writeError : String -> ()` (to standard error), `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
 | `Terminal` | `rawMode : Bool -> Bool` (raw mode on or off; whether the terminal took it), `readKey : () -> TerminalEvent` (the next key, paste, change of size or end of input, as numbers: `Std.Terminal` reads them), `terminalSize : () -> (Int, Int)` (columns and rows, `(0, 0)` with no terminal) |
 | `Fs` | `readToString : String -> Result String String`; `readBytes : String -> Result String (Array UInt8)` and `writeBytes : String -> Array UInt8 -> Result String ()`, a file's bytes whatever they are; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`; `metadata : String -> Result String FileMeta`, a record of `isFile`, `isDir`, `len` (in bytes), `readonly` and `modified` (milliseconds since 1970). Each takes its strings and bytes at `[]`, so a handler may look at a path as often as it likes before passing the operation on |
@@ -3945,25 +3950,25 @@ Ok a`):
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
 | `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `IDYLL_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
-| `Mut` | no operations a handler could take: `newRef : {a : Type} -> a -> Ref a ! Mut`, `getRef : {a : Type} -> Ref a -> a ! Mut` and `setRef : {a : Type} -> Ref a -> a -> () ! Mut` are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
+| `Mut` | no operations a handler could take: `Ref.new : {a : Type} -> a -> Ref a ! Mut`, `Ref.get : {a : Type} -> Ref a -> a ! Mut` and `Ref.set : {a : Type} -> Ref a -> a -> () ! Mut` (with `use Std.Ref as Ref`) are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
 | `Thread` | no operations a handler could take: starting a green thread, waiting for one, and a channel's sending and receiving are the runtime's own (see [Threads](#threads)) |
 
-The runtime prints only strings. `putStrLn` and `printInt` are ordinary
-prelude functions over `putStr`, not operations, so a handler of
-`Console` sees what they write as `putStr`. Likewise `readDir : String ->
+The runtime prints only strings. `writeLine` and `println` are ordinary
+prelude functions over `writeOutput`, not operations, so a handler of
+`Console` sees what they write as `writeOutput`. Likewise `readDir : String ->
 Result String (List String)` and `args : () -> List String` are prelude
 functions over `listDir` and `argv`, giving lists of what they give as
 arrays:
 
 ```idris
-putStrLn : String -> () ! Console
-putStrLn s = putStr (s ++ "\n")
+writeLine : String -> () ! Console
+writeLine s = writeOutput (s ++ "\n")
 
-printInt : Int -> () ! Console
-printInt n = putStrLn (showInt n)
+println : Int -> () ! Console
+println n = writeLine (showInt n)
 ```
 
-`putStrLn` takes its string at `[1]`, and `printInt` its number at `[]`,
+`writeLine` takes its string at `[1]`, and `println` its number at `[]`,
 because writing a number out looks at it more than once: a linear `Int`
 can't be passed to it.
 
@@ -3971,7 +3976,7 @@ An operation of one of them that no handler of the program's own takes
 is done by the runtime:
 
 ```idris
-> putStrLn "hello"
+> writeLine "hello"
 
 hello
 () : ()
@@ -4012,7 +4017,7 @@ half n
 
 half : Int -> Int ! Abort
 > handle half 7 with
-  abort m k -> let _ = putErr m in 0
+  abort m k -> let _ = writeError m in 0
 
 0 : Int
 ```
@@ -4035,7 +4040,7 @@ too, found before the program runs:
 Ask : Effect
 ask : () -> Int ! Ask
 > main : () -> () ! Eff
-main () = printInt (ask ())
+main () = println (ask ())
 
 Error: effects not allowed
    │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
@@ -4052,8 +4057,8 @@ does, and prints nothing more.
 main : () -> () ! Eff
 main () =
   case readLine () of
-    Just name -> let _ = putStr "hello, " in putStrLn name
-    Nothing -> putStrLn "hello, whoever you are"
+    Just name -> let _ = writeOutput "hello, " in writeLine name
+    Nothing -> writeLine "hello, whoever you are"
 ```
 
 In the REPL, defining `main` doesn't run it; `main ()` does.
@@ -4076,7 +4081,7 @@ not including `hi`, every one equally likely) over it:
 use Std.Random (secureToken)
 
 main : () -> () ! Eff
-main () = putStrLn (secureToken 32)
+main () = writeLine (secureToken 32)
 ```
 
 `Entropy` is in `Eff` and in `Runtime`, so `main` and a thread may
@@ -4117,10 +4122,10 @@ main : () -> () ! Eff
 main () =
   let ch = Thread.newChannel ()
       _ = Thread.spawn (\u -> produce ch 0 10)
-      total = Stm.newTVarIO 0
-      add i = Stm.atomically (\u -> Stm.modifyTVar total (\x -> x + i))
+      total = Stm.newNow 0
+      add i = Stm.atomically (\u -> Stm.modify total (\x -> x + i))
       _ = Thread.parMap add #[1, 2, 3]
-  in printInt (Thread.receive ch + Stm.readTVarIO total)
+  in println (Thread.receive ch + Stm.readNow total)
 ```
 
 Threads share nothing mutable: what reaches another thread (the function
@@ -4167,8 +4172,8 @@ main : () -> () ! Eff
 main () =
   let t = Thread.spawn (\u -> work "work.log")
   in case Thread.timeout 1000 (\u -> Thread.await t) of
-    Just n -> printInt n
-    Nothing -> putStrLn "too slow"
+    Just n -> println n
+    Nothing -> writeLine "too slow"
 ```
 
 An `abort` in the program's first thread runs its releases too, before
@@ -4207,7 +4212,7 @@ asked () =
   in handle Thread.parMapHosted guest #[1, 2, 3] with ask _ k -> k 2
 
 main : () -> () ! Eff
-main () = case Log.captured asked of (xs, said) -> printInt (sum xs + length said)
+main () = case Log.captured asked of (xs, said) -> println (sum xs + length said)
 ```
 
 `Remote {Ask | e}` is what may perform `Ask`, and maybe more, so forwarders
@@ -4218,7 +4223,7 @@ one for every guest; a `get` and a `put` are two requests, and another
 guest's may come between them, so a change that must not be split is asked
 for whole: `Thread.remote p (\u -> State.modify f)`. What is asked and
 answered crosses threads, so it is unrestricted, as anything sent is: an
-operation that takes its argument at `[1]`, as `putStr` does its string, is
+operation that takes its argument at `[1]`, as `writeOutput` does its string, is
 not forwarded (`Log`'s message is unrestricted, so that it can be). A guest
 goes on once from where it asked, so an effect with an `@many` operation,
 kind `Effect []`, has no host. If the host's handler does not resume, as an
@@ -4303,7 +4308,7 @@ eval (Expr.Add a b) = eval a + eval b
 use App.Syntax (Expr)
 use Eval (eval)
 
-main () = printInt (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))
+main () = println (eval (Expr.Add (Expr.Lit 40) (Expr.Lit 2)))
 ```
 
 A path starts with the package's own name, `App.Syntax`, or just as well
@@ -4612,8 +4617,11 @@ The path is taken **beside the file that wrote it**, as an editor would
 read it: `src/Main.idl` saying `"note.txt"` means `src/note.txt`, whatever
 directory the build was started in (an entry of the REPL's, which has no
 file, means the directory the REPL was started in). It has to be a file of
-the module's git repository, or, outside one, of its package: a package you
-depend on can't read your other files.
+the module's own package (the folder with its `Idyll.toml`), or, for a file
+of no package, of that file's folder, once every link is followed: a package
+you build, or depend on, can't read the files around it, even in the same
+git repository. Std's own sources are the one exception, as every build has
+them anyway.
 
 It is read before the program exists, so the path has to be written out:
 a name, however constant it looks, is a value the program computes, and
@@ -4833,14 +4841,14 @@ greet name = "Hello, " ++ name ++ "."
 
 @cfg(debug)
 log : String -> () ! Console
-log msg = putStrLn ("[debug] " ++ msg)
+log msg = writeLine ("[debug] " ++ msg)
 
 @cfg(release)
 log : String -> () ! Console
 log msg = ()
 
 main : () -> () ! Console
-main () = let _ = log "starting" in putStr (greet "Ann" ++ newline)
+main () = let _ = log "starting" in writeOutput (greet "Ann" ++ newline)
 ```
 
 `idyll run` prints `[debug] starting` and then `Hello, Ann.`; `idyll run
@@ -5013,7 +5021,7 @@ to a file, and the compiler carries it, so there is nothing to install.
 The **prelude** is the module `Std.Prelude`, whose names every module has
 with no `use`. It defines nothing: each line of it is a `@pub use` of
 another module of Std, where the name is defined (`Maybe` in `Std.Maybe`,
-`putStr` in `Std.Console`), so going to a name's definition lands beside
+`writeOutput` in `Std.Console`), so going to a name's definition lands beside
 what works on it.
 
 | Module | What it has |
@@ -5049,7 +5057,7 @@ what works on it.
 | `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
 | `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
 | `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
-| `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
+| `Std.Sort` | a stable merge sort, used through the module (`use Std.Sort as Sort`): `Sort.by`, `Sort.byKey` (by a key), `Sort.arrayBy`, `Sort.vectorBy`; of integers `sort`, `Sort.descending`, `Sort.array`, `Sort.vector`; `isSorted`, `isSortedBy` |
 | `Std.Collections.UnionFind` | `UnionFind a`, disjoint sets of `0` to `size - 1`, persistent, each group holding an `a`: `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue`, `groups` |
 | `Std.Collections.Graph` | `Graph a`, a directed graph of the vertices `0` to `size - 1`, persistent, each holding an `a`: `make`, `add`, `addEdge`, `removeEdge`, `fromEdges`, `fromKeyed` (from things with names), `fromList`, `successors`, `hasEdge`, `edges`, `map`, `transpose`, `induced`; `stronglyConnected`, each component after those it leads to, and `condense`; `topSort`, or the cycle that forbids it; `reachable`, `postorder`, `path`, `distances`, `components`; each answer in an order it promises |
 | `Std.Collections.Mut.Array` | `Array a` (`MArray a` in a type error), an array used linearly and so changed in place, its length fixed: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
@@ -5057,10 +5065,10 @@ what works on it.
 | `Std.Collections.Mut.HashMap` | `HashMap k v`, a hash table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
 | `Std.Collections.Mut.UnionFind` | `UnionFind a`, disjoint sets whose `find` compresses the path it takes: the persistent one's `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue` and `groups`, each giving the union-find back; and `new`, `done` |
 | `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
-| `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
+| `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`; and, used through the module (`use Std.Bytes as Bytes`), `Bytes.empty`, `Bytes.length`, `Bytes.get`, `Bytes.getOr`, `Bytes.set`, `Bytes.push`, `Bytes.slice`, `Bytes.append`, and the wider unsigned integers by their bytes, `Bytes.getU16LE` ... `Bytes.setU64BE` |
 | `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
-| `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
-| `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
+| `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `run`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainLeft`, `satisfy`, `single`, `chunk`, `takeWhile`, `eof`, ...; and errors that say what was found and wanted |
+| `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digit`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
 | `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
 | `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
 | `Std.Eff` | `Eff` and `Runtime`, the effects the runtime does itself, named together |
@@ -5071,12 +5079,12 @@ what works on it.
 | `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
 | `Std.Log` | the effect `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the effect `Abort` and its `abort` |
-| `Std.Ref` | shared mutable cells: `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`), and over them `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN` |
+| `Std.Ref` | shared mutable cells: `Ref`, `new`, `get`, `set` (the effect `Mut`), and over them `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN` |
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
 | `Std.Thread` | the runtimes' green threads: `spawn`, `await`, `cancel`, `both`, `awaitAll`, `parMap`, `race`, `timeout`; channels, `newChannel`, `send`, `receive`; `bracket`, `finally`, `defer`; and guests that use this thread's handlers, `spawnHosted`, `remote` (see [Threads](#threads)) |
-| `Std.Stm` | transactions: `TVar a`, `newTVar`, `readTVar`, `writeTVar`, `modifyTVar`, run by `atomically`; `retry`, `check`, `orElse` |
-| `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
+| `Std.Stm` | transactions: `TVar a`, `new`, `read`, `write`, `modify` (and `newNow`, `readNow` outside a transaction), run by `atomically`; `retry`, `check`, `orElse` |
+| `Std.State` | an effect: `get`, `put`, `modify`, `getWith`, `swap`, and `run`, `eval`, `final` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Low.Host` | `CBuffer a`, a buffer in C's own memory, to hand to the C made from `Std.Low` functions: `new`, `fromList`, `toList`, `write`, `release` |
@@ -5085,7 +5093,7 @@ what works on it.
 | `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the effect `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
 | `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
-| `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
+| `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refute`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
 | `Std.Test.Property` | properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
 | `Std.Test.Fuzz` | a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
 | `Std.Macro`, `Std.Elab` | for [macros](#macros) and derives written in Idyll: tokens (`TokenTree`), `quote!`, the effect `Expand`; a declaration as data (`Data`, `Ctor`, `Term`, `Decl`), the effect `Elab` |
@@ -5833,8 +5841,9 @@ Holes work in types too: `let x : _ = 5 in x` finds `_ = Int`.
 A hole the checker fills in is one thing; a part of the program you have
 not written yet is another. Write `?name` for that: a *goal*, as Idris and
 Agda have them. The checker tells you the type wanted there and what is
-in scope, each variable with its type and grade, as a warning, and the
-rest of the program still checks, so you can work around it:
+in scope, each variable with its type and grade, and the rest of the
+program still checks, so you can work around it. In the REPL and a
+notebook, which keep the definition to be worked on, that is a warning:
 
 ```idris
 > pick : (b : Bool) -> (x : Int) -> Int
@@ -5848,8 +5857,14 @@ pick : (b : Bool) -> (x : Int) -> Int
 ```
 
 What a goal will use is not known yet, so no variable is held to its grade
-over one. A program that reaches a goal stops there, saying `reached the goal
+over one. There, an entry that reaches a goal stops, saying `reached the goal
 ?other` on standard error, with exit status 1.
+
+Anywhere else (`idyll build`, `idyll run`, `idyll test`, in any profile, and
+in every package a build depends on) a goal is an error, and nothing is
+built until it is filled. A goal that stands for a proof is erased, as every
+proof is, so it would never be reached to stop the program, which would run
+on a proof of something false.
 
 ## How programs run
 
@@ -5964,7 +5979,7 @@ carries on after an error, so one input can report several problems.
 | `unsolved metavariable` | a type, an implicit argument or a box's grade couldn't be inferred; add an annotation |
 | `found hole` (warning) | a `_` the checker filled in, and what it filled it with |
 | `unsolved hole` | a `_` nothing determines |
-| `goal ?x` (warning) | the type of a part not written yet, and what is in scope there; see [Goals](#goals) |
+| `goal ?x` | the type of a part not written yet, and what is in scope there: an error, but a warning in the REPL and a notebook; see [Goals](#goals) |
 | `nothing in scope gives a C t`, `more than one hint gives a C t` | no instance of the trait `C` for `t` (a `+` or `==` on a type without one says this too), or two |
 | `cannot tell what to look for` | an instance is wanted before the types say of what; add an annotation |
 | `usage mismatch` | a variable is used a different number of times than its grade allows; see [Grades](#grades) |
@@ -6149,7 +6164,9 @@ These aren't implemented yet. This section shrinks as they land.
   quadratic time.
 - **Arithmetic in types.** No arithmetic laws are applied when comparing
   types that mention `Int`s: `x + 1` and `1 + x` are different there. (Grades
-  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.)
+  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.) A `Nat`
+  in a type is exact only below 2^128: any two from there up are taken to be
+  equal.
 - **More of modules.** A module declared at the REPL's prompt
   (`module M where`) is known only in the entry that declares it. There is no
   registry: a dependency is a directory or a git repository.
@@ -6170,11 +6187,17 @@ These aren't implemented yet. This section shrinks as they land.
   out) needs `! Div`, or `@terminating` to vouch for it. Only a top-level
   recursive definition computes in types: one defined in a `let` inside a
   function stays put.
+- **Long computations in types.** A type that computes is worked out while
+  the program is checked, up to a limit no ordinary program comes near: a
+  definition whose types ask for `fib 90` is refused, "takes too much
+  work". A string longer than 1 MiB is not built in a type either, and is
+  equal only to itself there. Neither touches what a program does when it
+  runs.
 - **More of effects.** Another program run with `Std.Process` is waited for
   to its end: its input can't be written, nor its output read, as it runs.
   Rows are sets, so a handler can't handle one `State Int` and leave another.
-  A handler's `return` clause is counted as running once, even where an
-  operation clause aborts.
+  What a `handle`'s body and its `return` clause use is counted as used
+  once, even where an operation clause doesn't resume.
 - **Other kinds of grade.** Grades count uses. Granule's other semirings
   (security levels, …) and its graded *effects* (`a <IO>`) aren't here.
 - **Grade approximation.** Types must match grades exactly: an `a [1]` is

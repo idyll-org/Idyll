@@ -1303,8 +1303,8 @@ readMessage u =
 sendMessage : Json -> () ! Console
 sendMessage j =
   let body = J.render j
-      u = putStr "Content-Length: ${showInt (S.byteLength body)}\r\n\r\n${body}"
-  in putErr ""
+      u = writeOutput "Content-Length: ${showInt (S.byteLength body)}\r\n\r\n${body}"
+  in writeError ""
 
 -- `server` on standard input and output: each message it receives read, and
 -- each it transmits written.

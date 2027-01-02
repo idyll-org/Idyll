@@ -49,6 +49,7 @@ use World as W
 use Std.Bool (not)
 use Std.String as S
 use Std.Collections.List as L
+use Std.Ref as Ref
 
 -- The steps a derive may take before it is taken to have run away
 -- (`FUEL`): Scythe's lexer derive, which builds a minimised automaton,
@@ -88,7 +89,7 @@ record Dr = {
 }
 
 say : Dr -> Diag -> () ! Mut
-say dr d = setRef dr.drSaid (d :: getRef dr.drSaid)
+say dr d = Ref.set dr.drSaid (d :: Ref.get dr.drSaid)
 
 -- An error said, with its labels and its help, and nothing for it.
 refused : {a : Type} -> Dr -> String -> List (Int, Int, String) -> List String -> Maybe a ! Mut
@@ -147,17 +148,17 @@ derivePackage base name all direct first cfg table files paths programs
             drCfg = cfg,
             drTable = table,
             drFound = found,
-            drFresh = newRef 0,
-            drFiles = newRef files,
-            drSaid = newRef Nil,
-            drBeyond = newRef Nothing
+            drFresh = Ref.new 0,
+            drFiles = Ref.new files,
+            drSaid = Ref.new Nil,
+            drBeyond = Ref.new Nothing
           }
         derived =
           L.map (\(pp : (List String, Program)) ->
             (case pp of { (path, p) -> deriveModule dr path p })) (L.zip paths programs)
-    in case getRef dr.drBeyond of
+    in case Ref.get dr.drBeyond of
       Just w -> Derived.Beyond w
-      Nothing -> Derived derived (L.reverse (getRef dr.drSaid)) (getRef dr.drFiles)
+      Nothing -> Derived derived (L.reverse (Ref.get dr.drSaid)) (Ref.get dr.drFiles)
 
 maxI : Int -> Int -> Int
 maxI a b
@@ -263,7 +264,7 @@ deriveOne
   -> Int
   -> Maybe Program ! Eff
 deriveOne dr path d fd (name, from, to) i
-  | isJustB (getRef dr.drBeyond) = Nothing
+  | isJustB (Ref.get dr.drBeyond) = Nothing
   | otherwise =
     case function dr path (name, from, to) of
       Nothing -> Nothing
@@ -273,7 +274,7 @@ deriveOne dr path d fd (name, from, to) i
             refused dr ("@derive(" ++ name ++ ") cannot be given this declaration: " ++ why) ((a, b, why) :: Nil) Nil
           Text reflected ->
             let text =
-                  "Std.Elab.runDerive Derive'.run (" ++ reflected ++ ") " ++ showInt (getRef dr.drFresh) ++ "\n"
+                  "Std.Elab.runDerive Derive'.run (" ++ reflected ++ ") " ++ showInt (Ref.get dr.drFresh) ++ "\n"
                 direct = L.append dr.drDirect (("Derive'", running f) :: Nil)
             in ran dr d fd (name, from, to) i called (checkedProgram dr.drBase dr.drAll direct dr.drFirst (dr.drPackage ++ "'derive") text))
 
@@ -293,7 +294,7 @@ ran
   -> Maybe Program ! Eff
 ran dr d fd (name, from, to) i called checking =
   case checking of
-    Checking.Beyond w -> let _ = setRef dr.drBeyond (Just w) in Nothing
+    Checking.Beyond w -> let _ = Ref.set dr.drBeyond (Just w) in Nothing
     Checking.Unread problem ->
       refused dr ("@derive(" ++ name ++ ") could not run " ++ called ++ ": " ++ problem) ((from, to, called ++ " should be a " ++ deriveType) :: Nil) Nil
     Checking.Ready ck ->
@@ -329,14 +330,14 @@ answered dr d fd (name, from, to) i called answer =
     Unreadable ->
       refused dr ("@derive(" ++ name ++ ") answered something that is not a derive's answer") ((from, to, "here") :: Nil) Nil
     Wrote warnings source next ->
-      let _ = setRef dr.drFresh next
+      let _ = Ref.set dr.drFresh next
           _ =
             L.foldl (\(u : ()) (w : String) ->
               say dr (Diag False ("derive " ++ name ++ ": " ++ w) ((from, to, w) :: Nil) Nil)) () warnings
           file = "<derived " ++ short name ++ " for " ++ d.dname ++ ">"
-          base = nextBase (getRef dr.drFiles)
+          base = nextBase (Ref.get dr.drFiles)
           written = SFile { sfName = file, sfText = source, sfBase = base }
-          _ = setRef dr.drFiles (L.append (getRef dr.drFiles) (written :: Nil))
+          _ = Ref.set dr.drFiles (L.append (Ref.get dr.drFiles) (written :: Nil))
       -- a module has one type of this name, with one `i`th derive
       in case parsedWithin dr.drCfg (Just dr.drTable) (d.dname ++ ":" ++ showInt i ++ ":") source of
         Parsed p -> Just (placed (\(x : Int) -> base + x) (\(x : Int) -> base + x) p)
@@ -555,7 +556,7 @@ raw dr fd t =
   let text =
         (case fd.fdSpanOf t of
           Just (a, b) ->
-            (case locate (getRef dr.drFiles) a of
+            (case locate (Ref.get dr.drFiles) a of
               Just (f, at)
                 | b >= a and at + (b - a) <= stringByteLength f.sfText and boundary f.sfText at and boundary f.sfText (at + (b - a)) ->
                   stringSlice f.sfText at (at + (b - a))

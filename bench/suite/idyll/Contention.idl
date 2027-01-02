@@ -28,22 +28,21 @@ step tvs spare s n =
 
 transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
 transfer from to amt =
-  Stm.atomically (\v ->
-    let w = Stm.modifyTVar from (\x -> x - amt) in Stm.modifyTVar to (\x -> x + amt))
+  Stm.atomically (\v -> let w = Stm.modify from (\x -> x - amt) in Stm.modify to (\x -> x + amt))
 
 fresh : Int -> List (TVar Int) ! Thread
-fresh i = if i >= accounts then Nil else let tv = Stm.newTVarIO 1000 in tv :: fresh (i + 1)
+fresh i = if i >= accounts then Nil else let tv = Stm.newNow 1000 in tv :: fresh (i + 1)
 
 shown : List (TVar Int) -> String ! {Thread, Div}
 shown Nil = ""
-shown (tv :: Nil) = showInt (Stm.readTVarIO tv)
-shown (tv :: rest) = let x = showInt (Stm.readTVarIO tv) in x ++ "," ++ shown rest
+shown (tv :: Nil) = showInt (Stm.readNow tv)
+shown (tv :: rest) = let x = showInt (Stm.readNow tv) in x ++ "," ++ shown rest
 
 main : () -> () ! Eff
 main () =
   let list = fresh 0
       tvs = arrayFromList list
-      spare = Stm.newTVarIO 0
+      spare = Stm.newNow 0
       done =
         Thread.parMap (\w ->
           step tvs spare (w + 1) moves) (0 :: 1 :: 2 :: 3 :: 4 :: 5 :: 6 :: 7 :: Nil)

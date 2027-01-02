@@ -23,7 +23,7 @@ repl history =
   in case readEntry e history of
     Outcome.Entered text ->
       let _ = saveEntry "/home/me/.history" text
-          _ = putStrLn (eval text)
+          _ = writeLine (eval text)
       in repl (V.pushBack history text)
     Outcome.Interrupted -> repl history
     Outcome.Ended -> ()

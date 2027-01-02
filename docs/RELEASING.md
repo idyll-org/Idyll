@@ -13,8 +13,10 @@ repositories.
 | nightly | `master`, once a day when it has moved | `nightly`, moves | `nightly.yml` | `0.1.0-nightly (…)` |
 | edge    | `master`, each time it moves | `edge`, moves | `edge.yml` | `0.1.0-edge (…)` |
 
-`idyllup install` takes the newest stable (GitHub's `/releases/latest`);
-`idyllup install nightly` and `idyllup install edge` the others.
+`idyllup install stable` takes the newest stable (GitHub's
+`/releases/latest`); `idyllup install nightly` and `idyllup install edge` the
+others. `idyllup install` alone takes the channel followed already, which is
+stable on a new system.
 
 ## The Apple-silicon build, when no Mac is free
 
@@ -26,13 +28,15 @@ quarter of an hour. Every build is therefore made for Apple silicon on an
 Intel Mac, since one is nearly always free: it is built and checked there,
 but not run, as the Android build is. A version's is then run on Apple
 silicon by a job of its own (`apple-check`), which the release does not wait
-for: look at it after a release, and cut the next version if it failed. So that one missing runner does not stop a
-release, `release.yml` builds Apple silicon in a job of its own (`apple`),
-and when that job is cancelled, the release is still published with the
-other targets, as long as each required one (x86_64 Linux and Windows) and
-the extension were built. Its notes then say that the
-Apple-silicon build follows shortly. An Apple build that ran and failed
-holds the release up, as a required target's failure does.
+for: look at it after a release, and cut the next version if it failed.
+
+So that one missing runner does not stop a release, `release.yml` builds
+Apple silicon in a job of its own (`apple`), and when that job is cancelled,
+the release is still published with the other targets, as long as each
+required one (x86_64 Linux and Windows) and the extension were built. Its
+notes then say that the Apple-silicon build follows shortly. An Apple build
+that ran and failed holds the release up, as a required target's failure
+does.
 
 `apple.yml` then fills it in. Every half hour, whenever `edge`, `nightly` or
 `release` finishes, and by hand (for one tag, or all), it looks for an
@@ -79,7 +83,7 @@ was built and tested with, which idyllup installs beside it:
   day or later (`glade nightly 2026-12-21`). They are built against Glade's
   and Silo's nightly builds (edge against their edge builds).
 - stable builds: `release/requires.stable`, a version of each
-  (`glade 0.1.0`), and they are built and tested against exactly those
+  (`glade 0.1.1`), and they are built and tested against exactly those
   releases.
 
 So a stable Idyll never depends on a moving nightly.
@@ -91,7 +95,7 @@ So a stable Idyll never depends on a moving nightly.
    in `Cargo.toml` in a pull request, and once it has merged cut it from
    `main`, as in step 3:
 
-       gh workflow run cut-release.yml --repo idyll-org/Glade -f version=0.1.0
+       gh workflow run cut-release.yml --repo idyll-org/Glade -f version=X.Y.Z
 
 2. In this repository, in one pull request: set `version` in
    `idyll-driver/Cargo.toml`, `idyll-eval/Cargo.toml` and
@@ -101,13 +105,13 @@ So a stable Idyll never depends on a moving nightly.
    of step 1.
 3. Once it has merged, cut it from `master`:
 
-       gh workflow run cut-release.yml -f version=0.1.0
+       gh workflow run cut-release.yml -f version=X.Y.Z
 
    `cut-release.yml` waits for `ci` to pass on `master`'s commit, makes the
    tag, and starts `release.yml` on it with `channel: stable`. Anyone who may
    push tags can push it by hand instead, once `ci` has passed:
 
-       git tag v0.1.0 <commit> && git push origin v0.1.0
+       git tag vX.Y.Z <commit> && git push origin vX.Y.Z
 
    Claude's sessions cannot push a tag, but can start a workflow, which is
    why `cut-release.yml` is there. Every idyll-org repository has the same

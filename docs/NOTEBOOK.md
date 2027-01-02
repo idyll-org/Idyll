@@ -623,7 +623,7 @@ first line of why, when it did not, until it is changed, and what it came
 to is shown above the box, as an entry's is (`42 : Int`, coloured as the
 line REPL colours it, as an `eval` cell's output is). The text stays, to change and
 run again; `↑` `↓` go through what was tried, and `:t E` works there too.
-Nothing runs before `Enter`, so code with effects (`putStrLn`,
+Nothing runs before `Enter`, so code with effects (`writeLine`,
 `intBetween`) runs only when asked. While it runs, the title says so;
 `Esc` leaves the box, but a loop in it cannot be stopped yet. When the
 notebook is read again, after a change to its code, the type is asked

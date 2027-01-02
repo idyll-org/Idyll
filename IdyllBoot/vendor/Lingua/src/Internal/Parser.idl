@@ -156,7 +156,7 @@ parser kinds eof errorKind name =
 -- said.
 @pub
 parsing : {k a : Type} -> Parser k -> (() -> a ! {State (Parser k) | e}) -> (a, Events k) ! e
-parsing p body = finish (State.runState p body)
+parsing p body = finish (State.run p body)
 
 finish : {k a : Type} -> (a, Parser k) -> (a, Events k)
 finish (x, p) = (x, events p)

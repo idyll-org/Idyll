@@ -14,7 +14,7 @@ use Std.Bool (not)
 use Std.Tuple (fst, snd)
 use Std.Maybe (isJust)
 use Std.Ordering (Ordering)
-use Std.Sort (sortVectorBy)
+use Std.Sort as Sort
 use Std.Num.Int (compare)
 use UnicodeWidth (charWidth)
 use Nettle.Color (Color, fg)
@@ -327,7 +327,7 @@ sourceGroups r cache =
       placed =
         V.foldl (\acc il ->
           placeOne cfg cache acc il) V.empty (indexed (Nettle.Report.Report.repLabels r))
-      sorted = sortVectorBy (\a b -> compare (infoOf a).liOrder (infoOf b).liOrder) placed
+      sorted = Sort.vectorBy (\a b -> compare (infoOf a).liOrder (infoOf b).liOrder) placed
   in V.foldl (\groups t -> addToGroups groups t) V.empty sorted
 
 -- A label as it is drawn on one line: the column its arrow leaves from, and
@@ -862,7 +862,7 @@ drawLine
   -> String
 drawLine x multiLabels idx isEllipsis l lineLabels0 marginLabel =
   let cfg = x.xCfg
-      lineLabels = sortVectorBy lineLabelOrder lineLabels0
+      lineLabels = Sort.vectorBy lineLabelOrder lineLabels0
       arrowEndSpace = if Config.cfgCompact cfg then 1 else 2
       arrowLen = V.foldl (\acc ll -> arrowLenOf l acc ll) 0 lineLabels + arrowEndSpace
       cs = trimmedChars (lineText l x.xSrc)
@@ -998,7 +998,7 @@ drawGroup r cache d lineNoWidth groupCount ig =
           compact = Config.cfgCompact cfg
           bar = if compact then "" else spaces (lineNoWidth + 2) ++ painted margins d.vbar ++ "\n"
           multiLabels =
-            sortVectorBy (\a b -> compare (infoLen b) (infoLen a)) (V.filter (\l ->
+            Sort.vectorBy (\a b -> compare (infoLen b) (infoLen a)) (V.filter (\l ->
               l.liMulti) g.grLabels)
           multiWithMsg = V.filter (\l -> isJust l.liMsg) multiLabels
           x =
@@ -1059,4 +1059,4 @@ render r cache =
 -- standard error; this port has always written to standard output.
 @pub
 print : {id : Type} -> PartialEq id => Report id -> Cache id -> () ! Console
-print r cache = putStr (render r cache)
+print r cache = writeOutput (render r cache)

@@ -32,6 +32,7 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
 use Std.Exn (Exn, throw, toResult)
+use Std.Ref as Ref
 
 -- What inferring may do: change cells, give up with a message, and recur
 -- over types, which nothing sees end.
@@ -46,19 +47,19 @@ effect Infers = {Mut, Exn String, Div}
 
 newTv : Ref Int -> Int -> Ty ! Mut
 newTv supply level =
-  let n = getRef supply
-      _ = setRef supply (n + 1)
-  in Ty.Var n (newRef (Tv.Unbound level))
+  let n = Ref.get supply
+      _ = Ref.set supply (n + 1)
+  in Ty.Var n (Ref.new (Tv.Unbound level))
 
 -- What a type is now: a variable's links followed to their end, each cell
 -- on the way pointed straight at it, so that two joined variables look
 -- alike.
 force : Ty -> Ty ! {Mut, Div}
 force (Ty.Var i cell) =
-  case getRef cell of
+  case Ref.get cell of
     Tv.Link t ->
       let end = force t
-          _ = setRef cell (Tv.Link end)
+          _ = Ref.set cell (Tv.Link end)
       in end
     Tv.Unbound _ -> Ty.Var i cell
 force other = other
@@ -66,7 +67,7 @@ force other = other
 -- How deep the unbound variable whose cell this is was made.
 levelOf : Ref Tv -> Int ! Mut
 levelOf cell =
-  case getRef cell of
+  case Ref.get cell of
     Tv.Unbound l -> l
     Tv.Link _ -> 0
 
@@ -91,7 +92,7 @@ occursAdjust id level t =
   case force t of
     Ty.Var i cell
       | i == id -> throw "occurs check: a type would contain itself"
-      | levelOf cell > level -> setRef cell (Tv.Unbound level)
+      | levelOf cell > level -> Ref.set cell (Tv.Unbound level)
       | otherwise -> ()
     Ty.Fun a b -> let _ = occursAdjust id level a in occursAdjust id level b
     other -> ()
@@ -116,7 +117,7 @@ unify a b =
 -- The unbound variable `i` linked to `t`, once the occurs check has passed
 -- and `t`'s variables are no deeper than `i`.
 bind : Int -> Ref Tv -> Ty -> () ! Infers
-bind i cell t = let _ = occursAdjust i (levelOf cell) t in setRef cell (Tv.Link t)
+bind i cell t = let _ = occursAdjust i (levelOf cell) t in Ref.set cell (Tv.Link t)
 
 -- --- generalizing and instantiating ----------------------------------------------
 
@@ -229,4 +230,4 @@ infer supply env level (Expr.Bin op l r) =
 -- unbound name threw.
 @pub
 typeOf : Expr -> Result String String ! {Mut, Div}
-typeOf e = toResult (\(u : ()) -> let supply = newRef 0 in typeName (infer supply Nil 0 e))
+typeOf e = toResult (\(u : ()) -> let supply = Ref.new 0 in typeName (infer supply Nil 0 e))

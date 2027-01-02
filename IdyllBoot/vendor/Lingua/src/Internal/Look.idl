@@ -36,7 +36,7 @@ use Std.Tuple (fst, snd)
 use Std.Num.Bits (bitAnd, bitOr, shl, popCount)
 use Std.Num.Int (max)
 use Lingua.Internal.Ungrammar (Rule, ruleText)
-use Std.State (State, get, put, runState)
+use Std.State (State, get, put, run)
 
 -- A way being walked: which one it is, what is left to read, and the rule the
 -- end of that is the end of.
@@ -135,7 +135,7 @@ cellsEmpty =
 -- `body`, with cells of its own.
 @pub
 looking : {a : Type} -> (() -> a ! {State Cells | e}) -> a ! e
-looking body = fst (runState cellsEmpty body)
+looking body = fst (run cellsEmpty body)
 
 cells : () -> Cells ! State Cells
 cells u = get {Cells} ()

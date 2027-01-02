@@ -119,27 +119,27 @@ def idyll:Std/Bytes.at (b_114: ptr, i_115: i64; k_116: ptr) ! {} =
 def idyll:Std/Bytes.big (b_127: ptr, i_128: i64, n_129: i64; k_130: ptr) ! {} =
   idyll:Std/Bytes.bigFrom(b_127, i_128, n_129, 0; k_130)
 
-def idyll:Std/Bytes.bytesGetU16LE (b_137: ptr, i_138: i64; k_139: ptr) ! {} =
+def idyll:Std/Bytes.getU16LE (b_137: ptr, i_138: i64; k_139: ptr) ! {} =
   idyll:Prelude/"#instance@17172"(; μ̃ v_140: ptr.
     idyll:Std/Bytes.little(b_137, i_138, 2; μ̃ v_141: i64.
       idyll:Prelude/toUInt16(desc(i64), v_140, v_141; k_139)))
 
-def idyll:Std/Bytes.bytesGetU16BE (b_147: ptr, i_148: i64; k_149: ptr) ! {} =
+def idyll:Std/Bytes.getU16BE (b_147: ptr, i_148: i64; k_149: ptr) ! {} =
   idyll:Prelude/"#instance@17172"(; μ̃ v_150: ptr.
     idyll:Std/Bytes.big(b_147, i_148, 2; μ̃ v_151: i64.
       idyll:Prelude/toUInt16(desc(i64), v_150, v_151; k_149)))
 
-def idyll:Std/Bytes.bytesGetU64LE (b_154: ptr, i_155: i64; k_156: ptr) ! {} =
+def idyll:Std/Bytes.getU64LE (b_154: ptr, i_155: i64; k_156: ptr) ! {} =
   idyll:Prelude/"#instance@17172"(; μ̃ v_157: ptr.
     idyll:Std/Bytes.little(b_154, i_155, 8; μ̃ v_158: i64.
       idyll:Prelude/toUInt64(desc(i64), v_157, v_158; k_156)))
 
-def idyll:Std/Bytes.bytesSetU32BE <'n_166 = d_n_165> (d_n_165: desc, k_167: ptr, b_168: ptr, i_169: i64, v_170: 'n_166; k_171: ptr) ! {} =
+def idyll:Std/Bytes.setU32BE <'n_166 = d_n_165> (d_n_165: desc, k_167: ptr, b_168: ptr, i_169: i64, v_170: 'n_166; k_171: ptr) ! {} =
   idyll:Prelude/toInt(d_n_165, k_167; μ̃ r_177: ptr.
     <r_177 | apply(v_170; μ̃ v_176: i64.
       idyll:Std/Bytes.putBig(b_168, i_169, 4, v_176; k_171))>)
 
-def idyll:Std/Bytes.bytesSetU64LE <'n_185 = d_n_184> (d_n_184: desc, k_186: ptr, b_187: ptr, i_188: i64, v_189: 'n_185; k_190: ptr) ! {} =
+def idyll:Std/Bytes.setU64LE <'n_185 = d_n_184> (d_n_184: desc, k_186: ptr, b_187: ptr, i_188: i64, v_189: 'n_185; k_190: ptr) ! {} =
   idyll:Prelude/toInt(d_n_184, k_186; μ̃ r_196: ptr.
     <r_196 | apply(v_189; μ̃ v_195: i64.
       idyll:Std/Bytes.putLittle(b_187, i_188, 8, v_195; k_190))>)
@@ -418,19 +418,19 @@ def idyll:Main/"#entry" (; k_297: ptr) =
         prim bytesToString(v_457; μ̃ v_436: str.
           prim bytesFromHex("0aFf"; μ̃ v_438: ptr.
             prim bytesFromHex("abc"; μ̃ v_440: ptr.
-              idyll:Std/Bytes.bytesGetU16LE(idyll:Main/b, 0; μ̃ v_442: u16.
-                idyll:Std/Bytes.bytesGetU16BE(idyll:Main/b, 0; μ̃ v_444: u16.
+              idyll:Std/Bytes.getU16LE(idyll:Main/b, 0; μ̃ v_442: u16.
+                idyll:Std/Bytes.getU16BE(idyll:Main/b, 0; μ̃ v_444: u16.
                   idyll:Prelude/"#instance@17172"(; μ̃ v_455: ptr.
                     prim stringToBytes("abcd"; μ̃ v_456: ptr.
-                      idyll:Std/Bytes.bytesSetU32BE(desc(i64), v_455, v_456, 0, 305419896; μ̃ v_454: ptr.
+                      idyll:Std/Bytes.setU32BE(desc(i64), v_455, v_456, 0, 305419896; μ̃ v_454: ptr.
                         prim bytesToHex(v_454; μ̃ v_446: str.
                           idyll:Prelude/"#instance@25326"(; μ̃ v_449: ptr.
                             prim stringToBytes("12345678"; μ̃ v_450: ptr.
                               idyll:Prelude/"#instance@17172"(; μ̃ v_452: ptr.
                                 prim sub(0, 1; μ̃ v_453: i64.
                                   idyll:Prelude/toUInt64(desc(i64), v_452, v_453; μ̃ v_451: u64.
-                                    idyll:Std/Bytes.bytesSetU64LE(desc(u64), v_449, v_450, 0, v_451; μ̃ v_448: ptr.
-                                      idyll:Std/Bytes.bytesGetU64LE(v_448, 0; μ̃ v_447: u64.
+                                    idyll:Std/Bytes.setU64LE(desc(u64), v_449, v_450, 0, v_451; μ̃ v_448: ptr.
+                                      idyll:Std/Bytes.getU64LE(v_448, 0; μ̃ v_447: u64.
                                         <idyll:Prelude/Pair.Pair(v_446, v_447) | μ̃ v_445: ptr.
                                           <idyll:Prelude/Pair.Pair(v_444, v_445) | μ̃ v_443: ptr.
                                             <idyll:Prelude/Pair.Pair(v_442, v_443) | μ̃ v_441: ptr.

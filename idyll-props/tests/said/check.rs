@@ -65,6 +65,15 @@ t = M.T.A"#,
         NotAFunction: ["1 2"],
         BinderMismatch: [r"(\(x : Bool) -> 1) : Int -> Int"],
         RecursiveBindingNeedsSignature: ["x = x + 1"],
+        TooMuchWork: [
+            r#"
+data IEq : Int -> Int -> Type where
+  Refl : IEq a a
+fib : Int -> Int
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+p : IEq (fib 90) 0
+p = IEq.Refl"#,
+        ],
         UnknownVariable: ["data T = A | Int Int\nuse T.*"],
         UnsolvedMeta: [r"\x -> x"],
         NoImplicitArgument: ["f : Int -> Int\nf x = x\ny = f {Int} 3"],
@@ -275,12 +284,12 @@ f n = f n"#],
     effects {
         EffectNotAllowed: [
             r#"f : () -> ()
-f u = putStrLn "hello""#,
+f u = writeLine "hello""#,
             r#"
 effect Ask where
   ask : () -> Int
 f : () -> Int ! Ask
-f u = let v = putStrLn "hello" in ask ()"#,
+f u = let v = writeLine "hello" in ask ()"#,
             r#"
 use Std.Thread as Thread
 effect Ask where
@@ -528,5 +537,5 @@ fn known_bug_a_search_that_goes_too_deep_does_not_say_so() {
 fn known_bug_the_help_of_an_error_with_no_place_is_lost() {
     let program = "@test\nt : () -> ()\nt u = u";
     let said = drawn(&checked("NoTestRunner", program));
-    assert!(said.contains("Std.Test's testWanted"), "{program}\nis told\n{said}");
+    assert!(said.contains("Std.Test's wanted"), "{program}\nis told\n{said}");
 }

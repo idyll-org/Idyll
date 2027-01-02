@@ -53,6 +53,7 @@ use Std.String as S
 use Std.Collections.List as L
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- The limits
@@ -329,7 +330,7 @@ record Ex = {
 }
 
 say : Ex -> Diag -> () ! Mut
-say ex d = setRef ex.exSaid (d :: getRef ex.exSaid)
+say ex d = Ref.set ex.exSaid (d :: Ref.get ex.exSaid)
 
 -- Where the next file starts: a byte after the last one.
 @pub
@@ -358,7 +359,7 @@ boundary s k =
 -- file, or does not start and end where characters do.
 textOf : Ex -> Int -> Int -> String ! {Mut, Div}
 textOf ex start end =
-  case locate (getRef ex.exFiles) start of
+  case locate (Ref.get ex.exFiles) start of
     Just (f, a)
       | end >= start and a + (end - start) <= stringByteLength f.sfText and boundary f.sfText a and boundary f.sfText (a + (end - start)) ->
         stringSlice f.sfText a (a + (end - start))
@@ -746,13 +747,13 @@ patternTaken ex ts i =
       _ =
         (case reflect ex (slice ts (i + 3) (end + 1)) of
           Trees (block :: more) j ->
-            (case L.find (\(p : (String, String)) -> fstS p == n.mtText) (getRef ex.exPatterns) of
+            (case L.find (\(p : (String, String)) -> fstS p == n.mtText) (Ref.get ex.exPatterns) of
               Just (x, b)
                 | b == block -> ()
                 | otherwise ->
                   say ex (Diag True ("macro " ++ n.mtText ++ " is declared twice") ((n.mtStart, n.mtEnd, "again here") :: Nil) Nil)
               Nothing ->
-                setRef ex.exPatterns (L.append (getRef ex.exPatterns) ((n.mtText, block) :: Nil)))
+                Ref.set ex.exPatterns (L.append (Ref.get ex.exPatterns) ((n.mtText, block) :: Nil)))
           Trees Nil j -> ()
           Wrong a b why -> say ex (Diag True why ((a, b, why) :: Nil) Nil))
       cut = (if end + 1 < V.len ts and isSemi (at ts (end + 1)).mtKind then end + 2 else end + 1)
@@ -1125,21 +1126,21 @@ macroType = "List Std.Macro.TokenTree -> List Std.Macro.TokenTree ! Std.Macro.Ex
 -- Run one call, and anything its answer calls in turn (`call`).
 callOne : Ex -> Vector MTok -> Call -> String -> Bool -> Int -> Ran ! Eff
 callOne ex ts call uses settled depth =
-  case (getRef ex.exBeyond, getRef ex.exSpent) of
+  case (Ref.get ex.exBeyond, Ref.get ex.exSpent) of
     (Nothing, Nothing) ->
-      let _ = setRef ex.exCalls (getRef ex.exCalls + 1)
-      in if getRef ex.exCalls > callBudget
+      let _ = Ref.set ex.exCalls (Ref.get ex.exCalls + 1)
+      in if Ref.get ex.exCalls > callBudget
         then let _ =
-                   setRef ex.exSpent (Just (Just ("made more than " ++ showInt callBudget ++ " macro calls")))
+                   Ref.set ex.exSpent (Just (Just ("made more than " ++ showInt callBudget ++ " macro calls")))
              in Ran.Failed
         else if depth > depthLimit
           then let _ =
                      say ex (Diag True (call.clName ++ "! expands into itself more than " ++ showInt depthLimit ++ " deep") ((call.clFrom, call.clTo, "this call") :: Nil) Nil)
                in Ran.Failed
-          else let _ = setRef ex.exTokens (getRef ex.exTokens + (call.clEnd - call.clStart))
-               in if getRef ex.exTokens > tokenBudget
+          else let _ = Ref.set ex.exTokens (Ref.get ex.exTokens + (call.clEnd - call.clStart))
+               in if Ref.get ex.exTokens > tokenBudget
                  then let _ =
-                            setRef ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
+                            Ref.set ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
                       in Ran.Failed
                  else case reflect ex (slice ts (call.clStart + 3) (call.clEnd - 1)) of
                    Wrong a b why ->
@@ -1152,20 +1153,20 @@ run : Ex -> Call -> String -> String -> Bool -> Int -> Ran ! Eff
 run ex call input uses settled depth =
   let scope =
         listOf (L.map (\(nd : (String, String)) ->
-          (case nd of { (n, d) -> "(" ++ quote n ++ ", " ++ d ++ ")" })) (getRef ex.exScope))
+          (case nd of { (n, d) -> "(" ++ quote n ++ ", " ++ d ++ ")" })) (Ref.get ex.exScope))
       -- a pattern macro of the package is its rules; anything else, a
       -- function its `use`s bring in
       program =
-        (case L.find (\(p : (String, String)) -> fstS p == call.clName) (getRef ex.exPatterns) of
+        (case L.find (\(p : (String, String)) -> fstS p == call.clName) (Ref.get ex.exPatterns) of
           Just (n, block) -> "Std.Macro.rules " ++ quote n ++ " " ++ block
           Nothing -> call.clName)
       text =
         uses ++ "\nStd.Macro.expanding " ++ (if settled
           then "True"
-          else "False") ++ " " ++ scope ++ " " ++ showInt (getRef ex.exFresh) ++ " (" ++ program ++ ") " ++ input ++ "\n"
+          else "False") ++ " " ++ scope ++ " " ++ showInt (Ref.get ex.exFresh) ++ " (" ++ program ++ ") " ++ input ++ "\n"
       here = (call.clFrom, call.clTo, "this call")
   in case programChecked ex text of
-    Checking.Beyond w -> let _ = setRef ex.exBeyond (Just w) in Ran.Failed
+    Checking.Beyond w -> let _ = Ref.set ex.exBeyond (Just w) in Ran.Failed
     Unread problem ->
       let simple = lastSegment call.clName
           notFound = S.contains "not in scope" problem and S.contains simple problem
@@ -1202,7 +1203,7 @@ run ex call input uses settled depth =
                   _ = say ex (Diag True (call.clName ++ "!: " ++ why) labels Nil)
               in Ran.Failed
             Just (Expansion.Answered trs defined warnings next) ->
-              let _ = setRef ex.exFresh next
+              let _ = Ref.set ex.exFresh next
                   _ = L.foldl (\(u : ()) (nd : (String, String)) -> define ex nd) () defined
                   _ =
                     L.foldl (\(u : ()) (w : String) ->
@@ -1216,21 +1217,21 @@ run ex call input uses settled depth =
 -- A binding defined, in place of any of its name before.
 define : Ex -> (String, String) -> () ! Mut
 define ex (name, datum) =
-  setRef ex.exScope (L.append (L.filter (\(nd : (String, String)) ->
-    fstS nd != name) (getRef ex.exScope)) ((name, datum) :: Nil))
+  Ref.set ex.exScope (L.append (L.filter (\(nd : (String, String)) ->
+    fstS nd != name) (Ref.get ex.exScope)) ((name, datum) :: Nil))
 
 -- What a macro answered, as the tokens that go in the call's place
 -- (`write`).
 write : Ex -> List Tree -> Call -> String -> Bool -> Int -> Ran ! Eff
 write ex trs call uses settled depth =
-  let _ = setRef ex.exTokens (getRef ex.exTokens + count trs)
-  in if getRef ex.exTokens > tokenBudget
+  let _ = Ref.set ex.exTokens (Ref.get ex.exTokens + count trs)
+  in if Ref.get ex.exTokens > tokenBudget
     then let _ =
-               setRef ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
+               Ref.set ex.exSpent (Just (Just ("was given and wrote more than " ++ showInt tokenBudget ++ " tokens")))
          in Ran.Failed
     else let out =
                rendered (Rd { rdText = "", rdAfterCode = False, rdPlaces = Nil }) trs call.clItem
-             files = getRef ex.exFiles
+             files = Ref.get ex.exFiles
              -- a place counts only if it is a place in what is being
              -- compiled: one a macro made up is no place here
              places =
@@ -1245,7 +1246,7 @@ write ex trs call uses settled depth =
                "<expanded " ++ call.clName ++ "! at " ++ shortName fileName ++ ":" ++ showInt line ++ ">"
              base = nextBase files
              _ =
-               setRef ex.exFiles (L.append files (SFile {
+               Ref.set ex.exFiles (L.append files (SFile {
                  sfName = name,
                  sfText = out.rdText,
                  sfBase = base
@@ -1389,15 +1390,15 @@ expandPackage base name all direct first files laid =
                  exDirect = direct,
                  exFirst = first,
                  exPackage = name,
-                 exFresh = newRef 0,
-                 exScope = newRef Nil,
-                 exPatterns = newRef Nil,
-                 exCalls = newRef 0,
-                 exTokens = newRef 0,
-                 exSpent = newRef Nothing,
-                 exFiles = newRef sfiles,
-                 exSaid = newRef Nil,
-                 exBeyond = newRef Nothing
+                 exFresh = Ref.new 0,
+                 exScope = Ref.new Nil,
+                 exPatterns = Ref.new Nil,
+                 exCalls = Ref.new 0,
+                 exTokens = Ref.new 0,
+                 exSpent = Ref.new Nothing,
+                 exFiles = Ref.new sfiles,
+                 exSaid = Ref.new Nil,
+                 exBeyond = Ref.new Nothing
                }
              -- the package's pattern macros, each taken out of its module: a
              -- call to one is answered by its rules, wherever in the package
@@ -1419,9 +1420,9 @@ expandPackage base name all direct first files laid =
                      spliceAll ts (L.filter (\(d : (Int, Call, List MTok)) ->
                        doneIn d == k) sorted) })) (L.zip (upTo 0 (L.length taken)) taken)
              changed = L.map expands modules
-         in case getRef ex.exBeyond of
+         in case Ref.get ex.exBeyond of
            Just w -> Expanded.Beyond w
-           Nothing -> Expanded final changed (L.reverse (getRef ex.exSaid)) (getRef ex.exFiles)
+           Nothing -> Expanded final changed (L.reverse (Ref.get ex.exSaid)) (Ref.get ex.exFiles)
 
 -- The modules' files, each a byte after the last.
 @pub
@@ -1449,11 +1450,11 @@ rounds
   -> Bool
   -> List (Int, Call, List MTok) ! Eff
 rounds ex modules uses pending done settled =
-  let before = (L.length (getRef ex.exScope), L.length (getRef ex.exPatterns))
+  let before = (L.length (Ref.get ex.exScope), L.length (Ref.get ex.exPatterns))
       (waiting, done2) = roundOf ex modules uses pending settled Nil done
   in if L.isEmpty waiting
     then done2
-    else let after = (L.length (getRef ex.exScope), L.length (getRef ex.exPatterns))
+    else let after = (L.length (Ref.get ex.exScope), L.length (Ref.get ex.exPatterns))
          -- nothing new was defined: what is waited on never will be
          in rounds ex modules uses waiting done2 (settled or after == before)
 
@@ -1474,9 +1475,9 @@ roundOf ex modules uses ((k, call) :: rest) settled waiting done =
       -- the budget spent, said once, at the call written in the package
       -- that spent the last of it
       _ =
-        (case getRef ex.exSpent of
+        (case Ref.get ex.exSpent of
           Just (Just why) ->
-            let _ = setRef ex.exSpent (Just Nothing)
+            let _ = Ref.set ex.exSpent (Just Nothing)
             in say ex (Diag True ("expanding " ++ call.clName ++ "! " ++ why) ((call.clFrom, call.clTo, "this call") :: Nil) (("a package's macros may make " ++ showInt callBudget ++ " calls, those their answers make included, and be given and write " ++ showInt tokenBudget ++ " tokens in all: one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)") :: Nil))
           _ -> ())
   in case ran of

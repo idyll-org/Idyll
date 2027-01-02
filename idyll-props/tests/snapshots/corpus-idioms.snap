@@ -3838,10 +3838,11 @@ f : {a : Type} -> (_ : [1] Rep a) -> (x : a) -> () -> Int ! Exn String
 |   op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
 |
 | -- 8 std state
-| use Std.State (State, get, put, runState)
+| use Std.State (State, get, put)
+| use Std.State as State
 | f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! State String
 | f r x u = case r of { RS -> let _ = put x in 1; RI -> let _ = put "n" in x; RF -> 0 }
-| (runState "s" (f RI 4), runState "s" (f RS "abcd"), runState "s" (f RF 3.0))
+| (State.run "s" (f RI 4), State.run "s" (f RS "abcd"), State.run "s" (f RF 3.0))
 Rep : Type -> Type 1
 Rep.RI : Rep Int
 Rep.RS : Rep String
@@ -3974,10 +3975,11 @@ f : {a : Type} -> (r : Rep a) -> (x : a) -> a
 | use Rep.*
 |
 | -- 4 the state's own type, matched
-| use Std.State (State, get, put, runState)
+| use Std.State (State, get, put)
+| use Std.State as State
 | up : {a : Type} -> Rep a -> a -> String -> (String, String)
-| up RS x s = runState s (\u -> let _ = put x in let t = get () in t ++ x)
-| up RI n s = runState s (\u -> let _ = put "${n}" in get ())
+| up RS x s = State.run s (\u -> let _ = put x in let t = get () in t ++ x)
+| up RI n s = State.run s (\u -> let _ = put "${n}" in get ())
 | up r x s = (s, s)
 | (up RS "a" "b", up RI 4 "b", up RF 2.5 "c")
 Rep : Type -> Type 1
@@ -4137,7 +4139,7 @@ f : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> Int
 
 | -- given-to-any-at-every-kind
 | use Std.Exn (Exn, throw, toResult)
-| use Std.State (State, get, put, runState)
+| use Std.State (State, get, put, run)
 | use Std.Yield (Yield, yield, collect)
 | data Rep : Type -> Type 1 where
 |   RI : Rep Int
@@ -4191,7 +4193,7 @@ f : {a : Type} -> (_ : [0..1] Rep a) -> (x : a) -> Int
 | fa RI x = app {Of} False (\n -> n + 1) x
 | fa r x = 3
 | all : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
-| all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> len ys }), runState "s" (st r x), ye r x, un (sg r x), os (so r x), fa r x)
+| all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> len ys }), run "s" (st r x), ye r x, un (sg r x), os (so r x), fa r x)
 | (all RI 4, all RF 2.5, all RS "abc", all (RL RI) (1 :: Nil))
 Rep : Type -> Type 1
 Rep.RI : Rep Int

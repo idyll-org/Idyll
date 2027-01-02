@@ -2,4 +2,4 @@
 -- expect: stop
 -- | before
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in printInt (1 / (0 * 2))
+main () = let u = writeLine "before" in println (1 / (0 * 2))

@@ -1,15 +1,15 @@
 -- The shared mutable cell:
 --
---   use Std.Ref (modify)
+--   use Std.Ref as Ref
 --
 --   countUp : (n : Int) -> Int ! Mut
 --   countUp n =
---     let r = newRef 0 in
---     let ignored = repeatN n (\(u : ()) -> modify r (\(x : Int) -> x + 1)) in
---     getRef r
+--     let r = Ref.new 0 in
+--     let ignored = Ref.repeatN n (\(u : ()) -> Ref.modify r (\(x : Int) -> x + 1)) in
+--     Ref.get r
 --
--- `Ref`, `newRef`, `getRef` and `setRef` are in scope everywhere, through
--- the prelude; the handful of things made of them a `use` brings.
+-- The type `Ref` and the effect `Mut` are in scope everywhere, through the
+-- prelude; `new`, `get`, `set` and what is made of them a `use` brings.
 --
 -- Every one of them is the effect `Mut`, so a function that changes a cell
 -- says so in its type, and one that does not still reads as pure. A cell may
@@ -34,45 +34,45 @@ Ref : (a : [1] Type) -> Type
 -- A new cell holding `x`.
 @pub
 @native
-newRef : {a : Type} -> a -> Ref a ! Mut
+new : {a : Type} -> a -> Ref a ! Mut
 
 -- What a cell holds.
 @pub
 @native
-getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
+get : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 
 -- Put `x` in a cell, in place of what it held.
 @pub
 @native
-setRef : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
+set : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
 
 -- `f` of what the cell holds, put in it.
 @pub
 modify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> () ! {Mut | e}
-modify r f = setRef r (f (getRef r))
+modify r f = set r (f (get r))
 
 -- `x` put in the cell, and what it held given back.
 @pub
 swap : {a : Type} -> Ref a -> a -> a ! Mut
 swap r x =
-  let old = getRef r
-      ignored = setRef r x
+  let old = get r
+      ignored = set r x
   in old
 
 -- `f` of what the cell holds, put in it, and what it held given back.
 @pub
 getAndModify : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 getAndModify r f =
-  let old = getRef r
-      ignored = setRef r (f old)
+  let old = get r
+      ignored = set r (f old)
   in old
 
 -- `f` of what the cell holds, put in it, and given back.
 @pub
 modifyAndGet : {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 modifyAndGet r f =
-  let next = f (getRef r)
-      ignored = setRef r next
+  let next = f (get r)
+      ignored = set r next
   in next
 
 -- `n` added to a counter, and the new total given back.

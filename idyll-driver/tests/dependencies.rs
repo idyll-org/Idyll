@@ -467,7 +467,7 @@ fn libraries_wanting(what: &str, repo: &Path, libs: [(&str, &str, &str); 2]) -> 
         dir.join("src/Main.idl"),
         format!(
             "use {an} ({a}Label)\nuse {bn} ({b}Label)\n\n\
-             main : () -> () ! Eff\nmain () = let u = putStrLn {a}Label in putStrLn {b}Label\n"
+             main : () -> () ! Eff\nmain () = let u = writeLine {a}Label in writeLine {b}Label\n"
         ),
     )
     .unwrap();

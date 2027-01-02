@@ -537,7 +537,7 @@ fn a_step_that_may_go_past_the_end_of_int_may_not_end() {
 /// `f0` to `f{depth}`, each using its argument twice and the one before's
 /// result twice, and with effects (incidental), as `Std` has them.
 fn chain(depth: usize) -> String {
-    let mut src = String::from("f0 : Int -> Int ! {Console, Fs}\nf0 i = let u = putStrLn \"x\" in if exists \"a\" then i + 1 else i\n\n");
+    let mut src = String::from("f0 : Int -> Int ! {Console, Fs}\nf0 i = let u = writeLine \"x\" in if exists \"a\" then i + 1 else i\n\n");
     for k in 1..=depth {
         src += &format!("f{k} : Int -> Int ! {{Console, Fs}}\nf{k} i =\n  let a = f{} i in\n  let b = f{} (a + i) in\n  a + b\n\n", k - 1, k - 1);
     }
@@ -589,7 +589,7 @@ fn within<T: Send + 'static>(src: String, doing: &str, most_time: std::time::Dur
 
 #[test]
 fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out() {
-    let ended = "main : () -> () ! Eff\nmain () = printInt (loop 2 1)\n";
+    let ended = "main : () -> () ! Eff\nmain () = println (loop 2 1)\n";
     // a call of the chain's in a recursive call's argument...
     let src = format!("{}loop : Int -> Int -> Int ! {{Console, Fs}}\nloop n acc = if n <= 0 then acc else loop (n - 1) (f6 acc)\n\n{ended}", chain(6));
     assert_eq!(checked_within_bounds(src), Vec::<String>::new());
@@ -603,7 +603,7 @@ fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out
         ["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"]
     );
     // ...and a recursion local to another definition (judged as nested)
-    let local = "main : () -> () ! Eff\nmain () =\n  let go : Int -> Int -> Int ! {Console, Fs} = \\n acc -> if n <= 0 then acc else go (n - 1) (f6 acc) in\n  printInt (go 2 1)\n";
+    let local = "main : () -> () ! Eff\nmain () =\n  let go : Int -> Int -> Int ! {Console, Fs} = \\n acc -> if n <= 0 then acc else go (n - 1) (f6 acc) in\n  println (go 2 1)\n";
     assert_eq!(checked_within_bounds(format!("{}{local}", chain(6))), Vec::<String>::new());
 }
 
@@ -815,11 +815,11 @@ fn a_chain_of_definitions_each_calling_the_one_before_twice_is_lowered_without_u
         for k in 1..=depth {
             src += &format!("f{k} : Int -> Int\nf{k} i =\n  let a = f{} i in\n  let b = f{} (a + i) in\n  a + b\n\n", k - 1, k - 1);
         }
-        src + &format!("main : () -> () ! Eff\nmain () = printInt (f{depth} 1)\n")
+        src + &format!("main : () -> () ! Eff\nmain () = println (f{depth} 1)\n")
     };
     assert_eq!(within_bounds(pure(11), "lowering", lowered), (Vec::<String>::new(), true));
     // (with effects, as the check's chain above)
-    let eff = format!("{}main : () -> () ! Eff\nmain () = printInt (f12 1)\n", chain(12));
+    let eff = format!("{}main : () -> () ! Eff\nmain () = println (f12 1)\n", chain(12));
     assert_eq!(within_bounds(eff, "lowering", lowered), (Vec::<String>::new(), true));
 }
 

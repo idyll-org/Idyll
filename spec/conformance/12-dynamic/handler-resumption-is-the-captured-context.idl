@@ -10,16 +10,16 @@ effect Ask where
 asked : () -> Int ! {Ask, Console}
 asked u =
   let n = ask ()
-      v = putStrLn "rest"
+      v = writeLine "rest"
   in n + 1
 
 main : () -> () ! Eff
 main () =
-  printInt (
+  println (
     handle asked () with
       ask _ k ->
-        let a = putStrLn "clause"
+        let a = writeLine "clause"
             r = k 10
-            b = putStrLn "after the resumption"
+            b = writeLine "after the resumption"
         in r
     )

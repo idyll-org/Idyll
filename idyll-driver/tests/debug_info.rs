@@ -25,7 +25,7 @@ fn package() -> PathBuf {
     std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n").unwrap();
     std::fs::write(
         dir.join("src/Main.idl"),
-        "double : Int -> Int\ndouble x = x + x\n\nmain : () -> () ! Console\nmain u = putStrLn (showInt (double 21))\n",
+        "double : Int -> Int\ndouble x = x + x\n\nmain : () -> () ! Console\nmain u = writeLine (showInt (double 21))\n",
     )
     .unwrap();
     dir

@@ -78,7 +78,7 @@ fn the_sessions_declarations_are_in_scope() {
     let cut = stage(earlier, "showInt (double 21)", "cut");
     assert!(cut.contains("def idyll:Main/double"), "{cut}");
     assert!(cut.contains("def idyll:Prelude/showInt"), "{cut}");
-    assert!(!cut.contains("putStrLn"), "{cut}");
+    assert!(!cut.contains("writeLine"), "{cut}");
 }
 
 #[test]
@@ -113,10 +113,10 @@ fn a_module_of_a_package_of_several_parts_is_lowered_with_the_others() {
     // definitions, linked with Std or not
     let std = idyllic::stdlib::compiled();
     for (root, x) in [
-        ("use X (f)\n\nmain : () -> () ! Console\nmain u = putStrLn \"${f 2}\"\n", "@pub\nf : Int -> Int\nf n = n * 2\n"),
+        ("use X (f)\n\nmain : () -> () ! Console\nmain u = writeLine \"${f 2}\"\n", "@pub\nf : Int -> Int\nf n = n * 2\n"),
         // what only `X` uses of Std, the root naming nothing of it
         (
-            "use X (g)\n\nmain : () -> () ! Console\nmain u = putStrLn (g \"abc\")\n",
+            "use X (g)\n\nmain : () -> () ! Console\nmain u = writeLine (g \"abc\")\n",
             "use Std.String as S\n\n@pub\ng : String -> String\ng s = S.take s 1\n",
         ),
     ] {

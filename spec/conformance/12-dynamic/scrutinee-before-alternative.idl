@@ -3,10 +3,10 @@
 -- | scrutinee
 -- | alternative
 pick : () -> Maybe Int ! Console
-pick u = let v = putStrLn "scrutinee" in Just 1
+pick u = let v = writeLine "scrutinee" in Just 1
 
 main : () -> () ! Eff
 main () =
   case pick () of
-    Just n -> putStrLn "alternative"
-    Nothing -> putStrLn "nothing"
+    Just n -> writeLine "alternative"
+    Nothing -> writeLine "nothing"

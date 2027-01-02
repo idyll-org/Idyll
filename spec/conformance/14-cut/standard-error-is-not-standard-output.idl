@@ -4,6 +4,6 @@
 -- | c
 main : () -> () ! Eff
 main () =
-  let u = putStrLn "a"
-      v = putErr "b\n"
-  in putStrLn "c"
+  let u = writeLine "a"
+      v = writeError "b\n"
+  in writeLine "c"

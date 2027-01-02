@@ -1153,16 +1153,16 @@ impl Gen<'_> {
                 let cells: Vec<(Id, Ty)> = env.vars.iter().filter(|(_, u)| matches!(u, Ty::Ref(_))).cloned().collect();
                 let cell = |t: &Ty| Ty::Ref(Rc::new(t.clone()));
                 if let Some((x, _)) = cells.iter().find(|(_, u)| *u == cell(t)) {
-                    Is::Call("getRef", vec![term(cell(t), Is::Var(*x))])
+                    Is::Call("Std.Ref.get", vec![term(cell(t), Is::Var(*x))])
                 } else if let (Some((x, u @ Ty::Ref(of))), Ty::Unit) = (cells.first(), t) {
                     let new = self.term(env, of, depth);
-                    Is::Call("setRef", vec![term(u.clone(), Is::Var(*x)), new])
+                    Is::Call("Std.Ref.set", vec![term(u.clone(), Is::Var(*x)), new])
                 } else {
                     // a new one, and something done with it
                     let ty = if self.small_type(t) && self.chance(50) { t.clone() } else { self.ty(1, &env.types) };
                     let x = self.id();
                     let first = self.term(env, &ty, depth);
-                    let made = Local::Val { id: x, signed: false, is: term(cell(&ty), Is::Call("newRef", vec![first])) };
+                    let made = Local::Val { id: x, signed: false, is: term(cell(&ty), Is::Call("Std.Ref.new", vec![first])) };
                     let inside = env.with([(x, cell(&ty))]);
                     Is::Let(vec![made], self.term(&inside, t, depth))
                 }

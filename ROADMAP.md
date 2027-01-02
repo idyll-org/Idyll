@@ -943,7 +943,7 @@ one `Ord` is rejected when used with another (`std.rs`).
   meant. The operator traits and `effect Eff` are the prelude's own, not Std
   modules. `Num.Float`, `Collections.Tree`, `Test.Property` and `Test.Fuzz`
   are done as well (2026-10-29), each with tests of it (`std.rs`);
-  of `Test.Fuzz`, `fuzz` only, since `fuzzGuided` steers by the runtime's
+  of `Test.Fuzz`, `check` only, since `fuzzGuided` steers by the runtime's
   `Process.covered`, which Idyll does not bind yet.
   So are `Bench` and `Collections.Mut.HashMap`, the table written in place:
   linear, as `St` is, each operation
@@ -1066,8 +1066,8 @@ accepted when what it does fits within what resuming was found to.
   with the runtime's effects; `idyll test [FILTER] [--exact]` builds the
   package whole (not in parts, so every module's tests are found, and not
   kept, its program being the tests) with `Std.Test`'s runner for its
-  program: `testsStart`, then `testCase` over each test (its `Test`
-  handled, a line said), then `testsDone`, which exits with status 1 if
+  program: `Test.announce`, then `Test.run` over each test (its `Test`
+  handled, a line said), then `Test.report`, which exits with status 1 if
   any failed. The examples carry tests of their own (MiniML's 23 among them).
   Each test runs in a process of its own (2026-11-03,
   `idyll-driver/src/testing.rs`): the program is asked for its tests' names,
@@ -1121,20 +1121,24 @@ accepted when what it does fits within what resuming was found to.
   - the checker elaborates a goal to `Runtime(Note::Goal(name), Error)`, so
     to the checker it is anything, and its usage is unknown, so no grade
     is held over it;
-  - each goal is a warning with its type and the variables of its
-    definition, each with its type and grade;
+  - each goal is reported with its type and the variables of its
+    definition, each with its type and grade: an error since 2026-12-29
+    (the Dec 29 audit's TC2-02: an erased goal is never reached, so a
+    program built with one ran on a false proof), but a warning in the REPL
+    and a notebook, which keep it to be worked on, until `--defer` lands;
   - reaching one at run time writes `reached the goal ?name` on standard
     error and exits 1, on the CEK machine and through Cut alike;
-  - the REPL has `:goals`, the language server shows goals as warnings, and
-    the notebook has a pane of them.
+  - the REPL has `:goals`, the language server shows goals, and the
+    notebook has a pane of them.
 
   Tactic mode fills one a step at a time (below).
   `_` is a hole the checker fills in, as it does today. `?name` is a goal
   left for later:
   - it is reported with its type and its context: the variables in scope,
     each with its type and the grade still left of it;
-  - it is a warning, not an error, so a program with goals in it still
-    checks, and what is around them can be worked on;
+  - the rest of a program with goals in it still checks, so what is
+    around them can be worked on (in the REPL and a notebook, where it is
+    a warning, run too);
   - it may be run up to, and stops the program if it is reached.
 
   Left: proof search on a goal in the line REPL (`:prove ?name`).
@@ -1560,7 +1564,7 @@ continuation. Four cases:
   it, so a clause may only call `k`, not keep it, return it, or return a
   function that calls it. A handler that threads its state by returning a
   function, as `Std.State`'s does, is one of those, so a body given to
-  `runState` can't use an array lent from outside it.
+  `State.run` can't use an array lent from outside it.
 - *The same, and the body changes it.* Refused. If an operation is never
   resumed, there is no array to give back. Give the array to the body, and
   take it back from its answer, as now.
@@ -1632,7 +1636,7 @@ what a borrow avoids. The solver is left with bounds and contents.
 | Keep one in a data type: an iterator over a mutable array, a view with a cursor in it | give the owner to the data type; or a loop over an index beside `&m`, or a function like `forEach` |
 | Change an array from inside a function given to `forEach` | a recursion, as `tally` is, or a fold that threads it |
 | Two `&mut`s into one array | `swap m i j`; later, a `splitAt` that lends two halves to a function |
-| Lend an array to a body that `runState` handles | read what is needed first, or make the array inside the body |
+| Lend an array to a body that `State.run` handles | read what is needed first, or make the array inside the body |
 | Lend to a thread that is still running | `freeze` it, and share the `Array` |
 
 The first two are what Rust has lifetimes for. They cost Idyll less than

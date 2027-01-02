@@ -3,4 +3,4 @@
 -- | right-hand side
 -- | body
 main : () -> () ! Eff
-main () = let u = putStrLn "right-hand side" in putStrLn "body"
+main () = let u = writeLine "right-hand side" in writeLine "body"

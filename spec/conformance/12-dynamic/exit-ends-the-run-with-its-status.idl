@@ -5,7 +5,7 @@
 count : Int -> () ! Eff
 count n
   | n == 3 = exit 4
-  | otherwise = let u = putStrLn (if n == 1 then "one" else "two") in count (n + 1)
+  | otherwise = let u = writeLine (if n == 1 then "one" else "two") in count (n + 1)
 
 main : () -> () ! Eff
 main () = count 1

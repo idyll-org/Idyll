@@ -9,8 +9,8 @@ effect Choose where
 pick : () -> Int ! {Choose, Console}
 pick u =
   let b = flip ()
-      v = putStrLn "rest"
+      v = writeLine "rest"
   in if b then 1 else 10
 
 main : () -> () ! Eff
-main () = printInt (handle pick () with flip _ k -> k True + k False)
+main () = println (handle pick () with flip _ k -> k True + k False)

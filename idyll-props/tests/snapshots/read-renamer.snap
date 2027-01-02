@@ -455,14 +455,14 @@ Error: cannot embed <repo>/idyll-props/tests/said/latin-1.txt: stream did not co
 
 | x = includeStr "/dev/null"
 
-Error: cannot embed /dev/null: it is outside <repo>
+Error: cannot embed /dev/null: it is outside <repo>/idyll-props/tests/said
    ,-[ Main.idl:1:16 ]
    |
  1 | x = includeStr "/dev/null"
    |                ^^^^^|^^^^^
-   |                     `------- a file outside the repository this module is in
+   |                     `------- a file outside the package this module is in
    |
-   | Help: includeStr reads the files of the repository the module is in (or, outside one, of its package)
+   | Help: includeStr reads the files of the module's own package (for a file of no package, of its folder)
 ---'
 
 | pick : Bool -> Int -> Int

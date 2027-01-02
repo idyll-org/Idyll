@@ -4,6 +4,6 @@
 -- | two
 main : () -> () ! Eff
 main () =
-  let _ = putStrLn "one"
-      _ = putStrLn "two"
+  let _ = writeLine "one"
+      _ = writeLine "two"
   in ()

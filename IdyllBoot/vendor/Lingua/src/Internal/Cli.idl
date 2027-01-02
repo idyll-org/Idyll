@@ -700,15 +700,15 @@ orExit asked =
   case asked of
     Ok x -> x
     Err (Asked.Help h) ->
-      let u = putStr h
+      let u = writeOutput h
           w = exit 0
       in abort "the process has ended"
     Err (Asked.Complete c) ->
-      let u = putStr c
+      let u = writeOutput c
           w = exit 0
       in abort "the process has ended"
     Err (Asked.Wrong d line) ->
-      let u = d |> V.singleton |> renderToOutput "command line" line |> putStr
+      let u = d |> V.singleton |> renderToOutput "command line" line |> writeOutput
           w = exit 2
       in abort "the process has ended"
     Err (Asked.Ran name vals) -> abort "the process has ended"

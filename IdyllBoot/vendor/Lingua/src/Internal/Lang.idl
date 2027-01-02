@@ -379,7 +379,7 @@ writingWith
   -> LangWriting
   -> (() -> a ! {State LangWriting | e})
   -> (a, LangWriting) ! e
-writingWith w body = State.runState w body
+writingWith w body = State.run w body
 
 -- How many nodes a program has.
 @pub

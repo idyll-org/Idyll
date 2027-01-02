@@ -4,16 +4,16 @@
 //! failing not stopping the rest:
 //!
 //! ```text
-//! let k = testWanted () in
-//! let s = testsBegin k n in
-//! let r0 = testAt k 0 "Module.first" first in
+//! let k = wanted () in
+//! let s = begin k n in
+//! let r0 = at k 0 "Module.first" first in
 //! ..
-//! testsEnd k (r0 + ..) n
+//! end k (r0 + ..) n
 //! ```
 //!
 //! `k` is which test the program was asked for, by its first argument: with
-//! none, every test runs in turn, `testCase` handling its `Test` effect,
-//! saying how it went and giving back `1` or `0`, and `testsDone` saying the
+//! none, every test runs in turn, `run` handling its `Test` effect,
+//! saying how it went and giving back `1` or `0`, and `report` saying the
 //! total and exiting with status 1 if any failed. `idyll test` asks for each
 //! by its number instead, in a process of its own (and for their names
 //! first), so that a test stopped by an error of its own stops no other.
@@ -37,7 +37,7 @@ impl Checker {
             })?;
             ctx.lookup(&hir::Ident { unique: Some(u), text: name.into() }).map(|(c, _, _)| c)
         };
-        let (Some(wanted), Some(start), Some(case), Some(done)) = (runner("testWanted"), runner("testsBegin"), runner("testAt"), runner("testsEnd")) else {
+        let (Some(wanted), Some(start), Some(case), Some(done)) = (runner("wanted"), runner("begin"), runner("at"), runner("end")) else {
             self.error(hir::NodeId(0), TypeErrorKind::NoTestRunner);
             return None;
         };

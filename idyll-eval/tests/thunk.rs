@@ -218,7 +218,7 @@ fn what_cannot_be_put_off_is_not() {
     let linear = format!("{STREAM}keep : (x : [1] Int) -> Thunk Int\nkeep x = x\n\n0\n");
     let errors = refused(&linear);
     assert!(errors.iter().any(|e| e.contains("usage mismatch")), "{errors:?}");
-    let effect = "use Std.Thunk (Thunk)\nuse Std.Console (putStrLn)\n\n\
-                  later : () -> Thunk () ! Console\nlater u = putStrLn \"now\"\n\n0\n";
+    let effect = "use Std.Thunk (Thunk)\nuse Std.Console (writeLine)\n\n\
+                  later : () -> Thunk () ! Console\nlater u = writeLine \"now\"\n\n0\n";
     assert!(!refused(effect).is_empty());
 }
