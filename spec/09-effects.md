@@ -469,7 +469,7 @@ row variable of the context in it must itself be known to have none. Inside
 the function, `ρ` is in the context with its beside set, and is known to
 have none of those heads. That is what H4 (§9.8.2) consults: a handler of
 `State` around something whose row ends in `e` is accepted where the
-signature puts `State` beside `e` (`runState : s -> (() -> a ! {State s |
+signature puts `State` beside `e` (`State.run : s -> (() -> a ! {State s |
 e}) -> (a, s) ! e`), and refused where it says nothing of it (`(() -> Int !
 e) -> Int ! e`), since a caller could give that `e` a `State String`.
 
