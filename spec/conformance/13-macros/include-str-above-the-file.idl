@@ -1,0 +1,5 @@
+-- spec: §13.3.2 §13.3.4
+-- expect: reject rename
+-- (a file that is there, in this repository, but above this file's folder,
+-- which is all a file of no package may embed from)
+includeStr "../README.md"

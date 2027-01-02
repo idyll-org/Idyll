@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 10 soundness hole (D-12.2 is D-8.3 seen at run time), 9 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
+**Counts**: 114 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 10 soundness hole (D-12.2 is D-8.3 seen at run time), 10 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
 
 ## Soundness holes
 
@@ -187,6 +187,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-13.20](divergences/13.md#d-1320-a-pattern-macro-declaration-needs-a-laid-out-block-which-only-code-can-write) | A pattern-macro declaration needs a laid-out block, which only `Code` can write | undecided design | yes |
 | [D-13.21](divergences/13.md#d-1321-layout-keywords-in-a-pattern-open-a-block) | Layout keywords in a pattern open a block | undecided design | yes |
 | [D-13.22](divergences/13.md#d-1322-the-editors-tree-does-not-read-pattern-macros-or-a-call-that-starts-an-item) | The editor's tree does not read pattern macros or a call that starts an item | compiler bug | no |
+| [D-13.23](divergences/13.md#d-1323-idyllboots-include-root-is-the-repository-not-the-package) | IdyllBoot's include root is the repository, not the package | IdyllBoot gap | no |
 
 ### §14 Cut ([divergences/14.md](divergences/14.md))
 
