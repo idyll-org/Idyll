@@ -547,8 +547,10 @@ $$
 \dfrac{\sigma(\ell) = \mathsf{ref}\;w}{\langle \mathit{setRef}^{k}(\ell)\;v,\ \sigma\rangle \longrightarrow \langle (),\ \sigma[\ell \mapsto \mathsf{ref}\;v]\rangle}\;\textsf{(R-Ref-Set)}
 $$
 
-(in each, `k = N(n) − 1`; `lib.rs:1039–1050`). A cell is shared: every
-value that is `ℓ` sees what is put in it.
+(in each, `k = N(n) − 1`; `lib.rs:1039–1050`). A cell is shared: every value
+that is `ℓ` sees what is put in it. These are the natives `new`, `get` and
+`set` of `Std.Ref` (used as `Ref.new`, `Ref.get`, `Ref.set`), whose runtime
+primitives are `newRef`, `getRef` and `setRef` (§14).
 
 A **thunk** is a location whose cell holds the function it was made with
 until it is first forced, and from then on what that gave. The caching is
