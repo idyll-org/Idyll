@@ -22,9 +22,10 @@ use Lingua.Internal.Green (Green, fromTables, fromTablesAt)
 use Lingua.Internal.Parser (Events, eventCount, isOpenAt, isCloseAt, isAdvanceAt, openKindAt, messageAt)
 use Lingua.Internal.Buf as B
 use Lingua.Internal.Buf (Buf)
+use Std.Collections.Array as Array
 
 ai : Array Int -> Int -> Int
-ai xs i = arrayGetOr 0 xs i
+ai xs i = Array.getOr 0 xs i
 
 -- What the lexer made, as tables: the text; for each token -- trivia
 -- included, in order, covering the text -- its kind, where it ends, and
@@ -44,9 +45,9 @@ use Lexemes.*
 lexemesOf : {k : Type} -> k -> String -> Array k -> Array Int -> Array Bool -> Lexemes k
 lexemesOf filler text kinds ends trivia =
   let parsed =
-        V.range 0 (arrayLen kinds)
-          |> V.filter (\(i : Int) -> not (arrayGetOr False trivia i))
-          |> V.map (\(i : Int) -> arrayGetOr filler kinds i)
+        V.range 0 (Array.length kinds)
+          |> V.filter (\(i : Int) -> not (Array.getOr False trivia i))
+          |> V.map (\(i : Int) -> Array.getOr filler kinds i)
           |> V.toArray
   in Lexemes filler text kinds ends trivia parsed #[;] #[;]
 
@@ -216,15 +217,15 @@ finished root (Lexemes f text lks lends lts lps los loe) b =
       ks = B.freeze b.bKinds
       ss = B.freeze b.bStarts
       zs = B.freeze b.bSizes
-      r = arrayGetOr root ks 0
-  in if arrayLen los == 0
+      r = Array.getOr root ks 0
+  in if Array.length los == 0
     then (fromTables r text ks ss (B.freeze b.bStops) zs (B.freeze b.bParents), errs)
     else let froms =
                V.toArray (V.map (\(i : Int) ->
-                 placedOf lexemes los zs ss i) (V.range 0 (arrayLen ks)))
+                 placedOf lexemes los zs ss i) (V.range 0 (Array.length ks)))
              tos =
                V.toArray (V.map (\(i : Int) ->
-                 placedOf lexemes loe zs ss i) (V.range 0 (arrayLen ks)))
+                 placedOf lexemes loe zs ss i) (V.range 0 (Array.length ks)))
              g = fromTablesAt r text ks ss (B.freeze b.bStops) zs (B.freeze b.bParents) froms tos
          in (g, V.map (\(e : (Int, String)) -> (errorPlace lexemes (fst e), snd e)) errs)
 
@@ -254,12 +255,12 @@ step b lexemes events i
     in { t | bErrAt = B.push t.bErrAt t.bOffset, bErrMsg = B.push t.bErrMsg (messageAt events i) }
 
 lexemeCount : {k : Type} -> Lexemes k -> Int
-lexemeCount (Lexemes _ _ ks _ _ _ _ _) = arrayLen ks
+lexemeCount (Lexemes _ _ ks _ _ _ _ _) = Array.length ks
 
 -- The lexeme starting at byte `at` of the text, if one does.
 placeOf : {k : Type} -> Lexemes k -> Int -> Maybe Int
 placeOf (Lexemes _ _ _ ends _ _ _ _) at =
-  let n = arrayLen ends
+  let n = Array.length ends
       j = firstEnding ends at 0 n
   in if j < n and (if j == 0 then 0 else ai ends (j - 1)) == at then Just j else Nothing
 
@@ -276,7 +277,7 @@ firstEnding ends at lo hi
 -- with a place does, or the last one's end.
 errorPlace : {k : Type} -> Lexemes k -> Int -> Int
 errorPlace (Lexemes _ _ _ ends _ _ os oe) at =
-  let n = arrayLen ends
+  let n = Array.length ends
       placed = V.filter (\(j : Int) -> ai os j >= 0) (V.range 0 n)
   in case V.find (\(j : Int) -> (if j == 0 then 0 else ai ends (j - 1)) >= at) placed of
     Just j -> ai os j
@@ -316,7 +317,7 @@ closeTop b =
 trivia : {k : Type} -> Builder k -> Lexemes k -> Builder k
 trivia b (Lexemes f text ks ends ts ps os oe) =
   let c = b.bCursor
-  in if c < arrayLen ts and arrayGetOr False ts c
+  in if c < Array.length ts and Array.getOr False ts c
     then trivia (take b (Lexemes f text ks ends ts ps os oe)) (Lexemes f text ks ends ts ps os oe)
     else b
 
@@ -327,7 +328,7 @@ take b (Lexemes f _ ks ends _ _ _ _) =
       from = b.bOffset
       to = ai ends c
       d = b.bDepth
-      t = if d > 0 then tokenSlot b (arrayGetOr f ks c) from to (B.at 0 b.bStack (d - 1)) else b
+      t = if d > 0 then tokenSlot b (Array.getOr f ks c) from to (B.at 0 b.bStack (d - 1)) else b
   in { t | bCursor = c + 1, bOffset = to }
 
 -- A token's slot: of kind `k`, from byte `from` to `to`, inside `parent`.

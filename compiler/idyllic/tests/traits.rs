@@ -310,10 +310,10 @@ fn instances_of_types_that_need_each_other_need_each_other() {
 #[test]
 fn arrays_are_compared_and_shown() {
     assert_eq!(
-        value("(debug #[1; 2], debug (arrayFromList Nil : Array Int), debug #[#[\"a\"; \"b\"]; #[\"c\"; \"d\"]])\n"),
+        value("(debug #[1; 2], debug (Std.Collections.Array.fromList Nil : Array Int), debug #[#[\"a\"; \"b\"]; #[\"c\"; \"d\"]])\n"),
         "(\"#[1; 2]\", \"#[;]\", \"#[#[\\\"a\\\"; \\\"b\\\"]; #[\\\"c\\\"; \\\"d\\\"]]\")"
     );
-    assert_eq!(value("(#[1; 2] == #[1; 2], #[1; 2] == #[1; 3], arrayFromList (1 :: Nil) == #[1; 2])\n"), "(True, False, False)");
+    assert_eq!(value("(#[1; 2] == #[1; 2], #[1; 2] == #[1; 3], Std.Collections.Array.fromList (1 :: Nil) == #[1; 2])\n"), "(True, False, False)");
     // a package cannot give an instance of the prelude's trait for the
     // prelude's type: the orphan rule, as for any other
     let orphan = rejected("instance Debug (Array Bool) where\n  debug xs = \"?\"\n\n1\n");

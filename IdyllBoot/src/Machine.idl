@@ -814,7 +814,7 @@ bytesOf n v =
     Err e -> Err e
     Ok items ->
       (case bytesIn n (A.toList items) Nil of
-        Ok bs -> Ok (arrayFromList bs)
+        Ok bs -> Ok (A.fromList bs)
         Err e -> Err e)
 
 bytesIn : String -> List Val -> List UInt8 -> Result EvalError (List UInt8) ! Div

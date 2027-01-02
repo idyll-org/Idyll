@@ -2,6 +2,7 @@
 -- expect: stop
 -- | before
 use Std.Collections.Mut.Array (new, write, freeze)
+use Std.Collections.Array as Array
 
 main : () -> () ! Eff
-main () = let u = writeLine "before" in println (arrayLen (freeze (write (new 2 0) 5 1)))
+main () = let u = writeLine "before" in println (Array.length (freeze (write (new 2 0) 5 1)))

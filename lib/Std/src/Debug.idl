@@ -5,6 +5,8 @@
 
 @linear
 
+use Std.Collections.Array as Array
+
 @pub
 trait Debug (a : Type) where
   debug : (x : [] a) -> String
@@ -37,7 +39,7 @@ instance Debug a => Debug (List a) where
 
 -- and an array as its literal is written, `#[1; 2]`, `#[1;]`, `#[;]`
 instance Debug a => Debug (Array a) where
-  debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
+  debug xs = "#[" ++ debugElements (Array.toList xs) ++ "]"
 
 -- A field's text, `debug x`, as an argument of a constructor is written:
 -- in parentheses if it has a space that is in no brackets or quotes, as an
@@ -138,7 +140,7 @@ debugItems (x :: rest@(y :: more)) = debug x ++ ", " ++ debugItems rest
 -- the characters of a string, as a list (`Std.String.chars`, which this
 -- module cannot use: `Std.String` uses what derives `Debug`)
 charList : (s : [] String) -> List Char
-charList s = arrayToList (stringToChars s)
+charList s = Array.toList (stringToChars s)
 
 -- the characters of a string quoted with `q` (34 or 39), each escaped
 escapedChars : (q : [] Int) -> (cs : [] List Char) -> String
@@ -160,7 +162,7 @@ escaped q c
   | otherwise = charString c
 
 backslashed : (k : [] Int) -> String
-backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))
+backslashed k = charsToString (Array.fromList (charFromCode 92 :: charFromCode k :: Nil))
 
 -- a code below 256 in lower-case hexadecimal, without a leading zero
 hex : (n : [] Int) -> String

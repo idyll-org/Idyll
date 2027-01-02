@@ -343,8 +343,8 @@ function has when it is called. None of the four is a derived form; they
 are in this chapter because their fixities are the language's (§4.9.1).
 
 **Note.** `docs/STYLE.md` prefers the point-free form in a small function
-(`vertices = size >> below >> arrayToList` over
-`vertices g = g |> size |> below |> arrayToList`) and keeps the pipe where a
+(`vertices = size >> below >> A.toList` over
+`vertices g = g |> size |> below |> A.toList`) and keeps the pipe where a
 name makes the chain clearer or is needed anyway. That is a rule of style:
 the two forms mean the same.
 

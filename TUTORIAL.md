@@ -2474,14 +2474,18 @@ Error: type mismatch
 in memory, any one of them read in constant time. `#[x;]` is an array of
 one, and `#[;]` the empty array.
 
+What is done with one is `Std.Collections.Array`'s, brought in by a
+`use`:
+
 ```idris
+> use Std.Collections.Array as Array
 > #[10; 20; 30]
 #[10; 20; 30] : Array Int
-> arrayGet #[10; 20; 30] 1
+> Array.getOrAbort #[10; 20; 30] 1
 20 : Int
-> arraySet #[10; 20; 30] 1 99
+> Array.replace #[10; 20; 30] 1 99
 #[10; 99; 30] : Array Int
-> arrayGet #[10; 20; 30] 5
+> Array.getOrAbort #[10; 20; 30] 5
 : Int
 (exited with 1)
 ```
@@ -2490,27 +2494,28 @@ Arrays are compared with `==`, element by element, and `debug` shows one
 as it is written, `#[10; 20; 30]`, when their elements can be; `Std.Hash`
 hashes one, so an array can be a key.
 
-An index outside the array aborts: `arrayGet` checks the index, and if
+An index outside the array aborts: `getOrAbort` checks the index, and if
 it is not one of the array's, it performs `Abort` (see [The world and
-`main`](#the-world-and-main)), whose message, `arrayGet: index 5 out of
-bounds (len 3)`, goes to standard error. Its type says so:
+`main`](#the-world-and-main)), whose message, `Array.getOrAbort: index 5
+out of bounds (len 3)`, goes to standard error. Its type says so:
 
 ```idris
-arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+getOrAbort : {a : Type} -> Array a -> Int -> a ! Abort
 ```
 
 A pure function that could stop instead would be a term of any type at
 all, and so a proof of anything (see [Types are total](#types-are-total)).
-The read that is pure, `arrayAt`, takes a proof that the index is in
-range, at grade `0`; `arrayIndex xs i` is the test a program would make
-anyway, `0 <= i` and `i < arrayLen xs`, and gives that proof (an
-`InBounds i (arrayLen xs)`) in the branch where it holds:
+The read that is pure, `atProved`, takes a proof that the index is in
+range, at grade `0`; `inBounds xs i` is the test a program would make
+anyway, `0 <= i` and `i < length xs`, and gives that proof (an
+`InBounds i (length xs)`) in the branch where it holds:
 
 ```idris
+> use Std.Collections.Array as Array
 > get : Array Int -> Int -> Int
 get xs i =
-  case arrayIndex xs i of
-    Just ok -> arrayAt xs i ok
+  case Array.inBounds xs i of
+    Just ok -> Array.atProved xs i ok
     Nothing -> 0
 
 get : Array Int -> Int -> Int
@@ -2518,49 +2523,53 @@ get : Array Int -> Int -> Int
 (30, 0) : (Int, Int)
 ```
 
-The proof is erased, so `arrayAt` reads with no check at run time: the
+The proof is erased, so `atProved` reads with no check at run time: the
 only test is the one the program made. A proof for one index, or one
 array, is no proof for another; the types tell them apart. Until it is
-given the proof, `arrayAt xs i` is a function like any other, and reads
+given the proof, `atProved xs i` is a function like any other, and reads
 nothing.
 
-`Array` and its operations are declared in `Std.Collections.Array` as
-**natives**:
-`@native`, on a signature with no equations, declares something each
-back end implements itself, so the declaration is only its type. That
-type is taken at its word, so only the standard library may declare one:
-in a program, `@native` is an error.
+`Array` and the runtime's operations on it are declared in
+`Std.Collections.Array` as **natives**: `@native`, on a signature with no
+equations, declares something each back end implements itself, so the
+declaration is only its type. That type is taken at its word, so only the
+standard library may declare one: in a program, `@native` is an error.
+Each native (`arrayLen`, `arrayPush`, ...) is wrapped by a function of the
+module of the same type, and those are what a program uses:
 
-| Native | Type (all `{a : Type} -> ..`) |
+| Function | Type (all `{a : Type} -> ..`) |
 | --- | --- |
-| `arrayLen` | `(xs : [0..1] Array a) -> Int` |
-| `arrayAt` | `(xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a` |
-| `arrayGetOr` | `(d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a`: `d` outside it |
-| `arraySet` | `(xs : [0..1] Array a) -> Int -> a -> Array a` |
-| `arrayPush`, `arrayPop` | `Array a -> a -> Array a`; `(xs : [0..1] Array a) -> Array a`, all but the last |
-| `arraySlice` | `(xs : [0..1] Array a) -> Int -> Int -> Array a`: from the first index up to the second, clamped |
-| `arrayConcat` | `Array a -> Array a -> Array a` |
-| `arrayFromList`, `arrayToList` | `List a -> Array a`, `Array a -> List a` |
+| `length` | `(xs : [0..1] Array a) -> Int` |
+| `atProved` | `(xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (length xs)) -> a` |
+| `getOr` | `(d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a`: `d` outside it |
+| `replace` | `(xs : [0..1] Array a) -> Int -> a -> Array a` |
+| `push`, `withoutLast` | `Array a -> a -> Array a`; `(xs : [0..1] Array a) -> Array a`, all but the last |
+| `slice` | `(xs : [0..1] Array a) -> Int -> Int -> Array a`: from the first index up to the second, clamped |
+| `append` | `Array a -> Array a -> Array a` |
+| `fromList`, `toList` | `List a -> Array a`, `Array a -> List a` |
 
-An array is persistent: `arraySet` gives a new array, and the old one is
+An array is persistent: `replace` gives a new array, and the old one is
 still there for whoever has it. That costs a copy only when someone does
 have it: an array nothing else refers to is changed in place, which the
 runtime tells by its reference count. Reading an element drops the rest,
 so the array is taken with `[0..1]`, and one used twice is a `[]` value:
 
 ```idris
+> use Std.Collections.Array as Array
 > sumTo : Array Int -> Int
-sumTo xs = arrayLen xs + arrayGetOr 0 xs 0
+sumTo xs = Array.length xs + Array.getOr 0 xs 0
 
 sumTo : Array Int -> Int
 > sumTo #[40; 2]
 42 : Int
 ```
 
-`arraySet` and `arrayPop` still stop the program outside the array, as
+`replace` and `withoutLast` still stop the program outside the array, as
 dividing by zero does. What they give is an array, as what dividing gives
 is an `Int`: a type that has values anyway, so one that stops proves
-nothing that was not so, and they stay pure.
+nothing that was not so, and they stay pure. `set` and `pop` are the ones
+that do not: outside the array, `set` gives it back as it was, and `pop`
+of an empty array is the empty array.
 
 The standard library has the rest (see [The standard
 library](#the-standard-library)): `Std.Collections.Array` with `map`,
@@ -3548,24 +3557,25 @@ can't be matched on: choosing between them would mean looking at it.
 
 "Only total code" means a pure term must not fail either. One that stops
 the program is, to the types, a value of whatever type it was given: if
-reading past the end of an array were pure, `arrayGet #[;] 0 : Void`
+reading past the end of an array were pure, `getOrAbort #[;] 0 : Void`
 would be a proof of `Void`, and from that anything follows. So what can
 fail at run time, giving a value of any type, has an effect that says
-so, as `arrayGet` has `Abort`; or it takes a proof that it won't, as
-`arrayAt` does (see [Arrays](#arrays)):
+so, as `Std.Collections.Array.getOrAbort` has `Abort`; or it takes a
+proof that it won't, as `atProved` does (see [Arrays](#arrays)):
 
 ```idris
+> use Std.Collections.Array as Array
 > data Void
 
 Void : Type
 > boom : Void
-boom = arrayGet #[;] 0
+boom = Array.getOrAbort #[;] 0
 
 Error: effects not allowed
    │ ╰── this has the effects Abort, but its type allows none
 ```
 
-(Dividing by zero and `arraySet` past the end still stop the program:
+(Dividing by zero and `Array.replace` past the end still stop the program:
 what they would give is an `Int` or an array, types with values anyway,
 so stopping instead proves nothing that was not so.)
 
@@ -5043,7 +5053,7 @@ what works on it.
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
 | `Std.Collections.Sequence` | `Sequence`, the trait of what a `#[..]` literal can build besides a list |
-| `Std.Collections.Array` | [arrays](#arrays): `Array`, its natives, and the rest, none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.Array` | [arrays](#arrays): `Array`, the runtime's operations on it (`length`, `push`, `slice`, ...), and the rest, none of it able to fail but `getOrAbort`, `replace` and `withoutLast`: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (length xs)`, each with its proof |
 | `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
 | `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
@@ -5133,7 +5143,7 @@ Error: unsolved metavariable
 (`fromList` takes a list to a vector of the list's length, which its type
 computes: `Vec (Std.Collections.List.size xs) a`.) An array's length isn't
 in its type, but an index can be checked once and then carry the proof
-(see [Arrays](#arrays)): `checkIndex xs i` gives an `Index (arrayLen xs)`,
+(see [Arrays](#arrays)): `checkIndex xs i` gives an `Index (length xs)`,
 which `at` takes and cannot fail with.
 
 ```idris

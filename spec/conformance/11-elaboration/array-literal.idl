@@ -1,3 +1,5 @@
 -- spec: §11.15.2 El-Array
 -- expect: value (#[1; 2], 20) : (Array Int, Int)
-(#[1; 2], arrayGetOr 0 #[10; 20; 30] 1)
+use Std.Collections.Array as Array
+
+(#[1; 2], Array.getOr 0 #[10; 20; 30] 1)

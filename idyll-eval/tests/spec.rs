@@ -269,11 +269,11 @@ fn programs_that_stop_or_exit_do_so_on_both_runtimes() {
         ("Int, the rest of it by zero", "1 % 0\n"),
         ("a sized number, by zero", "(1 : UInt8) / 0\n"),
         ("having printed", "let u = writeOutput \"before\" in 1 / 0\n"),
-        ("an index past the end", "main () = let a = arrayGet (arrayFromList #[1, 2]) 2 in writeLine (showInt a)\n"),
+        ("an index past the end", "main () = let a = Std.Collections.Array.getOrAbort (Std.Collections.Array.fromList #[1, 2]) 2 in writeLine (showInt a)\n"),
         ("a code point that is no character", "charFromCode 55296\n"),
         ("the floor of no number", "floor (0.0 / 0.0)\n"),
         ("fail", "main () = let u = writeLine \"before\" in fail \"two is not three\"\n"),
-        ("an empty array popped", "arrayLen (arrayPop (arrayFromList (Nil : List Int)))\n"),
+        ("an empty array popped", "Std.Collections.Array.length (Std.Collections.Array.withoutLast (Std.Collections.Array.fromList (Nil : List Int)))\n"),
         ("in a function called back", "use Std.Collections.List (map)\n\nmap (\\x -> 6 / x) #[3, 0]\n"),
         ("exit, having printed", "let u = writeOutput \"before\" in exit 3\n"),
         ("exit 1, which is not being stopped", "main () = let u = writeLine \"bye\" in exit 1\n"),
@@ -298,7 +298,7 @@ fn programs_that_stop_or_exit_do_so_on_both_runtimes() {
 /// agrees with the interpreter on what it answers.
 #[test]
 fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
-    let src = "use Std.Random (secureToken)\n\n(arrayLen (secureBytes 16), stringByteLength (secureToken 8), secureToken 8 == secureToken 8)\n";
+    let src = "use Std.Random (secureToken)\n\n(Std.Collections.Array.length (secureBytes 16), stringByteLength (secureToken 8), secureToken 8 == secureToken 8)\n";
     let out = pipeline::run(src, &OPTIONS);
     assert_eq!(reference(&out), Ok(Some(Answer::Shown("(16, 16, False)".into()))));
     let mut failures = Vec::new();
@@ -319,7 +319,7 @@ fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
 #[test]
 fn the_edges_of_arrays_and_floor_agree_with_glade() {
     let mut failures = Vec::new();
-    let pop = "arrayLen (arrayPop (arrayFromList (Nil : List Int)))\n";
+    let pop = "Std.Collections.Array.length (Std.Collections.Array.withoutLast (Std.Collections.Array.fromList (Nil : List Int)))\n";
     let out = pipeline::run(pop, &OPTIONS);
     assert_eq!(reference(&out), Ok(Some(Answer::Stopped)));
     assert!(check("an empty array popped", pop, &out, &mut failures));

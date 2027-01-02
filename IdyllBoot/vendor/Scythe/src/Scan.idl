@@ -20,6 +20,7 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Yield (Yield, yield)
 use Scythe.Automaton (Dfa, matchFrom, matchId, matchEnd)
+use Std.Collections.Array as Array
 
 -- A token and where it was found, in bytes.
 @pub
@@ -134,8 +135,8 @@ foldFrom d skip make f n input at acc
 @terminating
 skipped : Array Int -> Int -> Int -> Bool
 skipped skip id i
-  | i >= arrayLen skip = False
-  | arrayGetOr (0 - 1) skip i == id = True
+  | i >= Array.length skip = False
+  | Array.getOr (0 - 1) skip i == id = True
   | otherwise = skipped skip id (i + 1)
 
 -- --- what a generated lexer calls ----------------------------------------------

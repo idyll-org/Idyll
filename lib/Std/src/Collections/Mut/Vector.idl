@@ -31,6 +31,7 @@
 
 use Std.Collections.Mut.Array as M
 use Std.Collections.Vector as V
+use Std.Collections.Array as Array
 
 -- The slots; how many of them, from the first, hold elements; and how many
 -- there are to be, at least, the next time there are too few (`reserve`
@@ -64,11 +65,11 @@ replicate n x
 -- The elements of an array, copied.
 @pub
 fromArray : {a : Type} -> Array a -> Vector a
-fromArray xs = Buffer (M.thaw xs) (arrayLen xs) 0
+fromArray xs = Buffer (M.thaw xs) (Array.length xs) 0
 
 @pub
 fromList : {a : Type} -> List a -> Vector a
-fromList xs = fromArray (arrayFromList xs)
+fromList xs = fromArray (Array.fromList xs)
 
 -- The elements of a persistent vector, copied.
 @pub
@@ -257,7 +258,7 @@ foldFrom d f acc slots i n
 -- The elements, as a persistent array: the vector done with.
 @pub
 freeze : {a : Type} -> Vector a -> Array a
-freeze (Buffer slots n room) = let xs = M.freeze slots in arraySlice xs 0 n
+freeze (Buffer slots n room) = let xs = M.freeze slots in Array.slice xs 0 n
 
 -- The elements, as a persistent vector to use as often as wanted, boxed as
 -- `St.toVec`'s is: the vector done with.

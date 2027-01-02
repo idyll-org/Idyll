@@ -26,6 +26,7 @@ use Std.Num.Float as F
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Tuple (fst, snd)
+use Std.Collections.Array as Array
 
 -- --- the tree ----------------------------------------------------------------
 
@@ -286,7 +287,7 @@ scanPair s n from i pieces hi
         else 0 - 1
 
 codeString : Int -> String
-codeString k = charsToString (arrayFromList (charFromCode k :: Nil))
+codeString k = charsToString (Array.fromList (charFromCode k :: Nil))
 
 -- The number the four hex digits of `s` at `i` write, or -1.
 hex4 : String -> Int -> Int -> Int

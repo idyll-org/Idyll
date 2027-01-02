@@ -486,7 +486,7 @@ fn is_data(cx: &Rule<'_>, value: &Syntax, first: &Step<'_>) -> bool {
 ///   `V.range 0 (V.len xs)`, `V.getOr d kids (fst r)`;
 /// - given beside another value of its type: `combine a b`, `alt p q`;
 /// - given beside a value of the type the call gives, which it adds to:
-///   `V.pushBack acc x`, `arraySet xs i v`.
+///   `V.pushBack acc x`, `Array.replace xs i v`.
 ///
 /// A literal, a constructor and a function given beside it are none of
 /// these: `S.join "" xs`, `M.insert k v m` with a `String` key, `V.map f xs`.

@@ -18,6 +18,7 @@ use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Collections.List as L
 use Std.Char as C
+use Std.Collections.Array as Array
 
 @pub
 @native
@@ -49,7 +50,7 @@ charsToString : (cs : [0..1] Array Char) -> String
 
 @pub
 charString : (c : [] Char) -> String
-charString c = charsToString (arrayFromList (c :: Nil))
+charString c = charsToString (Array.fromList (c :: Nil))
 
 @pub
 stringLt : (x : [] String) -> (y : [] String) -> Bool
@@ -408,25 +409,25 @@ negated (Just n)
 -- Its characters, decoded from the UTF-8.
 @pub
 chars : String -> List Char
-chars s = arrayToList (stringToChars s)
+chars s = Array.toList (stringToChars s)
 
 -- These characters, encoded.
 @pub
 fromChars : List Char -> String
-fromChars cs = charsToString (arrayFromList cs)
+fromChars cs = charsToString (Array.fromList cs)
 
 -- How many *characters* `s` has, which is `byteLength` only for ASCII.
 @pub
 charLength : String -> Int
-charLength s = arrayLen (stringToChars s)
+charLength s = Array.length (stringToChars s)
 
 -- The character at `i`, counting characters, if there is one.
 @pub
 charAt : String -> Int -> Maybe Char
 charAt s i =
   let cs = stringToChars s
-  in case arrayIndex cs i of
-    Just ok -> Just (arrayAt cs i ok)
+  in case Array.inBounds cs i of
+    Just ok -> Just (Array.atProved cs i ok)
     Nothing -> Nothing
 
 -- ---------------------------------------------------------------------------

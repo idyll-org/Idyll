@@ -9,6 +9,7 @@
 use Std.Ordering (Ordering, isEqual, isLess, invert)
 use Std.Ordering.Ordering.*
 use Std.Eq (Eq)
+use Std.Collections.Array as Array
 
 @pub
 trait PartialEq (a : Type) where
@@ -75,7 +76,8 @@ instance PartialEq a => PartialEq (List a) where
 
 -- (two arrays of different lengths differ before any element is looked at)
 instance PartialEq a => PartialEq (Array a) where
-  xs == ys = if intEq (arrayLen xs) (arrayLen ys) then arrayToList xs == arrayToList ys else False
+  xs == ys =
+    if intEq (Array.length xs) (Array.length ys) then Array.toList xs == Array.toList ys else False
 
 @pub
 trait PartialOrd a => Ord (a : Type) where

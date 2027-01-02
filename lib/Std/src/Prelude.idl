@@ -93,10 +93,7 @@
 
 -- --- arrays, and proofs that an index is of one ------------------------------
 
-@pub use Std.Collections.Array (
-  Array, arrayLen, arrayAt, arrayIndex, arrayGet, arrayGetOr, arraySet, arrayPush, arrayPop,
-  arraySlice, arrayConcat, arrayFromList, arrayToList, InBounds, checkBounds
-  )
+@pub use Std.Collections.Array (Array, InBounds)
 @pub use Std.Dec (So, holds)
 
 -- What a literal, `#[a, b, c]`, can build besides a `List`.

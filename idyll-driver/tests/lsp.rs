@@ -1593,12 +1593,12 @@ fn going_to_a_definition_from_inside_std_lands_where_std_declares_it() {
         // a type, a constructor and a function of another module
         ("Collections/Mut/Vector.idl", "last : {a : Type} -> Vector a -> (Maybe", "Maybe", "Maybe.idl", "data Maybe"),
         ("Collections/Mut/Vector.idl", "| otherwise = Buffer", "Buffer", "Collections/Mut/Vector.idl", "data Vector"),
-        ("Collections/HashMap.idl", "if fst (arrayAt", "fst", "Tuple.idl", "fst"),
+        ("Collections/HashMap.idl", "if fst (A.atProved", "fst", "Tuple.idl", "fst"),
         ("Collections/HashMap.idl", "use Std.Tuple (fst", "fst", "Tuple.idl", "fst"),
         // what the prelude gives on
         ("Char.idl", "use Std.Bool (not)", "not", "Bool.idl", "not"),
+        ("Collections/Mut/Vector.idl", "fromArray xs = Buffer (M.thaw xs) (Array.length", "length", "Collections/Array.idl", "length"),
         // a native
-        ("Collections/Mut/Vector.idl", "fromArray xs = Buffer (M.thaw xs) (arrayLen", "arrayLen", "Collections/Array.idl", "arrayLen"),
         ("Collections/Mut/Array.idl", "thaw xs = marrayThaw", "marrayThaw", "Collections/Mut/Array.idl", "marrayThaw"),
         // a trait, and its method
         ("Char.idl", "use Std.Ordering (Ordering)", "Ordering)", "Ordering.idl", "data Ordering"),
@@ -1653,7 +1653,7 @@ made : Int -> Ref Int ! Mut
 made n = new n
 
 fresh : Int -> M.Array Int
-fresh n = M.marrayNew n 0
+fresh n = M.new n 0
 
 good : Bool
 good = otherwise and True
@@ -1680,7 +1680,7 @@ lt = intLt 1 2
         ("Kinds.idl", "same = Equal", "Equal", "Ordering.idl", "data Ordering"),
         ("Kinds.idl", "made : Int -> Ref Int", "Ref", "Ref.idl", "Ref"),
         ("Kinds.idl", "made n = new", "new", "Ref.idl", "new :"),
-        ("Kinds.idl", "fresh n = M.marrayNew", "marrayNew", "Collections/Mut/Array.idl", "marrayNew"),
+        ("Kinds.idl", "fresh n = M.new", "new", "Collections/Mut/Array.idl", "new :"),
         ("Kinds.idl", "good = otherwise and", "otherwise", "Bool.idl", "otherwise"),
         ("Kinds.idl", "good = otherwise and True", "and", "Prelude.idl", "--"),
         ("Kinds.idl", "good = otherwise and True", "True", "Prelude.idl", "--"),

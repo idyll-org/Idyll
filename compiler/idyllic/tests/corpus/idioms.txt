@@ -1189,19 +1189,19 @@ data Rep : Type -> Type 1 where
   RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
 use Rep.*
 sum : {a : Type} -> Rep a -> (xs : [] Array a) -> a -> a
-sum RI xs z = arrayGetOr 0 xs 0 + arrayGetOr 0 xs 1 + z
-sum RF xs z = arrayGetOr 0.0 xs 0 * 2.0 + z
-sum RS xs z = arrayGetOr "-" xs 5 ++ arrayGetOr "-" xs 0 ++ z
+sum RI xs z = Std.Collections.Array.getOr 0 xs 0 + Std.Collections.Array.getOr 0 xs 1 + z
+sum RF xs z = Std.Collections.Array.getOr 0.0 xs 0 * 2.0 + z
+sum RS xs z = Std.Collections.Array.getOr "-" xs 5 ++ Std.Collections.Array.getOr "-" xs 0 ++ z
 sum o xs z = z
 put : {a : Type} -> Rep a -> Array a -> a -> Array a
-put RI xs x = arrayPush xs (x + 1)
-put RS xs x = arrayPush xs (x ++ "!")
-put o xs x = arrayPush xs x
+put RI xs x = Std.Collections.Array.push xs (x + 1)
+put RS xs x = Std.Collections.Array.push xs (x ++ "!")
+put o xs x = Std.Collections.Array.push xs x
 data Cell (a : Type) = Cell a (Array a)
 up : {a : Type} -> Rep a -> Cell a -> Cell a
-up RI (Cell.Cell x xs) = Cell.Cell (x * 10) (arrayPush xs x)
-up RF (Cell.Cell x xs) = Cell.Cell (x * 10.0) (arrayPush xs x)
-up r (Cell.Cell x xs) = Cell.Cell x (arrayPush xs x)
+up RI (Cell.Cell x xs) = Cell.Cell (x * 10) (Std.Collections.Array.push xs x)
+up RF (Cell.Cell x xs) = Cell.Cell (x * 10.0) (Std.Collections.Array.push xs x)
+up r (Cell.Cell x xs) = Cell.Cell x (Std.Collections.Array.push xs x)
 (sum RI #[1; 2] 3, sum RF #[1.5;] 0.5, sum RS #["a";] "z", put RI #[1;] 5, put RS #["q";] "r", put RF #[0.5;] 1.5, up RI (Cell.Cell 4 #[1;]), up RF (Cell.Cell 0.5 #[2.5;]), up RS (Cell.Cell "s" #["t";]))
 %%%
 -- equal-variables
@@ -2742,7 +2742,7 @@ f (RW) x = if x + x == x then 6 else 7
 f (RL r) x = len x + (case x of { Nil -> 0; y :: ys -> len ys })
 f (RP r s) x = case x of (u, v) -> len (u :: Nil) + len (v :: Nil)
 f (RM r) x = case x of { Just y -> len (y :: Nil); Nothing -> 0 }
-f (RA r) x = arrayLen x + (case arrayIndex x 0 of { Just p -> len (arrayAt x 0 p :: Nil); Nothing -> 0 })
+f (RA r) x = Std.Collections.Array.length x + (case Std.Collections.Array.inBounds x 0 of { Just p -> len (Std.Collections.Array.atProved x 0 p :: Nil); Nothing -> 0 })
 f (RN r s) x = len (x (mk r) :: Nil)
 (f RI 4, f RF 2.5, f RS "ab", f RB True, f RC 'a', f RU (), f RW (3 : Int8), f (RL RI) (1 :: 2 :: Nil), f (RP RI RS) (1, "a"), f (RM RF) (Just 2.5), f (RA RI) #[1; 2], f (RN RI RI) (\n -> n + 1))
 %%%
@@ -2810,13 +2810,13 @@ use Std.Collections.Mut.Array (MArray, new, write, freeze)
 filled : (n : Int) -> MArray Int
 filled n = write (new n 1) 0 7
 gt : Int -> Array Int -> Int
-gt i xs = arrayGetOr 9 xs i
+gt i xs = Std.Collections.Array.getOr 9 xs i
 pu : {a : Type} -> Array a -> (a -> Array a)
-pu xs = arrayPush xs
+pu xs = Std.Collections.Array.push xs
 ap : {a b : Type} -> (a -> b) -> a -> b
 ap f x = f x
 ga : {a : Type} -> a -> (Array a -> Int -> a)
-ga d = arrayGetOr d
+ga d = Std.Collections.Array.getOr d
 st : {a : Type} -> Array a -> (Int -> a -> Array a)
-st xs = arraySet xs
-(arrayGet (freeze (filled 3)) 0 + arrayLen (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))
+st xs = Std.Collections.Array.replace xs
+(Std.Collections.Array.getOrAbort (freeze (filled 3)) 0 + Std.Collections.Array.length (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))

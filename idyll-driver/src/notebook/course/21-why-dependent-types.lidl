@@ -16,11 +16,11 @@ Order : (item : Int) -> Int -> (ok : [0] InBounds item n) -> Orders n -> Orders 
 
 The second `Int` is how many. `InBounds item n` is a proof that `item` is
 at least 0 and below `n`; erased, it takes no room at run time. `load` makes
-the proofs: `checkBounds` tests a row, once, and gives the proof back where
-the test passed. Then `arrayAt prices item ok` reads the price without
-testing again: `ok` stands in for the check.
+the proofs: `Array.checkBounds` tests a row, once, and gives the proof back
+where the test passed. Then `Array.atProved prices item ok` reads the price
+without testing again: `ok` stands in for the check.
 
-It is safer. `total` asks for `Orders (arrayLen prices)`, a type that
+It is safer. `total` asks for `Orders (Array.length prices)`, a type that
 mentions the value `prices`. An order for a row that isn't there can't be
 made, and orders loaded against one table are refused with another. At the
 prompt, `(Order 2 1 (InBounds.InBounds So.Oh So.Oh) None : Orders 3)` is
@@ -28,7 +28,7 @@ taken; put 7 in place of 2 and it isn't.
 
 And it is faster. Adding up 10,000 orders that each read two tables took
 2.9 ns an order with proofs, 6.9 ns with the tightest check we could write,
-and 17 ns with `arrayGet`, which checks. (A release build on Silo, December
+and 17 ns with `Array.getOrAbort`, which checks. (A release build on Silo, December
 2026, the median of ten runs on one cloud machine.) Little of that is the
 test itself: most is what being able to fail does to the code around it. So
 the gap will change as the compiler does, and the safety won't.
@@ -36,6 +36,8 @@ the gap will change as the compiler does, and the safety won't.
 What this lesson uses:
 
 ```idyll
+use Std.Collections.Array as Array
+
 data Orders : Int -> Type where
   None : {n : Int} -> Orders n
   Order : {n : Int} -> (item : Int) -> Int -> (ok : [0] InBounds item n) -> Orders n -> Orders n
@@ -45,7 +47,7 @@ use Orders.*
 load : (n : Int) -> List (Int, Int) -> Maybe (Orders n)
 load n Nil = Just None
 load n ((item, count) :: rest) =
-  case checkBounds item n of
+  case Array.checkBounds item n of
     Nothing -> Nothing
     Just ok ->
       case load n rest of
@@ -57,7 +59,7 @@ prices = #[250; 400; 125]
 
 bill : (table : Array Int) -> List (Int, Int) -> Maybe Int
 bill table lines =
-  case load (arrayLen table) lines of
+  case load (Array.length table) lines of
     Nothing -> Nothing
     Just orders -> Just (total table orders)
 ```
@@ -70,7 +72,7 @@ with its goal `?total`: move into the cell below and press `i` to type,
 then check it with `Space L k`.
 
 ```idyll id=exercise
-total : (prices : Array Int) -> Orders (arrayLen prices) -> Int
+total : (prices : Array Int) -> Orders (Array.length prices) -> Int
 total prices orders = ?total
 ```
 

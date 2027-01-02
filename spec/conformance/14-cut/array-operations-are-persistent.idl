@@ -1,6 +1,8 @@
 -- spec: §14.9.9 arraySet arrayPush arrayConcat
 -- expect: value (#[1; 20; 3], #[1; 2; 3], #[1; 2; 3; 4], #[1; 2; 3; 1; 2; 3]) : (Array Int, Array Int, Array Int, Array Int)
-xs : Array Int
-xs = arrayFromList (1 :: 2 :: 3 :: Nil)
+use Std.Collections.Array as Array
 
-(arraySet xs 1 20, xs, arrayPush xs 4, arrayConcat xs xs)
+xs : Array Int
+xs = Array.fromList (1 :: 2 :: 3 :: Nil)
+
+(Array.replace xs 1 20, xs, Array.push xs 4, Array.append xs xs)

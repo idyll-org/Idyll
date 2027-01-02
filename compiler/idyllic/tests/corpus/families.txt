@@ -2560,7 +2560,7 @@ cell {b} x y = let r = Std.Ref.new x in let a = Std.Ref.get r in let u = Std.Ref
 %%%
 -- w3
 arr : {f : Type -> Type} -> {a : Type} -> (x : [] f a) -> (d : [] f a) -> (Int, f a)
-arr x d = let xs = #[x; d; x] in (arrayLen xs, arrayGetOr d xs 1)
+arr x d = let xs = #[x; d; x] in (Std.Collections.Array.length xs, Std.Collections.Array.getOr d xs 1)
 (arr {\a -> a} {Int} 3 140698833649664, arr {Maybe} {Int} (Just 1) Nothing, arr {\a -> Float} {Int} 1.5 2.5)
 %%%
 -- w5
@@ -2764,7 +2764,7 @@ get True n = n + 1
 get False s = 0
 
 arrs : (b : Bool) -> Int
-arrs b = let xs = #[pick b; pick b] in get b (arrayGetOr (pick b) xs 1) + arrayLen xs
+arrs b = let xs = #[pick b; pick b] in get b (Std.Collections.Array.getOr (pick b) xs 1) + Std.Collections.Array.length xs
 refs : (b : Bool) -> Int ! Mut
 refs b = let r = Std.Ref.new (pick b) in let u = Std.Ref.set r (pick b) in get b (Std.Ref.get r)
 (arrs True, arrs False, refs True, refs False)
@@ -5050,7 +5050,7 @@ get : (b : Bool) -> Of b -> Int
 get True n = n + 1
 get False s = 0
 f : (b : [] Bool) -> Int
-f b = if b then get b (arrayGetOr (pick b) #[pick b; pick b] 1) else arrayLen #[pick b; pick b; pick b]
+f b = if b then get b (Std.Collections.Array.getOr (pick b) #[pick b; pick b] 1) else Std.Collections.Array.length #[pick b; pick b; pick b]
 
 (f True, f False)
 %%%

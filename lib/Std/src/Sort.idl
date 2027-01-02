@@ -11,6 +11,7 @@ use Std.Collections.Vector as V
 use Std.Collections.List as L
 use Std.Num.Int as I
 use Std.Cmp (reversed, comparing)
+use Std.Collections.Array as Array
 
 -- The list in order, as `cmp` compares; equal elements in the order they
 -- were.
@@ -39,7 +40,7 @@ byKey key cmp xs = by (comparing key cmp) xs
 
 @pub
 arrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
-arrayBy cmp = arrayToList >> by cmp >> arrayFromList
+arrayBy cmp = Array.toList >> by cmp >> Array.fromList
 
 @pub
 array : Array Int -> Array Int

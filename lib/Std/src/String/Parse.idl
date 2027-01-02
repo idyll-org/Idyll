@@ -45,6 +45,7 @@ use Std.Collections.Vector as V
 use Std.String as S
 use Std.Bool (not)
 use Std.Num.Bits (Bits, bitAnd, shl)
+use Std.Collections.Array as Array
 
 -- ---------------------------------------------------------------------------
 -- Streams
@@ -135,7 +136,7 @@ instance Stream String where
       Nothing -> Nothing
       Just stop -> Just (stringSlice s off stop, stop)
   takeMatching s f off = let stop = stringWhile s f off in (stringSlice s off stop, stop)
-  tokenToChunk c = charsToString (arrayFromList (c :: Nil))
+  tokenToChunk c = charsToString (Array.fromList (c :: Nil))
   tokensToChunk cs = charsToString (V.toArray cs)
   chunkToTokens s = V.fromArray (stringToChars s)
   chunkLength s = S.charLength s
