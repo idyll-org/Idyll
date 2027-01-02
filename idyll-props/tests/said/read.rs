@@ -78,6 +78,8 @@ const PARSER: &[&str] = &[
     "@derive_macro(D)\ndata T = A",
     "@derive_macro(Debug)\nf : Data -> List Decl",
     "@cfg(unix)\ninfixl 6 <+>",
+    "f n = g n\n  where\n    @pub\n    g k = k",
+    "f n = let @cfg(unix) (a, b) = (n, n) in a",
     "@cfg(unix, windows)\nx = 1",
     "@cfg(os)\nx = 1",
     "@cfg(os = \"beos\")\nx = 1",

@@ -1,0 +1,11 @@
+-- spec: §4.3 §4.5.6 §7.10.7
+-- expect: value 0
+-- divergence: D-4.7 (IdyllBoot)
+f : Int -> Int
+f n =
+  let @terminating
+      down : Int -> Int
+      down k = if k == 0 then 0 else down (k - 1)
+  in down n
+
+f 3

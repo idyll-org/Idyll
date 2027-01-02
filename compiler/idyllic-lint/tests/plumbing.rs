@@ -42,6 +42,17 @@ fn an_allow_above_a_signature_covers_its_equations() {
 }
 
 #[test]
+fn an_allow_above_a_local_definition_covers_its_equations() {
+    let src = "f : Int -> Int\nf n = g n + h n\n  where\n    @allow(\"guards\")\n    g : Int -> Int\n    g k = k\n    h : Int -> Int\n    h k = k\n";
+    let a = allowed(src);
+    assert!(a.allows("guards", src.find("g k").unwrap()));
+    assert!(!a.allows("guards", src.find("h k").unwrap()));
+    assert!(!a.allows("guards", src.find("f n").unwrap()));
+    let src = "f n = let @allow(\"guards\") g k = k in g n\n";
+    assert!(allowed(src).allows("guards", src.find("g k").unwrap()));
+}
+
+#[test]
 fn an_allow_inside_a_module_is_its_declarations() {
     let src = "module M where\n  @allow(\"guards\")\n  f : Int -> Int\n  f n = n\n\n  g : Int -> Int\n  g n = n\n";
     let a = allowed(src);

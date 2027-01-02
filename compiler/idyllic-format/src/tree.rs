@@ -829,9 +829,14 @@ impl Reader {
         Ok(())
     }
 
-    /// An equation, a signature, or the program's expression.
+    /// An equation, a signature, or the program's expression. One in a
+    /// `let` or a `where` has its attributes in it, `@terminating` over its
+    /// signature (a top-level one's are its item's).
     fn line(&mut self) -> Read {
         self.node(Kind::Line, |r| {
+            while r.at(Token::At) && r.nth_lower(1) {
+                r.attr_line()?;
+            }
             r.term()?;
             if r.at(Token::Bang) {
                 r.effects()?;

@@ -1,5 +1,6 @@
 -- spec: §13.2.4
--- expect: reject parse
+-- expect: value 1
+-- divergence: D-4.7 (IdyllBoot)
 f : Int -> Int
 f x = g x
   where
