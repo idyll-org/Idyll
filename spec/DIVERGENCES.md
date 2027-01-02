@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 114 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 10 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 118 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 14 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
