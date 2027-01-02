@@ -299,15 +299,63 @@ pub fn text_of(file: &str) -> Option<&'static str> {
     course().text_of(file)
 }
 
+/// Where a course's notebooks are written: [`Course::folder`], or, in a
+/// test, a folder of its own.
+pub type FolderOf = fn(&Course) -> Option<PathBuf>;
+
 /// Which lesson the notebook at `path` is, if it is one: a lesson's file,
-/// in a folder named for its course (`Learn`, `Practice`).
+/// in its course's folder (see [`lesson_in`]).
 pub fn lesson_at(path: &Path) -> Option<(Which, usize)> {
+    lesson_in(path, Course::folder)
+}
+
+/// Which lesson the notebook at `path` is, if it is one: a lesson's file,
+/// in a folder named for its course (`Learn`, `Practice`). The practice
+/// set's notebooks have names anyone's might (`recursion.lidl`), so one of
+/// its is only in the practice set's own folder, `folder_of` it, when there
+/// is one: a folder of the learner's that happens to be called `Practice`
+/// is theirs.
+pub fn lesson_in(path: &Path, folder_of: FolderOf) -> Option<(Which, usize)> {
     let name = path.file_name()?.to_str()?;
-    let folder = path.parent().and_then(Path::file_name)?;
+    let folder = path.parent()?;
     Which::ALL.into_iter().find_map(|w| {
         let c = w.course();
-        (folder == c.folder_name).then(|| c.lessons.iter().position(|l| l.file == name)).flatten().map(|n| (w, n))
+        let n = c.lessons.iter().position(|l| l.file == name)?;
+        in_course_folder(c, folder, folder_of).then_some((w, n))
     })
+}
+
+/// Which problem's worked solution the notebook at `path` is, if it is
+/// one: its file, in `Solutions/` in its course's folder.
+pub fn walkthrough_at(path: &Path, folder_of: FolderOf) -> Option<(Which, usize)> {
+    let name = path.file_name()?.to_str()?;
+    let solutions = path.parent()?;
+    if solutions.file_name()? != "Solutions" {
+        return None;
+    }
+    let file = format!("Solutions/{name}");
+    Which::ALL.into_iter().find_map(|w| {
+        let c = w.course();
+        let n = c.lessons.iter().position(|l| l.walkthrough == file)?;
+        in_course_folder(c, solutions.parent()?, folder_of).then_some((w, n))
+    })
+}
+
+/// Whether `folder` is `c`'s folder: named for it, and, for the practice
+/// set, the folder itself, when there is one to compare with.
+fn in_course_folder(c: &Course, folder: &Path, folder_of: FolderOf) -> bool {
+    if folder.file_name().is_none_or(|f| f != c.folder_name) {
+        return false;
+    }
+    match (c.which, folder_of(c)) {
+        (Which::Practice, Some(own)) => same_place(folder, &own),
+        _ => true,
+    }
+}
+
+/// Whether two paths name one folder.
+pub fn same_place(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
 /// What a course ships for the notebook at `path`, a file of its in its
@@ -472,9 +520,16 @@ mod tests {
         assert!(p.lessons.iter().all(|l| l.which == Which::Practice));
         // a lesson's notebook is known by its folder
         let first = &p.lessons[0];
-        assert_eq!(lesson_at(Path::new(&format!("/n/Practice/{}", first.file))), Some((Which::Practice, 0)));
-        assert_eq!(lesson_at(Path::new(&format!("/n/Learn/{}", course().lessons[0].file))), Some((Which::Types, 0)));
-        assert_eq!(lesson_at(Path::new(&format!("/n/Elsewhere/{}", first.file))), None);
+        let here: FolderOf = |_| Some(PathBuf::from("/n/Practice"));
+        assert_eq!(lesson_in(Path::new(&format!("/n/Practice/{}", first.file)), here), Some((Which::Practice, 0)));
+        assert_eq!(lesson_in(Path::new(&format!("/n/Learn/{}", course().lessons[0].file)), here), Some((Which::Types, 0)));
+        assert_eq!(lesson_in(Path::new(&format!("/n/Elsewhere/{}", first.file)), here), None);
+        // a folder of the learner's own that is called Practice too is theirs
+        assert_eq!(lesson_in(Path::new(&format!("/code/Practice/{}", first.file)), here), None);
+        // a worked solution knows its problem
+        assert_eq!(walkthrough_at(Path::new(&format!("/n/Practice/{}", first.walkthrough)), here), Some((Which::Practice, 0)));
+        assert_eq!(walkthrough_at(Path::new(&format!("/code/Practice/{}", first.walkthrough)), here), None);
+        assert_eq!(walkthrough_at(Path::new(&format!("/n/Practice/{}", first.file)), here), None);
         // and what it ships, a walkthrough too, by its place in that folder
         assert!(shipped(Path::new(&format!("/n/Practice/{}", first.walkthrough))).is_some());
         assert!(shipped(Path::new(&format!("/n/Practice/{}", first.file))).is_some());

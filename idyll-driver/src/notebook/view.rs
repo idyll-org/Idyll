@@ -201,6 +201,10 @@ pub struct View {
     message: String,
     /// the lesson this notebook is, and its course, if it is one
     lesson: Option<(Which, usize)>,
+    /// the problem whose worked solution this notebook is, if it is one
+    walkthrough_of: Option<(Which, usize)>,
+    /// where a course's notebooks are (see [`learn::FolderOf`])
+    course_folder: learn::FolderOf,
     /// how many of its hints have been shown
     hints_shown: usize,
     /// where the lessons done are kept (see [`learn::mark_done_in`])
@@ -473,6 +477,8 @@ impl View {
             running: None,
             message: String::new(),
             lesson: learn::lesson_at(&notebook_path),
+            walkthrough_of: learn::walkthrough_at(&notebook_path, learn::Course::folder),
+            course_folder: learn::Course::folder,
             hints_shown: 0,
             progress: learn::lesson_at(&notebook_path).and_then(|(w, _)| w.course().progress_file()),
             answer_box: Prompt::default(),
@@ -1692,8 +1698,6 @@ impl View {
         Some(base + text.char_indices().nth(e.cursor()).map_or(text.len(), |(b, _)| b))
     }
 
-    /// Where the editor's cursor is in the file, as a byte, when it is in
-    /// a cell (not prose) and the notebook has the keys.
     /// The link in the prose the cursor is on, if it is on one.
     fn link_at_cursor(&self) -> Option<super::link::Link> {
         if !self.prose_edit || self.focus != Focus::Edit {
@@ -1717,7 +1721,10 @@ impl View {
             return;
         }
         if !doc::taken(&path) {
-            let Some((_, text)) = learn::shipped(&path) else {
+            // (written only into its course's own folder, wherever the link
+            // says it is)
+            let inside = |c: &learn::Course| (self.course_folder)(c).is_some_and(|f| path.starts_with(&f));
+            let Some((_, text)) = learn::shipped(&path).filter(|(c, _)| inside(c)) else {
                 self.message = format!("there is no notebook at {}", path.display());
                 return;
             };
@@ -1730,6 +1737,8 @@ impl View {
         step.open = Some(path);
     }
 
+    /// Where the editor's cursor is in the file, as a byte, when it is in
+    /// a cell (not prose) and the notebook has the keys.
     fn cursor_in_file(&self) -> Option<usize> {
         self.cursor_byte().filter(|_| !self.prose_edit && self.focus == Focus::Edit)
     }
@@ -2139,6 +2148,9 @@ impl View {
     fn menu(&self, prefix: char) -> (&'static str, Vec<(&'static str, &'static str)>) {
         match prefix {
             'c' => ("Space c · cells", vec![("c", "a code cell"), ("e", "an eval cell"), ("s", "a sketch"), ("t", "text"), ("d", "delete the cell"), ("u", "bring back the cell deleted last"), ("k", "keep the last prompt entry"), ("o", "open in $EDITOR")]),
+            'L' if self.lesson.is_none() && self.walkthrough_of.is_some() => {
+                ("Space L · practice", vec![("p", "back to the problem"), ("n", "the next problem"), ("c", "contents")])
+            }
             'L' => {
                 // (a lesson with an exercise has nothing to type in its box)
                 let practice = self.the_lesson().is_some_and(|l| l.which == Which::Practice);
@@ -2155,6 +2167,8 @@ impl View {
                 let mut entries = vec![("r", "run this cell"), ("R", "run every eval cell"), ("i", "this cell at each stage"), ("c", "cells…"), ("g", "goals…"), ("l", "language…")];
                 if self.lesson.is_some() {
                     entries.push(("L", "the lesson…"));
+                } else if self.walkthrough_of.is_some() {
+                    entries.push(("L", "practice…"));
                 }
                 if self.tour.is_some() {
                     entries.push(("T", "the tour…"));
@@ -2442,10 +2456,10 @@ impl View {
         which.course().lessons.get(n)
     }
 
-    /// The course of the lesson this notebook is, or the course on
-    /// dependent types.
+    /// The course of the lesson this notebook is, or of the problem whose
+    /// worked solution it is, or else the course on dependent types.
     fn the_course(&self) -> &'static learn::Course {
-        self.lesson.map_or(Which::Types, |(w, _)| w).course()
+        self.lesson.or(self.walkthrough_of).map_or(Which::Types, |(w, _)| w).course()
     }
 
     /// Check the lesson's exercise.
@@ -2679,6 +2693,19 @@ impl View {
     }
 
     fn lesson_key(&mut self, key: KeyEvent, step: &mut Step) {
+        // a worked solution: on to the next problem, back to its own, or
+        // the contents
+        if let (None, Some((w, n))) = (self.lesson, self.walkthrough_of) {
+            let c = w.course();
+            match key.code {
+                KeyCode::Char('n') if c.lessons.get(n + 1).is_some_and(|l| !l.walkthrough.is_empty()) => self.go_to_lesson_of(c, n + 1, step),
+                KeyCode::Char('n') => self.message = "that was the last problem".into(),
+                KeyCode::Char('p') => self.go_to_lesson_of(c, n, step),
+                KeyCode::Char('c') => step.contents = Some(w),
+                _ => self.message = "this is a worked solution: Space L p goes back to its problem".into(),
+            }
+            return;
+        }
         match key.code {
             KeyCode::Char('k') => self.check_lesson(step),
             KeyCode::Char('a') if self.answered() => self.focus = Focus::Answer,
@@ -7524,6 +7551,7 @@ mod tests {
         let lesson = &learn::practice().lessons[0];
         let text = format!("[Back to it](../{}) or [gone](../nothing.lidl)\n", lesson.file);
         let mut v = View::new(Notebook::new(&practice.join(&lesson.walkthrough), text), None).plain();
+        v.course_folder = |_| Some(std::env::temp_dir().join(format!("idyll-link-{}", std::process::id())).join("Practice"));
         let step = {
             v.key(key('g'));
             v.key(key('d'))
@@ -7561,6 +7589,49 @@ mod tests {
         assert!(!dir.join("more/victim.txt").exists(), "nothing was written through the link");
         assert_eq!(v.notebook.path, dir.join("Collatz.lidl"));
         assert!(dir.join("Collatz.lidl").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_worked_solution_goes_on_to_the_next_problem_and_back_to_its_own() {
+        let p = learn::practice();
+        let mut v = View::new(Notebook::new(Path::new("/nowhere/Practice/Solutions/x.lidl"), "# x\n".to_string()), None).plain();
+        v.walkthrough_of = Some((Which::Practice, 3));
+        let step = v.key(key(' '));
+        assert!(step.open.is_none());
+        let step = {
+            v.key(key('L'));
+            v.key(key('n'))
+        };
+        assert!(step.open.as_ref().is_some_and(|o| o.ends_with(&p.lessons[4].file)), "{:?} {}", step.open, v.message);
+        let step = {
+            v.key(key(' '));
+            v.key(key('L'));
+            v.key(key('p'))
+        };
+        assert!(step.open.as_ref().is_some_and(|o| o.ends_with(&p.lessons[3].file)), "{:?}", step.open);
+        let step = {
+            v.key(key(' '));
+            v.key(key('L'));
+            v.key(key('c'))
+        };
+        assert_eq!(step.contents, Some(Which::Practice));
+    }
+
+    #[test]
+    fn a_link_out_of_the_course_folder_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("idyll-link-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Practice")).expect("a scratch folder");
+        let text = "[far](../elsewhere/deep/Practice/recursion.lidl)\n".to_string();
+        let mut v = View::new(Notebook::new(&dir.join("Practice/Mine.lidl"), text), None).plain();
+        v.course_folder = |_| Some(std::env::temp_dir().join(format!("idyll-link-out-{}", std::process::id())).join("Practice"));
+        let step = {
+            v.key(key('g'));
+            v.key(key('d'))
+        };
+        assert_eq!(step.open, None);
+        assert!(!dir.join("elsewhere").exists(), "no folder made on the way");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

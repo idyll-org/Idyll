@@ -141,7 +141,7 @@ trapped (Std.Collections.List.map (\i -> (i * 7919) % 1000) (Std.Collections.Lis
 
 ## 7. What it costs
 
-- Every bar looking both ways: `n * n` steps, and no memory besides.
+- Every bar looking both ways: `n * n` steps, and no table kept (each bar makes a list of the bars before it, thrown away after).
 - Running maxima: a few walks of `n` steps, and two more lists of `n`.
 - Two pointers: one walk of `n` steps, and five numbers.
 

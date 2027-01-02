@@ -562,13 +562,17 @@ gave. `Space L h` gives hints, each telling more.
 notebook of its own in `Practice/Solutions/`: what is asked, the first idea
 that works and what it costs, where its time goes, the better idea, the
 solution and why it is right, its examples run as `eval` cells, and what it
-costs against the first idea. It links to the lessons on the ideas it uses.
+costs against the first idea. It links to the lessons on the ideas it uses. In it,
+`Space L n` goes on to the next problem, `Space L p` back to its own, and
+`Space L c` to the contents. A notebook is a problem of the set only in the
+set's own `Practice` folder: a folder of yours called `Practice` is yours.
 
 **Links.** A link in a notebook's text, `[hash maps](../hash-maps.lidl)`, is
 drawn underlined, and `g d` (`Space l d`) with the cursor on it opens the
 notebook it names, from the folder of the notebook it is in. A notebook
 of a course that is not written yet, such as a lesson a worked solution
-links to, is written first, as the course ships it. A web address is not
+links to, is written first, as the course ships it. (Only into that course's
+folder: a link elsewhere opens what is there, and writes nothing.) A web address is not
 opened: the line at the bottom says to open it in a browser.
 
 `tests/learn.rs` replays the set as it does the course: every model solution

@@ -487,7 +487,8 @@ impl Start {
     fn hints(&self, width: usize) -> String {
         let deletes = matches!(&self.items[self.selected], Item::Open(path) if deletable(path));
         let keys: Vec<&str> = if let Some(w) = self.contents {
-            vec!["↑↓ choose", if w == Which::Practice { "Enter open the problem" } else { "Enter open the lesson" }, "Esc back", "Ctrl-c leave"]
+            let problem = matches!(self.items.get(self.selected), Some(Item::Lesson(Which::Practice, n)) if !w.course().lessons[*n].walkthrough.is_empty());
+            vec!["↑↓ choose", if problem { "Enter open the problem" } else { "Enter open the lesson" }, "Esc back", "Ctrl-c leave"]
         } else {
             let mut keys = vec![if self.typing { "arrows choose" } else { "h j k l choose" }, "Enter open"];
             if self.selected >= BOXES {
