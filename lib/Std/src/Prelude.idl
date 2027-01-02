@@ -118,7 +118,7 @@
 @pub use Std.Test (Test)
 @pub use Std.Exn (Abort)
 @pub use Std.Log (Log)
-@pub use Std.Ref (Mut, Ref, newRef, getRef, setRef)
+@pub use Std.Ref (Mut, Ref)
 @pub use Std.Thread (
   Thread, Task, Channel, threadSpawn, threadAwait, threadYield, threadCancel, threadCancelled,
   threadDefer, threadTake, threadFail, channelNew, channelSend, channelReceive

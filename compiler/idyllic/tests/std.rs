@@ -1471,9 +1471,9 @@ fn json_trees_are_looked_into() {
 #[test]
 fn cells_are_shared_and_changed() {
     let src = "use Std.Ref (modify, swap, bump, repeatN, getAndModify, modifyAndGet)\nuse Std.Tuple (fst)\n\n\
-               countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = newRef 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  getRef r\n\n\
-               check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = newRef 10 in\n  let s = newRef \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
-               let g = getAndModify s (\\(t : String) -> t ++ \"b\") in\n  let both = (r, r) in\n  let m = modifyAndGet (fst both) (\\(x : Int) -> x * 2) in\n  (countUp 7, old, b, getRef r, getRef s, m)\n\n\
+               countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = Std.Ref.new 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  Std.Ref.get r\n\n\
+               check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = Std.Ref.new 10 in\n  let s = Std.Ref.new \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
+               let g = getAndModify s (\\(t : String) -> t ++ \"b\") in\n  let both = (r, r) in\n  let m = modifyAndGet (fst both) (\\(x : Int) -> x * 2) in\n  (countUp 7, old, b, Std.Ref.get r, Std.Ref.get s, m)\n\n\
                check ()\n";
     assert_eq!(value(src), "(7, 10, 25, 50, \"ab\", 50)");
 }
@@ -1483,13 +1483,13 @@ fn cells_make_a_union_find_and_tie_a_knot() {
     // MiniML's uses: type variables as cells linked as unification goes,
     // and a function that calls itself through a cell it is put in
     let src = "data Ty = TInt | TArrow Ty Ty | TVar (Ref Tv)\n\ndata Tv = Unbound Int | Link Ty\n\nuse Ty.*\nuse Tv.*\n\n\
-               @terminating\nprune : (t : Ty) -> Ty ! Mut\nprune (TVar r) = case getRef r of\n  Link t -> prune t\n  Unbound n -> TVar r\nprune t = t\n\n\
+               @terminating\nprune : (t : Ty) -> Ty ! Mut\nprune (TVar r) = case Std.Ref.get r of\n  Link t -> prune t\n  Unbound n -> TVar r\nprune t = t\n\n\
                @terminating\nshown : (t : Ty) -> String ! Mut\nshown t = case prune t of\n  TInt -> \"Int\"\n  TArrow a b -> \"(\" ++ shown a ++ \" -> \" ++ shown b ++ \")\"\n  \
-               TVar r -> case getRef r of\n    Unbound n -> \"t\" ++ showInt n\n    Link u -> \"?\"\n\n\
-               tied : (n : Int) -> Int ! Mut\ntied n =\n  let cell = newRef {Int -> Int ! Mut} (\\(k : Int) -> 0) in\n  \
-               let f = \\(k : Int) -> if k <= 0 then 0 else k + (getRef cell) (k - 1) in\n  let u = setRef cell f in\n  f n\n\n\
-               check : () -> (String, String, Int) ! Mut\ncheck u =\n  let a = newRef (Unbound 0) in\n  let b = newRef (Unbound 1) in\n  \
-               let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in\n  let x = shown t in\n  let y = setRef a (Link TInt) in\n  let z = setRef b (Link (TVar a)) in\n  (x, shown t, tied 10)\n\n\
+               TVar r -> case Std.Ref.get r of\n    Unbound n -> \"t\" ++ showInt n\n    Link u -> \"?\"\n\n\
+               tied : (n : Int) -> Int ! Mut\ntied n =\n  let cell = Std.Ref.new {Int -> Int ! Mut} (\\(k : Int) -> 0) in\n  \
+               let f = \\(k : Int) -> if k <= 0 then 0 else k + (Std.Ref.get cell) (k - 1) in\n  let u = Std.Ref.set cell f in\n  f n\n\n\
+               check : () -> (String, String, Int) ! Mut\ncheck u =\n  let a = Std.Ref.new (Unbound 0) in\n  let b = Std.Ref.new (Unbound 1) in\n  \
+               let t = TArrow (TVar a) (TArrow (TVar b) (TVar a)) in\n  let x = shown t in\n  let y = Std.Ref.set a (Link TInt) in\n  let z = Std.Ref.set b (Link (TVar a)) in\n  (x, shown t, tied 10)\n\n\
                check ()\n";
     assert_eq!(value(src), "(\"(t0 -> (t1 -> t0))\", \"(Int -> (Int -> Int))\", 55)");
 }
@@ -1498,7 +1498,7 @@ fn cells_make_a_union_find_and_tie_a_knot() {
 fn a_cell_is_seen_in_a_type() {
     // making, reading or writing one is the effect `Mut`: a function that
     // says nothing of it may not
-    let out = pipeline::run("peek : (n : Int) -> Int\npeek n = getRef (newRef n)\n\npeek 1\n", &OPTS);
+    let out = pipeline::run("peek : (n : Int) -> Int\npeek n = Std.Ref.get (Std.Ref.new n)\n\npeek 1\n", &OPTS);
     assert!(out.diagnostics.iter().any(|d| d.message.contains("effect")), "{:#?}", out.diagnostics);
 }
 
@@ -1537,7 +1537,7 @@ fn a_linear_value_is_never_shared() {
     assert_eq!(linear(&format!("{m}f : () -> MArray Int []\nf u = [new 1 0]\n\n1\n")), 1);
     // not given for a type parameter something may use more than once
     assert_eq!(linear(&format!("{m}dup : {{a : Type}} -> (x : [] a) -> (a, a)\ndup x = (x, x)\n\nf : () -> (MArray Int, MArray Int)\nf u = dup (new 2 0)\n\n1\n")), 1);
-    assert_eq!(linear(&format!("{m}f : () -> Ref (MArray Int) ! Mut\nf u = newRef (new 2 0)\n\n1\n")), 1);
+    assert_eq!(linear(&format!("{m}f : () -> Ref (MArray Int) ! Mut\nf u = Std.Ref.new (new 2 0)\n\n1\n")), 1);
     // a data type of the program's own that holds one is linear too, its
     // other fields copied out of it as often as wanted
     let grid = format!("{m}data Grid = Grid (MArray Int) Int\n\nuse Grid.*\n\npoke : (g : Grid) -> Grid\npoke (Grid m n) = Grid (write m 0 n) (n + n)\n\ndone : (g : Grid) -> Array Int\ndone (Grid m n) = freeze m\n\n");
@@ -2325,18 +2325,18 @@ fn evaluation_on_both(src: &str) -> Option<Evaluation> {
 fn a_threads_releases_run_however_it_ends() {
     let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
                 note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
-                note log n = setRef log (getRef log * 10 + n)\n\n\
+                note log n = Std.Ref.set log (Std.Ref.get log * 10 + n)\n\n\
                 spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
                 dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
                 dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
     // in place, newest first, the deferred one before both
     assert_eq!(
-        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        value_on_both(&format!("{uses}let log = Std.Ref.new 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, Std.Ref.get log)")),
         "(3, 321)"
     );
     // a handler that drops the rest of a bracket: released by the one around it
     assert_eq!(
-        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        value_on_both(&format!("{uses}let log = Std.Ref.new 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in Std.Ref.get log")),
         "321"
     );
     // a thread that fails: both, newest first
@@ -3113,7 +3113,7 @@ fn compact_regions_refuse_what_changes_or_runs() {
     };
     refused("Std.Compact.make (\\(x : Int) -> x + 1)", "a function");
     refused("Std.Compact.make (Just (\\(x : Int) -> x))", "a function");
-    refused("f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()", "a Ref");
+    refused("f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (Std.Ref.new 1 :: Nil)\n\nf ()", "a Ref");
     refused("Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)", "a function");
     // through a data type's parameter, and a function of the caller's that
     // answers a `Compact` of what it is given
@@ -3136,7 +3136,7 @@ fn compact_regions_refuse_what_changes_or_runs() {
 fn compact_regions_refuse_a_cell_when_they_copy_it() {
     let out = pipeline::run(
         "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\n\
-         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()\n",
+         f : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()\n",
         &OPTS,
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
@@ -3171,39 +3171,40 @@ fn the_prelude_gives_these_names() {
 }
 
 const PRELUDE: &str = "
-    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff Element
-    Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
-    Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
-    Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
-    appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
-    arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode
-    charFromCode charGe charGt charLe charLt charString charsToString checkBounds conflictSignal copy
-    createDir createDirAll currentDir currentExe currentPid debug display envVar exists exit fail
-    ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen
-    ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div
-    float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
-    float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
-    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv getRef holds int16Add
-    int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
-    int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
-    int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
-    int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
-    intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
-    newRef nextInt nextSeed now otherwise printInt processStatus processStderr processStdout putErr
-    putStr putStrLn rawMode readBytes readDir readExact readKey readLine readToString removeDir
-    removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv setRef showInt sleep
-    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewNow stmRead stmRollback
-    stmWait stmWrite stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf
-    stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
-    tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel threadCancelled threadDefer
-    threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt
-    toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq
-    uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub
-    uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le
-    uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div
-    uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub
-    uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt
-    uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes writeString |>
+    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff
+    Element Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just
+    List Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput
+    Random Ref Rem Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread
+    Time abort appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex
+    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend
+    charCode charFromCode charGe charGt charLe charLt charString charsToString checkBounds
+    conflictSignal copy createDir createDirAll currentDir currentExe currentPid debug display envVar
+    exists exit fail ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure
+    ffiFree ffiOpen ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts
+    float32Add float32Div float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul
+    float32Show float32Sub float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe
+    floatLt floatMul floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv
+    Std.Ref.get holds int16Add int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod
+    int16Mul int16Show int16Sub int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge
+    int32Gt int32Le int32Lt int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div
+    int8Eq int8FromInt int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat
+    int8ToInt intBetween intGe intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt
+    metadata monotonic netResolve Std.Ref.new nextInt nextSeed now otherwise printInt processStatus
+    processStderr processStdout putErr putStr putStrLn rawMode readBytes readDir readExact readKey
+    readLine readToString removeDir removeDirAll removeEnv removeFile rename retrySignal secureBytes
+    setEnv Std.Ref.set showInt sleep spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest
+    stmNew stmNewNow stmRead stmRollback stmWait stmWrite stringByteAt stringByteLength stringCompare
+    stringGe stringGt stringIndexOf stringLe stringLt stringSlice stringToChars tcpAccept tcpClose
+    tcpConnect tcpListen tcpLocalPort tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel
+    threadCancelled threadDefer threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect
+    toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8
+    uint16Add uint16Div uint16Eq uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul
+    uint16Show uint16Sub uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge
+    uint32Gt uint32Le uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt
+    uint64Add uint64Div uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul
+    uint64Show uint64Sub uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge
+    uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes
+    writeString |>
 ";
 
 /// The prelude's natives and operations take what they are given once, so

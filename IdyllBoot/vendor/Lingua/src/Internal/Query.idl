@@ -64,6 +64,7 @@ use Std.Num.Int (max)
 use Std.Json as Json
 use Std.Json (Json)
 use Lingua.Data (Datum, Reflect, toDatum, fromDatum)
+use Std.Ref as Ref
 
 -- What a query reads another with -- one key, or several at once. The handler
 -- that runs a query answers both, and notes what was read.
@@ -194,9 +195,9 @@ newDb compute =
 newBatch : {k v : Type} -> {auto hk : Hash k} -> (k -> Maybe v ! Fetch k v) -> Db k v ! Mut
 newBatch compute =
   Batch (Once {
-    bInputs = newRef kmEmpty,
-    bMemo = newRef kmEmpty,
-    bLog = newRef V.empty,
+    bInputs = Ref.new kmEmpty,
+    bMemo = Ref.new kmEmpty,
+    bLog = Ref.new V.empty,
     bCompute = compute,
     bParallel = False
   })
@@ -252,12 +253,12 @@ set
   -> () ! {Thread, Mut, Div}
 set (Incremental live) key value = setLive live key value
 set (Batch o) key value =
-  let held = getRef o.bInputs
+  let held = Ref.get o.bInputs
   in if (case kmLookup key held of
     Just h -> h == value
     Nothing -> False)
     then ()
-    else let _ = setRef o.bInputs (kmInsert key value held) in setRef o.bMemo kmEmpty
+    else let _ = Ref.set o.bInputs (kmInsert key value held) in Ref.set o.bMemo kmEmpty
 
 setLive
    : {k v : Type}
@@ -322,8 +323,8 @@ getAll (Batch o) keys =
 @pub
 takeLog : {k v : Type} -> Db k v -> Vector k ! {Thread, Mut, Div}
 takeLog (Batch o) =
-  let ran = getRef o.bLog
-      _ = setRef o.bLog V.empty
+  let ran = Ref.get o.bLog
+      _ = Ref.set o.bLog V.empty
   in ran
 takeLog (Incremental live) =
   T.atomically (\(u : ()) ->
@@ -369,10 +370,10 @@ onceGet
   -> k
   -> Result (QueryError k) v ! {Thread, Mut, Div}
 onceGet o stack key =
-  case kmLookup key (getRef o.bInputs) of
+  case kmLookup key (Ref.get o.bInputs) of
     Just x -> Ok x
     Nothing ->
-      case kmLookup key (getRef o.bMemo) of
+      case kmLookup key (Ref.get o.bMemo) of
         Just x -> Ok x
         Nothing ->
           if V.any (\(a : k) -> a == key) stack
@@ -415,8 +416,8 @@ onceAttempt o inner key =
 
 keep : {k v : Type} -> {auto hk : Hash k} -> Once k v -> k -> v -> () ! Mut
 keep o key x =
-  let _ = setRef o.bMemo (kmInsert key x (getRef o.bMemo))
-  in setRef o.bLog (V.pushBack (getRef o.bLog) key)
+  let _ = Ref.set o.bMemo (kmInsert key x (Ref.get o.bMemo))
+  in Ref.set o.bLog (V.pushBack (Ref.get o.bLog) key)
 
 @terminating
 onceSeveral
@@ -460,8 +461,8 @@ onceOnThreads
   -> Vector k
   -> Result (QueryError k) (Vector v) ! {Thread, Mut, Div}
 onceOnThreads o stack keys =
-  let ins = getRef o.bInputs
-      memo = getRef o.bMemo
+  let ins = Ref.get o.bInputs
+      memo = Ref.get o.bMemo
       compute = o.bCompute
       todo = V.filter (\(kk : k) -> not (kmMember kk ins or kmMember kk memo)) (noting V.empty keys)
       tasks = V.map (\(kk : k) -> Thread.spawn (\(u : ()) -> onThread ins compute stack kk)) todo
@@ -485,9 +486,9 @@ onThread
 onThread ins compute stack kk =
   let mine =
         Once {
-          bInputs = newRef ins,
-          bMemo = newRef kmEmpty,
-          bLog = newRef V.empty,
+          bInputs = Ref.new ins,
+          bMemo = Ref.new kmEmpty,
+          bLog = Ref.new V.empty,
           bCompute = compute,
           bParallel = True
         }
@@ -513,9 +514,9 @@ keptOrFailed o acc _ _ = acc
 -- A batch with nothing in it.
 emptied : {k v : Type} -> {auto hk : Hash k} -> Once k v -> () ! Mut
 emptied o =
-  let _ = setRef o.bInputs kmEmpty
-      _ = setRef o.bMemo kmEmpty
-  in setRef o.bLog V.empty
+  let _ = Ref.set o.bInputs kmEmpty
+      _ = Ref.set o.bMemo kmEmpty
+  in Ref.set o.bLog V.empty
 
 -- --- asking ------------------------------------------------------------------
 
@@ -775,13 +776,13 @@ run
   -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
 run db ch key old =
   let inner = Chain (chainId ch) (V.pushBack (chainStack ch) key)
-      reads = newRef V.empty
+      reads = Ref.new V.empty
       attempt = runAttempt db inner reads key
   in case attempt of
     Err e -> failedRun db key e
     Ok Nothing -> failedRun db key (Unset key)
     Ok (Just x) ->
-      let deps = getRef reads in Ok (T.atomically (\(u : ()) -> finishRun db key old x deps))
+      let deps = Ref.get reads in Ok (T.atomically (\(u : ()) -> finishRun db key old x deps))
 
 @terminating
 runAttempt
@@ -800,12 +801,12 @@ runAttempt db inner reads key =
     fetch k2 resume ->
       case refresh db inner k2 of
         Err e -> Err e
-        Ok got -> let _ = setRef reads (noting (getRef reads) (V.singleton k2)) in resume (fst got)
+        Ok got -> let _ = Ref.set reads (noting (Ref.get reads) (V.singleton k2)) in resume (fst got)
     fetchAll ks resume ->
       case several db inner ks of
         Err e -> Err e
         Ok got ->
-          let _ = setRef reads (noting (getRef reads) ks)
+          let _ = Ref.set reads (noting (Ref.get reads) ks)
           in resume (V.map (\(p : (v, Int)) -> fst p) got)
 
 failedRun

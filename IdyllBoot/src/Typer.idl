@@ -52,6 +52,7 @@ use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
 use Std.Bool (not)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- Representations
@@ -203,8 +204,8 @@ newTyper : Tc -> Ctx -> Typer ! Checks
 newTyper t ctx =
   Typer {
     tyTc = t,
-    tyApplied = newRef Nil,
-    tyStuck = newRef Nil,
+    tyApplied = Ref.new Nil,
+    tyStuck = Ref.new Nil,
     tyTop = Scope { sCtx = T.prefix ctx 25, sMatched = Nil }
   }
 
@@ -242,14 +243,14 @@ knownFrom ty lvl ((l, v) :: rest)
 
 allBefore : Int -> Core -> Bool ! Checks
 allBefore lvl c =
-  let all = newRef True
+  let all = Ref.new True
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
             Var i n ->
-              let _ = setRef all (getRef all and (i < d or top + d - i - 1 < lvl)) in Nothing
+              let _ = Ref.set all (Ref.get all and (i < d or top + d - i - 1 < lvl)) in Nothing
             _ -> Nothing)) 0 c
-  in getRef all
+  in Ref.get all
 
 -- What both know.
 @pub
@@ -397,33 +398,33 @@ opsExactly xs ys = False
 
 @pub
 constantTy : Typer -> Int -> Maybe Value ! Checks
-constantTy ty u = M.lookup u (getRef ty.tyTc.constants)
+constantTy ty u = M.lookup u (Ref.get ty.tyTc.constants)
 
 @pub
 ctorInfo : Typer -> Int -> Maybe CtorInfo ! Checks
-ctorInfo ty u = M.lookup u (getRef ty.tyTc.ctors)
+ctorInfo ty u = M.lookup u (Ref.get ty.tyTc.ctors)
 
 @pub
 opInfo : Typer -> Int -> Maybe OpInfo ! Checks
-opInfo ty u = M.lookup u (getRef ty.tyTc.opInfos)
+opInfo ty u = M.lookup u (Ref.get ty.tyTc.opInfos)
 
 @pub
 dataCtors : Typer -> Int -> Maybe (List Int) ! Checks
-dataCtors ty u = M.lookup u (getRef ty.tyTc.datas)
+dataCtors ty u = M.lookup u (Ref.get ty.tyTc.datas)
 
 isData : Typer -> Int -> Bool ! Checks
-isData ty u = M.member u (getRef ty.tyTc.datas)
+isData ty u = M.member u (Ref.get ty.tyTc.datas)
 
 isEffect : Typer -> Int -> Bool ! Checks
-isEffect ty u = M.member u (getRef ty.tyTc.effectInfos)
+isEffect ty u = M.member u (Ref.get ty.tyTc.effectInfos)
 
 isTransparent : Typer -> Int -> Bool ! Checks
-isTransparent ty u = M.member u (getRef ty.tyTc.transparent)
+isTransparent ty u = M.member u (Ref.get ty.tyTc.transparent)
 
 -- The native `u` is, by its name, if it is one.
 @pub
 nativeName : Typer -> Int -> Maybe String ! Checks
-nativeName ty u = M.lookup u (getRef ty.tyTc.natives)
+nativeName ty u = M.lookup u (Ref.get ty.tyTc.natives)
 
 nativeIsType : Typer -> Int -> Bool ! Checks
 nativeIsType ty u =
@@ -446,7 +447,7 @@ gradeConstant ty g = constantOf ty.tyTc (force ty.tyTc g)
 -- (`Checker::unfold_stuck`).
 unfoldStuck : Typer -> Int -> List Elim -> Maybe Value ! Checks
 unfoldStuck ty u sp =
-  case M.lookup u (getRef ty.tyTc.transparent) of
+  case M.lookup u (Ref.get ty.tyTc.transparent) of
     Nothing -> Nothing
     Just (Unfold env arity body onCase)
       | V.lengthL sp < arity -> Nothing
@@ -633,22 +634,22 @@ againAll ty s (r :: rest) = again ty s r :: againAll ty s rest
 stuckAt : Typer -> Value -> TRep ! Checks
 stuckAt ty v =
   let c = quote ty.tyTc top v
-      unknown = newRef False
+      unknown = Ref.new False
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
-            Meta m -> let _ = setRef unknown True in Nothing
-            Core.Error -> let _ = setRef unknown True in Nothing
+            Meta m -> let _ = Ref.set unknown True in Nothing
+            Core.Error -> let _ = Ref.set unknown True in Nothing
             _ -> Nothing)) 0 c
-  in if getRef unknown then Computed else Stuck (indexOrPush ty.tyStuck c)
+  in if Ref.get unknown then Computed else Stuck (indexOrPush ty.tyStuck c)
 
 indexOrPush : Ref (List Core) -> Core -> Int ! Checks
 indexOrPush r c =
-  case findExactly c (getRef r) 0 of
+  case findExactly c (Ref.get r) 0 of
     Just i -> i
     Nothing ->
-      let all = getRef r
-          _ = setRef r (V.snoc all c)
+      let all = Ref.get r
+          _ = Ref.set r (V.snoc all c)
       in V.lengthL all
 
 findExactly : Core -> List Core -> Int -> Maybe Int ! Div
@@ -661,7 +662,7 @@ findExactly c (d :: rest) i
 @pub
 stuckType : Typer -> Int -> Int -> Core ! Checks
 stuckType ty at lvl =
-  case nthOf (getRef ty.tyStuck) at of
+  case nthOf (Ref.get ty.tyStuck) at of
     Just c ->
       C.transform (\(x : Core) (d : Int) ->
         (case x of
@@ -782,21 +783,21 @@ outside ty s inner v0 =
              v =
                (case own of {
                  Nil -> v0; _ -> matchedIn ty (Scope { sCtx = inner.sCtx, sMatched = own }) v0 })
-             moved = newRef False
-             lost = newRef False
+             moved = Ref.new False
+             lost = Ref.new False
              c =
                C.transform (\(x : Core) (d : Int) ->
                  (case x of
                    Var i n
                      | i >= d and lvl + d - i > out ->
                        case isMatchedVar ty out inner.sMatched (lvl + d - i - 1) of
-                         Just l -> let _ = setRef moved True in Just (Var (lvl + d - l - 1) n)
-                         Nothing -> let _ = setRef lost True in Nothing
+                         Just l -> let _ = Ref.set moved True in Just (Var (lvl + d - l - 1) n)
+                         Nothing -> let _ = Ref.set lost True in Nothing
                      | otherwise -> Nothing
                    _ -> Nothing)) 0 (quote ty.tyTc lvl v)
-         in if getRef lost
+         in if Ref.get lost
            then Nothing
-           else if getRef moved then Just (eval ty.tyTc inner.sCtx.env c) else Just v
+           else if Ref.get moved then Just (eval ty.tyTc inner.sCtx.env c) else Just v
 
 ownMatched : Int -> List (Int, Value) -> List (Int, Value)
 ownMatched out Nil = Nil
@@ -823,7 +824,7 @@ repAs ty s v =
   case repByHead ty s v of
     Just r -> r
     Nothing ->
-      (case computed ty s v (newRef Nil) of
+      (case computed ty s v (Ref.new Nil) of
         Just r -> r
         Nothing -> Computed)
 
@@ -884,18 +885,18 @@ computed ty s v0 seen =
         case constantTy ty u of
           Nothing -> Just Computed
           Just kind ->
-            (case recursiveAt ty kind sp (V.lengthL (getRef seen)) 0 Nil Nil of
+            (case recursiveAt ty kind sp (V.lengthL (Ref.get seen)) 0 Nil Nil of
               Nothing -> Just Computed
               Just (at, types)
-                | anySeen u types (getRef seen) -> Nothing
-                | V.lengthL (getRef seen) > 8 -> Just Computed
+                | anySeen u types (Ref.get seen) -> Nothing
+                | V.lengthL (Ref.get seen) > 8 -> Just Computed
                 | otherwise ->
                   case unfoldStuck ty u at of
                     Nothing -> Just Computed
                     Just w ->
-                      let _ = setRef seen (V.snoc (getRef seen) (u, types))
+                      let _ = Ref.set seen (V.snoc (Ref.get seen) (u, types))
                           r = alternatives ty s w seen
-                          _ = setRef seen (dropLast (getRef seen))
+                          _ = Ref.set seen (dropLast (Ref.get seen))
                       in r)
       | otherwise -> Just Computed
     _ -> alternatives ty s v seen
@@ -979,7 +980,7 @@ alikeAll
   -> Maybe TRep ! Checks
 alikeAll ty s Nil env rest seen all = all
 alikeAll ty s (CaseAlt h n vs b :: alts) env rest seen all =
-  let k = V.lengthL (getRef seen)
+  let k = V.lengthL (Ref.get seen)
       env2 = pushFresh env vs (fresh + k * 64 + 32)
       body = force ty.tyTc (applySpine ty.tyTc (eval ty.tyTc env2 b) rest)
       r =
@@ -1047,11 +1048,11 @@ familyArgs ty s l kind lvl sp types =
 -- The `TRep.Of` of the family at `l`, at `types`.
 appliedTo : Typer -> Int -> List TRep -> TRep ! Checks
 appliedTo ty l types =
-  case findApplied l types (getRef ty.tyApplied) 0 of
+  case findApplied l types (Ref.get ty.tyApplied) 0 of
     Just i -> Of i
     Nothing ->
-      let all = getRef ty.tyApplied
-          _ = setRef ty.tyApplied (V.snoc all (l, types))
+      let all = Ref.get ty.tyApplied
+          _ = Ref.set ty.tyApplied (V.snoc all (l, types))
       in Of (V.lengthL all)
 
 findApplied : Int -> List TRep -> List (Int, List TRep) -> Int -> Maybe Int ! Div
@@ -1064,7 +1065,7 @@ findApplied l types ((k, ts) :: rest) i
 @pub
 applied : Typer -> Int -> (Int, List TRep) ! Checks
 applied ty at =
-  case nthOf (getRef ty.tyApplied) at of
+  case nthOf (Ref.get ty.tyApplied) at of
     Just x -> x
     Nothing -> (0, Nil)
 
@@ -1077,22 +1078,22 @@ toldBy ty r =
     Field l i -> l :: Nil
     Of at -> (case applied ty at of (l, args) -> l :: toldByAll ty args)
     Stuck at ->
-      (case nthOf (getRef ty.tyStuck) at of
+      (case nthOf (Ref.get ty.tyStuck) at of
         Just c ->
-          let told = newRef Nil
+          let told = Ref.new Nil
               _ =
                 C.transform (\(x : Core) (d : Int) ->
                   (case x of
                     Var i n ->
                       let _ =
-                            (if i >= d and (if memberInt (top + d - i - 1) (getRef told)
+                            (if i >= d and (if memberInt (top + d - i - 1) (Ref.get told)
                               then False
                               else True)
-                              then setRef told (V.snoc (getRef told) (top + d - i - 1))
+                              then Ref.set told (V.snoc (Ref.get told) (top + d - i - 1))
                               else ())
                       in Nothing
                     _ -> Nothing)) 0 c
-          in getRef told
+          in Ref.get told
         Nothing -> Nil)
     _ -> Nil
 
@@ -1379,7 +1380,7 @@ declareCopy ty u copy at movedTo =
     Just v ->
       let c = quote ty.tyTc at v
           env = movedEnv at 0 movedTo Nil
-      in setRef ty.tyTc.constants (M.insert copy (eval ty.tyTc env c) (getRef ty.tyTc.constants))
+      in Ref.set ty.tyTc.constants (M.insert copy (eval ty.tyTc env c) (Ref.get ty.tyTc.constants))
 
 movedEnv : Int -> Int -> (Int -> Int) -> List Value -> List Value ! Div
 movedEnv at l movedTo acc
@@ -1637,8 +1638,8 @@ walk ty s told wrapped head args =
     Nothing -> Nothing
     Just t ->
       let hu = (case head of { Core.Opaque u x -> u; _ -> 0 - 1 })
-          constructor = hu >= 0 and M.member hu (getRef ty.tyTc.ctors)
-          operation = hu >= 0 and M.member hu (getRef ty.tyTc.opInfos)
+          constructor = hu >= 0 and M.member hu (Ref.get ty.tyTc.ctors)
+          operation = hu >= 0 and M.member hu (Ref.get ty.tyTc.opInfos)
           theirs = (if hu >= 0 then effectParams ty hu else 0)
           held = (if constructor then heldTypes ty hu else Nil)
           st0 =
@@ -1678,7 +1679,7 @@ walk ty s told wrapped head args =
                 (case st.wsMarked of
                   Just m
                     | (if constructor then st.wsOfValue else True) ->
-                      let seen = newRef Nil
+                      let seen = Ref.new Nil
                           both = st.wsOfValue and st.wsOfType
                       in if both or anySpoils ty lvl st.wsDoms st.wsSteady seen or restSpoils ty lvl t2 operation st.wsSteady seen
                         then { out2 | wkSpoiled = Just m, wkBy = Nothing }
@@ -1831,17 +1832,17 @@ keepsLoop ty at lvl =
 steady : Typer -> Scope -> Value -> Bool ! Checks
 steady ty s v =
   let c = quote ty.tyTc top v
-      free = newRef False
+      free = Ref.new False
       base = ty.tyTop.sCtx.lvl
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
             Var i n ->
               let lvl = top + d - i - 1
-                  _ = (if lvl >= base and lvl < s.sCtx.lvl then setRef free True else ())
+                  _ = (if lvl >= base and lvl < s.sCtx.lvl then Ref.set free True else ())
               in Nothing
             _ -> Nothing)) 0 c
-  in if getRef free then False else True
+  in if Ref.get free then False else True
 
 -- Whether something of type `v` (in a context of `lvl`) that mentions
 -- `anyU` has in it what is of it.
@@ -1985,20 +1986,20 @@ arrowRepsLoop ty s t =
 @pub
 variablesIn : Typer -> Value -> List Int ! Checks
 variablesIn ty v =
-  let found = newRef Nil
+  let found = Ref.new Nil
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
             Var i n ->
               let _ =
-                    (if i >= d and (if memberInt (top + d - i - 1) (getRef found)
+                    (if i >= d and (if memberInt (top + d - i - 1) (Ref.get found)
                       then False
                       else True)
-                      then setRef found (V.snoc (getRef found) (top + d - i - 1))
+                      then Ref.set found (V.snoc (Ref.get found) (top + d - i - 1))
                       else ())
               in Nothing
             _ -> Nothing)) 0 (quote ty.tyTc top v)
-  in getRef found
+  in Ref.get found
 
 -- Whether two types are one, as they are written.
 @pub
@@ -2048,13 +2049,13 @@ takesTypeLoop ty k place i =
 -- Whether `anyU` is anywhere in `v`.
 toldAny : Typer -> Int -> Value -> Bool ! Checks
 toldAny ty lvl v =
-  let found = newRef False
+  let found = Ref.new False
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
-            Core.Opaque u n -> let _ = (if u == anyU then setRef found True else ()) in Nothing
+            Core.Opaque u n -> let _ = (if u == anyU then Ref.set found True else ()) in Nothing
             _ -> Nothing)) 0 (quote ty.tyTc lvl v)
-  in getRef found
+  in Ref.get found
 
 -- Whether a value of the data type `data` may have in it, other than as a
 -- field of its own, something its parameter at `place`, a family, makes.
@@ -2067,9 +2068,9 @@ holds ty dataU place seen =
       in (case holdsKind ty kind base place 0 of
         True -> True
         False
-          | anyPair dataU place (getRef seen) -> False
+          | anyPair dataU place (Ref.get seen) -> False
           | otherwise ->
-            let _ = setRef seen (V.snoc (getRef seen) (dataU, place))
+            let _ = Ref.set seen (V.snoc (Ref.get seen) (dataU, place))
             in anyCtorHolds ty base place seen (case dataCtors ty dataU of {
               Just cs -> cs; Nothing -> Nil }))
 
@@ -2361,7 +2362,7 @@ effectParams : Typer -> Int -> Int ! Checks
 effectParams ty op =
   case opInfo ty op of
     Just o ->
-      (case M.lookup o.oiEffect (getRef ty.tyTc.effectInfos) of
+      (case M.lookup o.oiEffect (Ref.get ty.tyTc.effectInfos) of
         Just e -> V.lengthL e.eiKinds
         Nothing -> 0)
     Nothing -> 0
@@ -2375,9 +2376,9 @@ opTypes ty op =
     (Just info, Just oty) ->
       let base = ty.tyTop.sCtx.lvl
           theirs = effectParams ty op
-          told = newRef Nil
+          told = Ref.new Nil
           types = opTypesLoop ty info base theirs told oty 0 Nil
-      in keepTold types (getRef told)
+      in keepTold types (Ref.get told)
     _ -> Nil
 
 opTypesLoop
@@ -2403,7 +2404,7 @@ opTypesLoop ty info base theirs told t i types
                                Var k n ->
                                  let _ =
                                        (if k >= d and k < i + d
-                                         then setRef told (V.snoc (getRef told) (i + d - k - 1))
+                                         then Ref.set told (V.snoc (Ref.get told) (i + d - k - 1))
                                          else ())
                                  in Nothing
                                _ -> Nothing)) 0 (quote ty.tyTc (base + i) dom)
@@ -2844,17 +2845,17 @@ shownData ty s v u =
 shownKey : Typer -> Scope -> Value -> String ! Checks
 shownKey ty s v =
   let quoted = quote ty.tyTc s.sCtx.lvl v
-      met = newRef Nil
-      times = newRef 0
+      met = Ref.new Nil
+      times = Ref.new 0
       _ =
         C.transform (\(c : Core) (d : Int) ->
           (case metaHead c of
             Just m ->
               let _ = metNumber met m
-                  _ = setRef times (getRef times + 1)
+                  _ = Ref.set times (Ref.get times + 1)
               in Just c
             Nothing -> Nothing)) 0 quoted
-      alone = getRef times == 1
+      alone = Ref.get times == 1
   in C.showCore False (C.transform (\(c : Core) (d : Int) ->
     (case metaHead c of
       Just m ->
@@ -2864,11 +2865,11 @@ shownKey ty s v =
 
 metNumber : Ref (List Int) -> Int -> Int ! Checks
 metNumber met m =
-  case indexOfInt m (getRef met) 0 of
+  case indexOfInt m (Ref.get met) 0 of
     Just i -> i
     Nothing ->
-      let all = getRef met
-          _ = setRef met (V.snoc all m)
+      let all = Ref.get met
+          _ = Ref.set met (V.snoc all m)
       in V.lengthL all
 
 indexOfInt : Int -> List Int -> Int -> Maybe Int
@@ -2975,13 +2976,13 @@ allTold (l :: rest) told = told l and allTold rest told
 @pub
 constantsIn : Typer -> Scope -> Value -> List Int ! Checks
 constantsIn ty s v =
-  let found = newRef Nil
+  let found = Ref.new Nil
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case x of
-            Core.Opaque u n -> let _ = setRef found (V.snoc (getRef found) u) in Nothing
+            Core.Opaque u n -> let _ = Ref.set found (V.snoc (Ref.get found) u) in Nothing
             _ -> Nothing)) 0 (quote ty.tyTc s.sCtx.lvl v)
-  in getRef found
+  in Ref.get found
 
 -- The written form of a type: `Nothing` if it has an unsolved
 -- metavariable in it.
@@ -2996,18 +2997,18 @@ typeKey ty s v =
 freshened : Typer -> Scope -> Value -> Value ! Checks
 freshened ty s v =
   let c = quote ty.tyTc s.sCtx.lvl v
-      found = newRef Nil
+      found = Ref.new Nil
       _ =
         C.transform (\(x : Core) (d : Int) ->
           (case metaHead x of
             Just m ->
               let _ =
-                    (if memberInt m (getRef found)
+                    (if memberInt m (Ref.get found)
                       then ()
-                      else setRef found (V.snoc (getRef found) m))
+                      else Ref.set found (V.snoc (Ref.get found) m))
               in Just x
             Nothing -> Nothing)) 0 c
-  in case getRef found of
+  in case Ref.get found of
     Nil -> v
     ms ->
       let freshOnes = freshFor ty s ms
@@ -3086,7 +3087,7 @@ indicesApart ty lvl xs ys = False
 -- Whether two indices can never be one.
 apart : Typer -> Value -> Value -> Bool ! Checks
 apart ty a b =
-  let made = (\(u : Int) -> M.member u (getRef ty.tyTc.ctors) or isData ty u)
+  let made = (\(u : Int) -> M.member u (Ref.get ty.tyTc.ctors) or isData ty u)
   in case (force ty.tyTc a, force ty.tyTc b) of
     (Opaque x n xs, Opaque y m ys)
       | made x and made y -> x != y or apartArgs ty xs ys

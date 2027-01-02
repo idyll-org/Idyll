@@ -1306,7 +1306,7 @@ implements. This section says what each native operation is in Cut.
 | `arraySet` `arrayPush` `arrayPop` `arraySlice` `arrayConcat` | | the primitive of the same name |
 | `arrayFromList`, `arrayToList` | `List a -> Array a`, `Array a -> List a` | a `def` of the program's (`"#arrayFromList"`, `"#arrayToList"`); a list written out is an array literal |
 | `marrayNew` `marrayLen` `marrayGet` `marrayGetOr` `marraySet` `marrayFreeze` `marrayThaw` | `Std.Collections.Mut.Array` | `def`s of the program's over `stNewArray`, `stArrayLen`, `stGetArray`, `stSetArray`, `stFreeze`, `stThaw`; each read and write gives the array back in a pair |
-| `newRef` `getRef` `setRef` | `! Mut` | the primitive of the same name |
+| `new` `get` `set` (`Std.Ref`) | `! Mut` | `newRef`, `getRef`, `setRef` |
 | `stringByteLength` `stringSlice` `stringCompare` `stringIndexOf` `stringToChars` `charsToString` `charCode` `charFromCode` | | the primitive of the same name |
 | `stringByteAt` | `String -> Int -> Int` | a `def` over `stringByteAt`, its `u8` made an `Int` by `toInt` |
 | `stringHash` `charHash` `boolHash` | `.. -> Int` | `hash` |

@@ -612,7 +612,7 @@ fn a_function_with_tighter_grades_fits_inside_a_data_type_too() {
     assert_eq!(plain(src), Vec::<String>::new(), "{src}");
     // but not where the type may be written to: a reference holds what it is
     // given only until something else is put in it
-    let src = format!("{size}r : Ref (Int -> String -> Int) ! Mut\nr = newRef size\n");
+    let src = format!("{size}r : Ref (Int -> String -> Int) ! Mut\nr = Std.Ref.new size\n");
     assert_eq!(plain(&src).len(), 1, "{src}");
     // nor one with looser grades, or more effects
     let src = "twice : Int -> Int\ntwice n = n + n\n\nm : Maybe ((n : [1] Int) -> Int)\nm = Just twice\n";

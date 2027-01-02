@@ -1531,9 +1531,9 @@ halve n
         examples: &[
             ok("counter : () -> Int ! Mut
 counter () =
-  let r = newRef 0
-      _ = setRef r 41
-  in getRef r + 1"),
+  let r = Std.Ref.new 0
+      _ = Std.Ref.set r 41
+  in Std.Ref.get r + 1"),
             ok("counter ()"),
         ],
     },

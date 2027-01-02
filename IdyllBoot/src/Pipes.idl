@@ -27,6 +27,7 @@ use Value as V
 use Link (isPureValue, spineOf, nthL, prune)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- What the rewriting needs to know of the program: the levels of the
 -- prelude's `|>` and `<|`, where it has them; where the top-level
@@ -70,13 +71,13 @@ direct ck program live =
       piBackward = backward,
       piBase = base,
       piLets = letParameters program ck.ckToplevel,
-      piRecs = newRef (recParameters ck.ckRecDefs M.empty),
-      piLocal = newRef (localRecs ck.ckRecDefs M.empty),
-      piCopies = newRef Nil,
-      piCopied = newRef M.empty,
+      piRecs = Ref.new (recParameters ck.ckRecDefs M.empty),
+      piLocal = Ref.new (localRecs ck.ckRecDefs M.empty),
+      piCopies = Ref.new Nil,
+      piCopied = Ref.new M.empty,
       -- (a program lowered twice has the first time's)
-      piNext = newRef (nextUnique ck.ckRecDefs copiesFrom),
-      piCtors = getRef ck.ckTc.ctors
+      piNext = Ref.new (nextUnique ck.ckRecDefs copiesFrom),
+      piCtors = Ref.get ck.ckTc.ctors
     })
 
 -- The recursive definitions are rewritten first, and the program after
@@ -86,7 +87,7 @@ directWith : Checked -> Core -> Map Int Bool -> Pipes -> (Checked, Core, Map Int
 directWith ck0 program0 live p =
   let recs = recsRewritten p live ck0.ckRecDefs
       program = letsRewritten p program0 p.piBase ck0.ckToplevel
-      copies = copiesDeclared p (newTyper ck0.ckTc ck0.ckCtx) (V.reverseL (getRef p.piCopies))
+      copies = copiesDeclared p (newTyper ck0.ckTc ck0.ckCtx) (V.reverseL (Ref.get p.piCopies))
       ck = { ck0 | ckRecDefs = V.appendL recs copies }
   in case prune ck program of (pruned, liveAgain) -> (ck, pruned, liveAgain)
 
@@ -95,7 +96,7 @@ directWith ck0 program0 live p =
 copiesDeclared : Pipes -> Typer -> List (Int, Int, Int) -> List RecDef ! Checks
 copiesDeclared p ty Nil = Nil
 copiesDeclared p ty ((cp, u, level) :: rest) =
-  case M.lookup cp (getRef p.piLocal) of
+  case M.lookup cp (Ref.get p.piLocal) of
     Just d ->
       let _ = declareCopy ty u cp (d.rdLvl - 1) (\(l : Int) -> movedPast level l)
       in d :: copiesDeclared p ty rest
@@ -247,7 +248,7 @@ onlyMakes p f depth top
           Nothing -> False)
 
 takes : Pipes -> Core -> Int -> Int -> Maybe Int ! Checks
-takes p (Opaque u x) depth top = M.lookup u (getRef p.piRecs)
+takes p (Opaque u x) depth top = M.lookup u (Ref.get p.piRecs)
 takes p head depth top =
   case topLevel head depth top of
     Just at -> nthL p.piLets (at - p.piBase)
@@ -300,7 +301,7 @@ undersAll p (c :: rest) level = let c2 = under p c level in c2 :: undersAll p re
 -- `level` where it is defined.
 within : Pipes -> Int -> Int -> Bool ! Checks
 within p u level =
-  case M.lookup u (getRef p.piLocal) of
+  case M.lookup u (Ref.get p.piLocal) of
     Just d -> d.rdLvl > level
     Nothing -> False
 
@@ -309,28 +310,28 @@ within p u level =
 copy : Pipes -> Int -> Int -> Int ! Checks
 copy p u level =
   let k = showInt u ++ "," ++ showInt level
-  in case M.lookup k (getRef p.piCopied) of
+  in case M.lookup k (Ref.get p.piCopied) of
     Just cp -> cp
     Nothing -> copyMade p u level k
 
 copyMade : Pipes -> Int -> Int -> String -> Int ! Checks
 copyMade p u level k =
-  let cp = getRef p.piNext
-      _ = setRef p.piNext (cp + 1)
+  let cp = Ref.get p.piNext
+      _ = Ref.set p.piNext (cp + 1)
       -- (there before what is in it is looked at, as it may call itself)
-      _ = setRef p.piCopied (M.insert k cp (getRef p.piCopied))
-      _ = setRef p.piCopies ((cp, u, level) :: getRef p.piCopies)
-  in case M.lookup u (getRef p.piLocal) of
+      _ = Ref.set p.piCopied (M.insert k cp (Ref.get p.piCopied))
+      _ = Ref.set p.piCopies ((cp, u, level) :: Ref.get p.piCopies)
+  in case M.lookup u (Ref.get p.piLocal) of
     Just d ->
       let _ =
-            (case M.lookup u (getRef p.piRecs) of
-              Just n -> setRef p.piRecs (M.insert cp n (getRef p.piRecs))
+            (case M.lookup u (Ref.get p.piRecs) of
+              Just n -> Ref.set p.piRecs (M.insert cp n (Ref.get p.piRecs))
               Nothing -> ())
           own = d.rdLvl - level
           core = under p (shiftedUnder (ownCore p u d) 1 own) level
           ty = shiftedTy d.rdTy own
           d2 = { d | rdUnique = cp, rdLvl = d.rdLvl + 1, rdCore = core, rdTy = ty }
-          _ = setRef p.piLocal (M.insert cp d2 (getRef p.piLocal))
+          _ = Ref.set p.piLocal (M.insert cp d2 (Ref.get p.piLocal))
       in cp
     Nothing -> cp
 

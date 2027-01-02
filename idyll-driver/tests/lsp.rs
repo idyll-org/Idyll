@@ -1632,7 +1632,7 @@ fn going_to_a_definition_std_gives_lands_where_it_is_declared() {
     let kinds = "\
 use Std.Collections.List as L
 use Std.Collections.Mut.Array as M
-use Std.Ref (Ref, newRef)
+use Std.Ref (Ref, new)
 use Std.Cmp (Ord, compare)
 use Std.Ordering (Ordering)
 use Ordering.*
@@ -1650,7 +1650,7 @@ same : Ordering
 same = Equal
 
 made : Int -> Ref Int ! Mut
-made n = newRef n
+made n = new n
 
 fresh : Int -> M.Array Int
 fresh n = M.marrayNew n 0
@@ -1679,7 +1679,7 @@ lt = intLt 1 2
         ("Kinds.idl", "ordered x y = compare", "compare", "Cmp.idl", "compare"),
         ("Kinds.idl", "same = Equal", "Equal", "Ordering.idl", "data Ordering"),
         ("Kinds.idl", "made : Int -> Ref Int", "Ref", "Ref.idl", "Ref"),
-        ("Kinds.idl", "made n = newRef", "newRef", "Ref.idl", "newRef"),
+        ("Kinds.idl", "made n = new", "new", "Ref.idl", "new :"),
         ("Kinds.idl", "fresh n = M.marrayNew", "marrayNew", "Collections/Mut/Array.idl", "marrayNew"),
         ("Kinds.idl", "good = otherwise and", "otherwise", "Bool.idl", "otherwise"),
         ("Kinds.idl", "good = otherwise and True", "and", "Prelude.idl", "--"),

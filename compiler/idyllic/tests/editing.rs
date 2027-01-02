@@ -265,7 +265,7 @@ fn an_effect_nothing_handles_is_said_in_a_module_of_std() {
     let at = |path: &str| std.modules.iter().position(|m| m.path.join(".") == path).expect("a module of Std");
     let (maybe, bytes) = (at("Maybe"), at("Bytes"));
     std.modules[maybe].text.push_str("\neffect Foo where\n  foo : () -> Int\n\nedited = foo ()\n");
-    std.modules[bytes].text.push_str("\nedited = newRef 0\n");
+    std.modules[bytes].text.push_str("\nedited = Std.Ref.new 0\n");
     let mut memory = Memory::default();
     assert_eq!(said_of(&std, &mut memory, bytes), Vec::<String>::new());
     assert_eq!(said_of(&std, &mut memory, maybe).len(), 1);

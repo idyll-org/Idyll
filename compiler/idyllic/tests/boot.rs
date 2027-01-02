@@ -1038,7 +1038,7 @@ const TYPE_CORNERS: &[&str] = &[
     // a function with tighter grades, or fewer effects, inside a data type
     // that holds what it is given; not inside a reference, nor one that
     // takes it left of an arrow
-    "size : Int -> String -> Int\nsize n s = n\nm : Maybe (Int -> String -> Int)\nm = Just size\np : (String, Int -> String -> Int)\np = (\"size\", size)\nl : List (Int -> String -> Int)\nl = #[size, size]\nquiet : Int -> Int ! Log\nquiet n = n\nq : Maybe (Int -> Int ! {Log, Time})\nq = Just quiet\nr : () -> Ref (Int -> String -> Int) ! Mut\nr u = newRef size\ndata Sink a = Sink (a -> Int)\ns : Sink ((n : [1] Int) -> Int)\ns = Sink (\\(f : (n : [1] Int) -> Int) -> f 1)\nt : Sink (Int -> Int)\nt = s",
+    "size : Int -> String -> Int\nsize n s = n\nm : Maybe (Int -> String -> Int)\nm = Just size\np : (String, Int -> String -> Int)\np = (\"size\", size)\nl : List (Int -> String -> Int)\nl = #[size, size]\nquiet : Int -> Int ! Log\nquiet n = n\nq : Maybe (Int -> Int ! {Log, Time})\nq = Just quiet\nr : () -> Ref (Int -> String -> Int) ! Mut\nr u = Std.Ref.new size\ndata Sink a = Sink (a -> Int)\ns : Sink ((n : [1] Int) -> Int)\ns = Sink (\\(f : (n : [1] Int) -> Int) -> f 1)\nt : Sink (Int -> Int)\nt = s",
     // a pure function passed to an effect-polymorphic one, in a body with
     // effects, where a data type's parameter is matched with its result
     "effect Ask where\n  ask : () -> Int\ndata Box a = Box a\nunbox : {a : Type} -> Box a -> a\nunbox (Box t) = t\ndata T = A | B\nmapMaybe : {a b : Type} -> (f : (a -> b ! e)) -> (m : Maybe a) -> Maybe b ! e\nmapMaybe f Nothing = Nothing\nmapMaybe f (Just x) = Just (f x)\ngiven : Maybe (Box T) -> Maybe (Box T)\ngiven m = m\ndirect : () -> Maybe T ! Ask\ndirect u = mapMaybe unbox (Just (Box T.A))\ncalled : () -> Maybe T ! Ask\ncalled u = mapMaybe unbox (given (Just (Box T.A)))",
@@ -1205,7 +1205,7 @@ const STD_CORNERS: &[&str] = &[
     // used twice, directly and through a let
     "twice : MArray Int -> (Array Int, Array Int)\ntwice m = (freeze m, freeze m)\nlater : () -> (Array Int, Array Int)\nlater u = let m = new 2 0 in (freeze (write m 0 1), freeze m)",
     // given for a type parameter of something that may share it, or not
-    "dup : {a : Type} -> (x : [] a) -> (a, a)\ndup x = (x, x)\nbad1 : () -> (MArray Int, MArray Int)\nbad1 u = dup (new 2 0)\nbad2 : () -> Ref (MArray Int) ! Mut\nbad2 u = newRef (new 2 0)\nok1 : () -> Maybe (MArray Int)\nok1 u = Just (new 1 0)\nok2 : () -> List (MArray Int)\nok2 u = new 1 0 :: new 2 0 :: Nil\nbad3 : (MArray Int, MArray Int)\nbad3 = dup {MArray Int} (new 1 0)",
+    "dup : {a : Type} -> (x : [] a) -> (a, a)\ndup x = (x, x)\nbad1 : () -> (MArray Int, MArray Int)\nbad1 u = dup (new 2 0)\nbad2 : () -> Ref (MArray Int) ! Mut\nbad2 u = Std.Ref.new (new 2 0)\nok1 : () -> Maybe (MArray Int)\nok1 u = Just (new 1 0)\nok2 : () -> List (MArray Int)\nok2 u = new 1 0 :: new 2 0 :: Nil\nbad3 : (MArray Int, MArray Int)\nbad3 = dup {MArray Int} (new 1 0)",
     // a data type holding one, linear itself; matched, its other fields copied
     "data Grid = Grid (MArray Int) Int\nuse Grid.*\npoke : (g : Grid) -> Grid\npoke (Grid m n) = Grid (write m 0 n) (n + n)\ndone : (g : Grid) -> Array Int\ndone (Grid m n) = freeze m\nshared : () -> Array Int\nshared u = let g = poke (Grid (new 2 0) 7) in let h = g in done h\nbad : () -> (Grid, Grid)\nbad u = let g = Grid (new 1 0) 0 in (g, g)\nboth : Grid -> (Array Int, Array Int)\nboth g = case g of\n  Grid m n -> (freeze m, freeze m)\ndone (poke (poke (Grid (new 2 0) 7)))",
     // boxed, to be used more often
@@ -1558,7 +1558,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // w02_just_fun: 1 Uncompactable
     "Std.Compact.make (Just (\\(x : Int) -> x))",
     // w03_ref: 1 Uncompactable
-    "f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()",
+    "f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (Std.Ref.new 1 :: Nil)\n\nf ()",
     // w04_add_fun: 1 Uncompactable
     "Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)",
     // w05_box_caller: 1 Uncompactable
@@ -1568,7 +1568,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // w07_ok_tuple: 0 Uncompactable
     "Std.Compact.get (Std.Compact.make (#[1; 2], \"x\", 'c', 1.5))",
     // w08_sized_generic: 0 Uncompactable
-    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()",
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()",
     // w09_nested_ok: 0 Uncompactable
     "use Std.Compact (Compact, make, get, add, size)\ninner : Compact (List Int)\ninner = make (1 :: Nil)\nouter : Compact (Compact (List Int), String)\nouter = make (inner, \"l\")",
     // w10_rec_data: 1 Uncompactable
@@ -2422,11 +2422,11 @@ const EVAL_CORNERS: &[&str] = &[
     // arrays from lists and back, sliced, set, concatenated
     "(arrayToList (arraySlice (arrayFromList (1 :: 2 :: 3 :: 4 :: Nil)) 1 3), arraySet (arrayFromList (1 :: 2 :: 3 :: Nil)) 0 9, arrayConcat (arrayFromList (1 :: Nil)) (arrayFromList (2 :: 3 :: Nil)), arrayPop (arrayFromList (1 :: 2 :: Nil)), arraySlice (arrayFromList (1 :: 2 :: 3 :: Nil)) 2 1)\n",
     // cells
-    "f : () -> (Int, Int) ! Mut\nf u = let r = newRef 1 in let a = getRef r in let w = setRef r 2 in (a, getRef r)\n\nf ()\n",
+    "f : () -> (Int, Int) ! Mut\nf u = let r = Std.Ref.new 1 in let a = Std.Ref.get r in let w = Std.Ref.set r 2 in (a, Std.Ref.get r)\n\nf ()\n",
     // compact regions: what is shared counted once, what is added again not
     // counted again, and what cannot go in refused
     "data Pt = Pt Int Int\n\nxs : List Pt\nxs = Pt 1 2 :: Pt 3 4 :: Nil\n\nc : Std.Compact.Compact (List Pt, List Pt)\nc = Std.Compact.make (xs, xs)\n\nd : Std.Compact.Compact (List Pt)\nd = Std.Compact.add c (Pt 0 0 :: xs)\n\n(Std.Compact.size c, Std.Compact.size d, Std.Compact.get d)\n",
-    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()\n",
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()\n",
     // a recursive definition, evaluated again where it was defined, and a
     // run that never ends
     "sumTo : Int -> Int ! Div\nsumTo n = if n <= 0 then 0 else n + sumTo (n - 1)\n\nsumTo 100\n",

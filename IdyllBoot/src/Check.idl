@@ -49,6 +49,7 @@ use Packages as P
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- The context every module starts in
@@ -137,35 +138,35 @@ noteFlags t judged ((b, vouched, hinted) :: rest) =
   let u = bindUnique b
       _ =
         (if vouched and u >= 0 and (if T.member u judged then False else True)
-          then setRef t.terminating (M.insert u True (getRef t.terminating))
+          then Ref.set t.terminating (M.insert u True (Ref.get t.terminating))
           else ())
-      _ = (if hinted and u >= 0 then setRef t.hints (M.insert u True (getRef t.hints)) else ())
+      _ = (if hinted and u >= 0 then Ref.set t.hints (M.insert u True (Ref.get t.hints)) else ())
   in noteFlags t judged rest
 
 noteMethods : Tc -> Map Int String -> List (Id, List Int, List (Int, Int, Int)) -> () ! Checks
 noteMethods t names Nil = ()
 noteMethods t names ((x, supers, methods) :: rest) =
-  let _ = setRef t.traits (M.insert (idUnique x) True (getRef t.traits))
+  let _ = Ref.set t.traits (M.insert (idUnique x) True (Ref.get t.traits))
       _ = noteEach t names methods
   in noteMethods t names rest
 
 noteEach : Tc -> Map Int String -> List (Int, Int, Int) -> () ! Checks
 noteEach t names Nil = ()
 noteEach t names ((m, field, n) :: rest) =
-  let _ = setRef t.methodNames (M.insert m (M.getOr "" m names) (getRef t.methodNames))
+  let _ = Ref.set t.methodNames (M.insert m (M.getOr "" m names) (Ref.get t.methodNames))
   in noteEach t names rest
 
 noteMethodTables : Tc -> List (Id, List Int, List (Int, Int, Int)) -> () ! Checks
 noteMethodTables t Nil = ()
 noteMethodTables t ((x, supers, methods) :: rest) =
-  let _ = setRef t.supers (M.insert (idUnique x) supers (getRef t.supers))
+  let _ = Ref.set t.supers (M.insert (idUnique x) supers (Ref.get t.supers))
       _ = noteTriples t (idUnique x) methods
   in noteMethodTables t rest
 
 noteTriples : Tc -> Int -> List (Int, Int, Int) -> () ! Checks
 noteTriples t tr Nil = ()
 noteTriples t tr ((m, field, n) :: rest) =
-  let _ = setRef t.methods (M.insert m (tr, field, n) (getRef t.methods)) in noteTriples t tr rest
+  let _ = Ref.set t.methods (M.insert m (tr, field, n) (Ref.get t.methods)) in noteTriples t tr rest
 
 -- Each hint's name, as a type shows it: one of a module other than the
 -- root under that module's.
@@ -174,7 +175,7 @@ noteHintNames t q Nil = ()
 noteHintNames t q ((b, v, h) :: rest) =
   let _ =
         (if h
-          then setRef t.hintNames (M.insert (bindUnique b) (qualified q (bindId b)) (getRef t.hintNames))
+          then Ref.set t.hintNames (M.insert (bindUnique b) (qualified q (bindId b)) (Ref.get t.hintNames))
           else ())
   in noteHintNames t q rest
 
@@ -213,13 +214,13 @@ declareNatives t ctx ((x, ty) :: rest) types =
                     else (case sig of { Core.Error -> (); _ -> err t "NativeSignature" }))
                 tyv = eval t ctx.env sig
                 ctx2 = declareConstant t ctx (idUnique x) tyv
-                _ = setRef t.natives (M.insert (idUnique x) (idText x) (getRef t.natives))
+                _ = Ref.set t.natives (M.insert (idUnique x) (idText x) (Ref.get t.natives))
                 -- (an array holds its elements, and so mentions them only
                 -- positively: a data type may have itself in one)
                 _ =
                   (if native.nkType
                     then let _ =
-                               setRef t.positiveParams (M.insert (idUnique x) (trues arity) (getRef t.positiveParams))
+                               Ref.set t.positiveParams (M.insert (idUnique x) (trues arity) (Ref.get t.positiveParams))
                          in -- but only an array or a thunk, which are never changed
                          -- in place as seen, hold what they are given as subtyping
                          -- may widen it: a `Ref (() -> Int)` seen as a `Ref (() ->
@@ -481,11 +482,11 @@ checkEntry (Base base ctx00) deps o entry =
       -- (what the prelude gives, by its names: what `List`, `fromInt` and
       -- `Eff` are found by)
       t = { T.copyTc base | prelude = m.mprelude }
-      _ = setRef t.errors Nil
+      _ = Ref.set t.errors Nil
       -- (what this checker names afresh, a local definition's copy, it names
       -- after the program's own uniques, as the Rust checker does)
-      _ = setRef t.nextUnique m.mnext
-      _ = setRef t.mainUnique (case m.mmain of { Just u -> u; Nothing -> 0 - 1 })
+      _ = Ref.set t.nextUnique m.mnext
+      _ = Ref.set t.mainUnique (case m.mmain of { Just u -> u; Nothing -> 0 - 1 })
       _ = T.setMatchPatterns t m.mmatchPatterns
       ctx0 = importPackages t ctx00 deps
   -- (only Std may declare natives: what one is, its type included, is
@@ -502,22 +503,22 @@ checkEntry (Base base ctx00) deps o entry =
           exports = checkExports t ctx m world
           -- what the program uses of its top-level definitions: its
           -- expression's uses, or `main`, used once
-          uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
+          uses = Ref.new (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing })
           -- whether the expression is shown by its `Debug` instance (see
           -- `answerShown`): the entry's, and one shown though it is not the
           -- entry (`mshown`)
-          answerDebug = newRef False
+          answerDebug = Ref.new False
           body =
             (case m.mbody of
               Just body ->
-                let _ = setRef t.linear m.mlinear
-                    mark = V.lengthL (getRef t.recDefs)
+                let _ = Ref.set t.linear m.mlinear
+                    mark = V.lengthL (Ref.get t.recDefs)
                 -- (checked again if a term was put off in it)
                 in (case checkedAgain t (\(x : ()) ->
                   (case infer t ctx body of
                     (c00, ty0, u0) -> let _ = settleDeferred t in (c00, ty0, u0))) of
                   (c00, ty, u) ->
-                    let _ = setRef uses (Just u)
+                    let _ = Ref.set uses (Just u)
                         c0 =
                           (if entry or m.mshown then answerShown t ctx answerDebug c00 ty else c00)
                         c1 = resolve t c0 ctx.lvl
@@ -551,10 +552,10 @@ checkEntry (Base base ctx00) deps o entry =
             (case exports of
               Nil -> ()
               _ ->
-                setRef uses (Just (usedToo (case getRef uses of {
+                Ref.set uses (Just (usedToo (case Ref.get uses of {
                   Just u -> u; Nothing -> uNone }) exports)))
           _ = checkInstances t ctx m.mfirst
-          _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses)
+          _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (Ref.get uses)
           _ = closeDefinition t ctx
           ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False })
           declared = symbolsIn (packageLabel m) m (allBinds o.oGroups)
@@ -564,7 +565,7 @@ checkEntry (Base base ctx00) deps o entry =
             instanceNames t m.mqualifiers (symbolPath declared deps) (allBinds o.oGroups) M.empty
           symbols = renamedInstances instances declared
           compiled =
-            compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (getRef answerDebug) symbols
+            compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (Ref.get answerDebug) symbols
           ahead = t |> T.aheadUses |> V.reverseL |> aheadOf
           toplevel = toplevelOf (plainGroups o.oGroups) wraps
           ck =
@@ -577,8 +578,8 @@ checkEntry (Base base ctx00) deps o entry =
               ckBodyType = (case body of {
                 Just (c, q) -> Just (withoutAround t q); Nothing -> Nothing }),
               ckRanMain = ranMain,
-              ckAnswerDebug = getRef answerDebug,
-              ckRecDefs = recsWithoutAround t (getRef t.recDefs),
+              ckAnswerDebug = Ref.get answerDebug,
+              ckRecDefs = recsWithoutAround t (Ref.get t.recDefs),
               ckToplevel = toplevel,
               ckPure = pureIn ctx toplevel M.empty,
               ckRoots = rootsOf exports M.empty,
@@ -587,7 +588,7 @@ checkEntry (Base base ctx00) deps o entry =
               ckExports = exports,
               ckCompiled = compiled
             }
-      in (case getRef t.unsup of
+      in (case Ref.get t.unsup of
         Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
         Nothing -> (dump t o bodyType instances, ck, ahead))
 
@@ -600,7 +601,7 @@ answerShown : Tc -> Ctx -> Ref Bool -> Core -> Value -> Core ! Checks
 answerShown t ctx shown core ty
   | shownByDebug t ty =
     case debugged t ctx core ty of
-      Just called -> let _ = setRef shown True in called
+      Just called -> let _ = Ref.set shown True in called
       Nothing -> core
   | otherwise = core
 
@@ -610,14 +611,14 @@ shownByDebug : Tc -> Value -> Bool ! Checks
 shownByDebug t ty =
   case force t ty of
     LitTy b -> False
-    V.Value.Opaque u n sp -> noNat t (M.getOr Nil u (getRef t.datas))
+    V.Value.Opaque u n sp -> noNat t (M.getOr Nil u (Ref.get t.datas))
     _ -> True
 
 -- Whether none of these constructors is a natural number's (`ciNat`).
 noNat : Tc -> List Int -> Bool ! Checks
 noNat t Nil = True
 noNat t (c :: rest) =
-  case M.lookup c (getRef t.ctors) of
+  case M.lookup c (Ref.get t.ctors) of
     Just info
       | info.ciNat -> False
       | otherwise -> noNat t rest
@@ -755,7 +756,7 @@ instanceNames t q path ((b, v, h) :: rest) acc =
   let x = bindId b
       named =
         (if idUnique x >= 0 and S.startsWith "#instance@" (idText x)
-          then (case M.lookup (idUnique x) (getRef t.recorded) of
+          then (case M.lookup (idUnique x) (Ref.get t.recorded) of
             Just ty ->
               M.insert (idUnique x) (qualifiedAs q x (instanceName path (withoutAround t ty))) acc
             Nothing -> acc)
@@ -790,7 +791,7 @@ instanceName : (Int -> Maybe String) -> Core -> String ! {Mut, Div}
 instanceName path ty =
   case pastBinders ty 0 of
     (head0, depth) ->
-      let seen = newRef Nil
+      let seen = Ref.new Nil
           -- (what it is for any of is numbered as it comes, whatever it is
           -- called)
           head =
@@ -815,11 +816,11 @@ pastBinders c depth = (c, depth)
 -- Which of those seen `v` is, counting from 0, it seen now if not before.
 numbered : Int -> Ref (List Int) -> Int ! Mut
 numbered v seen =
-  case positionIn v (getRef seen) 0 of
+  case positionIn v (Ref.get seen) 0 of
     Just n -> n
     Nothing ->
-      let before = getRef seen
-          _ = setRef seen (V.appendL before (v :: Nil))
+      let before = Ref.get seen
+          _ = Ref.set seen (V.appendL before (v :: Nil))
       in V.lengthL before
 
 positionIn : Int -> List Int -> Int -> Maybe Int
@@ -1045,7 +1046,7 @@ checkMain t ctx m world =
 dump : Tc -> Ordered -> Maybe Core -> Map Int String -> String ! Checks
 dump t o bodyType instances =
   let lin = o.oModule.mlinear
-      rec = recordedWithoutAround t (M.toList (getRef t.recorded)) M.empty
+      rec = recordedWithoutAround t (M.toList (Ref.get t.recorded)) M.empty
       q = o.oModule.mqualifiers
       datas = dataLines q lin rec o.oModule.mdatas
       binds =
@@ -1053,7 +1054,7 @@ dump t o bodyType instances =
       body =
         (case bodyType of {
           Just ty -> ("body : " ++ C.showCore lin (withoutAround t ty)) :: Nil; Nothing -> Nil })
-      errors = errorLines (getRef t.errors)
+      errors = errorLines (Ref.get t.errors)
       lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors)))
       text = S.join "\n" lines
   in if S.contains C.unsure text then "(unsupported printing)" else text

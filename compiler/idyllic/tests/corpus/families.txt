@@ -2555,7 +2555,7 @@ data Nat = Z | S Nat
 use Nat.*
 
 cell : {b : Nat -> Type} -> (x : [] b Z) -> (y : [] b Z) -> (b Z, b Z) ! Mut
-cell {b} x y = let r = newRef x in let a = getRef r in let u = setRef r y in (a, getRef r)
+cell {b} x y = let r = Std.Ref.new x in let a = Std.Ref.get r in let u = Std.Ref.set r y in (a, Std.Ref.get r)
 (cell {\k -> Float} 1.5 2.5, cell {\k -> String} "a" "b", cell {\k -> Int} 7 140698833649664)
 %%%
 -- w3
@@ -2583,7 +2583,7 @@ get True n = n + 1
 get False s = 0
 
 r : (b : Bool) -> (x : [] Of b) -> Int ! Mut
-r b x = let c = newRef x in get b (getRef c)
+r b x = let c = Std.Ref.new x in get b (Std.Ref.get c)
 r True 41
 %%%
 -- w9
@@ -2766,7 +2766,7 @@ get False s = 0
 arrs : (b : Bool) -> Int
 arrs b = let xs = #[pick b; pick b] in get b (arrayGetOr (pick b) xs 1) + arrayLen xs
 refs : (b : Bool) -> Int ! Mut
-refs b = let r = newRef (pick b) in let u = setRef r (pick b) in get b (getRef r)
+refs b = let r = Std.Ref.new (pick b) in let u = Std.Ref.set r (pick b) in get b (Std.Ref.get r)
 (arrs True, arrs False, refs True, refs False)
 %%%
 -- y3

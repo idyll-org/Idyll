@@ -346,7 +346,7 @@ fn compact_regions_agree_with_glade() {
             .to_string(),
         "let inner = make (Just \"x\") in case get (make (inner, #[1; 2])) of\n  (i, a) -> (get i, a)".to_string(),
         "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = size (make (Box x))\n\n\
-         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()"
+         f : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()"
             .to_string(),
     ];
     let mut failures = Vec::new();

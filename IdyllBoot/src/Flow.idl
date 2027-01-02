@@ -23,6 +23,7 @@ use Value as V
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- What may be somewhere: an object, by where it is written; the
 -- resumption of a clause of this operation, under this handler; a
@@ -86,19 +87,19 @@ flowCheck p =
         Fw {
           fwDefs = defsBy p.pgDefs M.empty,
           fwOps = opsBy p.pgEffects M.empty,
-          fwIds = newRef M.empty,
-          fwCount = newRef 0,
-          fwHas = newRef M.empty,
-          fwTo = newRef M.empty,
-          fwWork = newRef Nil,
-          fwHeld = newRef M.empty,
-          fwObjects = newRef M.empty,
-          fwSites = newRef M.empty,
-          fwCalls = newRef M.empty,
-          fwHandles = newRef M.empty,
+          fwIds = Ref.new M.empty,
+          fwCount = Ref.new 0,
+          fwHas = Ref.new M.empty,
+          fwTo = Ref.new M.empty,
+          fwWork = Ref.new Nil,
+          fwHeld = Ref.new M.empty,
+          fwObjects = Ref.new M.empty,
+          fwSites = Ref.new M.empty,
+          fwCalls = Ref.new M.empty,
+          fwHandles = Ref.new M.empty,
           fwDescs = descsBy p.pgDefs M.empty,
-          fwAt = newRef "",
-          fwHalt = newRef Nothing
+          fwAt = Ref.new "",
+          fwHalt = Ref.new Nothing
         }
       _ = eachDef f p.pgDefs
       _ = eachVal f p.pgVals
@@ -128,7 +129,7 @@ descsOf ((a, d) :: rest) acc = descsOf rest (M.insert a d acc)
 eachDef : Fw -> List Def -> () ! Checks
 eachDef f Nil = ()
 eachDef f (d :: rest) =
-  let _ = setRef f.fwAt (symbolText d.dfSymbol)
+  let _ = Ref.set f.fwAt (symbolText d.dfSymbol)
       _ = binds f d.dfParams
       _ = statement f d.dfBody
   in eachDef f rest
@@ -136,8 +137,8 @@ eachDef f (d :: rest) =
 eachVal : Fw -> List Val -> () ! Checks
 eachVal f Nil = ()
 eachVal f (v :: rest) =
-  let _ = setRef f.fwAt (symbolText v.vlSymbol)
-      _ = setRef f.fwHalt (Just (place f ("l " ++ symbolText v.vlSymbol)))
+  let _ = Ref.set f.fwAt (symbolText v.vlSymbol)
+      _ = Ref.set f.fwHalt (Just (place f ("l " ++ symbolText v.vlSymbol)))
       _ = statement f v.vlBody
   in eachVal f rest
 
@@ -165,29 +166,29 @@ pGives op = "g " ++ symbolText op
 
 place : Fw -> String -> Int ! Checks
 place f key =
-  case M.lookup key (getRef f.fwIds) of
+  case M.lookup key (Ref.get f.fwIds) of
     Just id -> id
     Nothing ->
       let id = fresh f
-          _ = setRef f.fwIds (M.insert key id (getRef f.fwIds))
+          _ = Ref.set f.fwIds (M.insert key id (Ref.get f.fwIds))
       in id
 
 -- Somewhere of its own: what is written in place, what a call gives.
 fresh : Fw -> Int ! Checks
 fresh f =
-  let id = getRef f.fwCount
-      _ = setRef f.fwCount (id + 1)
+  let id = Ref.get f.fwCount
+      _ = Ref.set f.fwCount (id + 1)
   in id
 
 has : Fw -> Int -> Map String Thing ! Checks
-has f at = M.getOr M.empty at (getRef f.fwHas)
+has f at = M.getOr M.empty at (Ref.get f.fwHas)
 
 binds : Fw -> List Bnd -> () ! Checks
 binds f Nil = ()
 binds f (b :: rest) = let _ = hold f b.bnName b.bnRep in binds f rest
 
 hold : Fw -> String -> Rep -> () ! Checks
-hold f x r = setRef f.fwHeld (M.insert x r (getRef f.fwHeld))
+hold f x r = Ref.set f.fwHeld (M.insert x r (Ref.get f.fwHeld))
 
 put : Fw -> Int -> Thing -> () ! Checks
 put f at t =
@@ -195,16 +196,16 @@ put f at t =
       here = has f at
   in if M.member key here
     then ()
-    else let _ = setRef f.fwHas (M.insert at (M.insert key t here) (getRef f.fwHas))
-         in setRef f.fwWork ((at, t) :: getRef f.fwWork)
+    else let _ = Ref.set f.fwHas (M.insert at (M.insert key t here) (Ref.get f.fwHas))
+         in Ref.set f.fwWork ((at, t) :: Ref.get f.fwWork)
 
 goesTo : Fw -> Int -> Int -> Bool -> () ! Checks
 goesTo f from to held =
   let key = showInt to ++ (if held then "+" else "-")
-      out = M.getOr M.empty from (getRef f.fwTo)
+      out = M.getOr M.empty from (Ref.get f.fwTo)
   in if M.member key out
     then ()
-    else let _ = setRef f.fwTo (M.insert from (M.insert key (to, held) out) (getRef f.fwTo))
+    else let _ = Ref.set f.fwTo (M.insert from (M.insert key (to, held) out) (Ref.get f.fwTo))
          in putAll f to held (M.values (has f from))
 
 putAll : Fw -> Int -> Bool -> List Thing -> () ! Checks
@@ -217,7 +218,7 @@ putAll f to held (t :: rest) =
 producer : Fw -> Producer -> (Int, Maybe Rep) ! Checks
 producer f p =
   case p of
-    Producer.Var x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
+    Producer.Var x -> (place f (pVar x), M.lookup x (Ref.get f.fwHeld))
     Producer.Val s -> (place f ("l " ++ symbolText s), Nothing)
     _ ->
       let at = fresh f
@@ -233,8 +234,8 @@ producer f p =
         Tuple args -> let _ = eachTuple f args 0 in (at, Just Ptr)
         Producer.Array args -> let _ = eachStored f args in (at, Just Ptr)
         Cocase ms ->
-          let o = M.size (getRef f.fwObjects)
-              _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects))
+          let o = M.size (Ref.get f.fwObjects)
+              _ = Ref.set f.fwObjects (M.insert o ms (Ref.get f.fwObjects))
               _ = put f at (Object o)
               _ = eachMethod f ms
           in (at, Just Ptr)
@@ -305,7 +306,7 @@ give f from held gives k =
           _ = (if gives then () else put f to (Held held))
       in Nothing
     Halt ->
-      (case getRef f.fwHalt of
+      (case Ref.get f.fwHalt of
         Just to -> let _ = goesTo f from to False in Nothing
         Nothing -> Nothing)
     MuTilde x s ->
@@ -322,18 +323,18 @@ give f from held gives k =
             (case conts of
               k1 :: rest -> give f gives2 Nothing True k1
               Nil -> Nothing)
-          site = M.size (getRef f.fwSites)
+          site = M.size (Ref.get f.fwSites)
           _ =
-            setRef f.fwSites (M.insert site (Site {
-              siAt = getRef f.fwAt,
+            Ref.set f.fwSites (M.insert site (Site {
+              siAt = Ref.get f.fwAt,
               siName = name,
               siRecv = from,
               siArgs = given,
               siGives = gives2,
               siWants = wants
-            }) (getRef f.fwSites))
+            }) (Ref.get f.fwSites))
           _ =
-            setRef f.fwCalls (M.insert from (V.snoc (M.getOr Nil from (getRef f.fwCalls)) site) (getRef f.fwCalls))
+            Ref.set f.fwCalls (M.insert from (V.snoc (M.getOr Nil from (Ref.get f.fwCalls)) site) (Ref.get f.fwCalls))
           _ = calledAll f site (M.values (has f from))
       in Nothing
 
@@ -397,8 +398,8 @@ statement f s =
       in ()
     Handle h ->
       let gives = fresh f
-          handle = M.size (getRef f.fwHandles)
-          _ = setRef f.fwHandles (M.insert handle gives (getRef f.fwHandles))
+          handle = M.size (Ref.get f.fwHandles)
+          _ = Ref.set f.fwHandles (M.insert handle gives (Ref.get f.fwHandles))
           _ = eachClause f h.hdClauses gives handle
       in (case h.hdRet of
         (x, k, body) ->
@@ -458,7 +459,7 @@ clauseParams f op (b :: rest) i =
   in clauseParams f op rest (i + 1)
 
 siteAt : Fw -> Int -> Maybe Site ! Checks
-siteAt f site = M.lookup site (getRef f.fwSites)
+siteAt f site = M.lookup site (Ref.get f.fwSites)
 
 -- The call `site`, of `t`.
 called : Fw -> Int -> Thing -> () ! Checks
@@ -469,7 +470,7 @@ called f site t =
       let args = firstsOf s.siArgs
       in (case t of
         Object o ->
-          (case methodNamed s.siName (M.getOr Nil o (getRef f.fwObjects)) of
+          (case methodNamed s.siName (M.getOr Nil o (Ref.get f.fwObjects)) of
             Nothing -> ()
             Just m ->
               let _ = paramsTo f args m.mtParams
@@ -479,7 +480,7 @@ called f site t =
         Resume op handle ->
           let to = place f (pGives op)
               _ = allTo f args to
-          in (case M.lookup handle (getRef f.fwHandles) of
+          in (case M.lookup handle (Ref.get f.fwHandles) of
             Just h -> goesTo f h s.siGives True
             Nothing -> ())
         _ -> ())
@@ -496,12 +497,12 @@ methodNamed name (m :: rest)
 
 settle : Fw -> () ! Checks
 settle f =
-  case getRef f.fwWork of
+  case Ref.get f.fwWork of
     Nil -> ()
     (at, t) :: rest ->
-      let _ = setRef f.fwWork rest
-          _ = onTo f t (M.values (M.getOr M.empty at (getRef f.fwTo)))
-          _ = calledEach f (M.getOr Nil at (getRef f.fwCalls)) t
+      let _ = Ref.set f.fwWork rest
+          _ = onTo f t (M.values (M.getOr M.empty at (Ref.get f.fwTo)))
+          _ = calledEach f (M.getOr Nil at (Ref.get f.fwCalls)) t
       in settle f
 
 onTo : Fw -> Thing -> List (Int, Bool) -> () ! Checks
@@ -522,7 +523,7 @@ ways f r deep =
       (case M.lookup a f.fwDescs of
         Nothing -> Nothing
         Just d ->
-          (case M.lookup (pVar d) (getRef f.fwIds) of
+          (case M.lookup (pVar d) (Ref.get f.fwIds) of
             Nothing -> Nothing
             Just at ->
               (case waysOf f (M.values (has f at)) deep Nil of
@@ -605,7 +606,7 @@ containsRep r Nil = False
 containsRep r (x :: rest) = repEq r x or containsRep r rest
 
 wrongs : Fw -> List String ! Checks
-wrongs f = getRef f.fwSites |> M.values |> siteWrongs f |> sortStrings
+wrongs f = Ref.get f.fwSites |> M.values |> siteWrongs f |> sortStrings
 
 siteWrongs : Fw -> List Site -> List String ! Checks
 siteWrongs f Nil = Nil
@@ -625,7 +626,7 @@ siteWrong f s =
 objectsCalled : Fw -> String -> List Thing -> List Method ! Checks
 objectsCalled f name Nil = Nil
 objectsCalled f name (Object o :: rest) =
-  (case methodNamed name (M.getOr Nil o (getRef f.fwObjects)) of
+  (case methodNamed name (M.getOr Nil o (Ref.get f.fwObjects)) of
     Just m -> m :: objectsCalled f name rest
     Nothing -> objectsCalled f name rest)
 objectsCalled f name (t :: rest) = objectsCalled f name rest

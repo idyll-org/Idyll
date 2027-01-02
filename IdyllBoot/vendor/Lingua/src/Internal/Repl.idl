@@ -25,6 +25,7 @@ use LineEditor (Editor, Outcome, Bound)
 use Doodle as D
 use Doodle (Buffer, Size, Rect)
 use Fuzzy as F
+use Std.Ref as Ref
 
 -- --- small helpers -------------------------------------------------------------
 
@@ -1014,7 +1015,7 @@ paged title pages
 -- for the next line.
 @pub
 newPending : () -> Ref (Vector String, Maybe String, String) ! Mut
-newPending u = newRef (V.empty, Nothing, "")
+newPending u = Ref.new (V.empty, Nothing, "")
 
 -- The line's editor, of what the compiler says of a text: its tree, where
 -- the parser's errors are, what a kind is called, what the next line opens
@@ -1065,8 +1066,8 @@ highlighted
   -> String ! Prompting e
 highlighted theme paint treeOf name t =
   case paint of
-    Just shown -> shown (getRef theme) t
-    Nothing -> coloured (getRef theme) name (treeOf t)
+    Just shown -> shown (Ref.get theme) t
+    Nothing -> coloured (Ref.get theme) name (treeOf t)
 
 -- What a pane opened from the line ended with, made of the line.
 acted
@@ -1085,7 +1086,7 @@ acted pending make text at =
 
 enteredInstead : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
 enteredInstead pending t =
-  case getRef pending of (first, instead, next) -> setRef pending (first, Just t, next)
+  case Ref.get pending of (first, instead, next) -> Ref.set pending (first, Just t, next)
 
 keyedPane
    : {e : Effect}
@@ -1120,13 +1121,13 @@ paneBindings pending lookOf panes =
 
 broughtFirst : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
 broughtFirst pending entry =
-  case getRef pending of
-    (first, instead, next) -> setRef pending (V.pushBack first entry, instead, next)
+  case Ref.get pending of
+    (first, instead, next) -> Ref.set pending (V.pushBack first entry, instead, next)
 
 -- The text the next entry begins with.
 beginNext : Ref (Vector String, Maybe String, String) -> String -> () ! Mut
 beginNext pending text =
-  case getRef pending of (first, instead, n) -> setRef pending (first, instead, text)
+  case Ref.get pending of (first, instead, n) -> Ref.set pending (first, instead, text)
 
 -- A prompt as it runs: its editor, the cells it keeps, and what it was given.
 record Prompt (d : Type) (e : Effect) = {
@@ -1191,7 +1192,7 @@ runMode
   -> Manner (Prompting e)
   -> Maybe String ! Prompting e
 runMode editorOn theme history eval db commands panes modes status manner =
-  let on = newRef (themeOr theme)
+  let on = Ref.new (themeOr theme)
       pending = newPending ()
       p =
         Prompt {
@@ -1230,20 +1231,20 @@ entered history eval text =
 -- What the line to come begins with, taken from where it waits.
 takeNext : Ref (Vector String, Maybe String, String) -> String ! Mut
 takeNext pending =
-  case getRef pending of (first, instead, n) -> let w = setRef pending (first, instead, "") in n
+  case Ref.get pending of (first, instead, n) -> let w = Ref.set pending (first, instead, "") in n
 
 -- What was entered: a pane that entered text entered it in place of the line.
 takeInstead : Ref (Vector String, Maybe String, String) -> String -> String ! Mut
 takeInstead pending typed =
-  case getRef pending of
-    (first, Just t, n) -> let w = setRef pending (first, Nothing, n) in t
+  case Ref.get pending of
+    (first, Just t, n) -> let w = Ref.set pending (first, Nothing, n) in t
     _ -> typed
 
 -- What the finder's choices on this line bring with them, taken.
 takeFirst : Ref (Vector String, Maybe String, String) -> Vector String ! Mut
 takeFirst pending =
-  case getRef pending of
-    (first, instead, n) -> let w = setRef pending (V.empty, Nothing, n) in first
+  case Ref.get pending of
+    (first, instead, n) -> let w = Ref.set pending (V.empty, Nothing, n) in first
 
 -- `p` is the prompt: its editor, the cells it keeps, and what it was given.
 -- What it hands back when it is left, if anything.
@@ -1343,9 +1344,9 @@ commanded p again text =
                 else if name == "help" and hasName "help" own
                   then let w = say (helpedWith p.pCommands own) in entering p again
                   else if name == "theme" and hasName "theme" own
-                    then case command text (getRef p.pOn) (commandNamesWith p.pCommands own) of
+                    then case command text (Ref.get p.pOn) (commandNamesWith p.pCommands own) of
                       (said, now) ->
-                        let u = setRef p.pOn now
+                        let u = Ref.set p.pOn now
                             w = say said
                         in entering p again
                     else -- No command of the prompt's: the language's to answer, if it
@@ -1434,7 +1435,7 @@ plainHighlight
   -> String ! Prompting e
 plainHighlight theme paint t =
   case paint of
-    Just shown -> if isCommand t then t else shown (getRef theme) t
+    Just shown -> if isCommand t then t else shown (Ref.get theme) t
     Nothing -> t
 
 -- --- what `repl!` writes calls ----------------------------------------------

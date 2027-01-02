@@ -23,6 +23,7 @@ use OrdMap as M
 use OrdMap (Map)
 use Std.Collections.Graph as G
 use Std.Sort (sort)
+use Std.Ref as Ref
 
 -- A set of uniques.
 Uniques : Type
@@ -447,15 +448,15 @@ earlyFirst byPlace edges comps early hints =
     _ ->
       let compOf = componentOf comps 0 M.empty
           byComp = indexed comps
-          done = newRef (M.empty : Map Int Bool)
-          order = newRef (Nil : List Int)
+          done = Ref.new (M.empty : Map Int Bool)
+          order = Ref.new (Nil : List Int)
           isHint = \(i : Int) -> isIn hints (M.lookup i byPlace)
           firsts =
             appendL (filterPlaces (\(i : Int) ->
               if isHint i then False else True) earlies) (filterPlaces isHint earlies)
           _ = emitEach byComp edges compOf done order (compsOf compOf firsts)
           _ = comps |> lengthL |> upTo |> emitEach byComp edges compOf done order
-      in order |> getRef |> reverseL |> compsAt byComp
+      in order |> Ref.get |> reverseL |> compsAt byComp
 
 filterPlaces : (Int -> Bool ! Div) -> List Int -> List Int ! Div
 filterPlaces keep Nil = Nil
@@ -493,11 +494,11 @@ emit
   -> Int
   -> () ! {Mut, Div}
 emit byComp edges compOf done order c
-  | at (getRef done) c False = ()
+  | at (Ref.get done) c False = ()
   | otherwise =
-    let _ = setRef done (M.insert c True (getRef done))
+    let _ = Ref.set done (M.insert c True (Ref.get done))
         _ = emitMembers byComp edges compOf done order (at byComp c Nil)
-    in setRef order (c :: getRef order)
+    in Ref.set order (c :: Ref.get order)
 
 emitMembers
    : Map Int (List Int)
@@ -568,11 +569,11 @@ orderDatas : List HData -> List HData ! {Mut, Div}
 orderDatas ds =
   let index = dataPlaces ds 0 M.empty
       needs = dataNeeds index ds 0 M.empty
-      seen = newRef (M.empty : Map Int Bool)
-      order = newRef (Nil : List Int)
+      seen = Ref.new (M.empty : Map Int Bool)
+      order = Ref.new (Nil : List Int)
       _ = ds |> lengthL |> upTo |> visitDatas needs seen order
       byPlace = indexed ds
-  in order |> getRef |> reverseL |> datasAt byPlace
+  in order |> Ref.get |> reverseL |> datasAt byPlace
 
 dataPlaces : List HData -> Int -> Map Int Int -> Map Int Int
 dataPlaces Nil i acc = acc
@@ -594,11 +595,11 @@ visitDatas
 visitDatas needs seen order Nil = ()
 visitDatas needs seen order (i :: rest) =
   let _ =
-        (if at (getRef seen) i False
+        (if at (Ref.get seen) i False
           then ()
-          else let _ = setRef seen (M.insert i True (getRef seen))
+          else let _ = Ref.set seen (M.insert i True (Ref.get seen))
                    _ = visitDatas needs seen order (at needs i Nil)
-               in setRef order (i :: getRef order))
+               in Ref.set order (i :: Ref.get order))
   in visitDatas needs seen order rest
 
 datasAt : Map Int HData -> List Int -> List HData
@@ -699,7 +700,7 @@ interleave ds gs =
                indexed (appendL (mapL (\(m : Uniques) -> maxPlace groupOf m) mentions) (mapL (\(g
                   : Int) ->
                  2 * g + 1) (upTo ng)))
-             done = newRef (M.empty : Map Int Bool)
+             done = Ref.new (M.empty : Map Int Bool)
              order = kahn n needs places done Nil
              byData = indexed ds
              byGroup = indexed gs
@@ -738,7 +739,7 @@ kahn
 kahn n needs places done acc
   | lengthL acc >= n = reverseL acc
   | otherwise =
-    let d = getRef done
+    let d = Ref.get done
         ready =
           best places (filterPlaces (\(v : Int) ->
             if M.member v d then False else allDone d (at needs v M.empty)) (upTo n))
@@ -748,7 +749,7 @@ kahn n needs places done acc
               (case best places (filterPlaces (\(v : Int) ->
                 if M.member v d then False else True) (upTo n)) of {
                 Just v -> v; Nothing -> 0 }) })
-        _ = setRef done (M.insert next True d)
+        _ = Ref.set done (M.insert next True d)
     in kahn n needs places done (next :: acc)
 
 allDone : Map Int Bool -> Uniques -> Bool

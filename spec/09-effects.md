@@ -616,7 +616,7 @@ any of them instead.
 | `Test` | `fail : String -> ()` |
 | `Abort` | `abort : {a : Type} -> (message : [1] String) -> a` |
 | `Log` | `logAt : Int -> String -> ()` |
-| `Mut` | none a handler can take: the natives `newRef`, `getRef`, `setRef` |
+| `Mut` | none a handler can take: the natives `Std.Ref`'s `new`, `get`, `set` |
 | `Thread` | none a handler can take: the natives of `Std.Thread` and `Std.Stm` |
 | `Div` | none (§9.11) |
 

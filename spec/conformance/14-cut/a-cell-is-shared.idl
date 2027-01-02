@@ -1,9 +1,11 @@
--- spec: §14.9.10 newRef getRef setRef
+-- spec: §14.9.10 Ref.new Ref.get Ref.set
 -- expect: output
 -- | 42
+use Std.Ref as Ref
+
 main : () -> () ! Eff
 main () =
-  let r = newRef 1
+  let r = Ref.new 1
       s = r
-      u = setRef s 41
-  in printInt (getRef r + 1)
+      u = Ref.set s 41
+  in printInt (Ref.get r + 1)

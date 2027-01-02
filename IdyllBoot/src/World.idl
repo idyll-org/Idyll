@@ -19,6 +19,7 @@ use Std.Num.Bits (bitXor, ushr)
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Bool (not)
+use Std.Ref as Ref
 
 -- What an operation is given.
 @pub
@@ -87,30 +88,30 @@ testSeed = 1592597873
 captured : () -> World ! Mut
 captured u =
   World {
-    wOut = newRef Nil,
-    wErr = newRef Nil,
-    wInput = newRef Nil,
-    wSeed = newRef testSeed,
+    wOut = Ref.new Nil,
+    wErr = Ref.new Nil,
+    wInput = Ref.new Nil,
+    wSeed = Ref.new testSeed,
     wArgs = Nil
   }
 
 -- What a captured world printed.
 @pub
 output : World -> String ! {Mut, Div}
-output w = S.concatAll (L.reverse (getRef w.wOut))
+output w = S.concatAll (L.reverse (Ref.get w.wOut))
 
 -- What a captured world printed as errors (standard error).
 @pub
 errors : World -> String ! {Mut, Div}
-errors w = S.concatAll (L.reverse (getRef w.wErr))
+errors w = S.concatAll (L.reverse (Ref.get w.wErr))
 
 printOut : World -> String -> () ! Mut
-printOut w s = setRef w.wOut (s :: getRef w.wOut)
+printOut w s = Ref.set w.wOut (s :: Ref.get w.wOut)
 
 -- (public: a goal reached writes there too)
 @pub
 printError : World -> String -> () ! Mut
-printError w s = setRef w.wErr (s :: getRef w.wErr)
+printError w s = Ref.set w.wErr (s :: Ref.get w.wErr)
 
 -- `Log`'s level names, by rank, padded to one width.
 logLevel : Int -> String
@@ -129,9 +130,9 @@ logLine w level message
 
 readLineOf : World -> Maybe String ! Mut
 readLineOf w =
-  case getRef w.wInput of
+  case Ref.get w.wInput of
     Nil -> Nothing
-    l :: rest -> let _ = setRef w.wInput rest in Just l
+    l :: rest -> let _ = Ref.set w.wInput rest in Just l
 
 -- Exactly `n` bytes of input, or nothing if it ends first (what was read
 -- of it gone): a captured world's lines are its input, each with a newline
@@ -139,8 +140,8 @@ readLineOf w =
 readExactOf : World -> Int -> Maybe String ! {Mut, Div}
 readExactOf w n0 =
   let n = (if n0 < 0 then 0 else n0)
-      all = S.concatAll (L.map (\(l : String) -> l ++ "\n") (getRef w.wInput))
-      _ = setRef w.wInput Nil
+      all = S.concatAll (L.map (\(l : String) -> l ++ "\n") (Ref.get w.wInput))
+      _ = Ref.set w.wInput Nil
       len = stringByteLength all
   in if len < n
     then Nothing
@@ -148,7 +149,7 @@ readExactOf w n0 =
              rl = stringByteLength rest
              _ =
                (if rl > 0 and stringByteAt rest (rl - 1) == 10
-                 then setRef w.wInput (splitLines (stringSlice rest 0 (rl - 1)) 0 0 Nil)
+                 then Ref.set w.wInput (splitLines (stringSlice rest 0 (rl - 1)) 0 0 Nil)
                  else ())
          in Just (stringSlice all 0 n)
 
@@ -163,8 +164,8 @@ splitLines s start i acc
 -- SplitMix64, as the runtimes' `Random` has it.
 nextRandom : World -> Int ! Mut
 nextRandom w =
-  let seed = getRef w.wSeed + (0 - 7046029254386353131)
-      _ = setRef w.wSeed seed
+  let seed = Ref.get w.wSeed + (0 - 7046029254386353131)
+      _ = Ref.set w.wSeed seed
       z1 = bitXor seed (ushr seed 30) * (0 - 4658895280553007687)
       z2 = bitXor z1 (ushr z1 27) * (0 - 7723592293110705685)
   in bitXor z2 (ushr z2 31)

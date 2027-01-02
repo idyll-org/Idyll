@@ -11,6 +11,7 @@ use Std.Path as Path
 use Std.Result as Res
 use Lingua.Internal.Make (Files, Building, Given, Part, makeUnits, units, noOptions, givenOf, unitOut, unitSources, unitImports, appendFile, sandboxed, linkingIn, outName, rounds, sccs, inParts, partSources, partImports, partUnitPaths, encodeReflect, decodeReflect, readFile, writeFile, copyFile, fileExists, isFileAt, isDirAt, listFiles, makeDir, deleteDir, deleteDirAll, moveFile)
 use Lingua.Internal.Make.Given.*
+use Std.Ref as Ref
 
 vec : {a : Type} -> List a -> Vector a
 vec xs = V.fromList xs
@@ -161,7 +162,7 @@ sourcesOf texts =
 namesOfPart : Ref (Vector String) -> Part String String -> Result String String ! Building
 namesOfPart compiled x =
   let names = x |> partSources |> V.map (\(s : (String, String)) -> fst s) |> V.toList |> S.join "+"
-      u = setRef compiled (V.pushBack (getRef compiled) names)
+      u = Ref.set compiled (V.pushBack (Ref.get compiled) names)
   in Ok (names ++ "[" ++ S.join "," (V.toList (V.map (\(ip : (String, String)) ->
     snd ip) (partImports x))) ++ "]")
 
@@ -185,18 +186,18 @@ aPartIsCompiledAgainOnlyIfWhatItWasCompiledFromChanged u =
   let out = "target/lingua-parts-test"
       r = removeDirAll out
       texts = vec #[("a", "use:b one"), ("b", "use:a"), ("c", "use:a"), ("d", "x")]
-      compiled = newRef V.empty
+      compiled = Ref.new V.empty
       first = inTestParts out texts compiled
       a =
-        assertEq (first, getRef compiled) (Ok "d[] | a+b[] | c[a+b[]]", vec #[
+        assertEq (first, Ref.get compiled) (Ok "d[] | a+b[] | c[a+b[]]", vec #[
           "d",
           "a+b",
           "c"
         ]) "each part compiled once, in order, and the unit's interface made of theirs"
-      u1 = setRef compiled V.empty
+      u1 = Ref.set compiled V.empty
       again = inTestParts out texts compiled
-      b = assertEq (again, getRef compiled) (first, V.empty) "nothing compiled when nothing changed"
-      u2 = setRef compiled V.empty
+      b = assertEq (again, Ref.get compiled) (first, V.empty) "nothing compiled when nothing changed"
+      u2 = Ref.set compiled V.empty
       edited =
         inTestParts out (vec #[
           ("a", "use:b two"),
@@ -205,13 +206,13 @@ aPartIsCompiledAgainOnlyIfWhatItWasCompiledFromChanged u =
           ("d", "x")
         ]) compiled
       c =
-        assertEq (getRef compiled) (vec #[
+        assertEq (Ref.get compiled) (vec #[
           "a+b"
         ]) "a text changed, so its part is compiled again; its interface did not change, so what imports it is not"
-      u3 = setRef compiled V.empty
+      u3 = Ref.set compiled V.empty
       regrouped =
         inTestParts out (vec #[("a", "use:b two"), ("b", "y"), ("c", "use:a"), ("d", "x")]) compiled
-  in assertEq (regrouped, getRef compiled) (Ok "b[] | d[] | a[b[]] | c[a[b[]]]", vec #[
+  in assertEq (regrouped, Ref.get compiled) (Ok "b[] | d[] | a[b[]] | c[a[b[]]]", vec #[
     "b",
     "a",
     "c"
@@ -238,7 +239,7 @@ aPartThatFailsBlocksWhatImportsItAndTheUnit u =
 
 pathsOfPart : Ref (Vector String) -> Part String String -> Result String String ! Building
 pathsOfPart seen x =
-  let u = setRef seen (V.pushBack (getRef seen) (x |> partUnitPaths |> V.toList |> S.join ","))
+  let u = Ref.set seen (V.pushBack (Ref.get seen) (x |> partUnitPaths |> V.toList |> S.join ","))
   in Ok (x |> partSources |> V.map (\(s : (String, String)) -> fst s) |> V.toList |> S.join "+")
 
 runPaths
@@ -255,13 +256,13 @@ aPartIsGivenEveryPathOfItsUnitAndCompiledAgainWhenOneIsAdded : () -> () ! Runtim
 aPartIsGivenEveryPathOfItsUnitAndCompiledAgainWhenOneIsAdded u =
   let out = "target/lingua-parts-paths"
       r = removeDirAll out
-      seen = newRef V.empty
+      seen = Ref.new V.empty
       first = runPaths out seen (vec #[("b", "x"), ("a", "x")])
       a =
-        assertEq (getRef seen) (vec #["a,b", "a,b"]) "every path of the unit, sorted, to each part"
-      u1 = setRef seen V.empty
+        assertEq (Ref.get seen) (vec #["a,b", "a,b"]) "every path of the unit, sorted, to each part"
+      u1 = Ref.set seen V.empty
       added = runPaths out seen (vec #[("b", "x"), ("a", "x"), ("c", "x")])
-  in assertEq (V.len (getRef seen)) 3 "a source added: every part is compiled again, since each was given the paths"
+  in assertEq (V.len (Ref.get seen)) 3 "a source added: every part is compiled again, since each was given the paths"
 
 -- The port's own: a build of two units, on threads and in turn. A unit's
 -- interface is its sources' names and its imports', so a change to a text

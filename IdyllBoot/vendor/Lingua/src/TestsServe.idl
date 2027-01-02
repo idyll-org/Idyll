@@ -12,6 +12,7 @@ use Lingua.Span.Span.*
 use Lingua.Diagnostic (Diagnostic, Severity)
 use Lingua.Diagnostic.Diagnostic.*
 use Lingua.Internal.Lsp (Wire, Asked, Docs, serve, told, toldAsSent, request, answerOr, answered, heard, asked, askedText, askedFile, methodsOf, pathOf, invalidParams, methodNotFound, serverNotInitialized, invalidRequest)
+use Std.Ref as Ref
 
 vec : {a : Type} -> List a -> Vector a
 vec xs = V.fromList xs
@@ -247,12 +248,12 @@ keeping : Ref (Vector Int) -> () -> () ! {Wire, Mut}
 keeping kept u =
   serve "test" (vec #["text", "diagnostics", "closed"]) V.empty V.empty V.empty
     (\(file : Int) (uri : String) -> ())
-    (Just (\(file : Int) -> setRef kept (V.filter (\(f : Int) -> f != file) (getRef kept))))
+    (Just (\(file : Int) -> Ref.set kept (V.filter (\(f : Int) -> f != file) (Ref.get kept))))
     (\(file : Int) (t : String) ->
-      if V.elem file (getRef kept) then () else setRef kept (V.pushBack (getRef kept) file))
+      if V.elem file (Ref.get kept) then () else Ref.set kept (V.pushBack (Ref.get kept) file))
     (\(file : Int) ->
       V.map (\(f : Int) ->
-        Diagnostic Severity.Error "kept" (Span 0 1) V.empty V.empty) (getRef kept))
+        Diagnostic Severity.Error "kept" (Span 0 1) V.empty V.empty) (Ref.get kept))
     (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
       answerOr Nothing (\(v : ()) -> Nothing))
     (\(a : Asked) -> False)
@@ -265,7 +266,7 @@ aClosedFileTheLanguageForgetsHasTheRestLookedAtAgain u =
           opening "file:///a" "x",
           opening "file:///b" "y",
           notice "textDocument/didClose" (about "file:///a")
-        ]) (keeping (newRef V.empty))
+        ]) (keeping (Ref.new V.empty))
       _ = assertEq (publishedOf "file:///a" said) (vec #[1, 2, 0]) "the closed file, cleared"
   in assertEq (publishedOf "file:///b" said) (vec #[2, 1]) "and the other, looked at without it"
 
@@ -284,7 +285,7 @@ aNotificationTheLanguageHearsHasEveryOpenFileLookedAtAgain u =
 
 seenOwn : Ref (Vector String) -> Vector (String, () -> Asked -> Json ! Mut)
 seenOwn seen =
-  vec #[("test/seen", \(db : ()) (a : Asked) -> J.jString (S.join ", " (V.toList (getRef seen))))]
+  vec #[("test/seen", \(db : ()) (a : Asked) -> J.jString (S.join ", " (V.toList (Ref.get seen))))]
 
 -- A server told where each file is when it is opened: it answers what it was
 -- told, in order, with each text it was given after.
@@ -292,9 +293,9 @@ located : Ref (Vector String) -> () -> () ! {Wire, Mut}
 located seen u =
   serve "test" (vec #["text", "opened"]) (methodsOf (seenOwn seen)) V.empty V.empty
     (\(file : Int) (uri : String) ->
-      setRef seen (V.pushBack (getRef seen) "${file} at ${pathOf uri}"))
+      Ref.set seen (V.pushBack (Ref.get seen) "${file} at ${pathOf uri}"))
     Nothing
-    (\(file : Int) (t : String) -> setRef seen (V.pushBack (getRef seen) "${file} is ${t}"))
+    (\(file : Int) (t : String) -> Ref.set seen (V.pushBack (Ref.get seen) "${file} is ${t}"))
     (\(file : Int) -> V.empty)
     (\(docs : Docs) (method : String) (file : Int) (t : String) (offset : Int) (params : Json) ->
       answerOr Nothing (\(v : ()) ->
@@ -318,5 +319,5 @@ aServerIsToldWhereAFileIsBeforeItsText u =
           opening "file:///w/a.idl" "one",
           change,
           request 1 "test/seen" (about "file:///w/a.idl")
-        ]) (located (newRef V.empty))
+        ]) (located (Ref.new V.empty))
   in assertEq (M.andThen resultOf (V.last said)) (Just (J.jString "1 at /w/a.idl, 1 is one, 1 is two")) "where, once, when it is opened; its text then, and at each edit"

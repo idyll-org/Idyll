@@ -271,7 +271,7 @@ arguments they have been given after their erased ones (`Value::Op`,
 `Value::Native`, `lib.rs:115, 120`). A `cocase`'s methods are terms, closed
 by the substitutions that brought them there: nothing in them is computed
 until a destructor observes them (§12.4.4). A store location is a cell
-(`newRef`) or a thunk (`delay`, `fix`); its contents are in the store.
+(`Ref.new`) or a thunk (`delay`, `fix`); its contents are in the store.
 `#[v̄]` is an array, persistent: the natives that change one give a new one
 (§12.6). A resumption holds a captured evaluation context (§12.3.4).
 

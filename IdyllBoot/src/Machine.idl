@@ -49,6 +49,7 @@ use Std.Collections.List as Li
 use Std.Collections.Array as A
 use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)
 use Std.Hash (hash)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- Values and environments
@@ -101,7 +102,7 @@ data Val
   -- operation up to and including its handler: frames to put back, the
   -- handler first
   | Resumption (List Frame)
-  -- a mutable cell (`newRef`), which may be shared
+  -- a mutable cell (`Ref.new`), which may be shared
   | Cell (Ref Val)
   -- a value in a compact region, and the region (`Std.Compact`): its
   -- number, the value, the region
@@ -255,19 +256,19 @@ programOf : Checked -> Prog ! {Mut, Div}
 programOf ck =
   let t = ck.ckTc
       ty = newTyper t ck.ckCtx
-      natives = M.toList (getRef t.natives)
+      natives = M.toList (Ref.get t.natives)
       codatas = M.toList (T.codatasOf t)
-      datas = M.toList (getRef t.datas)
+      datas = M.toList (Ref.get t.datas)
       types = natives |> typeNatives |> keysOf codatas |> keysOf datas
   in Prog {
     pgRecs = recsOf ck.ckRecDefs M.empty,
-    pgCtors = getRef t.ctors,
-    pgOps = getRef t.opInfos,
+    pgCtors = Ref.get t.ctors,
+    pgOps = Ref.get t.opInfos,
     pgNatives = nativesOf ty natives M.empty,
     pgTypes = Li.foldl (\(m : Map Int Bool) (u : Int) -> M.insert u True m) M.empty types,
     pgSolutions = ck.ckSolutions,
     pgDtors = dtorsOf (M.toList (T.dtorsOf t)) M.empty,
-    pgNext = newRef 0
+    pgNext = Ref.new 0
   }
 
 keysOf : {v : Type} -> List (Int, v) -> List Int -> List Int
@@ -315,8 +316,8 @@ isTypeNative name =
 -- A number no value has had.
 fresh : Prog -> Int ! Mut
 fresh p =
-  let n = getRef p.pgNext
-      _ = setRef p.pgNext (n + 1)
+  let n = Ref.get p.pgNext
+      _ = Ref.set p.pgNext (n + 1)
   in n
 
 -- A copy of `v` made anew (`idyll-eval`'s `v.as_ref().clone()`): what
@@ -842,7 +843,7 @@ otherNative p n args -- threads, channels and transactions are Glade's and Silo'
   | n == "processStdout" = processPart p 1 args
   | n == "processStderr" = processPart p 2 args
   | S.startsWith "compact" n or n == "getCompact" = compactNative p n args
-  | n == "newRef" or n == "getRef" or n == "setRef" = refNative p n args
+  | n == "new" or n == "get" or n == "set" = refNative p n args
   | S.startsWith "array" n = arrayNative p n args
   | S.startsWith "marray" n = marrayNative p n args
   | otherwise = textNative p n args
@@ -860,7 +861,7 @@ compactNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
 compactNative p n args =
   case (n, args) of
     ("compact", v :: Nil) ->
-      let region = newRef (Region { rgSeen = M.empty, rgSlots = 0 })
+      let region = Ref.new (Region { rgSeen = M.empty, rgSlots = 0 })
       in (case compactInto region v of
         Nothing -> Ok (Compact (fresh p) v region)
         Just e -> Err e)
@@ -871,17 +872,17 @@ compactNative p n args =
         Nothing -> Ok (Compact (fresh p) v region)
         Just e -> Err e)
     ("compactAdd", args) -> stuckIn "compactAdd is given something that is not a compact"
-    ("compactSize", Compact k inner region :: Nil) -> Ok (Val.Int ((getRef region).rgSlots * 8))
+    ("compactSize", Compact k inner region :: Nil) -> Ok (Val.Int ((Ref.get region).rgSlots * 8))
     _ -> stuckIn "compactSize is given something that is not a compact"
 
 refNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}
 refNative p n args =
   case (n, args) of
-    ("newRef", v :: Nil) -> Ok (Cell (newRef v))
-    ("getRef", Cell c :: Nil) -> Ok (anew p (getRef c))
-    ("getRef", args) -> stuckIn "getRef is given something that is not a cell"
-    ("setRef", Cell c :: v :: Nil) -> let _ = setRef c v in Ok Unit
-    _ -> stuckIn "setRef is given something that is not a cell"
+    ("new", v :: Nil) -> Ok (Cell (Ref.new v))
+    ("get", Cell c :: Nil) -> Ok (anew p (Ref.get c))
+    ("get", args) -> stuckIn "Ref.get is given something that is not a cell"
+    ("set", Cell c :: v :: Nil) -> let _ = Ref.set c v in Ok Unit
+    _ -> stuckIn "Ref.set is given something that is not a cell"
 
 -- The `n`th argument (there always is one: a native is given all it
 -- takes).
@@ -1424,11 +1425,11 @@ refused what =
 -- leaves the region as it was.
 compactInto : Ref Region -> Val -> Maybe EvalError ! {Mut, Div}
 compactInto region v =
-  let r = getRef region
+  let r = Ref.get region
   in case counted r.rgSeen M.empty 0 (v :: Nil) of
     Ok (new, slots) ->
       let _ =
-            setRef region (Region {
+            Ref.set region (Region {
               rgSeen = M.foldr (\(k : Int) (b : Bool) (m : Map Int Bool) ->
                 M.insert k b m) r.rgSeen new,
               rgSlots = r.rgSlots + slots

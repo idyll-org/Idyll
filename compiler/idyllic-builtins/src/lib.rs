@@ -593,9 +593,9 @@ impl Native {
             Native::MArrayFreeze => "marrayFreeze",
             Native::MArrayThaw => "marrayThaw",
             Native::Ref => "Ref",
-            Native::NewRef => "newRef",
-            Native::GetRef => "getRef",
-            Native::SetRef => "setRef",
+            Native::NewRef => "new",
+            Native::GetRef => "get",
+            Native::SetRef => "set",
             Native::StringByteLength => "stringByteLength",
             Native::StringByteAt => "stringByteAt",
             Native::StringSlice => "stringSlice",
@@ -726,6 +726,10 @@ impl Native {
         match self {
             Native::ArrayAt => "arrayGet",
             Native::StmNewNow => "stmNew",
+            // a cell's, `Std.Ref`'s `new`, `get` and `set`
+            Native::NewRef => "newRef",
+            Native::GetRef => "getRef",
+            Native::SetRef => "setRef",
             Native::ThreadFail => "abort",
             n => n.name(),
         }

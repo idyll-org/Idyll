@@ -42,6 +42,7 @@ use Value as V
 use OrdMap as M
 use OrdMap (Map)
 use Std.Bool (not)
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- The definitions that need not count
@@ -53,8 +54,8 @@ use Std.Bool (not)
 recognised : Checked -> Map Int Bool -> Map Int (Int, Fast) ! Checks
 recognised ck live =
   let defs = nonLocal ck.ckRecDefs M.empty
-      plus = newRef M.empty
-      ctors = getRef ck.ckTc.ctors
+      plus = Ref.new M.empty
+      ctors = Ref.get ck.ckTc.ctors
       us = liveOnes (M.keys defs) live
   in recognisedFrom ck defs ctors plus us M.empty
 
@@ -110,10 +111,10 @@ natOf ctors c =
 -- itself).
 addition : Map Int RecDef -> Map Int CtorInfo -> Ref (Map Int Bool) -> Int -> Bool ! Checks
 addition defs ctors known u =
-  case M.lookup u (getRef known) of
+  case M.lookup u (Ref.get known) of
     Just k -> k
     Nothing ->
-      let _ = setRef known (M.insert u False (getRef known))
+      let _ = Ref.set known (M.insert u False (Ref.get known))
           yes =
             (case M.lookup u defs of
               Nothing -> False
@@ -124,7 +125,7 @@ addition defs ctors known u =
                     let no = (\(x : Int) -> False)
                         asked = Asked { askNat = natOf ctors, askPlus = no, askIntAdd = no }
                     in isAddition u arity body asked))
-          _ = setRef known (M.insert u yes (getRef known))
+          _ = Ref.set known (M.insert u yes (Ref.get known))
       in yes
 
 -- A definition's parameters, if each is a natural number that is there at
@@ -176,8 +177,8 @@ counted p zeros succs fast fresh =
             Rw {
               rwZeros = textSet zeros M.empty,
               rwSuccs = textSet succs M.empty,
-              rwFresh = newRef fresh,
-              rwZero = newRef Nothing,
+              rwFresh = Ref.new fresh,
+              rwZero = Ref.new Nothing,
               rwPackage = (case p.pgEntry of { Just e -> e.symPackage; Nothing -> "" })
             }
           -- the definitions that need not count, each with its base beside
@@ -186,7 +187,7 @@ counted p zeros succs fast fresh =
           defs = defBodies r defs0
           vals0 = valBodies r p.pgVals
           vals =
-            (case getRef r.rwZero of
+            (case Ref.get r.rwZero of
               Just z0 ->
                 let z = name r "z"
                 in -- (computed first: anything may use it)
@@ -276,17 +277,17 @@ firstOf (x :: rest) = Just x
 
 name : Rw -> String -> String ! {Mut, Div}
 name r hint =
-  let n = getRef r.rwFresh + 1
-      _ = setRef r.rwFresh n
+  let n = Ref.get r.rwFresh + 1
+      _ = Ref.set r.rwFresh n
   in hint ++ "_" ++ showInt n
 
 zero : Rw -> Producer ! Checks
 zero r =
-  case getRef r.rwZero of
+  case Ref.get r.rwZero of
     Just s -> Producer.Val s
     Nothing ->
       let s = idyll r.rwPackage "#nat.zero"
-          _ = setRef r.rwZero (Just s)
+          _ = Ref.set r.rwZero (Just s)
       in Producer.Val s
 
 prim : String -> List Producer -> Bnd -> Statement -> Statement
@@ -385,7 +386,7 @@ madeFirst Nil s = s
 madeFirst ((x, n) :: rest) s = madeFirst rest (prim "add" (n :: Producer.Int 1 :: Nil) (ptr x) s)
 
 madeRef : () -> Ref (List (String, Producer)) ! {Mut, Div}
-madeRef u = newRef Nil
+madeRef u = Ref.new Nil
 
 statement : Rw -> Statement -> Statement ! Checks
 statement r s =
@@ -403,7 +404,7 @@ statement r s =
             in Handle { h | hdClauses = clauses, hdRet = ret, hdBody = body, hdCont = consumer r h.hdCont }
           Perform op ps c -> let ps2 = producers r ps made in Perform op ps2 (consumer r c)
           Error e -> Error e)
-  in madeFirst (getRef made) out
+  in madeFirst (Ref.get made) out
 
 producers : Rw -> List Producer -> Ref (List (String, Producer)) -> List Producer ! Checks
 producers r Nil made = Nil
@@ -420,7 +421,7 @@ producer r p made =
       | isSucc r c ->
         let n = producer r q made
             x = name r "s"
-            _ = setRef made ((x, n) :: getRef made)
+            _ = Ref.set made ((x, n) :: Ref.get made)
         in Var x
     Con c ps -> Con c (producers r ps made)
     Tuple ps -> Tuple (producers r ps made)
@@ -446,7 +447,7 @@ consumer r c =
       let made = madeRef ()
           ps2 = producers r ps made
           cs2 = consumers r cs
-      in (case getRef made of
+      in (case Ref.get made of
         Nil -> Consumer.Method m ps2 cs2
         ms ->
           let o = name r "o"
