@@ -37,27 +37,6 @@ Runtime : Effect
 TVar : (a : [1] Type) -> Type
 Task : (a : [1] Type) -> Type
 args : (u : [1] ()) -> List String ! Process
-arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen a xs)) -> a
-arrayConcat : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
-arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
-arrayGet : {a : Type} -> Array a -> Int -> a ! Abort
-arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
-arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen a xs))
-arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
-arrayPop : {a : Type} -> (xs : [0..1] Array a) -> Array a
-arrayPush : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
-arraySet : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
-arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
-arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
-charCode : (c : [1] Char) -> Int
-charFromCode : (code : [1] Int) -> Char
-charGe : (x : Char) -> (y : Char) -> Bool
-charGt : (x : Char) -> (y : Char) -> Bool
-charLe : (x : Char) -> (y : Char) -> Bool
-charLt : (x : Char) -> (y : Char) -> Bool
-charString : (c : Char) -> String
-charsToString : (cs : [0..1] Array Char) -> String
-checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
 constructor Add.Add : {a : Type} -> (+ : [1] (_ : [1] a) -> (_ : [1] a) -> a) -> Add a
 constructor Debug.Debug : {a : Type} -> (debug : [1] (x : a) -> String) -> Debug a
 constructor Display.Display : {a : Type} -> (display : [1] (x : a) -> String) -> Display a
@@ -103,10 +82,6 @@ effect Thread : Effect
 effect Time : Effect
 envVar : (name : [1] String) -> (value : [1] String) -> EnvVar
 eprintln : {a : Type} -> Display a => a -> () ! Console
-ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
-ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
-ffiAnswerText : (answer : [1] FfiAnswer) -> String
-ffiArg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
 float32Add : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
 float32Div : (_ : [1] Float32) -> (_ : [1] Float32) -> Float32
 float32Eq : (x : Float32) -> (y : Float32) -> Bool
@@ -255,21 +230,8 @@ operation writeString : String -> String -> Result String () ! Fs
 otherwise : Bool
 print : {a : Type} -> Display a => a -> () ! Console
 println : {a : Type} -> Display a => a -> () ! Console
-processStatus : (output : [1] ProcessOutput) -> Int
-processStderr : (output : [1] ProcessOutput) -> String
-processStdout : (output : [1] ProcessOutput) -> String
 readDir : String -> Result String (List String) ! Fs
 showInt : Int -> String
-stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
-stringByteLength : (s : [0..1] String) -> Int
-stringCompare : (a : [0..1] String) -> (b : [0..1] String) -> Int
-stringGe : (x : String) -> (y : String) -> Bool
-stringGt : (x : String) -> (y : String) -> Bool
-stringIndexOf : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
-stringLe : (x : String) -> (y : String) -> Bool
-stringLt : (x : String) -> (y : String) -> Bool
-stringSlice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
-stringToChars : (s : [0..1] String) -> Array Char
 toFloat : {a : Type} -> {auto self : Integer a} -> (_ : [1] a) -> Float
 toFloat32 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float32
 toFloat64 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float
@@ -405,10 +367,9 @@ xor : (_ : [1] Bool) -> (_ : [1] Bool) -> Bool
 
 # Std.Bytes
 append : {a : Type} -> (_ : [1] Array a) -> (_ : [1] Array a) -> Array a
-bytesFromHex : (s : [0..1] String) -> Maybe (Array UInt8)
-bytesToHex : (b : [0..1] Array UInt8) -> String
-bytesToString : (b : [0..1] Array UInt8) -> String
 empty : Array UInt8
+fromHex : (s : [0..1] String) -> Maybe (Array UInt8)
+fromString : (s : [0..1] String) -> Array UInt8
 get : {a : Type} -> Array a -> Int -> Maybe a
 getOr : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] Array a) -> (_ : [1] Int) -> a
 getU16BE : Array UInt8 -> Int -> UInt16
@@ -429,16 +390,19 @@ setU32LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int
 setU64BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
 setU64LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
 slice : {a : Type} -> (_ : [0..1] Array a) -> (_ : [1] Int) -> (_ : [1] Int) -> Array a
-stringToBytes : (s : [0..1] String) -> Array UInt8
+toHex : (b : [0..1] Array UInt8) -> String
+toString : (b : [0..1] Array UInt8) -> String
 
 # Std.Char
-code : (_ : [1] Char) -> Int
+code : (c : [1] Char) -> Int
 compare : Char -> Char -> Ordering
 digitToInt : Char -> Maybe Int
 equal : Char -> Char -> Bool
-fromCode : (_ : [1] Int) -> Char
+fromCode : (code : [1] Int) -> Char
 fromCodeSafe : Int -> Maybe Char
 fromHexDigit : Int -> Maybe Char
+greaterOrEqual : (_ : [1] Char) -> (_ : [1] Char) -> Bool
+greaterThan : (_ : [1] Char) -> (_ : [1] Char) -> Bool
 hexDigitToInt : Char -> Maybe Int
 isAlpha : Char -> Bool
 isAlphaNum : Char -> Bool
@@ -450,6 +414,8 @@ isLower : Char -> Bool
 isScalar : Int -> Bool
 isSpace : Char -> Bool
 isUpper : Char -> Bool
+lessOrEqual : (_ : [1] Char) -> (_ : [1] Char) -> Bool
+lessThan : (_ : [1] Char) -> (_ : [1] Char) -> Bool
 show : Char -> String
 toLower : Char -> Char
 toString : (_ : [0..1] Char) -> String
@@ -515,8 +481,20 @@ type Ord : (a : Type) -> Type
 # Std.Collections.Array
 all : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> Array a -> Bool ! e
 any : {e : Effect} -> {a : Type} -> (a -> Bool ! e) -> Array a -> Bool ! e
-append : {a : Type} -> (_ : [1] Array a) -> (_ : [1] Array a) -> Array a
+append : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen a xs)) -> a
+arrayConcat : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
+arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
+arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
+arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
+arrayPop : {a : Type} -> (xs : [0..1] Array a) -> Array a
+arrayPush : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
+arraySet : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
+arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
+arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
 at : {a : Type} -> (xs : [0..1] Array a) -> (_ : [1] Index (arrayLen a xs)) -> a
+atProved : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (ok : [0] InBounds i (arrayLen a xs)) -> a
+checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
 checkIndex : {a : Type} -> (xs : [0..1] Array a) -> Int -> Maybe (Index (arrayLen a xs))
 concat : {a : Type} -> Array (Array a) -> Array a
 constructor Index.Index : {n : Int} -> (i : [1] Int) -> (ok : [0] InBounds i n) -> Index n
@@ -530,32 +508,36 @@ first : {a : Type} -> Array a -> Maybe a
 foldl : {e : Effect} -> {a : Type} -> {b : Type} -> (b -> a -> b ! e) -> b -> Array a -> b ! e
 foldr : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b -> b ! e) -> b -> Array a -> b ! e
 forEach : {e : Effect} -> {a : Type} -> (a -> () ! e) -> Array a -> () ! e
-fromList : {a : Type} -> (_ : [1] List a) -> Array a
+fromList : {a : Type} -> (items : [1] List a) -> Array a
 get : {a : Type} -> Array a -> Int -> Maybe a
-getOr : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] Array a) -> (_ : [1] Int) -> a
+getOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
+getOrAbort : {a : Type} -> Array a -> Int -> a ! Abort
+inBounds : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen a xs))
 inRange : {a : Type} -> Array a -> Int -> Bool
 indexInt : {n : Int} -> (_ : [1] Index n) -> Int
 indices : {a : Type} -> (xs : Array a) -> List (Index (arrayLen a xs))
 isEmpty : {a : Type} -> Array a -> Bool
 last : {a : Type} -> Array a -> Maybe a
-length : {a : Type} -> (_ : [0..1] Array a) -> Int
+length : {a : Type} -> (xs : [0..1] Array a) -> Int
 map : {e : Effect} -> {a : Type} -> {b : Type} -> (a -> b ! e) -> Array a -> Array b ! e
 pop : {a : Type} -> Array a -> Array a
 product : Array Int -> Int
-push : {a : Type} -> (_ : [1] Array a) -> (_ : [1] a) -> Array a
+push : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
 range : Int -> Int -> Array Int
 rangeInclusive : Int -> Int -> Array Int
+replace : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
 replicate : {a : Type} -> Int -> a -> Array a
 reverse : {a : Type} -> Array a -> Array a
 set : {a : Type} -> Array a -> Int -> (_ : [0..1] a) -> Array a
 singleton : {a : Type} -> (_ : [1] a) -> Array a
 size : {a : Type} -> Array a -> Nat
-slice : {a : Type} -> (_ : [0..1] Array a) -> (_ : [1] Int) -> (_ : [1] Int) -> Array a
+slice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
 sum : Array Int -> Int
 take : {a : Type} -> (_ : [0..1] Array a) -> (_ : [1] Int) -> Array a
-toList : {a : Type} -> (_ : [1] Array a) -> List a
+toList : {a : Type} -> (xs : [1] Array a) -> List a
 type Index : (n : Int) -> Type
 update : {e : Effect} -> {a : Type} -> Array a -> Int -> (_ : [0..1] a -> a ! e) -> Array a ! e
+withoutLast : {a : Type} -> (xs : [0..1] Array a) -> Array a
 zip : {a : Type} -> {b : Type} -> Array a -> Array b -> Array (a, b)
 zipWith : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Array c ! e
 
@@ -1192,6 +1174,10 @@ address : (_ : [1] Ptr) -> Int
 addressOf : (_ : [1] Function) -> Ptr
 alignOf : CType -> Int
 alloc : (_ : [1] Int) -> Ptr ! Process
+answerFloat : (answer : [1] FfiAnswer) -> Float
+answerInt : (answer : [1] FfiAnswer) -> Int
+answerText : (answer : [1] FfiAnswer) -> String
+arg : (kind : [1] Int) -> (whole : [1] Int) -> (real : [1] Float) -> (text : [1] String) -> FfiArg
 callFloat : (_ : [1] Function) -> List Arg -> Result String Float ! Process
 callFloat32 : (_ : [1] Function) -> List Arg -> Result String Float ! Process
 callInt : (_ : [1] Function) -> List Arg -> Result String Int ! Process
@@ -2005,6 +1991,9 @@ runCommand : (c : [1] Command) -> Result String Output ! Process
 runCommandInherit : (c : [1] Command) -> Result String Int ! Process
 runInherit : String -> List String -> Result String Int ! Process
 runOk : String -> List String -> Result String String ! Process
+status : (output : [1] ProcessOutput) -> Int
+stderr : (output : [1] ProcessOutput) -> String
+stdout : (output : [1] ProcessOutput) -> String
 succeeded : Output -> Bool
 type Command : Type
 type Output : Type
@@ -2143,11 +2132,13 @@ toVec : {e : Effect} -> {a : Type} -> (_ : [1] () -> () ! {Yield a | e}) -> Vect
 
 # Std.String
 byteAt : String -> Int -> Maybe Int
-byteLength : (_ : [0..1] String) -> Int
+byteLength : (s : [0..1] String) -> Int
+byteOrStop : (s : [0..1] String) -> (i : [1] Int) -> Int
 charAt : String -> Int -> Maybe Char
 charLength : (_ : [0..1] String) -> Int
 chars : (_ : [0..1] String) -> List Char
 compare : String -> String -> Ordering
+compareBytes : (a : [0..1] String) -> (b : [0..1] String) -> Int
 concat : (_ : [1] String) -> (_ : [1] String) -> String
 concatAll : (_ : [1] List String) -> String
 contains : String -> String -> Bool
@@ -2155,6 +2146,7 @@ drop : String -> (_ : [1] Int) -> String
 endsWith : String -> String -> Bool
 equal : String -> String -> Bool
 fromBool : (_ : [1] Bool) -> String
+fromCharArray : (cs : [0..1] Array Char) -> String
 fromChars : (_ : [0..1] List Char) -> String
 fromInt : Int -> String
 fromList : {e : Effect} -> {a : Type} -> (a -> String ! e) -> List a -> String ! e
@@ -2175,10 +2167,12 @@ parens : (_ : [1] String) -> String
 quote : (_ : [1] String) -> String
 repeat : String -> Int -> String
 replicate : (_ : [1] Nat) -> String -> String
-slice : (_ : [0..1] String) -> (_ : [1] Int) -> (_ : [1] Int) -> String
+search : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
+slice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
 split : String -> String -> List String
 startsWith : String -> String -> Bool
 take : (_ : [0..1] String) -> (_ : [1] Int) -> String
+toCharArray : (s : [0..1] String) -> Array Char
 toInt : String -> Maybe Int
 toLower : String -> String
 toUpper : String -> String

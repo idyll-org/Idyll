@@ -48,7 +48,6 @@
 -- `alloc` answers `null`.
 
 use Std.Collections.List as L
-use Std.Bytes (stringToBytes)
 use Std.Collections.Array as Array
 use Std.Bytes as Bytes
 
