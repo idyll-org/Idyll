@@ -1236,7 +1236,7 @@ impl TypeError {
                 .label(here, format!("{name} is {ty}: {why}"))
                 .help("an @export takes and gives numbers, Bool, Char or (), with at most the effects the runtime handles: f : Int -> Int32 ! Process"),
             TypeErrorKind::NoTestRunner => Diagnostic::error("nothing to run the tests with")
-                .help("idyll test runs them with Std.Test's testWanted, testsBegin, testAt and testsEnd"),
+                .help("idyll test runs them with Std.Test's wanted, begin, at and end"),
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
                 .label(here, format!("main is {ty}"))
                 .help("main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"),

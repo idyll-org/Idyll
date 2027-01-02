@@ -4,8 +4,8 @@
 -- come with the standard library, and are handled by ordinary functions.
 
 use Std.Console (printLines)
-use Std.Tuple (fst)
-use Std.State (State, get, put, runState)
+use Std.State (State, get, put)
+use Std.State as State
 use Std.Exn (Exn, throw, toResult)
 use Std.Yield (Yield, yield, collect)
 use Logging (collatz, kept, quiet, printed)
@@ -50,7 +50,7 @@ main () =
       u4 =
         putStrLn ("From 27, the log thrown away: " ++ showInt (quiet (\() ->
           collatz 27)) ++ " steps")
-      u5 = printLines (fst (runState 1 (\() -> numbered #["apples", "pears", "plums"])))
+      u5 = printLines (State.eval 1 (\() -> numbered #["apples", "pears", "plums"]))
       u6 =
         printLines #[
           "mean of 1 2 3 4: " ++ showResult (toResult (\() -> mean #[1, 2, 3, 4])),

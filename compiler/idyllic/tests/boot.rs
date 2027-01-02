@@ -1529,7 +1529,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // its records, built, read and updated, and matched
     "use Std.Bench (BenchConfig)\ncfg : BenchConfig\ncfg = BenchConfig { warmupNanos = 1, sampleNanos = 2, samples = 3 }\nn : Int\nn = cfg.samples + cfg.warmupNanos\nm : BenchConfig\nm = { cfg | samples = 4 }\nk : BenchConfig -> Int\nk (BenchConfig { samples = s }) = s",
     // its effects: performed, handled by its handlers and by hand, and left unhandled
-    "use Std.State (State, get, put, modify, runState)\nuse Std.Exn (Exn, throw)\ncounter : () -> Int ! State Int\ncounter u = let _ = modify (\\x -> x + 1) in get ()\nrun : (Int, Int)\nrun = runState 0 counter\nby : Int\nby = handle counter () with\n  return x -> x\n  get u k -> k 5\n  put s k -> k ()\nfails : Int -> Int ! Exn String\nfails n = if n < 0 then throw \"negative\" else n\nloose : Int\nloose = fails 3\ncounter ()",
+    "use Std.State (State, get, put, modify)\nuse Std.State as State\nuse Std.Exn (Exn, throw)\ncounter : () -> Int ! State Int\ncounter u = let _ = modify (\\x -> x + 1) in get ()\nrun : (Int, Int)\nrun = State.run 0 counter\nby : Int\nby = handle counter () with\n  return x -> x\n  get u k -> k 5\n  put s k -> k ()\nfails : Int -> Int ! Exn String\nfails n = if n < 0 then throw \"negative\" else n\nloose : Int\nloose = fails 3\ncounter ()",
     // its sequences: a `@seq` type's literal and pattern, and a `Sequence` instance's
     "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Collections.Vec (Vec, head)\nuse Std.Collections.Vector (Vector)\nthree : Vec (S (S (S Z))) Int\nthree = #[1, 2, 3]\nfirst : Int\nfirst = head three\nsecond : Vec (S (S Z)) Int -> Int\nsecond #[a, b] = b\nv : Vector Int\nv = #[1, 2, 3]\nwrong : Vec (S Z) Int\nwrong = #[1, 2]",
     // names two of its modules give, chosen by type; paths into it, written in full and through an alias; its constructors brought by a glob
@@ -1547,7 +1547,7 @@ const PACKAGE_CORNERS: &[&str] = &[
     // `@export`: what C may call, and what it may not, beside a program's Std
     "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
     // its definitions with effects at the top, and `main` with its effects
-    "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+    "use Std.State (State, get, run)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
     // compact regions (`Std.Compact`): what one may hold, given directly, through a
     // function that compacts what it is given, through a data type's fields (Std's
     // own, an indexed one, a recursive one); and what is fine

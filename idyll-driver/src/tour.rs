@@ -1349,7 +1349,7 @@ pick ()
             "state to start from. `tick` reads the count and adds one, so two",
             "ticks from `10` give `10 + 11`.",
             "",
-            "`Std.State` is this effect, `get` and `put`, with `runState`.",
+            "`Std.State` is this effect, `get` and `put`, with `run`.",
         ],
         examples: &[
             ok("effect Counter where
@@ -1365,7 +1365,7 @@ tick () =
   current _ k -> \\s -> k s s
   set s2 k -> \\s -> k () s2) 10"),
             ok("use Std.State as St"),
-            ok("St.runState 10 (\\() ->
+            ok("St.run 10 (\\() ->
   let n = St.get ()
       _ = St.put (n * 2)
   in n + 1)"),

@@ -528,5 +528,5 @@ fn known_bug_a_search_that_goes_too_deep_does_not_say_so() {
 fn known_bug_the_help_of_an_error_with_no_place_is_lost() {
     let program = "@test\nt : () -> ()\nt u = u";
     let said = drawn(&checked("NoTestRunner", program));
-    assert!(said.contains("Std.Test's testWanted"), "{program}\nis told\n{said}");
+    assert!(said.contains("Std.Test's wanted"), "{program}\nis told\n{said}");
 }

@@ -3760,7 +3760,7 @@ So a row variable beside an effect, `{State s | e}`, stands for effects
 with no other `State` in them, and the signature that binds it is what
 says so: every use of a function gives `e` such a row. A handler of
 `State` around something whose row ends in a variable is fine where the
-signature puts `State` beside that variable, as `Std.State`'s `runState`
+signature puts `State` beside that variable, as `Std.State`'s `run`
 does, `s -> (() -> a ! {State s | e}) -> (a, s) ! e`, and an error where it
 says nothing of it, as `(() -> Int ! e) -> Int ! e` says nothing: a caller
 could give that `e` a `State String`, whose `get`s the handler would answer
@@ -5055,7 +5055,7 @@ what works on it.
 | `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
 | `Std.Thread` | the runtimes' green threads: `spawn`, `await`, `cancel`, `both`, `awaitAll`, `parMap`, `race`, `timeout`; channels, `newChannel`, `send`, `receive`; `bracket`, `finally`, `defer`; and guests that use this thread's handlers, `spawnHosted`, `remote` (see [Threads](#threads)) |
 | `Std.Stm` | transactions: `TVar a`, `new`, `read`, `write`, `modify` (and `newNow`, `readNow` outside a transaction), run by `atomically`; `retry`, `check`, `orElse` |
-| `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
+| `Std.State` | an effect: `get`, `put`, `modify`, `getWith`, `swap`, and `run`, `eval`, `final` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Low.Host` | `CBuffer a`, a buffer in C's own memory, to hand to the C made from `Std.Low` functions: `new`, `fromList`, `toList`, `write`, `release` |
@@ -5064,7 +5064,7 @@ what works on it.
 | `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the effect `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
 | `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
-| `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
+| `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refute`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
 | `Std.Test.Property` | properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
 | `Std.Test.Fuzz` | a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
 | `Std.Macro`, `Std.Elab` | for [macros](#macros) and derives written in Idyll: tokens (`TokenTree`), `quote!`, the effect `Expand`; a declaration as data (`Data`, `Ctor`, `Term`, `Decl`), the effect `Elab` |

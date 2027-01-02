@@ -17,8 +17,8 @@ assert cond msg
   | otherwise = fail msg
 
 @pub
-refuteThat : Bool -> String -> () ! Test
-refuteThat cond msg
+refute : Bool -> String -> () ! Test
+refute cond msg
   | cond = fail ("expected false: " ++ msg)
   | otherwise = ()
 
@@ -98,15 +98,15 @@ assertFails act msg = let failed = didFail act in assert failed ("expected a fai
 -- message under its line, rather than at the end).
 
 @pub
-testsStart : Int -> () ! Console
-testsStart total =
+announce : Int -> () ! Console
+announce total =
   putStrLn ("running " ++ showInt total ++ (if total == 1 then " test" else " tests"))
 
 -- One test: `body`, its failure caught, and a line saying how it went; `1`
 -- if it passed, `0` if it failed.
 @pub
-testCase : String -> (() -> () ! Eff) -> Int ! Eff
-testCase name body =
+run : String -> (() -> () ! Eff) -> Int ! Eff
+run name body =
   handle body () with
     return x -> let u = putStrLn ("test " ++ name ++ " ... ok") in 1
     fail message k ->
@@ -120,33 +120,33 @@ testCase name body =
 -- `names`, `-2`, asks for their names, one a line; none, `-1`, runs them all
 -- in turn.
 @pub
-testWanted : () -> Int ! Eff
-testWanted u =
+wanted : () -> Int ! Eff
+wanted u =
   case Std.Process.arg 0 of
     Nothing -> 0 - 1
     Just a -> if a == "names" then 0 - 2 else Std.Maybe.withDefault (0 - 1) (Std.String.toInt a)
 
 -- Before the tests, how many there are, if they all run.
 @pub
-testsBegin : Int -> Int -> () ! Eff
-testsBegin k total
-  | k == 0 - 1 = testsStart total
+begin : Int -> Int -> () ! Eff
+begin k total
+  | k == 0 - 1 = announce total
   | otherwise = ()
 
--- The test numbered `i`, `name`: run among the others (`testCase`), alone,
--- or named, as `k` asks (see `testWanted`); `1` unless it failed.
+-- The test numbered `i`, `name`: run among the others (`run`), alone,
+-- or named, as `k` asks (see `wanted`); `1` unless it failed.
 @pub
-testAt : Int -> Int -> String -> (() -> () ! Eff) -> Int ! Eff
-testAt k i name body
-  | k == 0 - 1 = testCase name body
+at : Int -> Int -> String -> (() -> () ! Eff) -> Int ! Eff
+at k i name body
+  | k == 0 - 1 = run name body
   | k == 0 - 2 = let u = putStrLn name in 1
-  | k == i = testAlone body
+  | k == i = alone body
   | otherwise = 1
 
 -- A test run alone: what it prints is its own, and a failure is said on
 -- standard error, the program failing.
-testAlone : (() -> () ! Eff) -> Int ! Eff
-testAlone body =
+alone : (() -> () ! Eff) -> Int ! Eff
+alone body =
   handle body () with
     return x -> 1
     fail message k ->
@@ -156,15 +156,15 @@ testAlone body =
 
 -- After the tests: how they went, if they all ran.
 @pub
-testsEnd : Int -> Int -> Int -> () ! Eff
-testsEnd k passed total
-  | k == 0 - 1 = testsDone passed total
+end : Int -> Int -> Int -> () ! Eff
+end k passed total
+  | k == 0 - 1 = report passed total
   | otherwise = ()
 
 -- How they went; the program fails, exit status 1, if any did.
 @pub
-testsDone : Int -> Int -> () ! Eff
-testsDone passed total =
+report : Int -> Int -> () ! Eff
+report passed total =
   let failed = total - passed
       u =
         putStrLn ("\ntest result: " ++ (if failed == 0

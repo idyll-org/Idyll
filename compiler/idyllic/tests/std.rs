@@ -181,13 +181,13 @@ fn integers_clamped_counted_and_their_multiples() {
 /// `Std.State`'s ways to run a state, and to read and replace it.
 #[test]
 fn a_state_is_run_for_its_answer_or_its_end() {
-    let s = "use Std.State (State, get, put, modify, gets, swap, runState, evalState, execState)\n\n\
+    let s = "use Std.State (State, get, put, modify, getWith, swap)\nuse Std.State as State\n\n\
              tick : () -> Int ! State Int\ntick u = let n = get () in let v = put (n + 1) in n\n\n";
-    assert_eq!(value(&format!("{s}evalState 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
-    assert_eq!(value(&format!("{s}execState 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
-    assert_eq!(value(&format!("{s}evalState 5 (\\(u : ()) -> gets (\\(n : Int) -> n * 2))")), "10");
-    assert_eq!(value(&format!("{s}runState 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
-    assert_eq!(value(&format!("{s}runState 7 (\\(u : ()) -> 1)")), "(1, 7)");
+    assert_eq!(value(&format!("{s}State.eval 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
+    assert_eq!(value(&format!("{s}State.final 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
+    assert_eq!(value(&format!("{s}State.eval 5 (\\(u : ()) -> getWith (\\(n : Int) -> n * 2))")), "10");
+    assert_eq!(value(&format!("{s}State.run 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
+    assert_eq!(value(&format!("{s}State.run 7 (\\(u : ()) -> 1)")), "(1, 7)");
 }
 
 /// The integers from one to another, the last of them included.
@@ -277,8 +277,8 @@ fn exceptions_state_and_generators_are_effects_with_handlers() {
     assert_eq!(value(&format!("{throw}withDefault 5 (\\(u : ()) -> safeDiv 7 0)")), "5");
     assert_eq!(value(&format!("{throw}threw (\\(u : ()) -> ensure (1 < 0) \"no\")")), "True");
     // a state threaded through, from a first one
-    let state = "use Std.State (State, get, put, modify, runState)\n\ncount : () -> Int ! State Int\ncount u = let v = modify (\\(n : [] Int) -> n + 1) in let w = modify (\\(n : [] Int) -> n * 10) in get ()\n\n";
-    assert_eq!(value(&format!("{state}runState 4 count")), "(50, 50)");
+    let state = "use Std.State (State, get, put, modify)\nuse Std.State as State\n\ncount : () -> Int ! State Int\ncount u = let v = modify (\\(n : [] Int) -> n + 1) in let w = modify (\\(n : [] Int) -> n * 10) in get ()\n\n";
+    assert_eq!(value(&format!("{state}State.run 4 count")), "(50, 50)");
     // every value yielded, gathered into a list
     let yield_ = "use Std.Yield (Yield, yield, collect, each)\n\n";
     assert_eq!(value(&format!("{yield_}collect (\\(u : ()) -> each #[1, 2, 3])")), "#[1, 2, 3]");
@@ -472,9 +472,9 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
                double : Int -> Int\ndouble n = n + n\n\n\
                (map double #[1, 2], foldr (\\x acc -> if x < acc then acc else x) 0 #[3, 1], all (\\x -> 0 < x + x) #[1])";
     assert_eq!(value(src), "(#[2, 4], 3, True)");
-    let state = "use Std.State (State, get, put, runState)\n\n\
+    let state = "use Std.State (State, get, put)\nuse Std.State as State\n\n\
                  bump : () -> Int ! State Int\nbump u = let n = get () in let v = put (n + n) in n\n\n\
-                 runState 4 bump";
+                 State.run 4 bump";
     assert_eq!(value(state), "(4, 8)");
 }
 
@@ -1108,10 +1108,10 @@ fn streams_are_yielded_and_consumed() {
 
 #[test]
 fn assertions_fail_when_they_should_and_say_what_failed() {
-    let src = "use Std.Test (assert, assertEq, assertNeq, assertTrue, assertFalse, refuteThat, failWith, didFail, failure, assertFails)\n\n\
+    let src = "use Std.Test (assert, assertEq, assertNeq, assertTrue, assertFalse, refute, failWith, didFail, failure, assertFails)\n\n\
                inner : () -> Int ! Test\ninner u = let ignored = assertEq 1 2 \"inner\" in 0\n\n\
                (didFail (\\u -> assertEq 1 1 \"fine\"), didFail (\\u -> assert False \"x\"), didFail (\\u -> assertNeq 1 1 \"x\"), \
-               didFail (\\u -> assertTrue False \"x\"), didFail (\\u -> assertFalse False \"x\"), didFail (\\u -> refuteThat True \"x\"), \
+               didFail (\\u -> assertTrue False \"x\"), didFail (\\u -> assertFalse False \"x\"), didFail (\\u -> refute True \"x\"), \
                didFail (\\u -> failWith \"x\"), didFail (\\u -> 1 + 2 * inner ()), didFail (\\u -> assertFails (\\v -> failWith \"e\") \"f\"), \
                failure (\\u -> assertEq (1 :: 2 :: Nil) (1 :: 3 :: Nil) \"lists\"), failure (\\u -> assertEq (Just \"a\") Nothing \"maybes\"))\n";
     assert_eq!(
@@ -1852,7 +1852,7 @@ fn properties() {
     assert_eq!(run("V.len (P.sample 7 (\\(u : ()) -> P.vector 3 (\\(w : ()) -> P.bool ()))) <= 3"), "True");
 }
 
-/// `Std.Test.Fuzz`, `fuzz`: inputs made by changing examples, and
+/// `Std.Test.Fuzz`, `check`: inputs made by changing examples, and
 /// the one that fails shrunk to the fewest changes of the earliest example.
 #[test]
 fn fuzzing() {
@@ -1866,7 +1866,7 @@ fn fuzzing() {
         ))
     };
     assert_eq!(
-        run("failure (\\(u : ()) -> F.fuzz (V.fromList (\"(a (b) c)\" :: \"()\" :: Nil)) (V.fromList (\"(\" :: \")\" :: Nil)) (\\(s : String) -> assertTrue (balanced s) \"balanced\"))"),
+        run("failure (\\(u : ()) -> F.check (V.fromList (\"(a (b) c)\" :: \"()\" :: Nil)) (V.fromList (\"(\" :: \")\" :: Nil)) (\\(s : String) -> assertTrue (balanced s) \"balanced\"))"),
         "(True, \"balanced: expected True, got False\\n  for \\\"a (b) c)\\\"\\n  after 1 cases, on draws #[0, 1, 0, 0, 0]\")",
         "the first example less a bracket"
     );
@@ -2427,7 +2427,7 @@ fn a_thread_does_only_what_the_runtime_answers() {
 #[test]
 fn a_guest_uses_its_hosts_handlers() {
     let uses = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Log as Log\nuse Std.State as State\n\
-                use Std.State (get, put, modify, runState, State)\nuse Std.Yield as Yield\nuse Std.Collections.List (sum, length)\n\n\
+                use Std.State (get, put, modify, State)\nuse Std.Yield as Yield\nuse Std.Collections.List (sum, length)\n\n\
                 effect Ask where\n  ask : () -> Int\n\n\
                 forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}\n\
                 forwardAsk p body = handle body () with\n  ask u k -> k (Thread.remote p (\\v -> ask ()))\n\n\
@@ -2446,12 +2446,12 @@ fn a_guest_uses_its_hosts_handlers() {
     );
     // one state, the host's: a guest's `put` is the host's to see
     assert_eq!(
-        value_on_both(&format!("{uses}runState 10 (\\u -> let a = hosted (\\p -> State.forward p (\\v -> let w = put (get () + 5) in get ())) in (a, get ()))")),
+        value_on_both(&format!("{uses}State.run 10 (\\u -> let a = hosted (\\p -> State.forward p (\\v -> let w = put (get () + 5) in get ())) in (a, get ()))")),
         "((15, 15), 15)"
     );
     // a change asked for whole is never split by another guest's
     assert_eq!(
-        value_on_both(&format!("{uses}runState 100 (\\u -> sum (Thread.parMapHosted (\\p n -> let w = Thread.remote p (\\v -> modify (\\s -> s + n)) in n) (1 :: 2 :: 3 :: 4 :: Nil)))")),
+        value_on_both(&format!("{uses}State.run 100 (\\u -> sum (Thread.parMapHosted (\\p n -> let w = Thread.remote p (\\v -> modify (\\s -> s + n)) in n) (1 :: 2 :: 3 :: 4 :: Nil)))")),
         "(10, 110)"
     );
     // what a guest yields, the host's `collect` gathers
@@ -2470,7 +2470,7 @@ fn a_guest_uses_its_hosts_handlers() {
             "{uses}effect Shared = {{Log, State Int}}\n\n\
              step : Int -> Int ! {{Log, State Int}}\nstep n = let u = Log.info (\"adding \" ++ showInt n) in let v = put (get () + n) in get ()\n\n\
              both : (p : [] Remote Shared) -> Int -> Int ! Runtime\nboth p n = Log.forward p (\\u -> State.forward p (\\v -> step n))\n\n\
-             runState 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
+             State.run 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
         )),
         "((15, #[(Info, \"adding 5\")]), 15)"
     );
