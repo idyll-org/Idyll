@@ -282,7 +282,7 @@ what is needed to take such marks off (`set` families).
   every build and in the editor, so it is stopped.
 * In the editor, a package's macros and derives have two seconds while an
   answer is waited for. What has not been run by then writes nothing, with a
-  warning at the call that says so, and errors about types and names are left
+  warning at the call that says so, and the errors found after it are left
   out, as they may be for want of it. It is run while nothing is asked of the
   editor, with the steps a build gives it, and what is wrong is then said as
   a build says it. What a call came to is kept, and the same call is not run

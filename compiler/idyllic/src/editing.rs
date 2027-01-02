@@ -144,9 +144,9 @@ pub struct Diagnosed {
 }
 
 /// Where a macro's or a derive's run was put off (see
-/// [`crate::compile_time`]), the errors in `said` are left out: a name it
-/// would have written is not there yet, which is no mistake of the
-/// package's.
+/// [`crate::compile_time`]), the errors in `said`, found since, are left
+/// out: a name it would have written is not there yet, nor is what it stands
+/// for where only a pattern can, which is no mistake of the package's.
 pub(crate) fn drop_follow_ons(said: &mut Vec<Diagnostic>) {
     if crate::compile_time::put_off() {
         said.retain(|d| !d.is_error());
@@ -201,6 +201,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
         })
         .collect();
     crate::macros::expand(package, deps, &pipeline::MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
+    let expanded = diagnostics.len();
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
     let tokens: Vec<&[idyllic_span::Spanned<idyllic_lexer::token::Token>]> = files.iter().map(|f| &f.tokens[..]).collect();
@@ -234,6 +235,9 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
         visibility |= program.as_ref().is_some_and(|p| p.1);
         programs.push(program.map(|p| p.0));
     }
+    let mut said = diagnostics.split_off(expanded);
+    drop_follow_ons(&mut said);
+    diagnostics.extend(said);
     let asts: Vec<&Program> = programs.iter().flatten().map(|p| &**p).collect();
     if asts.len() == programs.len() && crate::parts::clash(&paths, &asts) {
         return None;

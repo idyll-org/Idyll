@@ -114,7 +114,7 @@ pub(crate) fn unfinished(what: &str, at: Span) -> Diagnostic {
     Diagnostic::warning(format!("{what} has not been run to its end in the editor"))
         .label(at, "what this writes is left out until it has")
         .help(format!(
-            "an editor waits no longer than {} seconds for a package's macros and derives: the rest is run while nothing is asked of it, and errors about types and names wait until then (docs/MACROS.md)",
+            "an editor waits no longer than {} seconds for a package's macros and derives: the rest is run while nothing is asked of it, and the errors that may be for want of it wait until then (docs/MACROS.md)",
             ANSWERING.as_secs()
         ))
 }
