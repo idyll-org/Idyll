@@ -51,7 +51,7 @@ use Std.Path as Path
 use Std.Json as J
 use Std.Json (Json)
 use Std.Thread as Thread
-use Std.Sort (sortBy)
+use Std.Sort as Sort
 use Std.Collections.List as L
 use Std.Num.Int (max)
 use Std.Ordering (Ordering)
@@ -74,7 +74,7 @@ showI : Int -> String
 showI n = S.fromInt n
 
 sortStrings : Vector String -> Vector String
-sortStrings xs = xs |> V.toList |> sortBy S.compare |> V.fromList
+sortStrings xs = xs |> V.toList |> Sort.by S.compare |> V.fromList
 
 joinWith : String -> Vector String -> String
 joinWith sep xs = S.join sep (V.toList xs)
@@ -1308,7 +1308,7 @@ sccs g =
     |> V.map (\(i : Int) ->
       ((reachSize reach (V.getOr V.empty comps i), i), V.getOr V.empty comps i))
     |> V.toList
-    |> sortBy bySize
+    |> Sort.by bySize
     |> V.fromList
     |> V.map (\(x : ((Int, Int), Vector String)) -> snd x)
 

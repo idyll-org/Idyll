@@ -1,6 +1,8 @@
 -- Sorting, by a comparison passed along (see `Std.Cmp`): lists by merge
 -- sort, which is stable (equal elements keep their order) and takes
--- `n log n` comparisons; arrays and vectors by way of a list.
+-- `n log n` comparisons; arrays and vectors by way of a list. Used through
+-- the module, as `Sort.by cmp xs` and `Sort.vector v` after
+-- `use Std.Sort as Sort`; `sort` and `isSorted` read as well on their own.
 
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
@@ -14,42 +16,42 @@ use Std.Cmp (reversed, comparing)
 -- were.
 @pub
 @terminating
-sortBy : {a : Type} -> (a -> a -> Ordering) -> List a -> List a
-sortBy cmp Nil = Nil
-sortBy cmp (x :: Nil) = x :: Nil
-sortBy cmp (x :: y :: rest) =
-  merge cmp (sortBy cmp (front (x :: y :: rest))) (sortBy cmp (back (x :: y :: rest)))
+by : {a : Type} -> (a -> a -> Ordering) -> List a -> List a
+by cmp Nil = Nil
+by cmp (x :: Nil) = x :: Nil
+by cmp (x :: y :: rest) =
+  merge cmp (by cmp (front (x :: y :: rest))) (by cmp (back (x :: y :: rest)))
 
 -- The integers, smallest first.
 @pub
 sort : List Int -> List Int
-sort xs = sortBy I.compare xs
+sort xs = by I.compare xs
 
 -- The integers, largest first.
 @pub
-sortDesc : List Int -> List Int
-sortDesc xs = sortBy (reversed I.compare) xs
+descending : List Int -> List Int
+descending xs = by (reversed I.compare) xs
 
 -- In order of a key, as `cmp` compares keys.
 @pub
-sortOn : {a b : Type} -> (a -> b) -> (b -> b -> Ordering) -> List a -> List a
-sortOn key cmp xs = sortBy (comparing key cmp) xs
+byKey : {a b : Type} -> (a -> b) -> (b -> b -> Ordering) -> List a -> List a
+byKey key cmp xs = by (comparing key cmp) xs
 
 @pub
-sortArrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
-sortArrayBy cmp = arrayToList >> sortBy cmp >> arrayFromList
+arrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
+arrayBy cmp = arrayToList >> by cmp >> arrayFromList
 
 @pub
-sortArray : Array Int -> Array Int
-sortArray xs = sortArrayBy I.compare xs
+array : Array Int -> Array Int
+array xs = arrayBy I.compare xs
 
 @pub
-sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
-sortVectorBy cmp = V.toList >> sortBy cmp >> V.fromList
+vectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
+vectorBy cmp = V.toList >> by cmp >> V.fromList
 
 @pub
-sortVector : Vector Int -> Vector Int
-sortVector v = sortVectorBy I.compare v
+vector : Vector Int -> Vector Int
+vector v = vectorBy I.compare v
 
 -- Whether the list is in order, as `cmp` compares.
 @pub

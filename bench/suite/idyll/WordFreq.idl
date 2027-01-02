@@ -33,6 +33,6 @@ main : () -> () ! Eff
 main () =
   let text = Fs.readToStringOr "" "work/corpus.txt"
   in let [counts] = MH.entries (countLines (Str.lines text) (MH.new ()))
-  in let top = V.take (Sort.sortVectorBy rank counts) 10
+  in let top = V.take (Sort.vectorBy rank counts) 10
   in println (Str.join " " (V.toList (V.map (\(p : (String, Int)) ->
     case p of (w, c) -> "${w}:${c}") top)))

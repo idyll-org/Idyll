@@ -589,8 +589,8 @@ vertices = size >> below >> arrayToList
 The arguments before the last stay named, as the steps use them:
 
 ```idris
-sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
-sortVectorBy cmp = V.toList >> sortBy cmp >> V.fromList
+vectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
+vectorBy cmp = V.toList >> by cmp >> V.fromList
 ```
 
 Keep the pipe, and the name, where the name is needed or says something:
