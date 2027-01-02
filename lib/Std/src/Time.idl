@@ -107,7 +107,7 @@ elapsed act = case timed act of (result, ns) -> ns
 @pub
 time : {a : Type} -> String -> (() -> a ! {Time, Console | e}) -> a ! {Time, Console | e}
 time label act =
-  case timed act of (result, ns) -> let u = putStrLn (label ++ ": " ++ formatNanos ns) in result
+  case timed act of (result, ns) -> let u = writeLine (label ++ ": " ++ formatNanos ns) in result
 
 -- Run `act` `n` times and print the total and the time a run, as `label:
 -- 1.23s for 1_000 runs, 1.23ms each`; give what the last run gave. For
@@ -120,7 +120,7 @@ timeRuns label n act =
     (result, ns) ->
       let line =
             label ++ ": " ++ formatNanos ns ++ " for " ++ groupDigits runs ++ " runs, " ++ formatNanos (ns / runs) ++ " each"
-          u = putStrLn line
+          u = writeLine line
       in result
 
 @terminating

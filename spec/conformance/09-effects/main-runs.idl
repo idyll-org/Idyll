@@ -2,4 +2,4 @@
 -- expect: output
 -- | 42
 main : () -> () ! Eff
-main () = printInt 42
+main () = println 42

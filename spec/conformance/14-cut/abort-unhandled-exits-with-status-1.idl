@@ -4,4 +4,4 @@
 use Std.Exn (abort)
 
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in abort "gave up"
+main () = let u = writeLine "before" in abort "gave up"

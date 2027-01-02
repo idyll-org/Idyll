@@ -1,0 +1,7 @@
+-- spec: §12.4.7 R-Goal; §11.19.2 (only an interactive session runs what has a goal)
+-- expect: reject type
+f : Int -> Int
+f x = ?todo
+
+main : () -> () ! Eff
+main () = let u = writeLine "before" in println (f 1)

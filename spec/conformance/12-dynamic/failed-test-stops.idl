@@ -3,6 +3,6 @@
 -- | checked one
 main : () -> () ! Eff
 main () =
-  let a = putStrLn "checked one"
+  let a = writeLine "checked one"
       b = fail "the second check failed"
-  in putStrLn "checked two"
+  in writeLine "checked two"

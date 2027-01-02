@@ -17,6 +17,7 @@ use LineEditor (Editor)
 use Doodle as D
 use Doodle (Buffer)
 use Lingua.Internal.Repl (Theme, Reply, Spoken, Hit, Finder, Found, Step, Opened, Manner, Paging, unfinished, candidates, byteAt, finder, finderOf, findKey, shownIn, findDrawn, find, hitName, painted, themeOr, themeName, command, commandOf, commandNames, helped, commandCandidates, editorOf, run, runMode, saying, spoke, plainManner, manner, quittingManner, pane, paging, pagingShown, pagingAt, pagesKey, pagesDrawn)
+use Std.Ref as Ref
 
 -- What the prompts in these tests do: what a prompt does, and nothing more.
 effect Here = {Console, Terminal, Fs, Mut}
@@ -424,7 +425,7 @@ aCommandMayPutTextOnTheNextLine u =
 -- `:quit` leaves it with nothing.
 counted : String -> Maybe String ! Here
 counted arg =
-  let n = newRef 0
+  let n = Ref.new 0
       commands =
         vec #[
           ("done", "", "hand back how many", handBack n),
@@ -432,10 +433,10 @@ counted arg =
         ]
   in runMode (plainEditor (commandNames commands)) "plain" "" (\(t : String) ->
     saying (\(x : String) -> countedOne n x) t) () commands noPanes noModes (\(u : ()) ->
-    "goal: " ++ arg ++ ", " ++ showInt (getRef n) ++ " so far") plainManner
+    "goal: " ++ arg ++ ", " ++ showInt (Ref.get n) ++ " so far") plainManner
 
 handBack : Ref Int -> () -> (rest : [] String) -> Reply ! Here
-handBack n db rest = Reply.Back (showInt (getRef n))
+handBack n db rest = Reply.Back (showInt (Ref.get n))
 
 leaveMode : () -> (rest : [] String) -> Reply ! Here
 leaveMode db rest = Reply.Leave ""
@@ -444,7 +445,7 @@ countMode : () -> (rest : [] String) -> Reply ! Here
 countMode db rest = Reply.Mode "count" rest
 
 countedOne : Ref Int -> String -> String ! Mut
-countedOne n t = let u = setRef n (getRef n + 1) in "counted " ++ t
+countedOne n t = let u = Ref.set n (Ref.get n + 1) in "counted " ++ t
 
 inModes : Vector Key -> String ! {Console, Fs, Mut}
 inModes ks =
@@ -683,7 +684,7 @@ anAnswersPartsAreWrittenInOrderEachWhereItGoes u =
 speak : String -> (Spoken -> () ! Here) -> () ! Here
 speak t sayIt =
   let a = sayIt (Spoken.ToOut "first")
-      b = putStr ("ran " ++ t ++ "\n")
+      b = writeOutput ("ran " ++ t ++ "\n")
   in sayIt (Spoken.ToOut "then")
 
 @test

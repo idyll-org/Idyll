@@ -145,7 +145,7 @@ parse text =
   case quick text of
     Just v -> Ok v
     Nothing ->
-      case P.runParser (document ()) text of
+      case P.run (document ()) text of
         Ok v -> Ok v
         Err e -> Err (P.showError e)
 
@@ -376,7 +376,7 @@ scanNumber s n i
 byGrammar : String -> Int -> Int -> Scan
 byGrammar s n i =
   let j = numberEnd s n i
-  in case P.runParser (P.thenSkip (number ()) P.eof) (stringSlice s i j) of
+  in case P.run (P.thenSkip (number ()) P.eof) (stringSlice s i j) of
     Ok v -> Got v j
     Err e -> Lost
 
@@ -517,7 +517,7 @@ floatOf negative =
 
 integerOf : Bool -> Parser String Json
 integerOf negative =
-  let digits = P.takeWhile1P "a digit" (\(c : Char) -> isDigitByte (charCode c))
+  let digits = P.takeWhile1 "a digit" (\(c : Char) -> isDigitByte (charCode c))
   in P.label "an integer" (P.map (whole negative) digits)
 
 -- What an `Int` holds at most, and how far below zero it goes, as digits, to

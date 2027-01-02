@@ -1349,7 +1349,7 @@ pick ()
             "state to start from. `tick` reads the count and adds one, so two",
             "ticks from `10` give `10 + 11`.",
             "",
-            "`Std.State` is this effect, `get` and `put`, with `runState`.",
+            "`Std.State` is this effect, `get` and `put`, with `run`.",
         ],
         examples: &[
             ok("effect Counter where
@@ -1365,7 +1365,7 @@ tick () =
   current _ k -> \\s -> k s s
   set s2 k -> \\s -> k () s2) 10"),
             ok("use Std.State as St"),
-            ok("St.runState 10 (\\() ->
+            ok("St.run 10 (\\() ->
   let n = St.get ()
       _ = St.put (n * 2)
   in n + 1)"),
@@ -1472,11 +1472,11 @@ sum6 () = sum3 () + sum3 ()"),
             "operation of theirs nothing else handles, it does. (The tutorial",
             "lists them all.)",
             "",
-            "`Console` only writes strings, with `putStr`; `putStrLn` and",
-            "`printInt` are prelude functions over it.",
+            "`Console` only writes strings, with `writeOutput`; `writeLine` and",
+            "`println` are prelude functions over it.",
         ],
         examples: &[
-            ok("putStrLn \"hello\""),
+            ok("writeLine \"hello\""),
             ok("intBetween 1 7"),
             ok("exists \"README.md\""),
         ],
@@ -1514,7 +1514,7 @@ halve n
   | n % 2 == 0 = n / 2
   | otherwise = abort \"odd\""),
             ok("handle halve 7 with
-  abort m k -> let _ = putErr m in 0"),
+  abort m k -> let _ = writeError m in 0"),
         ],
     },
     Step {
@@ -1531,9 +1531,9 @@ halve n
         examples: &[
             ok("counter : () -> Int ! Mut
 counter () =
-  let r = newRef 0
-      _ = setRef r 41
-  in getRef r + 1"),
+  let r = Std.Ref.new 0
+      _ = Std.Ref.set r 41
+  in Std.Ref.get r + 1"),
             ok("counter ()"),
         ],
     },
@@ -1548,7 +1548,7 @@ counter () =
         ],
         examples: &[
             ok("main : () -> () ! Eff
-main () = let _ = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
+main () = let _ = writeLine \"Hello, Idyll!\" in println (6 * 7)"),
             ok("main ()"),
         ],
     },

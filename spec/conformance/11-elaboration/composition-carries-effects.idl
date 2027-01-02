@@ -4,7 +4,7 @@
 -- | one!
 -- The composed function has the effects of both, in the order composed.
 loud : String -> String ! Console
-loud s = let _ = putStrLn s in s ++ "!"
+loud s = let _ = writeLine s in s ++ "!"
 
 main : () -> () ! Console
 main () = let _ = (loud >> loud) "one" in ()

@@ -20,6 +20,7 @@ impl Checker {
         for (u, c_name) in &m.exports {
             let Some(b) = binds.iter().find(|b| b.name.unique == Some(*u)) else { continue };
             let Some((_, ty, _)) = ctx.lookup(&b.name) else { continue };
+            self.work_on_again(b.id, &b.name.text);
             match self.c_function(ctx, ty.clone(), world.clone()) {
                 Ok(()) => fit.push((*u, c_name.clone(), self.quote(ctx.lvl, ty))),
                 Err(why) => {

@@ -1,0 +1,36 @@
++++
+title = "Digital Root"
++++
+# Digital Root
+
+*Warm-up.* Add up the digits of a number, and keep doing it until one digit
+is left.
+
+`digitalRoot n`, for a number `n` that is 0 or more, is what is left when
+`n` is replaced by the sum of its digits (written in base 10) again and
+again until it is a single digit. A number that is already one digit is its
+own digital root, so `digitalRoot 0` is `0`.
+
+The type says `! Div`: a function that repeats "until one digit is left"
+counts down in a way the checker can't see, so it is allowed not to end
+(see the lesson on recursion).
+
+## Examples
+
+- `digitalRoot 38` is `2`: `3 + 8 = 11`, then `1 + 1 = 2`.
+- `digitalRoot 7` is `7`.
+- `digitalRoot 99` is `9`: `9 + 9 = 18`, then `1 + 8 = 9`.
+- `digitalRoot 0` is `0`.
+
+The tests also try the numbers up to 20,000, and the largest `Int`.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+digitalRoot : Int -> Int ! Div
+digitalRoot n = ?solve
+```

@@ -420,7 +420,7 @@ mod tests {
             answer: Answer::None,
             datas: vec![DataDecl { symbol: nat.clone(), rep_vars: vec![], ctors: vec![("Z".into(), vec![]), ("S".into(), vec![Rep::Ptr])] }],
             roles: vec![("nil".into(), Symbol::idyll("Prelude", "List").child("Nil"))],
-            natives: vec![(Symbol::idyll("Prelude", "Console.putStr"), "Console.writeOutput".into())],
+            natives: vec![(Symbol::idyll("Prelude", "Console.writeOutput"), "Console.writeOutput".into())],
             effects: vec![],
             exports: vec![],
             sources: vec![],
@@ -448,7 +448,7 @@ mod tests {
         assert!(text.starts_with("cut 0\nentry idyll:App/main\nanswer none\n"), "{text}");
         assert!(text.contains("data idyll:App/Nat { Z; S(ptr) }"), "{text}");
         assert!(text.contains("  nil = idyll:Prelude/List.Nil"), "{text}");
-        assert!(text.contains("  idyll:Prelude/Console.putStr = Console.writeOutput"), "{text}");
+        assert!(text.contains("  idyll:Prelude/Console.writeOutput = Console.writeOutput"), "{text}");
         assert!(text.contains("val idyll:App/greeting : str =\n  <\"hello\" | halt>"), "{text}");
         assert!(text.contains("def idyll:App/double (n: i64; k: ptr) =\n  prim add(n, n; k)"), "{text}");
     }

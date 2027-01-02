@@ -31,11 +31,12 @@ impl Runner<'_> {
     }
 }
 
-/// Build `cut`, a program of tests, into the executable `exe` with Silo,
+/// Build `cut`, a program of tests, into the executable `exe`, in
+/// `<root>/target`, with Silo,
 /// unless the one there was made of this very Cut: a filter makes another
 /// program of the same package, so the Cut, not the package, is what it is
 /// known by. `building` is called first when it is built.
-pub fn executable(cut: &str, exe: &Path, building: impl FnOnce()) -> Result<(), native::Failure> {
+pub fn executable(cut: &str, root: &Path, exe: &Path, building: impl FnOnce()) -> Result<(), native::Failure> {
     // FNV-1a, over the Cut
     let mut print: u64 = 0xcbf2_9ce4_8422_2325;
     for b in cut.bytes() {
@@ -46,7 +47,7 @@ pub fn executable(cut: &str, exe: &Path, building: impl FnOnce()) -> Result<(), 
         return Ok(());
     }
     building();
-    native::compile(cut, exe, Some(print))
+    native::compile(cut, root, exe, Some(print))
 }
 
 /// How one test went.

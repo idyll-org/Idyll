@@ -18,8 +18,8 @@ char c = P.single c
 
 -- This character, in either case: what was there is what it gives.
 @pub
-charCI : Char -> Parser String Char
-charCI c = P.label (debug c) (P.satisfy (\(x : Char) -> Ch.toLower x == Ch.toLower c))
+charIgnoreCase : Char -> Parser String Char
+charIgnoreCase c = P.label (debug c) (P.satisfy (\(x : Char) -> Ch.toLower x == Ch.toLower c))
 
 @pub
 newline : Parser String Char
@@ -40,9 +40,10 @@ eol =
 tab : Parser String Char
 tab = P.label "tab" (char (Ch.fromCode 9))
 
+-- Any one character.
 @pub
-anyChar : Parser String Char
-anyChar = P.anySingle
+any : Parser String Char
+any = P.anySingle
 
 -- This text, or nothing consumed.
 @pub
@@ -51,10 +52,10 @@ string text = P.chunk text
 
 -- This text in any mix of cases: what was there is what it gives.
 @pub
-stringCI : String -> Parser String String
-stringCI text =
+stringIgnoreCase : String -> Parser String String
+stringIgnoreCase text =
   let want = text |> stringToChars |> V.fromArray |> V.map Ch.toLower
-  in P.label (debug text) (P.try (P.bind (P.takeP "a word" (V.len want)) (\(got : String) ->
+  in P.label (debug text) (P.try (P.bind (P.take "a word" (V.len want)) (\(got : String) ->
     if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
 
 isHorizontal : Char -> Bool
@@ -65,65 +66,65 @@ isHorizontal c
 -- Any white space, maybe none.
 @pub
 space : Parser String ()
-space = P.void (P.takeWhileP Ch.isSpace)
+space = P.void (P.takeWhile Ch.isSpace)
 
 -- At least one white space character.
 @pub
 space1 : Parser String ()
-space1 = P.void (P.takeWhile1P "white space" Ch.isSpace)
+space1 = P.void (P.takeWhile1 "white space" Ch.isSpace)
 
 -- Spaces and tabs, maybe none: white space that stays on the line.
 @pub
 hspace : Parser String ()
-hspace = P.void (P.takeWhileP isHorizontal)
+hspace = P.void (P.takeWhile isHorizontal)
 
 @pub
 hspace1 : Parser String ()
-hspace1 = P.void (P.takeWhile1P "white space" isHorizontal)
+hspace1 = P.void (P.takeWhile1 "white space" isHorizontal)
+
+-- One white space character (`space` skips any number of them).
+@pub
+whitespace : Parser String Char
+whitespace = P.label "white space" (P.satisfy Ch.isSpace)
 
 @pub
-spaceChar : Parser String Char
-spaceChar = P.label "white space" (P.satisfy Ch.isSpace)
+upper : Parser String Char
+upper = P.label "an uppercase letter" (P.satisfy Ch.isUpper)
 
 @pub
-upperChar : Parser String Char
-upperChar = P.label "an uppercase letter" (P.satisfy Ch.isUpper)
+lower : Parser String Char
+lower = P.label "a lowercase letter" (P.satisfy Ch.isLower)
 
 @pub
-lowerChar : Parser String Char
-lowerChar = P.label "a lowercase letter" (P.satisfy Ch.isLower)
+letter : Parser String Char
+letter = P.label "a letter" (P.satisfy Ch.isAlpha)
 
 @pub
-letterChar : Parser String Char
-letterChar = P.label "a letter" (P.satisfy Ch.isAlpha)
+alphaNum : Parser String Char
+alphaNum = P.label "a letter or digit" (P.satisfy Ch.isAlphaNum)
 
 @pub
-alphaNumChar : Parser String Char
-alphaNumChar = P.label "a letter or digit" (P.satisfy Ch.isAlphaNum)
+digit : Parser String Char
+digit = P.label "a digit" (P.satisfy Ch.isDigit)
 
 @pub
-digitChar : Parser String Char
-digitChar = P.label "a digit" (P.satisfy Ch.isDigit)
+binDigit : Parser String Char
+binDigit = P.label "a binary digit" (P.satisfy (\(c : Char) -> if c == '0' then True else c == '1'))
 
 @pub
-binDigitChar : Parser String Char
-binDigitChar =
-  P.label "a binary digit" (P.satisfy (\(c : Char) -> if c == '0' then True else c == '1'))
+octDigit : Parser String Char
+octDigit = P.label "an octal digit" (P.satisfy (Ch.isBetween '0' '7'))
 
 @pub
-octDigitChar : Parser String Char
-octDigitChar = P.label "an octal digit" (P.satisfy (Ch.isBetween '0' '7'))
+hexDigit : Parser String Char
+hexDigit = P.label "a hexadecimal digit" (P.satisfy Ch.isHexDigit)
 
 @pub
-hexDigitChar : Parser String Char
-hexDigitChar = P.label "a hexadecimal digit" (P.satisfy Ch.isHexDigit)
+ascii : Parser String Char
+ascii = P.label "an ASCII character" (P.satisfy Ch.isAscii)
 
 @pub
-asciiChar : Parser String Char
-asciiChar = P.label "an ASCII character" (P.satisfy Ch.isAscii)
-
-@pub
-printChar : Parser String Char
-printChar =
+printable : Parser String Char
+printable =
   P.label "a printable character" (P.satisfy (\(c : Char) ->
     if Ch.code c >= 32 then Ch.code c != 127 else False))

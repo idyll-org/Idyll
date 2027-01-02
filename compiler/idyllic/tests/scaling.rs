@@ -22,7 +22,7 @@ fn wide(n: usize) -> String {
         src += &format!("g{k} : Int -> Int\ng{k} x = if x == 0 then 1 else (let y = x - 1 in \\z -> z + y + {k}) 3\n\n");
     }
     let used: Vec<String> = (0..n).step_by((n / 10).max(1)).map(|k| format!("g{k} 2")).collect();
-    src + &format!("main : () -> () ! Eff\nmain () = printInt ({})\n", used.join(" + "))
+    src + &format!("main : () -> () ! Eff\nmain () = println ({})\n", used.join(" + "))
 }
 
 fn rss() -> Option<u64> {

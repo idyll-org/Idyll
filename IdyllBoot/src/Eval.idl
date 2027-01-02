@@ -38,6 +38,7 @@ use State as T
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- Forcing
@@ -89,7 +90,7 @@ forceHead t v unfold =
         _ -> v)
     -- a constructor of natural numbers, or their addition: a sum
     Opaque u n sp
-      | (M.member u (getRef t.ctors) or (unfold and M.member u (getRef t.transparent))) and hasNatRole (natRole t u) ->
+      | (M.member u (Ref.get t.ctors) or (unfold and M.member u (Ref.get t.transparent))) and hasNatRole (natRole t u) ->
         case natOf t u sp unfold of
           Just r -> forceHead t r unfold
           Nothing -> v
@@ -98,7 +99,7 @@ forceHead t v unfold =
       -- (the prelude's, in a dependency's exported right-hand side)
       | unfold ->
         -- (but not given data, while it is judged: see `mayUnfold`)
-        if M.member u (getRef t.transparent) and mayUnfold t sp
+        if M.member u (Ref.get t.transparent) and mayUnfold t sp
           then (case unfoldDef t u sp of
             Just r -> forceHead t r unfold
             Nothing -> v)
@@ -294,7 +295,7 @@ eval t env c =
     Let x e body ->
       let slot = letSlot t env e
           v = eval t (slot :: env) body
-      in (case (getRef t.opening, mayRun t env e) of
+      in (case (Ref.get t.opening, mayRun t env e) of
         (Nil, True) -> keptFirst t (slotValue t (slot :: Nil) 0) v
         _ -> v)
 
@@ -369,7 +370,7 @@ keptRan t env ((g, a) :: rest) v =
 -- (`opened`), when it would be worked out again each time it is.
 letSlot : Tc -> List Value -> Core -> Value ! Checks
 letSlot t env e =
-  case getRef t.opening of
+  case Ref.get t.opening of
     Nil -> delayed t env e
     _ -> eval t env e
 
@@ -407,7 +408,7 @@ delayedValue t n rhs env =
     Nothing ->
       let v = eval t env rhs
           _ =
-            (case getRef t.opening of
+            (case Ref.get t.opening of
               Nil -> T.setDelayed t (M.insert n v (T.delayedOf t))
               _ -> ())
       in v
@@ -595,7 +596,7 @@ blocked : Tc -> Value -> Bool ! Checks
 blocked t v =
   case force t v of
     Flex m sp -> True
-    Opaque u n sp -> M.member u (getRef t.transparent) and anyBlocked t sp
+    Opaque u n sp -> M.member u (Ref.get t.transparent) and anyBlocked t sp
     _ -> False
 
 anyBlocked : Tc -> List Elim -> Bool ! Checks
@@ -617,7 +618,7 @@ unfoldDef t u sp =
 
 unfoldWritten : Tc -> Int -> List Elim -> Maybe Value ! Checks
 unfoldWritten t u sp =
-  case M.lookup u (getRef t.transparent) of
+  case M.lookup u (Ref.get t.transparent) of
     Nothing -> Nothing
     Just (Unfold env arity body onCase)
       | V.lengthL sp < arity -> Nothing
@@ -641,7 +642,7 @@ unfoldWritten t u sp =
 -- as any natural number past `Int` does: `natPlus`.)
 unfoldCounted : Tc -> Int -> List Elim -> Maybe Value ! Checks
 unfoldCounted t u sp =
-  case M.lookup u (getRef t.transparent) of
+  case M.lookup u (Ref.get t.transparent) of
     Nothing -> Nothing
     Just (Unfold env arity body onCase) -- (where what it is given is run before it, as it is written)
       | judgingNow t -> Nothing
@@ -729,7 +730,7 @@ countedShape t u =
   case M.lookup u (T.countedOf t) of
     Just known -> known
     Nothing ->
-      (case M.lookup u (getRef t.transparent) of
+      (case M.lookup u (Ref.get t.transparent) of
         Nothing -> Nothing
         Just (Unfold env arity body onCase) ->
           let asked =
@@ -775,7 +776,7 @@ opened t v alts =
           let field = V.lengthL vs - (k + 1)
           in if field < 0
             then Nothing
-            else (case M.lookup ctor (getRef t.ctors) of
+            else (case M.lookup ctor (Ref.get t.ctors) of
               Just info
                 | nthBool info.ciOpens field -> openInstance t u sp
                 | otherwise -> Nothing
@@ -785,16 +786,16 @@ opened t v alts =
 
 openInstance : Tc -> Int -> List Elim -> Maybe Value ! Checks
 openInstance t u sp =
-  case M.lookup u (getRef t.transparent) of
+  case M.lookup u (Ref.get t.transparent) of
     Just (Unfold env arity body onCase)
-      | onCase and V.lengthL sp >= arity and (if T.member u (getRef t.opening)
+      | onCase and V.lengthL sp >= arity and (if T.member u (Ref.get t.opening)
         then False
         else True) ->
         case takeApps sp arity env of
           Just env2 ->
-            let _ = setRef t.opening (u :: getRef t.opening)
+            let _ = Ref.set t.opening (u :: Ref.get t.opening)
                 record = evalTree t env2 body
-                _ = setRef t.opening (removeI u (getRef t.opening))
+                _ = Ref.set t.opening (removeI u (Ref.get t.opening))
             in (case record of
               Just r -> Just (force t (applySpine t r (dropL arity sp)))
               Nothing -> Nothing)
@@ -955,7 +956,7 @@ effectKeyUnder t v0 depth =
   in case v of
     Lam n body -> "\\" ++ effectKeyUnder t (apply t body x) (depth + 1)
     Opaque u n sp
-      | (depth > 0 or M.member u (getRef t.transparent)) and familyAt t u sp ->
+      | (depth > 0 or M.member u (Ref.get t.transparent)) and familyAt t u sp ->
         "\\" ++ effectKeyUnder t (vapp t v x) (depth + 1)
       | otherwise -> "c" ++ V.pad20 u ++ keySpine t sp depth
     Rigid l n sp -> "v" ++ V.pad20 l ++ keySpine t sp depth
@@ -1166,7 +1167,7 @@ natRole t u =
   case M.lookup u (T.natRolesOf t) of
     Just r -> r
     Nothing ->
-      (case M.lookup u (getRef t.ctors) of
+      (case M.lookup u (Ref.get t.ctors) of
         Just info ->
           (case natCtors t info.ciData of
             NatOf z s ->
@@ -1176,7 +1177,7 @@ natRole t u =
             NotNat -> keepRole t u NatRole.NoRole
             CannotTell -> NatRole.NoRole)
         Nothing
-          | M.member u (getRef t.transparent) -> keepRole t u (plusRole t u)
+          | M.member u (Ref.get t.transparent) -> keepRole t u (plusRole t u)
           | otherwise -> NatRole.NoRole)
 
 keepRole : Tc -> Int -> NatRole -> NatRole ! Checks
@@ -1184,7 +1185,7 @@ keepRole t u r = let _ = T.setNatRoles t (M.insert u r (T.natRolesOf t)) in r
 
 natCtors : Tc -> Int -> NatCtors ! Checks
 natCtors t d =
-  case M.lookup d (getRef t.datas) of
+  case M.lookup d (Ref.get t.datas) of
     Nothing -> CannotTell
     Just cs
       | V.lengthL cs != 2 -> NotNat
@@ -1196,10 +1197,10 @@ natCtorsOf t d Nil zero succ =
     (Just z, Just s) -> NatOf z s
     _ -> NotNat
 natCtorsOf t d (c :: rest) zero succ =
-  case M.lookup c (getRef t.ctors) of
+  case M.lookup c (Ref.get t.ctors) of
     Nothing -> CannotTell
     Just info ->
-      (case M.lookup c (getRef t.constants) of
+      (case M.lookup c (Ref.get t.constants) of
         Nothing -> CannotTell
         Just ty
           | info.ciParams != 0 or info.ciData != d -> NotNat
@@ -1236,7 +1237,7 @@ natZeroSucc t d =
 -- on the second.
 plusRole : Tc -> Int -> NatRole ! Checks
 plusRole t u =
-  case M.lookup u (getRef t.transparent) of
+  case M.lookup u (Ref.get t.transparent) of
     Just (Unfold env arity body onCase)
       | arity != 2 or onCase -> NatRole.NoRole
       | otherwise ->
@@ -1320,7 +1321,7 @@ plusOf : Tc -> Int -> Maybe (Int, String) ! Checks
 plusOf t d =
   case M.lookup d (T.natPlusOf t) of
     Just p -> Just p
-    Nothing -> let _ = findPlus t d (M.keys (getRef t.transparent)) in M.lookup d (T.natPlusOf t)
+    Nothing -> let _ = findPlus t d (M.keys (Ref.get t.transparent)) in M.lookup d (T.natPlusOf t)
 
 findPlus : Tc -> Int -> List Int -> () ! Checks
 findPlus t d Nil = ()
@@ -1568,7 +1569,7 @@ ctorView : Tc -> Value -> Maybe (Int, String, List Elim) ! Checks
 ctorView t v =
   case v of
     Opaque c n sp
-      | M.member c (getRef t.ctors) -> Just (c, n, sp)
+      | M.member c (Ref.get t.ctors) -> Just (c, n, sp)
       | otherwise -> Nothing
     Value.Nat s ->
       (case natZeroSucc t (V.natData s) of
@@ -1583,7 +1584,7 @@ ctorView t v =
 
 ctorName : Tc -> Int -> String ! Checks
 ctorName t c =
-  case M.lookup c (getRef t.ctors) of
+  case M.lookup c (Ref.get t.ctors) of
     Just info -> info.ciName
     Nothing -> ""
 
@@ -1745,7 +1746,7 @@ numberOf v = 0 - 1
 -- instance being opened (`opened`), where what a value forces to differs.
 keeping : Tc -> Maybe Consing ! Checks
 keeping t =
-  case getRef t.opening of
+  case Ref.get t.opening of
     Nil -> T.consingOf t
     _ -> Nothing
 
@@ -1977,7 +1978,7 @@ isData t v =
     LitTy b -> True
     Universe n -> True
     Opaque u n sp ->
-      (M.member u (getRef t.ctors) or M.member u (getRef t.transparent)) and allData t sp
+      (M.member u (Ref.get t.ctors) or M.member u (Ref.get t.transparent)) and allData t sp
     Prim p args -> allDataL t args
     Value.Nat s -> allDataL t (V.natAtomValues s)
     BoxIntro a -> isData t a
@@ -2329,7 +2330,7 @@ mayRun t env c = judgingNow t and computes c and termMentions t env c 0
 isCalled : Tc -> Int -> List Elim -> Bool ! Checks
 isCalled t u sp =
   let given = leadingApps sp
-  in if u == aroundU or M.member u (getRef t.ctors)
+  in if u == aroundU or M.member u (Ref.get t.ctors)
     then False
     else if givesInstance t u
       then -- (a method taken out of it is one, until it is given something)
@@ -2375,7 +2376,7 @@ mayDiscard t f =
     Lam x cl -> True
     Flex m sp -> True
     Opaque u n sp ->
-      M.member u (getRef t.transparent) or (case afterV f of {
+      M.member u (Ref.get t.transparent) or (case afterV f of {
         Just (v, g) -> mayDiscard t g; Nothing -> False })
     _ -> False
 
@@ -2389,7 +2390,7 @@ isChosen t v =
     Value.Lit l -> True
     Value.Nat s -> True
     Opaque u n sp ->
-      M.member u (getRef t.ctors) or (case afterV w of {
+      M.member u (Ref.get t.ctors) or (case afterV w of {
         Just (a, b) -> isChosen t b; Nothing -> False })
     _ -> False
 
@@ -2411,7 +2412,7 @@ takes t u =
   case definition t u of
     Just d -> Just (d.dfArity + (if saysAround t u d then 1 else 0))
     Nothing ->
-      (case M.lookup u (getRef t.constants) of
+      (case M.lookup u (Ref.get t.constants) of
         Just ty -> Just (pis t ty)
         Nothing -> Nothing)
 
@@ -2449,7 +2450,7 @@ caught t u env =
   case judgingOf t of
     Nothing -> Nil
     Just c
-      | M.member u c.cWritten or M.member u (getRef t.transparent) -> Nil
+      | M.member u c.cWritten or M.member u (Ref.get t.transparent) -> Nil
       | otherwise ->
         case definition t u of
           Just d
@@ -2503,11 +2504,11 @@ fieldRead t c =
     Core.Case s (CaseAlt (Con ctor) name vs body :: Nil) ->
       (case bareC body of
         Var i x ->
-          (case M.lookup ctor (getRef t.ctors) of
+          (case M.lookup ctor (Ref.get t.ctors) of
             Just info ->
               -- (its variables are the type's parameters, and then the fields)
               let k = V.lengthL vs - (i + 1)
-              in if M.member info.ciData (getRef t.traits) and k >= info.ciParams
+              in if M.member info.ciData (Ref.get t.traits) and k >= info.ciParams
                 then Just (s, k - info.ciParams)
                 else Nothing
             Nothing -> Nothing)
@@ -2536,9 +2537,9 @@ madeWithIn t u around =
         then 0 :: Nil
         else (case spineC (pairSnd (lamsOf d.dfCore)) of
           (Core.Opaque ctor x, args) ->
-            (case M.lookup ctor (getRef t.ctors) of
+            (case M.lookup ctor (Ref.get t.ctors) of
               Just info
-                | M.member info.ciData (getRef t.traits) and V.lengthL args == info.ciParams + info.ciFields ->
+                | M.member info.ciData (Ref.get t.traits) and V.lengthL args == info.ciParams + info.ciFields ->
                   notStill t (dropL info.ciParams args) 0 (u :: around)
                 | otherwise -> 0 :: Nil
               Nothing -> 0 :: Nil)
@@ -2565,7 +2566,7 @@ isStill t c around =
           let still =
                 (case head of
                   Core.Opaque u x
-                    | M.member u (getRef t.ctors) -> True
+                    | M.member u (Ref.get t.ctors) -> True
                     | givesInstance t u ->
                       case madeWithIn t u around of { Nil -> True; k :: rest -> False }
                     | otherwise ->
@@ -2596,9 +2597,9 @@ allStill t (c :: rest) around = isStill t c around and allStill t rest around
 @pub
 givesInstance : Tc -> Int -> Bool ! Checks
 givesInstance t u
-  | M.member u (getRef t.hints) = True
+  | M.member u (Ref.get t.hints) = True
   | otherwise =
-    case M.lookup u (getRef t.constants) of
+    case M.lookup u (Ref.get t.constants) of
       Just ty -> givesTrait t ty
       Nothing -> False
 
@@ -2606,7 +2607,7 @@ givesTrait : Tc -> Value -> Bool ! Checks
 givesTrait t ty =
   case force t ty of
     Pi name ic g it dom cod -> givesTrait t (apply t cod Value.Error)
-    Opaque u n sp -> M.member u (getRef t.traits)
+    Opaque u n sp -> M.member u (Ref.get t.traits)
     _ -> False
 
 -- The recursive definition `u` of this package, while a group is judged.
@@ -2628,13 +2629,13 @@ definition t u =
 
 findDefinition : Tc -> Int -> Maybe Definition ! Checks
 findDefinition t u =
-  case findRecDef (getRef t.recDefs) u of
+  case findRecDef (Ref.get t.recDefs) u of
     Just d ->
       Just (Definition {
         dfCore = d.rdCore,
         dfBefore = d.rdFrom,
         dfLocal = d.rdLvl - d.rdFrom,
-        dfAround = aroundOf t (getRef t.recDefs) d,
+        dfAround = aroundOf t (Ref.get t.recDefs) d,
         dfArity = V.lengthL (lamNames d.rdCore)
       })
     Nothing ->
@@ -2779,7 +2780,7 @@ constantAt t u sp =
 
 plainConstant : Tc -> Int -> List Elim -> Maybe (Value, List Elim) ! Checks
 plainConstant t u sp =
-  case M.lookup u (getRef t.constants) of
+  case M.lookup u (Ref.get t.constants) of
     Just ty -> Just (ty, sp)
     Nothing -> Nothing
 
@@ -2856,14 +2857,14 @@ namesAround t c =
   let around = T.aroundOf t
   in if M.null around
     then False
-    else let found = newRef False
+    else let found = Ref.new False
              _ =
                C.transform (\(x : Core) (d : Int) ->
                  (case x of
                    Core.Opaque u n ->
-                     let _ = (if M.member u around then setRef found True else ()) in Nothing
+                     let _ = (if M.member u around then Ref.set found True else ()) in Nothing
                    _ -> Nothing)) 0 c
-         in getRef found
+         in Ref.get found
 
 -- A term with the references to those definitions that `of` says applied
 -- only to what is after what is around them.

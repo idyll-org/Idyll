@@ -4,10 +4,10 @@
 --
 --   transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
 --   transfer from to amount = Stm.atomically (\u ->
---     let balance = Stm.readTVar from in
+--     let balance = Stm.read from in
 --     let c = Stm.check (balance >= amount) in
---     let w = Stm.writeTVar from (balance - amount) in
---     Stm.modifyTVar to (\b -> b + amount))
+--     let w = Stm.write from (balance - amount) in
+--     Stm.modify to (\b -> b + amount))
 --
 -- A `TVar` is a variable every thread sees. It changes only inside
 -- `atomically`, and all a transaction does happens as one step: no other
@@ -21,9 +21,14 @@
 -- transaction and, if it retries, another. A `TVar` holds immutable data:
 -- no cell, mutable array or function, which the runtime refuses.
 --
--- The log, the clock and the commit are the runtime's (the `stm` natives);
--- running a transaction, `retry`, `orElse` and running again are handlers
--- over the effect `Stm`, here. Glade and Silo only: the
+-- `new`, `read`, `write` and `modify` work inside a transaction, in `Stm`.
+-- `newNow` and `readNow` work outside one, in `Thread`: each is a
+-- transaction of its own, done at once.
+--
+-- The log, the clock and the commit are the runtime's (the `stm` natives,
+-- which only Std sees: the runtime's natives share one namespace, so each
+-- keeps the word `stm`); running a transaction, `retry`, `orElse` and running
+-- again are handlers over the effect `Stm`, here. Glade and Silo only: the
 -- reference interpreter runs no threads.
 
 -- A transaction's control, never resumed (`atomically` and `orElse` handle
@@ -38,45 +43,45 @@ effect Stm where
 @native
 TVar : (a : [1] Type) -> Type
 
-@pub
+@pub(pkg)
 @native
 stmNew : {a : Type} -> a -> TVar a ! Stm
 
-@pub
+@pub(pkg)
 @native
-stmNewIO : {a : Type} -> a -> TVar a ! Thread
+stmNewNow : {a : Type} -> a -> TVar a ! Thread
 
 -- What a transaction sees in `tv`; `Nothing` if it was written since the
 -- transaction began, which is a conflict.
-@pub
+@pub(pkg)
 @native
 stmRead : {a : Type} -> (tv : [1] TVar a) -> Maybe a ! Stm
 
-@pub
+@pub(pkg)
 @native
 stmWrite : {a : Type} -> (tv : [1] TVar a) -> a -> () ! Stm
 
-@pub
+@pub(pkg)
 @native
 stmBegin : (u : [1] ()) -> () ! Thread
 
-@pub
+@pub(pkg)
 @native
 stmCommit : (u : [1] ()) -> Bool ! Thread
 
-@pub
+@pub(pkg)
 @native
 stmWait : (u : [1] ()) -> () ! Thread
 
-@pub
+@pub(pkg)
 @native
 stmNest : (u : [1] ()) -> () ! Stm
 
-@pub
+@pub(pkg)
 @native
 stmMerge : (u : [1] ()) -> () ! Stm
 
-@pub
+@pub(pkg)
 @native
 stmRollback : (u : [1] ()) -> () ! Stm
 
@@ -87,30 +92,31 @@ use Attempt.*
 
 -- A new `TVar`, inside a transaction.
 @pub
-newTVar : {a : Type} -> a -> TVar a ! Stm
-newTVar x = stmNew x
+new : {a : Type} -> a -> TVar a ! Stm
+new = stmNew
 
--- A new `TVar`, outside one.
+-- A new `TVar`, outside a transaction: made at once.
 @pub
-newTVarIO : {a : Type} -> a -> TVar a ! Thread
-newTVarIO x = stmNewIO x
+newNow : {a : Type} -> a -> TVar a ! Thread
+newNow = stmNewNow
 
 -- What `tv` holds, as this transaction sees it.
 @pub
-readTVar : {a : Type} -> (tv : [] TVar a) -> a ! Stm
-readTVar tv =
+read : {a : Type} -> (tv : [] TVar a) -> a ! Stm
+read tv =
   case stmRead tv of
     Just x -> x
     Nothing -> conflictSignal ()
 
 -- Make `tv` hold `x` when this transaction commits.
 @pub
-writeTVar : {a : Type} -> (tv : [] TVar a) -> a -> () ! Stm
-writeTVar tv x = stmWrite tv x
+write : {a : Type} -> (tv : [] TVar a) -> a -> () ! Stm
+write tv x = stmWrite tv x
 
+-- Make `tv` hold what `f` makes of what it holds.
 @pub
-modifyTVar : {a : Type} -> TVar a -> (a -> a ! Stm) -> () ! Stm
-modifyTVar tv f = writeTVar tv (f (readTVar tv))
+modify : {a : Type} -> TVar a -> (a -> a ! Stm) -> () ! Stm
+modify tv f = write tv (f (read tv))
 
 -- Give up for now: wait until something this transaction read changes,
 -- then run it again.
@@ -157,5 +163,5 @@ atomically body =
 
 -- What `tv` holds now, as a transaction of its own.
 @pub
-readTVarIO : {a : Type} -> TVar a -> a ! {Thread, Div}
-readTVarIO tv = atomically (\u -> readTVar tv)
+readNow : {a : Type} -> TVar a -> a ! {Thread, Div}
+readNow tv = atomically (\u -> read tv)

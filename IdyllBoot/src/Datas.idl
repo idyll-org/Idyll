@@ -32,6 +32,7 @@ use Positivity (Field, DataShape)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- Declare data types declared together; their shapes, for positivity.
 @pub
@@ -59,12 +60,12 @@ kindsOf t ctx (d :: rest) inherited acc =
               Nothing ->
                 (case M.lookup u inherited of
                   Just n ->
-                    let _ = setRef t.large (M.insert u n (getRef t.large)) in (Universe n, 0)
+                    let _ = Ref.set t.large (M.insert u n (Ref.get t.large)) in (Universe n, 0)
                   -- a codata type one of whose destructors binds a type,
                   -- `{a : Type} -> ..`, is as large as that: `Type 1`
                   Nothing
                     | d.hcodata and u >= 0 and quantifiesOverTypes d.hctors ->
-                      let _ = setRef t.large (M.insert u 1 (getRef t.large)) in (Universe 1, 0)
+                      let _ = Ref.set t.large (M.insert u 1 (Ref.get t.large)) in (Universe 1, 0)
                     | otherwise -> (Universe 0, 0))
               Just k ->
                 (case checkType t under k of
@@ -77,7 +78,7 @@ kindsOf t ctx (d :: rest) inherited acc =
                           Value.Universe n ->
                             let _ =
                                   (if n > 0 and u >= 0
-                                    then setRef t.large (M.insert u n (getRef t.large))
+                                    then Ref.set t.large (M.insert u n (Ref.get t.large))
                                     else ())
                             in (kc, indices)
                           Error -> (kc, indices)
@@ -93,7 +94,7 @@ kindsOf t ctx (d :: rest) inherited acc =
                   then ()
                   else if d.hcodata
                     then T.setCodatas t (M.insert u (ctorUniques d.hctors) (T.codatasOf t))
-                    else setRef t.datas (M.insert u (ctorUniques d.hctors) (getRef t.datas)))
+                    else Ref.set t.datas (M.insert u (ctorUniques d.hctors) (Ref.get t.datas)))
           in kindsOf t ctx2 rest inherited ((ks, indices) :: acc))
 
 paramKinds : Tc -> Ctx -> List (Id, Maybe HTerm) -> List Core -> (Ctx, List Core) ! Checks
@@ -168,7 +169,7 @@ ctorsOf t ctx datas kinds shapes = (ctx, shapes)
 markNat : Tc -> Int -> () ! Checks
 markNat t d =
   case natZeroSucc t d of
-    Just (z, s) -> setRef t.ctors (natCtor z (natCtor s (getRef t.ctors)))
+    Just (z, s) -> Ref.set t.ctors (natCtor z (natCtor s (Ref.get t.ctors)))
     Nothing -> ()
 
 natCtor : Int -> Map Int CtorInfo -> Map Int CtorInfo
@@ -184,12 +185,12 @@ natCtor u ctors =
 markList : Tc -> List (Id, HCtor) -> () ! Checks
 markList t cs =
   case listCtors t (ctorUniques cs) of
-    Just (nil, cons) -> setRef t.ctors (listCtor nil (listCtor cons (getRef t.ctors)))
+    Just (nil, cons) -> Ref.set t.ctors (listCtor nil (listCtor cons (Ref.get t.ctors)))
     Nothing -> ()
 
 listCtors : Tc -> List Int -> Maybe (Int, Int) ! Checks
 listCtors t (nil :: cons :: Nil) =
-  case (M.lookup nil (getRef t.ctors), M.lookup cons (getRef t.ctors)) of
+  case (M.lookup nil (Ref.get t.ctors), M.lookup cons (Ref.get t.ctors)) of
     (Just n, Just c)
       | isCtor n "Nil" 0 and isCtor c "::" 2 -> Just (nil, cons)
       | otherwise -> Nothing
@@ -356,7 +357,7 @@ ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
           ctx2 = declareConstant t ctx (idUnique c) tyv
           _ =
             (if idUnique c >= 0 and idUnique d.hname >= 0
-              then setRef t.ctors (M.insert (idUnique c) (CtorInfo {
+              then Ref.set t.ctors (M.insert (idUnique c) (CtorInfo {
                 ciName = idText c,
                 ciData = idUnique d.hname,
                 ciTag = tag,
@@ -365,13 +366,13 @@ ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
                 ciOpens = fieldOpens t shape2 c cshape fields,
                 ciNat = False,
                 ciList = False
-              }) (getRef t.ctors))
+              }) (Ref.get t.ctors))
               else ())
       in ctorsOfData t ctx2 params d ks indices rest (tag + 1) shape2
 
 -- How large a type the data type lives in.
 dataLevel : Tc -> HData -> Int ! Checks
-dataLevel t d = M.getOr 0 (idUnique d.hname) (getRef t.large)
+dataLevel t d = M.getOr 0 (idUnique d.hname) (Ref.get t.large)
 
 -- `C t ..`: its type under the parameters, how many implicit arguments
 -- and fields, and the shape with its fields.
@@ -610,7 +611,7 @@ indexFields c (e :: rest) lvl = indexFields c rest lvl
 -- large type: the universe each lives in.
 inheritedLevels : Tc -> List HData -> Map Int Int ! Checks
 inheritedLevels t datas =
-  let levels = writtenLevels datas (getRef t.large) in inheritRounds datas levels M.empty
+  let levels = writtenLevels datas (Ref.get t.large) in inheritRounds datas levels M.empty
 
 writtenLevels : List HData -> Map Int Int -> Map Int Int
 writtenLevels Nil acc = acc
@@ -681,13 +682,13 @@ declareSeq t d =
       in if u < 0 or idUnique nil < 0 or idUnique cons < 0
         then ()
         else if fitsSeq t u (idUnique nil) 0 and fitsSeq t u (idUnique cons) 2
-          then setRef t.seqs (M.insert u (idUnique nil, idUnique cons) (getRef t.seqs))
+          then Ref.set t.seqs (M.insert u (idUnique nil, idUnique cons) (Ref.get t.seqs))
           else err t "BadSeq"
     Nothing -> ()
 
 fitsSeq : Tc -> Int -> Int -> Int -> Bool ! Checks
 fitsSeq t du c fields =
-  case M.lookup c (getRef t.ctors) of
+  case M.lookup c (Ref.get t.ctors) of
     Just info -> info.ciData == du and info.ciFields == fields
     Nothing -> False
 

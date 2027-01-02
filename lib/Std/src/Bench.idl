@@ -28,7 +28,7 @@
 use Std.Num.Int as I
 use Std.String as S
 use Std.Time as T
-use Std.Sort (sortVector)
+use Std.Sort as Sort
 use Std.Console (println)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
@@ -146,7 +146,7 @@ benchUnitsWith config name units act =
       n = calibrate 1 act config.sampleNanos
       overhead = loopOverhead n
       raw = collect (BenchConfig.samples config) n act V.empty
-      perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
+      perCall = Sort.vector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
       mid = middle perCall
   in Report {
     name = name,
@@ -154,7 +154,7 @@ benchUnitsWith config name units act =
     samples = BenchConfig.samples config,
     best = V.getOr 0 perCall 0,
     median = mid,
-    spread = perCall |> V.map (\(x : Int) -> I.abs (x - mid)) |> sortVector |> middle,
+    spread = perCall |> V.map (\(x : Int) -> I.abs (x - mid)) |> Sort.vector |> middle,
     perSecond = 1000000000 / I.max 1 mid,
     unitsPerCall = units,
     unitsPerSecond = units * 1000000000 / I.max 1 mid

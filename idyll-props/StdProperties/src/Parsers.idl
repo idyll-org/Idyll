@@ -22,7 +22,7 @@ numbers u = V.toList (vector 6 (\v -> between 0 2000))
 
 -- All of `s` read by `p`, or nothing.
 whole : {a : Type} -> Parser String a -> String -> Maybe a
-whole p s = Std.Result.toMaybe (P.runParser (P.thenSkip p P.eof) s)
+whole p s = Std.Result.toMaybe (P.run (P.thenSkip p P.eof) s)
 
 list : Parser String (Vector Int) -> String -> Maybe (List Int)
 list p s = Y.map (\v -> V.toList v) (whole p s)
@@ -68,8 +68,9 @@ chainsAssociate u =
   forEvery 200 (\v -> (between 0 100, numbers ())) (\(n, ns) ->
     let text = S.join "-" (M.each S.fromInt (n :: ns))
         minus = P.mapTo (\(a : Int) (b : Int) -> a - b) (C.char '-')
-        _ = assertEq (whole (P.chainl1 L.decimal minus) text) (Just (n - M.total ns)) "`chainl1`"
-    in assertEq (whole (P.chainr1 L.decimal minus) text) (Just (fromRight n ns)) "`chainr1`")
+        _ =
+          assertEq (whole (P.chainLeft L.decimal minus) text) (Just (n - M.total ns)) "`chainLeft`"
+    in assertEq (whole (P.chainRight L.decimal minus) text) (Just (fromRight n ns)) "`chainRight`")
 
 fromRight : Int -> List Int -> Int
 fromRight n Nil = n
@@ -100,8 +101,8 @@ spansAreOfTheText u =
     V.toList (vector 12 (\w -> if between 0 4 == 0 then 'é' else char ()))) (\cs ->
     let text = S.fromChars cs
         inWord = \c -> not (Ch.isSpace c)
-        word = P.takeWhileP inWord
-    in case P.runParserPartial (P.withOffsets word) text of
+        word = P.takeWhile inWord
+    in case P.runPartial (P.withOffsets word) text of
       Err why -> assertEq text "" "refused by a parser that takes anything"
       Ok ((got, (from, to)), stopped) ->
         let _ = assertEq got (S.slice text from to) "what lies between its offsets"
@@ -118,7 +119,7 @@ alternativesBacktrack u =
   forEvery 200 (\v -> (between 1 5, between 0 5)) (\(n, m) ->
     let text = S.repeat "a" n
         taken = C.string (S.repeat "a" m ++ "b")
-        rest = P.takeWhileP (\c -> c == 'a')
+        rest = P.takeWhile (\c -> c == 'a')
         _ = assertEq (whole (P.alt (P.try taken) rest) text) (Just text) "`try`"
         _ =
           assertEq (whole (P.skipThen (P.lookAhead (C.char 'a')) rest) text) (Just text) "`lookAhead`"

@@ -2,12 +2,12 @@
 -- expect: value 2
 greet : () -> Int ! Console
 greet u =
-  let a = putStrLn "hello"
-      b = putStrLn "world"
+  let a = writeLine "hello"
+      b = writeLine "world"
   in 0
 
 handle greet () with
   return x -> x
-  putStr s k -> let w = putErr s in 1 + k ()
-  putErr s k -> let w = putErr s in k ()
+  writeOutput s k -> let w = writeError s in 1 + k ()
+  writeError s k -> let w = writeError s in k ()
   readLine u k -> k Nothing

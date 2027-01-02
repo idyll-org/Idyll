@@ -58,8 +58,8 @@ pub const EXIT_MARK: char = '\u{1f}';
 const STM_SIGNALS: [&str; 2] = ["retrySignal", "conflictSignal"];
 
 const NATIVE: &[(&str, &str)] = &[
-    ("putStr", "Console.writeOutput"),
-    ("putErr", "Console.writeError"),
+    ("writeOutput", "Console.writeOutput"),
+    ("writeError", "Console.writeError"),
     ("readLine", "Console.readLine"),
     ("rawMode", "Console.rawMode"),
     ("readKey", "Console.readKey"),
@@ -784,7 +784,7 @@ impl Lower<'_> {
         let prelude_op = |l: &Self, name: &str| {
             l.ops.iter().find(|(u, op)| op.name == name && l.symbols.get(u).is_some_and(|(p, _)| p == "Prelude")).map(|(u, op)| (*u, op.effect))
         };
-        let (Some((put_err, console)), Some((exit, process))) = (prelude_op(self, "putErr"), prelude_op(self, "exit")) else {
+        let (Some((put_err, console)), Some((exit, process))) = (prelude_op(self, "writeError"), prelude_op(self, "exit")) else {
             return body;
         };
         for (op, effect) in [(put_err, console), (exit, process), (abort, self.ops[&abort].effect)] {
@@ -840,7 +840,7 @@ impl Lower<'_> {
             l.ops.iter().find(|(u, op)| op.name == name && l.symbols.get(u).is_some_and(|(p, _)| p == "Prelude")).map(|(u, op)| (*u, op.effect))
         };
         let unhandled = |b: String, body: Statement, k: Consumer| Statement::Cut(Producer::Mu(b, Box::new(body)), k);
-        let (Some((exit, process)), Some((put_str, console))) = (prelude_op(self, "exit"), prelude_op(self, "putStr")) else {
+        let (Some((exit, process)), Some((put_str, console))) = (prelude_op(self, "exit"), prelude_op(self, "writeOutput")) else {
             return unhandled(b, body, k);
         };
         if !self.performed.contains(&exit) {
@@ -877,7 +877,7 @@ impl Lower<'_> {
         let prelude_op = |l: &Self, op: &str| {
             l.ops.iter().find(|(u, o)| o.name == op && l.symbols.get(u).is_some_and(|(p, _)| p == "Prelude")).map(|(u, o)| (*u, o.effect))
         };
-        let (Some((put_err, console)), Some((exit, process))) = (prelude_op(self, "putErr"), prelude_op(self, "exit")) else {
+        let (Some((put_err, console)), Some((exit, process))) = (prelude_op(self, "writeError"), prelude_op(self, "exit")) else {
             return Statement::Error(said);
         };
         for (op, effect) in [(put_err, console), (exit, process)] {
@@ -3947,7 +3947,7 @@ impl Lower<'_> {
             | Native::StmMerge
             | Native::StmRollback => &[Rep::Unit],
             Native::ChannelSend | Native::StmWrite => &[Rep::Ptr, Rep::Any],
-            Native::StmNew | Native::StmNewIO => &[Rep::Any],
+            Native::StmNew | Native::StmNewNow => &[Rep::Any],
             _ => &[],
         }
     }

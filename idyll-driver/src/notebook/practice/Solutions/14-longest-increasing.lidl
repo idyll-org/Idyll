@@ -1,0 +1,190 @@
++++
+title = "Longest Increasing Subsequence: a worked solution"
++++
+# Longest Increasing Subsequence: a worked solution
+
+[Back to the problem](../14-longest-increasing.lidl) · Uses:
+[dynamic programming](../dynamic-programming.lidl),
+[binary search](../binary-search.lidl)
+
+## 1. What is asked
+
+Pick numbers from the list, keeping their order, so that each one picked is
+bigger than the one before. How many can be picked at most? Equal numbers
+can't both be picked, and the empty list gives `0`.
+
+## 2. The first idea that works
+
+Trying every subsequence is hopeless: a list of `n` numbers has `2^n` of
+them. But a subsequence has to end somewhere, and that gives a smaller
+question to ask at each position: *how long is the longest increasing
+subsequence that ends right here?*
+
+For the number `x` at some position, the subsequence ending at `x` is `x`
+alone, or `x` after one ending at an earlier, smaller number `y`. So its
+length is one more than the best of those earlier ones, or `1` if there are
+none. Work the positions out left to right, keeping each number with its
+answer, and each is got from answers already found. That is dynamic
+programming: the answer for each position is built from the answers for the
+ones before it. The answer to the problem is the biggest of them.
+
+```idyll
+use Std.Collections.List (foldl, map, maximum, range)
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Cmp (max)
+use Std.Maybe (withDefault)
+use Std.Tuple (snd)
+use Nat.*
+
+slowLongestIncreasing : List Int -> Int
+slowLongestIncreasing = foldl endHere Nil >> map snd >> maximum >> withDefault 0
+  where
+    endHere : List (Int, Int) -> Int -> List (Int, Int)
+    endHere ends x = (x, 1 + foldl (longestBelow x) 0 ends) :: ends
+
+    longestBelow : Int -> Int -> (Int, Int) -> Int
+    longestBelow x best (y, len)
+      | y < x = max best len
+      | otherwise = best
+```
+
+`ends` holds each number seen so far with the longest increasing
+subsequence that ends at it. For `#[10, 9, 2, 5, 3, 7, 101, 18]` the
+answers are `1, 1, 1, 2, 2, 3, 4, 4`, and the biggest is `4`.
+
+Each number looks back at every number before it: `n * (n - 1) / 2`
+comparisons, 12.5 million for the test of 5,000 numbers (a few seconds
+here) and 200 million for the one of 20,000.
+
+## 3. Where the time goes
+
+At each `x` the first idea asks "what is the longest run ending below `x`?"
+and answers it by looking at every earlier number. But most of what it looks
+at can never matter. Say two earlier subsequences both have length 3, one
+ending at `5` and one at `8`. Anything that can follow the one ending at `8`
+can follow the one ending at `5` too, so the `8` is of no more use: for each
+length, only the *smallest* number that a subsequence of that length can end
+with is worth keeping.
+
+## 4. The better idea
+
+Keep one number for each length: `tails`, where the `k`-th entry (from 0) is
+the smallest number that an increasing subsequence of length `k + 1`, among
+the numbers seen so far, ends with. Two things are true of it:
+
+- **It is increasing.** A subsequence of length `k + 2` ends with a number
+  bigger than the one before it, and the first `k + 1` of its numbers are a
+  subsequence of length `k + 1` that ends lower. So the smallest end for
+  length `k + 2` is bigger than the smallest end for length `k + 1`.
+- **Its length is the answer.** There is an entry for each length some
+  increasing subsequence has, and for no other.
+
+A new number `x` changes one entry. Find the first entry that is `x` or
+bigger, at position `k`:
+
+- The entries before it are all smaller than `x`, so `x` can follow the
+  subsequence of length `k` that ends at `tails[k - 1]`: now there is one of
+  length `k + 1` that ends at `x`, and `x` is no bigger than `tails[k]`. So
+  `x` takes its place.
+- It can't make anything longer than `k + 1`: that would need a subsequence
+  of length `k + 1` ending below `x`, and the lowest end of that length is
+  `tails[k]`, which is not below `x`.
+- If no entry is `x` or bigger, `x` is bigger than every end, so it makes a
+  subsequence one longer than any so far: it goes on the end of `tails`.
+
+"The first entry that is `x` or bigger" is what makes the subsequence
+strictly increasing: an `x` equal to an entry takes that entry's place
+rather than going after it. Looking for the first entry *bigger* than `x`
+would count `7, 7, 7` as increasing.
+
+And since `tails` is increasing, that first entry is found by binary search:
+look at the middle entry, and keep the half where the answer must be.
+
+For `#[10, 9, 2, 5, 3, 7, 101, 18]`, `tails` goes: `10`; `9`; `2`; `2, 5`;
+`2, 3`; `2, 3, 7`; `2, 3, 7, 101`; `2, 3, 7, 18`. Its length at the end,
+`4`, is the answer. (`tails` itself need not be a subsequence of the list:
+only its length means anything.)
+
+This is the way a patience game sorts cards into piles, each card going on
+the leftmost pile whose top is not smaller than it, and so it is often
+called *patience sorting*.
+
+## 5. The solution
+
+```idyll
+longestIncreasing : List Int -> Int
+longestIncreasing = foldl place V.empty >> V.length
+  where
+    place : Vector Int -> Int -> Vector Int
+    place tails x
+      | at == V.length tails = V.pushBack tails x
+      | otherwise = V.set tails at x
+      where
+        at = firstAtLeast x tails
+
+firstAtLeast : Int -> Vector Int -> Int
+firstAtLeast x tails = go (Std.Num.Nat.fromInt (V.length tails)) 0 (V.length tails)
+  where
+    go : Nat -> Int -> Int -> Int
+    go Z lo hi = lo
+    go (S steps) lo hi
+      | lo >= hi = lo
+      | V.getOr 0 tails mid < x = go steps (mid + 1) hi
+      | otherwise = go steps lo mid
+      where
+        mid = (lo + hi) / 2
+```
+
+`tails` is a `Vector`, which reads and changes an entry in about one step
+wherever it is. `firstAtLeast x tails` is the position of the first entry
+that is `x` or bigger, or `V.length tails` if there is none. It keeps the
+answer between `lo` and `hi`: every entry before `lo` is smaller than `x`,
+and every one from `hi` on is `x` or bigger. At the start that holds with
+nothing on either side, and each look at the middle entry keeps it and
+halves the gap, until `lo` and `hi` meet at the answer.
+
+The gap shrinking is what makes the search end, but it is `hi - lo` that
+shrinks, and the checker does not see that (the lesson on binary search says
+`! Div` in the type instead). Here the answer is to be a plain `Int`, so `go`
+also counts down a `Nat`, `steps`, which the checker does see get smaller. It
+starts at the number of entries, and each step shrinks the gap by at least
+one, so `lo` and `hi` have met before it runs out: the count is only there
+for the checker, and the search still takes about `log n` steps.
+
+An empty list leaves `tails` empty, so the answer is `0`; and the first
+number always makes `tails` one long.
+
+## 6. Check it
+
+```idyll eval
+longestIncreasing #[10, 9, 2, 5, 3, 7, 101, 18]
+```
+
+```idyll eval
+longestIncreasing #[7, 7, 7, 7]
+```
+
+```idyll eval
+slowLongestIncreasing #[0, 1, 0, 3, 2, 3] == longestIncreasing #[0, 1, 0, 3, 2, 3]
+```
+
+```idyll eval
+longestIncreasing (map (\i -> (i * i) % 10007) (range 0 20000))
+```
+
+## 7. What it costs
+
+Each number takes one binary search over at most `n` entries, about
+`log n` looks, and one change to the vector: about `n log n` steps in all,
+some 300,000 for 20,000 numbers, against 200 million for the first idea.
+`tails` holds one number for each length, at most `n`; the first idea kept
+a pair for every number, so the memory is no more than before.
+
+## The ideas it uses
+
+- [Dynamic programming](../dynamic-programming.lidl): answer a question for
+  each position from the answers already found, and keep only what later
+  questions need.
+- [Binary search](../binary-search.lidl): in something kept in order, find
+  where a value belongs by halving the part it can be in.

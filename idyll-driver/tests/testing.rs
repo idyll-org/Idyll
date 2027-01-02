@@ -19,7 +19,7 @@ fn package(who: &str) -> PathBuf {
         "use Std.Test (assertEq)\nuse Maths (double)\n\n\
          @test\naddsUp : () -> () ! Test\naddsUp u = assertEq (1 + 2) 3 \"sums\"\n\n\
          @test\nbreaks : () -> () ! Test\nbreaks u = assertEq (double 2) 5 \"doubling\"\n\n\
-         main : () -> () ! Eff\nmain u = putStrLn \"not a test\"\n",
+         main : () -> () ! Eff\nmain u = writeLine \"not a test\"\n",
     );
     common::write(
         &dir.join("src/Maths.idl"),
@@ -73,8 +73,8 @@ fn a_test_that_stops_stops_no_other() {
     common::write(
         &dir.join("src/Maths.idl"),
         "use Std.Test (assertEq)\n\n@pub\ndouble : (n : Int) -> Int\ndouble n = n * 2\n\n\
-         @test\ndivides : () -> () ! Eff\ndivides u = printInt (10 / (double 0))\n\n\
-         @test\nsays : () -> () ! Eff\nsays u = let p = putStrLn \"before\" in assertEq 1 2 \"one\"\n",
+         @test\ndivides : () -> () ! Eff\ndivides u = println (10 / (double 0))\n\n\
+         @test\nsays : () -> () ! Eff\nsays u = let p = writeLine \"before\" in assertEq 1 2 \"one\"\n",
     );
     let told = common::on_big_stack(|| {
         let out = pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &TestSelection::default());
@@ -115,7 +115,7 @@ fn instances(who: &str) -> PathBuf {
     common::write(&dir.join("Idyll.toml"), "[package]\nname = \"Shown\"\nversion = \"0.1.0\"\n");
     common::write(
         &dir.join("src/Main.idl"),
-        "use Omega (O, omega)\n\nmain : () -> () ! Eff\nmain u = putStrLn (display (omega 3))\n",
+        "use Omega (O, omega)\n\nmain : () -> () ! Eff\nmain u = writeLine (display (omega 3))\n",
     );
     common::write(
         &dir.join("src/Alpha.idl"),

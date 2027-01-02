@@ -1,4 +1,4 @@
 -- spec: §14.9.1 div, §14.11.2
 -- expect: stop
 main : () -> () ! Eff
-main () = printInt (toInt ((7 : UInt8) / 0))
+main () = println (toInt ((7 : UInt8) / 0))

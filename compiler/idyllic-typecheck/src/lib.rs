@@ -135,6 +135,7 @@ pub mod typer;
 mod unify;
 mod unwritten;
 pub mod value;
+pub mod work;
 
 use self::core::{Core, Lvl, MetaVar};
 use self::value::{vvar, Env, Poly, VTy, Value};
@@ -378,6 +379,8 @@ pub enum TypeErrorKind {
     NotAFunction(Rc<Core>),
     BinderMismatch { expected: Rc<Core>, given: Rc<Core> },
     RecursiveBindingNeedsSignature(String),
+    /// a declaration whose checking worked out too much (see [`work`])
+    TooMuchWork(String),
     /// should not happen if the renamer ran; defensive
     UnknownVariable(String),
     /// a metavariable that unification never pinned down
@@ -769,6 +772,29 @@ impl TypeErrorKind {
     }
 }
 
+thread_local! {
+    /// Whether this thread's goals are said as warnings (see [`keeping_goals`]).
+    static GOALS_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, with each goal (`?name`) it reports said as a warning rather than an
+/// error: for the REPL and a notebook, which keep a definition with a goal to
+/// be worked on, and stop the program if it is reached. Everywhere else (a
+/// build in any profile, `idyll run`, `idyll test`, the language server, and
+/// every package a build depends on) a goal is an error: one standing for an
+/// erased proof is never reached, so a program built with it would run on a
+/// false proof. (Deferring them in a debug build, `--defer`, is for later.)
+pub fn keeping_goals<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GOALS_KEPT.with(|k| k.set(self.0));
+        }
+    }
+    let _restore = Restore(GOALS_KEPT.with(|k| k.replace(true)));
+    f()
+}
+
 impl TypeError {
     pub fn to_diagnostic(&self, spans: &SpanTable) -> Diagnostic {
         let mut d = self.notes.iter().fold(self.diagnostic(spans), |d, note| d.help(note.clone()));
@@ -805,6 +831,9 @@ impl TypeError {
                     .label(here, "its type cannot be inferred from a recursive definition")
                     .help(format!("give it a signature, as in {name} : .. = .."))
             }
+            TypeErrorKind::TooMuchWork(what) => Diagnostic::error(format!("checking {what} takes too much work"))
+                .label(here, "what its types compute takes too long, or goes too deep, to work out")
+                .help("a type that computes is worked out while the program is checked: write what it comes to, or compute with smaller values"),
             TypeErrorKind::UnknownVariable(name) => {
                 // (the renamer found it, so it is declared, but not yet where
                 // this is checked)
@@ -905,7 +934,10 @@ impl TypeError {
             TypeErrorKind::HoleUnsolved(ty) => Diagnostic::error("unsolved hole")
                 .label(here, format!("_ : {ty}, and nothing determines it")),
             TypeErrorKind::Goal { name, ty, context } => {
-                let d = Diagnostic::warning(format!("goal ?{name}")).label(here, format!("?{name} : {ty}"));
+                // (an error, but where work is in progress: see [`keeping_goals`])
+                let said = format!("goal ?{name}");
+                let d = if GOALS_KEPT.with(std::cell::Cell::get) { Diagnostic::warning(said) } else { Diagnostic::error(said) };
+                let d = d.label(here, format!("?{name} : {ty}"));
                 if context.is_empty() {
                     d
                 } else {
@@ -1236,7 +1268,7 @@ impl TypeError {
                 .label(here, format!("{name} is {ty}: {why}"))
                 .help("an @export takes and gives numbers, Bool, Char or (), with at most the effects the runtime handles: f : Int -> Int32 ! Process"),
             TypeErrorKind::NoTestRunner => Diagnostic::error("nothing to run the tests with")
-                .help("idyll test runs them with Std.Test's testWanted, testsBegin, testAt and testsEnd"),
+                .help("idyll test runs them with Std.Test's wanted, begin, at and end"),
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
                 .label(here, format!("main is {ty}"))
                 .help("main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"),
@@ -1503,21 +1535,23 @@ impl Ctx {
         self
     }
 
+    /// Extend with a top-level definition, closed: its value is that of
+    /// `rhs` (a term here), worked out only when something asks for it
+    /// ([`Env::push_later`]), and no trial can change what it is. See
+    /// [`Binder::def`].
+    fn define_later(&self, x: &hir::Ident, ty: VTy, rhs: Rc<Core>) -> Ctx {
+        let mut next = self.extend_env(x.unique, &x.text, ty, BinderInfo::Defined, self.env.push_later(rhs.clone()));
+        next.binders[self.lvl].def = Some(rhs);
+        next
+    }
+
     /// Extend with a transparent definition, which unfolds during unification.
     fn define(&self, x: &hir::Ident, ty: VTy, value: Rc<Value>) -> Ctx {
         self.extend(x.unique, &x.text, ty, BinderInfo::Defined, value)
     }
 
-    /// [`Ctx::define`], by the term `def` (here) that `value` is the value
-    /// of: see [`Binder::def`].
-    fn define_by(&self, x: &hir::Ident, ty: VTy, value: Rc<Value>, def: Rc<Core>) -> Ctx {
-        let mut next = self.define(x, ty, value);
-        next.binders[self.lvl].def = Some(def);
-        next
-    }
-
-    /// [`Ctx::define_by`], with the value of `rhs` (a term here) worked out
-    /// only when something asks for it ([`Env::push_delayed`]): a local
+    /// Extend with a definition whose value is that of `rhs` (a term here),
+    /// worked out only when something asks for it ([`Env::push_delayed`]): a local
     /// `let`, whose value a type may never mention.
     fn define_delayed(&self, x: &hir::Ident, ty: VTy, rhs: Rc<Core>) -> Ctx {
         let mut next = self.extend_env(x.unique, &x.text, ty, BinderInfo::Defined, self.env.push_delayed(rhs.clone()));
@@ -1634,6 +1668,8 @@ pub struct Checker {
     definitions: std::cell::RefCell<HashMap<usize, Rc<judging::Definition>>>,
     /// whether a group's calls are being looked for now
     judged: std::cell::Cell<bool>,
+    /// what the declaration being checked has taken (see [`work`])
+    work: Rc<work::Work>,
     /// the recursive definitions inside others, this package's and those it
     /// depends on, with something around them: how much a reference to each
     /// is applied to first (see [`around`])
@@ -1710,7 +1746,8 @@ pub struct Checker {
     prelude: persistent::Shared<HashMap<String, usize>>,
     /// what other packages' transparent definitions are, by unique: a
     /// constant of theirs evaluates to its value (see [`packages`])
-    globals: persistent::Shared<HashMap<usize, Rc<Value>>>,
+    /// kept as the environment it is the last of ([`Checker::global`])
+    globals: persistent::Shared<HashMap<usize, value::Env>>,
     /// how many `let`s in the checker is, which makes a recursive group
     /// defined there local (see [`RecDef::local`])
     lets: usize,
@@ -2254,6 +2291,7 @@ fn check_module_as(
         recursions: Default::default(),
         definitions: Default::default(),
         judged: Default::default(),
+        work: Default::default(),
         around: HashMap::new().into(),
         families: HashMap::new().into(),
         inner: persistent::PMap::new(),
@@ -2397,6 +2435,7 @@ fn check_module_as(
     if !m.overloads.is_empty() {
         tc.name_meanings(m, deps);
     }
+    tc.work.begin();
     let ctx = Ctx::initial(&tc);
     // (the prelude's definitions with a slot, in order, which their code
     // names by it: see `prelude_lets`)
@@ -2430,6 +2469,7 @@ fn check_module_as(
     let ctx = tc.declare_natives(&ctx, &natives, false);
     // the package's hints, by their signatures, for a search to find
     // whatever order they are checked in (see `TypeCheckResult::ahead`)
+    tc.finish_work();
     let ctx = tc.declare_hints_ahead(&ctx, m);
     tc.forget_met();
     // Top-level definitions are closed, so whatever they and the entry
@@ -2459,11 +2499,13 @@ fn check_module_as(
         }
     }
     let ctx = ctx;
+    tc.finish_work();
     // What is left over at the top is run there, where the runtime handles
     // the effects in the prelude's `Eff`, and nothing else.
     let world = tc.world(&ctx);
     for (group, pending) in m.groups.iter().zip(&owed) {
         if let (hir::BindGroup::NonRec(b), elab::Pending::NonRec { rhs, .. }) = (group, pending) {
+            tc.work_on_again(b.id, work::called(&b.name.text));
             tc.unhandled(&ctx, b.rhs.id, rhs, &world);
         }
     }
@@ -2484,6 +2526,7 @@ fn check_module_as(
     let mut answer_debug = false;
     let body = match (&m.body, main.zip(main_fits)) {
         (Some(body), _) => {
+            tc.work_on(body.id, "the program's expression");
             // in the root module's mode
             tc.linear = m.linear_body;
             let mark = tc.rec_defs.len();
@@ -2519,6 +2562,7 @@ fn check_module_as(
             tc.settle_definition();
             let ty = tc.quote(ctx.lvl, ty);
             tc.close_definition(&ctx, &[], &[]);
+            tc.finish_work();
             Some((core, ty))
         }
         // `main ()`
@@ -2567,7 +2611,7 @@ fn check_module_as(
     // every name the program declares, by unique, with the package it is in
     // and its path there, for the symbols a back end names things by:
     // `Math.double`, `Nat.Z`. What the prelude gives is `Prelude`'s, by the
-    // name every program has it by (`List.Nil`, `Console.putStr`), whichever
+    // name every program has it by (`List.Nil`, `Console.writeOutput`), whichever
     // module of Std defines it: the runtimes and the lowering know it so.
     let mut symbols: HashMap<usize, (String, String)> = HashMap::new();
     {
@@ -2671,7 +2715,10 @@ fn check_module_as(
             // (see [`Checker::solution`]); but for an overloaded name's placeholders, which were written
             // over (see [`overloads`])
             MetaEntry::Solved(_, _) if tc.placeholders.contains(&i) => None,
-            MetaEntry::Solved(v, info) => Some(tc.solution(v, info)),
+            MetaEntry::Solved(v, info) => {
+                tc.work_on_again(info.node, "this");
+                Some(tc.solution(v, info))
+            }
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
@@ -2707,6 +2754,7 @@ fn check_module_as(
     let node_types = tc.node_types.iter().map(|ty| ty.as_ref().map(|ty| tc.without_around(ty))).collect();
     let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.iter().cloned().collect();
+    tc.finish_work();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
         if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
@@ -2751,7 +2799,10 @@ fn check_module_as(
         hints_taken,
         thunked,
         unneeded_grades: tc.unwritten.take().map(|u| u.judged).unwrap_or_default(),
-        typer: typer::Typer::new(tc),
+        typer: {
+            tc.work.stop();
+            typer::Typer::new(tc)
+        },
     }
 }
 
@@ -2783,6 +2834,7 @@ impl Checker {
     }
 
     fn error(&mut self, node: NodeId, kind: TypeErrorKind) {
+        self.note_error();
         let notes = self.homes_of(&kind);
         self.errors.push(TypeError { node, kind, notes });
     }
@@ -2948,8 +3000,9 @@ impl Checker {
         names.into_iter().rev().fold(read, |acc, x| Rc::new(Core::Lam(x, acc)))
     }
 
-    /// Report every goal, `?name`, with its type and context: a warning, so
-    /// what is around it can still be worked on.
+    /// Report every goal, `?name`, with its type and context: an error, so
+    /// that nothing is built with one, but a warning where work on it is in
+    /// progress (see [`keeping_goals`]).
     fn report_goals(&mut self) {
         for g in std::mem::take(&mut self.goals) {
             let ty = self.quote(g.lvl, g.ty);

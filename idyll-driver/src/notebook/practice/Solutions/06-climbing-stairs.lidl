@@ -1,0 +1,105 @@
++++
+title = "Climbing Stairs: a worked solution"
++++
+# Climbing Stairs: a worked solution
+
+[Back to the problem](../06-climbing-stairs.lidl) · Uses: [recursion](../recursion.lidl),
+[dynamic programming](../dynamic-programming.lidl)
+
+## 1. What is asked
+
+Count the lists of 1s and 2s whose sum is `n`, where order counts: `1 + 2`
+and `2 + 1` are two different ways. For `n = 0` the one way is the empty
+list.
+
+## 2. The first idea that works
+
+Look at the last move. Every way to the top ends with a 1-step, from step
+`n - 1`, or a 2-step, from step `n - 2`, and no way does both. So the ways
+to `n` are the ways to `n - 1` and the ways to `n - 2`, added up:
+
+```idyll
+use Nat.*
+
+slowWays : Nat -> Int
+slowWays Z = 1
+slowWays (S Z) = 1
+slowWays (S (S k)) = slowWays (S k) + slowWays k
+```
+
+It is right, and the matches take `n` apart, so it ends. But it ends late.
+Every answer is built by adding up 1s, so the calls it makes are about
+twice the answer itself: for `n = 30`, over two million calls; for
+`n = 80`, nearly `10^17`, which would take years.
+
+## 3. Where the time goes
+
+Write out what `slowWays 5` asks for. It asks for `slowWays 4` and
+`slowWays 3`; `slowWays 4` asks for `slowWays 3` again, and `slowWays 2`;
+each `slowWays 3` asks for `slowWays 2` again... `slowWays 3` is worked out
+twice, `slowWays 2` three times, `slowWays 1` five times. Yet there are
+only `n + 1` different questions, `slowWays 0` to `slowWays n`. Almost all
+the work is the same few questions asked again.
+
+## 4. The better idea
+
+Work out each question once, smallest first, and keep the answers: that is
+[dynamic programming](../dynamic-programming.lidl). `ways 0` and `ways 1`
+are 1; after that, each `ways i` is the two answers before it, added up.
+Filling in a table from the bottom, `ways 0, ways 1, ways 2, ...`, every
+entry needs only two that are already there.
+
+Then look at what the table is used for: each new entry reads only the two
+before it. So there is no need to keep a table at all, only the last two
+answers, carried up the stairs one step at a time.
+
+## 5. The solution
+
+```idyll
+ways : Nat -> Int
+ways n = go n 1 1
+  where
+    go : Nat -> Int -> Int -> Int
+    -- `here` is the ways to the step we stand on, `above` to the next one up.
+    go Z here above = here
+    go (S k) here above = go k above (here + above)
+```
+
+`go` climbs one step each time it takes a `S` off what is left to climb,
+so it ends, in `n` steps. It starts on step 0, with `here = ways 0 = 1` and
+`above = ways 1 = 1`. A step up makes the old `above` the new `here`, and
+the new `above` is the ways to the step after it: the two before it, added.
+So on step `i`, `here` is always `ways i`, and when nothing is left to
+climb, `here` is `ways n`.
+
+## 6. Check it
+
+```idyll eval
+ways 5
+```
+
+```idyll eval
+slowWays 20 == ways 20
+```
+
+```idyll eval
+ways 91
+```
+
+(`ways 92` would be more than the largest `Int`, 9,223,372,036,854,775,807.)
+
+## 7. What it costs
+
+`n` steps, each an addition, and two numbers kept: time grows with `n`,
+and the memory stays the same. The first idea's calls grow with the answer,
+which grows by about 1.6 times a step: 91 steps against about 10^19 calls.
+A table of all the answers would take the same `n` steps, and `n` numbers
+of memory.
+
+## The ideas it uses
+
+- [Recursion](../recursion.lidl): the answer for `n` from the answers for
+  smaller cases, and a `Nat` taken apart so the recursion ends.
+- [Dynamic programming](../dynamic-programming.lidl): the same smaller
+  questions repeat, so answer each once, from the bottom up, keeping only
+  the answers still needed.

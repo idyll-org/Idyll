@@ -3,6 +3,6 @@
 use Std.Thunk (Thunk)
 
 later : () -> Thunk () ! Console
-later u = putStrLn "now"
+later u = writeLine "now"
 
 0

@@ -1,0 +1,90 @@
++++
+title = "Running Total: a worked solution"
++++
+# Running Total: a worked solution
+
+[Back to the problem](../01-running-total.lidl) · Uses:
+[prefix sums](../prefix-sums.lidl), [recursion](../recursion.lidl)
+
+## 1. What is asked
+
+For each position `k` of the list, the sum of the numbers from the first up
+to and including position `k`. The answer has one total a number, in the
+same order, so it is as long as the list.
+
+## 2. The first idea that works
+
+Take the definition as it is written: the total at position `k` is the sum
+of the first `k + 1` numbers, so for each `k` take them and add them up.
+
+```idyll
+use Std.Collections.List (map, range, size, sum, take, last)
+use Std.Num.Nat as N
+
+slowRunningTotal : List Int -> List Int
+slowRunningTotal xs = map (\k -> sum (take (N.fromInt k) xs)) (range 1 (size xs))
+```
+
+It is right, and short. But the total at position `k` adds `k + 1`
+numbers, so for `n` numbers that is `1 + 2 + ... + n`, about `n * n / 2`
+additions: 200 million for the test of 20,000 numbers.
+
+## 3. Where the time goes
+
+Each total adds up again every number the total before it already added.
+The total at position `k` is the total at `k - 1` with one more number:
+`1 + 2 + 3` is `(1 + 2) + 3`. All that work is thrown away and done again,
+a step later.
+
+## 4. The better idea
+
+Carry the total along. Walk the list once, keeping the sum of the numbers
+passed so far; at each number, add it to that sum, put the new sum in the
+answer, and go on with it. These totals are the list's *prefix sums*, and
+they are worth knowing for more than this problem: with them, the sum of
+any stretch of the list is one subtraction (see the lesson on prefix sums).
+
+## 5. The solution
+
+```idyll
+runningTotal : List Int -> List Int
+runningTotal xs = go 0 xs
+  where
+    go : Int -> List Int -> List Int
+    go before Nil = Nil
+    go before (x :: rest) = let total = before + x in total :: go total rest
+```
+
+`go before rest` gives the running totals of `rest`, given that `before` is
+the sum of every number ahead of it. That holds at the start, where nothing
+is ahead and `before` is `0`, and each step keeps it: the total at `x` is
+`before + x`, and that is also what comes before `rest`. An empty list has
+no totals, which is the base case. `go` takes the list apart a number at a
+time, so the checker sees that it ends (see the lesson on recursion).
+
+## 6. Check it
+
+```idyll eval
+runningTotal #[1, 2, 3]
+```
+
+```idyll eval
+runningTotal #[3, -1, 4]
+```
+
+```idyll eval
+last (runningTotal (range 0 20000))
+```
+
+## 7. What it costs
+
+One pass and one addition a number: `n` steps against about `n * n / 2`
+for the first idea, or 20,000 against 200 million for the big test. The
+memory is the answer itself, `n` numbers, and one total carried along.
+
+## The ideas it uses
+
+- [Prefix sums](../prefix-sums.lidl): the running totals of a list, made in
+  one pass, answer the sum of any stretch of it in one step.
+- [Recursion](../recursion.lidl): walk a list by taking it apart, carrying
+  what you have so far in an argument.

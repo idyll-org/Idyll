@@ -268,15 +268,15 @@ fn programs_that_stop_or_exit_do_so_on_both_runtimes() {
         ("Int, by zero", "1 / 0\n"),
         ("Int, the rest of it by zero", "1 % 0\n"),
         ("a sized number, by zero", "(1 : UInt8) / 0\n"),
-        ("having printed", "let u = putStr \"before\" in 1 / 0\n"),
-        ("an index past the end", "main () = let a = arrayGet (arrayFromList #[1, 2]) 2 in putStrLn (showInt a)\n"),
+        ("having printed", "let u = writeOutput \"before\" in 1 / 0\n"),
+        ("an index past the end", "main () = let a = arrayGet (arrayFromList #[1, 2]) 2 in writeLine (showInt a)\n"),
         ("a code point that is no character", "charFromCode 55296\n"),
         ("the floor of no number", "floor (0.0 / 0.0)\n"),
-        ("fail", "main () = let u = putStrLn \"before\" in fail \"two is not three\"\n"),
+        ("fail", "main () = let u = writeLine \"before\" in fail \"two is not three\"\n"),
         ("an empty array popped", "arrayLen (arrayPop (arrayFromList (Nil : List Int)))\n"),
         ("in a function called back", "use Std.Collections.List (map)\n\nmap (\\x -> 6 / x) #[3, 0]\n"),
-        ("exit, having printed", "let u = putStr \"before\" in exit 3\n"),
-        ("exit 1, which is not being stopped", "main () = let u = putStrLn \"bye\" in exit 1\n"),
+        ("exit, having printed", "let u = writeOutput \"before\" in exit 3\n"),
+        ("exit 1, which is not being stopped", "main () = let u = writeLine \"bye\" in exit 1\n"),
     ];
     let runs: Vec<_> = programs.into_iter().flat_map(|p| [(p, Runtime::Glade), (p, Runtime::Silo)]).collect();
     let count = runs.len();
@@ -346,7 +346,7 @@ fn compact_regions_agree_with_glade() {
             .to_string(),
         "let inner = make (Just \"x\") in case get (make (inner, #[1; 2])) of\n  (i, a) -> (get i, a)".to_string(),
         "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = size (make (Box x))\n\n\
-         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()"
+         f : () -> Int ! Mut\nf u = sized (Std.Ref.new 1)\n\nf ()"
             .to_string(),
     ];
     let mut failures = Vec::new();

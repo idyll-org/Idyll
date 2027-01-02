@@ -1,0 +1,68 @@
++++
+title = "Hash maps"
++++
+# Hash maps
+
+A hash map keeps values under keys, and finds the value under a key in
+about one step, however many it holds. So it answers "have I seen this
+before?" and "where?" and "how many times?" without looking through
+everything seen so far.
+
+That is the move that turns many slow answers fast: where a loop inside a
+loop looks back for something, keep what it looks for in a map instead.
+
+## Std's hash map
+
+`Std.Collections.HashMap` has it. A map is a value: `insert` gives a new map,
+and the old one is as it was.
+
+```idyll
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Collections.List (foldl)
+
+ages : HashMap String Int
+ages = H.empty |> H.insert "Ada" 36 |> H.insert "Alan" 41
+```
+
+```idyll eval
+H.lookup "Ada" ages
+```
+
+```idyll eval
+H.lookup "Grace" ages
+```
+
+`getOr` gives a default for a key that is not there, which makes a count
+short: add one to what is there, or to 0.
+
+```idyll
+counts : List String -> HashMap String Int
+counts = foldl (\m w -> H.insert w (H.getOr 0 w m + 1) m) H.empty
+```
+
+```idyll eval
+H.getOr 0 "a" (counts #["a", "b", "a"])
+```
+
+The rest: `member`, `delete`, `adjust`, `size`, `toList`, `keys` and
+`values`. (`Std.Collections.Map` is the same with its keys kept in order, a
+little slower.)
+
+## When to reach for one
+
+- You look back through what you have seen, for one thing: keep it in a map.
+- You count things: a map from each thing to its count.
+- You group things: a map from each group's key to its list.
+
+## Your turn
+
+Define `firstRepeat`: the first number of a list that was already seen
+earlier in it, or `Nothing` when every number is new. So
+`firstRepeat #[3, 1, 4, 1, 5, 3]` is `Just 1`: the second `1` comes before
+the second `3`.
+
+```idyll id=exercise
+firstRepeat : List Int -> Maybe Int
+firstRepeat xs = ?solve
+```

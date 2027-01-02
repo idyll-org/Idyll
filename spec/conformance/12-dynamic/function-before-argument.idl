@@ -4,10 +4,10 @@
 -- | argument
 -- | 6
 say : String -> Int ! Console
-say s = let u = putStrLn s in 3
+say s = let u = writeLine s in 3
 
 double : () -> (Int -> Int) ! Console
-double u = let v = putStrLn "function" in \x -> x * 2
+double u = let v = writeLine "function" in \x -> x * 2
 
 main : () -> () ! Eff
-main () = printInt (double () (say "argument"))
+main () = println (double () (say "argument"))

@@ -1,0 +1,34 @@
++++
+title = "Longest Unique Run"
++++
+# Longest Unique Run
+
+*Medium.* Given a string, find the longest stretch of it in which no
+character comes twice.
+
+`longestUnique s` is the length of the longest substring of `s` (a run of
+characters next to each other, not a pick of scattered ones) in which every
+character is different. Characters are compared exactly: `'a'` and `'A'`
+are different, and a space is a character like any other. The empty string
+gives 0.
+
+## Examples
+
+- `longestUnique "abcabcbb"` is `3`: `"abc"`.
+- `longestUnique "bbbbb"` is `1`: `"b"`.
+- `longestUnique "pwwkew"` is `3`: `"wke"`. (`"pwke"` has no repeat, but it
+  is not a substring: the `w`s sit between its `p` and `k`.)
+- `longestUnique ""` is `0`.
+
+The tests also try a string of 20,000 characters, with a run 1,000 long.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+longestUnique : String -> Int
+longestUnique s = ?solve
+```

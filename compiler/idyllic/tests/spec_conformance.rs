@@ -564,7 +564,7 @@ fn a_refusal_is_told_at_its_stage() {
         ("x : Int\nx = y\n", Stage::Rename),
         ("x : Int\nx = \"one\"\n", Stage::Type),
         ("dup : (x : [1] Int) -> (Int, Int)\ndup x = (x, x)\n", Stage::Grade),
-        ("f : Int -> Int\nf x = let u = putStrLn \"hi\" in x\n", Stage::Effect),
+        ("f : Int -> Int\nf x = let u = writeLine \"hi\" in x\n", Stage::Effect),
         ("loop : Int -> Int\nloop n = loop n\n", Stage::Termination),
         ("data C = R | G\n\nuse C.*\n\nf : C -> Int\nf R = 1\n", Stage::Coverage),
         ("x = nothere!(1)\n", Stage::Macro),

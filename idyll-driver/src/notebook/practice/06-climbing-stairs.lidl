@@ -1,0 +1,30 @@
++++
+title = "Climbing Stairs"
++++
+# Climbing Stairs
+
+*Easy.* A staircase has `n` steps, and you climb it one or two steps at a
+time. In how many different ways can you get to the top?
+
+`ways n` is the number of different orders of 1-steps and 2-steps that
+add up to `n`. `ways 0` is 1: there is one way to climb no stairs, which is
+to stay where you are.
+
+## Examples
+
+- `ways 2` is `2`: `1 + 1`, or `2`.
+- `ways 3` is `3`: `1 + 1 + 1`, `1 + 2` and `2 + 1`.
+- `ways 5` is `8`.
+
+The tests try `n` up to 91, the largest whose answer fits in an `Int`.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+ways : Nat -> Int
+ways n = ?solve
+```

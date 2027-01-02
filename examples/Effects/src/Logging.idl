@@ -36,4 +36,4 @@ quiet body = handle body () with log m k -> k ()
 
 -- Run `body`, writing what it logs to the console as it goes.
 printed : (() -> a ! {Log, Console | e}) -> a ! {Console | e}
-printed body = handle body () with log m k -> let u = putStrLn ("  log: " ++ m) in k ()
+printed body = handle body () with log m k -> let u = writeLine ("  log: " ++ m) in k ()

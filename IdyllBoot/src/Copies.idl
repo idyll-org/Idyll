@@ -23,6 +23,7 @@ use Value as V
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- What is known in a copy: what each representation variable is, and each
 -- descriptor, and how what is put for each variable is held.
@@ -60,17 +61,17 @@ copiesCheck p =
           cyVals = valsBy p.pgVals M.empty,
           cyFields = ctorsBy p.pgDatas M.empty,
           cyOps = opsBy p.pgEffects M.empty,
-          cySeen = newRef M.empty,
-          cyFront = newRef Nil,
-          cyBack = newRef Nil,
-          cyAt = newRef Nothing,
-          cyWrong = newRef Nil,
-          cySelf = newRef M.empty
+          cySeen = Ref.new M.empty,
+          cyFront = Ref.new Nil,
+          cyBack = Ref.new Nil,
+          cyAt = Ref.new Nothing,
+          cyWrong = Ref.new Nil,
+          cySelf = Ref.new M.empty
         }
       _ = eachVal c p.pgVals
       _ = eachDef c p.pgDefs
       _ = drain c
-  in getRef c.cyWrong
+  in Ref.get c.cyWrong
 
 defsBy : List Def -> Map String Def -> Map String Def ! Div
 defsBy Nil acc = acc
@@ -99,7 +100,7 @@ opsOf s (o :: rest) acc = opsOf s rest (M.insert (symbolText (child s o.odName))
 eachVal : Cy -> List Val -> () ! Checks
 eachVal c Nil = ()
 eachVal c (v :: rest) =
-  let _ = setRef c.cyAt (Just v.vlSymbol)
+  let _ = Ref.set c.cyAt (Just v.vlSymbol)
       _ = statement c v.vlBody noKnown
   in eachVal c rest
 
@@ -182,25 +183,25 @@ repTexts (r :: rest) = repText r :: repTexts rest
 want : Cy -> Symbol -> List Rep -> List Rep -> () ! Checks
 want c s reps given =
   let key = symbolText s ++ " " ++ repsKey reps ++ " " ++ repsKey given
-  in if M.member key (getRef c.cySeen)
+  in if M.member key (Ref.get c.cySeen)
     then ()
-    else let _ = setRef c.cySeen (M.insert key True (getRef c.cySeen))
-         in setRef c.cyBack (Copy {
+    else let _ = Ref.set c.cySeen (M.insert key True (Ref.get c.cySeen))
+         in Ref.set c.cyBack (Copy {
            cySymbol = s,
            cyReps = reps,
            cyGiven = given
-         } :: getRef c.cyBack)
+         } :: Ref.get c.cyBack)
 
 -- Each copy, first first, until none is left.
 drain : Cy -> () ! Checks
 drain c =
-  case getRef c.cyFront of
+  case Ref.get c.cyFront of
     cp :: rest ->
-      let _ = setRef c.cyFront rest
+      let _ = Ref.set c.cyFront rest
           _ =
             (case M.lookup (symbolText cp.cySymbol) c.cyDefs of
               Just d ->
-                let _ = setRef c.cyAt (Just cp.cySymbol)
+                let _ = Ref.set c.cyAt (Just cp.cySymbol)
                     known =
                       Known {
                         knReps = repsOf d.dfRepVars cp.cyReps M.empty,
@@ -211,11 +212,11 @@ drain c =
               Nothing -> ())
       in drain c
     Nil ->
-      (case getRef c.cyBack of
+      (case Ref.get c.cyBack of
         Nil -> ()
         back ->
-          let _ = setRef c.cyFront (V.reverseL back)
-              _ = setRef c.cyBack Nil
+          let _ = Ref.set c.cyFront (V.reverseL back)
+              _ = Ref.set c.cyBack Nil
           in drain c)
 
 -- Whether a value held so is a word, and not a pointer.
@@ -252,11 +253,11 @@ given c p to k what
       Just r
         | word r ->
           let at =
-                (case getRef c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
+                (case Ref.get c.cyAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" })
               said = at ++ what ++ " is `any`, and is given `" ++ repText r ++ "` in a copy"
-          in if anyString said (getRef c.cyWrong)
+          in if anyString said (Ref.get c.cyWrong)
             then ()
-            else setRef c.cyWrong (V.snoc (getRef c.cyWrong) said)
+            else Ref.set c.cyWrong (V.snoc (Ref.get c.cyWrong) said)
         | otherwise -> ()
       Nothing -> ()
   | otherwise = ()
@@ -429,11 +430,11 @@ givenAll c f args bs there selfCalls k = Nil
 callsSelf : Cy -> Symbol -> Def -> Bool ! Checks
 callsSelf c f d =
   let key = symbolText f
-  in case M.lookup key (getRef c.cySelf) of
+  in case M.lookup key (Ref.get c.cySelf) of
     Just b -> b
     Nothing ->
       let b = calls d.dfBody key
-          _ = setRef c.cySelf (M.insert key b (getRef c.cySelf))
+          _ = Ref.set c.cySelf (M.insert key b (Ref.get c.cySelf))
       in b
 
 -- Whether `s` calls the `def` named `f`.

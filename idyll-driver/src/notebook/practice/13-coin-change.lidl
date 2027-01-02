@@ -1,0 +1,34 @@
++++
+title = "Coin Change"
++++
+# Coin Change
+
+*Hard.* Given the values of the coins there are, and an amount, make the
+amount with as few coins as can be done. There are as many coins of each
+value as you like.
+
+`fewestCoins coins amount` is `Just k` when `amount` can be made from coins
+of the given values, `k` being the fewest coins that make it, and `Nothing`
+when it cannot be made at all. Every coin is worth 1 or more; a value may
+be listed twice. An amount of 0 is made with no coins, `Just 0`, whatever
+the coins; an amount below 0 cannot be made.
+
+## Examples
+
+- `fewestCoins #[1, 2, 5] 11` is `Just 3`: `5 + 5 + 1`.
+- `fewestCoins #[1, 3, 4] 6` is `Just 2`: `3 + 3`.
+- `fewestCoins #[2] 3` is `Nothing`.
+- `fewestCoins #[7] 0` is `Just 0`.
+
+The tests also try amounts in the thousands.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+fewestCoins : List Int -> Int -> Maybe Int
+fewestCoins coins amount = ?solve
+```

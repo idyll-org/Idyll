@@ -1,0 +1,115 @@
++++
+title = "Palindrome: a worked solution"
++++
+# Palindrome: a worked solution
+
+[Back to the problem](../02-palindrome.lidl) · Uses:
+[two pointers](../two-pointers.lidl), [recursion](../recursion.lidl)
+
+## 1. What is asked
+
+For a string of `n` characters, is the first character the same as the
+last, the second the same as the one before the last, and so on, for every
+pair, with characters compared exactly? A string with no pair that differs,
+the empty string included, is a palindrome.
+
+## 2. The first idea that works
+
+Reverse the string's characters, and see whether that gives the same list.
+
+```idyll
+use Nat.*
+use Std.Collections.List (reverse)
+use Std.Num.Nat as N
+use Std.String (chars, concat, repeat)
+
+slowIsPalindrome : String -> Bool
+slowIsPalindrome s = chars s == reverse (chars s)
+```
+
+It is right, and it is the definition. It is already a single pass, about
+`n` steps. But it makes two lists of `n` characters, and it compares every
+character twice: the first with the last, and later the last with the
+first.
+
+## 3. Where the time goes
+
+Nothing is too slow here, but the work is more than is needed. Once the
+first half of the string has been checked against the second half, the
+second half against the first says nothing new. And a whole reversed copy
+is made before the first comparison, even for a string whose first and last
+characters differ at once.
+
+## 4. The better idea
+
+*Two pointers*. Put one finger on the first character and one on the last.
+If they differ, the answer is `False`. If not, move both one step in and
+look again. When the fingers meet (or pass each other, for an even length),
+every pair has matched, and the answer is `True`. The characters go in an
+array, so a look at a position is one step.
+
+The walk has to end, and the checker has to see that it does. The fingers
+meet after exactly `n / 2` steps, the number of pairs, and that is known
+before the walk starts. So give the walk that many steps as a `Nat`, and
+take one off each time, as a list walk takes one number off its list: the
+walk ends when the steps do. (The other way is a loop that stops when
+`i >= j`, whose type says `! Div`, "may not end". That works too, but it
+would put `! Div` in `isPalindrome`'s type, where there is no reason for
+it.)
+
+## 5. The solution
+
+```idyll
+isPalindrome : String -> Bool
+isPalindrome s = meet (N.fromInt (arrayLen cs / 2)) 0 (arrayLen cs - 1)
+  where
+    cs : Array Char
+    cs = stringToChars s
+
+    meet : Nat -> Int -> Int -> Bool
+    meet Z i j = True
+    meet (S pairs) i j
+      | arrayGetOr ' ' cs i != arrayGetOr ' ' cs j = False
+      | otherwise = meet pairs (i + 1) (j - 1)
+```
+
+`meet pairs i j` checks the `pairs` pairs from the one at `i` and `j`
+inwards, and `i + j` is always `n - 1`, so `j` is `i`'s partner from the
+other end. With no pairs left, all have matched: that is the base case, and
+for the empty string and a single character it is where the walk starts
+(`n / 2` is `0`). In an odd-length string the middle character is never
+looked at, and need not be: it is its own partner. Comparing `Char`s, not
+bytes, is what makes `"été"` a palindrome: its bytes, reversed, are not.
+The walk stops at the first pair that differs.
+
+## 6. Check it
+
+```idyll eval
+isPalindrome "racecar"
+```
+
+```idyll eval
+isPalindrome "Racecar"
+```
+
+```idyll eval
+isPalindrome ""
+```
+
+```idyll eval
+isPalindrome (concat (repeat "ab" 10000) "a")
+```
+
+## 7. What it costs
+
+At most `n / 2` comparisons, and fewer as soon as a pair differs, against
+`n` comparisons and two extra lists of `n` characters for the first idea.
+Both are about `n` steps; the array of characters is the only memory the
+two pointers need, and the walk itself carries two numbers.
+
+## The ideas it uses
+
+- [Two pointers](../two-pointers.lidl): two positions that close in on each
+  other from both ends, one step at a time.
+- [Recursion](../recursion.lidl): a walk the checker can see ends, here by
+  counting its steps down as a `Nat`.

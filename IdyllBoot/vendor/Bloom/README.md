@@ -38,8 +38,8 @@ warning = bold (withFg (Just (Ansi Red)) style)
 
 main : () -> () ! Console
 main u =
-  let _ = putStrLn (paint warning "careful") -- "\u{1b}[1m\u{1b}[31mcareful\u{1b}[0m"
-  in putStrLn (render warning ++ "careful" ++ renderReset warning) -- the same
+  let _ = writeLine (paint warning "careful") -- "\u{1b}[1m\u{1b}[31mcareful\u{1b}[0m"
+  in writeLine (render warning ++ "careful" ++ renderReset warning) -- the same
 ```
 
 ### Colours

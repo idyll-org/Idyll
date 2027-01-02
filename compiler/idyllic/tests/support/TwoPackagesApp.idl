@@ -24,4 +24,4 @@ first n = g n
 
 main : () -> () ! { Console, Div }
 main () =
-  putStrLn "<${join (rep 3)}> ${times True (bump True) 1 (pick True)} ${seven True + 3} ${twice False} ${last 3} ${first 3}"
+  writeLine "<${join (rep 3)}> ${times True (bump True) 1 (pick True)} ${seven True + 3} ${twice False} ${last 3} ${first 3}"

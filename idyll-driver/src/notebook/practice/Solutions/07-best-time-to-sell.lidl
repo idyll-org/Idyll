@@ -1,0 +1,103 @@
++++
+title = "Best Time to Sell: a worked solution"
++++
+# Best Time to Sell: a worked solution
+
+[Back to the problem](../07-best-time-to-sell.lidl) · Uses: [greedy choices](../greedy.lidl),
+[recursion](../recursion.lidl)
+
+## 1. What is asked
+
+Of all the pairs of days, a buying day and a later selling day, the one
+whose sale price minus buying price is largest; that difference, or `0` if
+every such difference is `0` or less.
+
+## 2. The first idea that works
+
+Try every buying day, and for each, every later day to sell on:
+
+```idyll
+use Std.Cmp (max, min)
+use Std.Collections.List (foldl, range)
+
+slowMaxProfit : List Int -> Int
+slowMaxProfit Nil = 0
+slowMaxProfit (buy :: later) = max (bestSale buy later) (slowMaxProfit later)
+  where
+    bestSale : Int -> List Int -> Int
+    bestSale buy later = foldl (\best p -> max best (p - buy)) 0 later
+```
+
+For `n` days that is `n * (n - 1) / 2` subtractions: 200 million for the
+test of 20,000 days.
+
+## 3. Where the time goes
+
+Turn it round and look at the selling day instead. To sell on day `j`, the
+best day to have bought on is the one with the lowest price before `j`;
+nothing else about the earlier days matters. The first idea finds that
+lowest price again for every pair. But the lowest price so far changes by
+one comparison a day.
+
+## 4. The better idea
+
+Walk the days once, carrying two numbers: the lowest price seen so far,
+and the best profit so far. On each day, selling today would make today's
+price minus the lowest before it; keep that if it beats the best. Then the
+lowest becomes today's price, if today's is lower.
+
+This is a [greedy choice](../greedy.lidl): on each day, take the one buying
+day that is best for selling today, and never look back. It is safe because
+the best sale on any day is made from the lowest price before it, so the
+best pair overall is found on its own selling day.
+
+The tempting greedy choice, to buy at the lowest price of all, is wrong: in
+`#[2, 9, 1, 3]` the lowest price, 1, comes after the 9, and only 2 is left
+to make from it. The lowest *so far* is the one to carry.
+
+## 5. The solution
+
+```idyll
+maxProfit : List Int -> Int
+maxProfit Nil = 0
+maxProfit (first :: rest) = go first 0 rest
+  where
+    go : Int -> Int -> List Int -> Int
+    -- `lowest`: the lowest price so far; `best`: the best profit so far.
+    go lowest best Nil = best
+    go lowest best (p :: later) = go (min lowest p) (max best (p - lowest)) later
+```
+
+`go` walks the days after the first, taking the list apart, so it ends (see
+the lesson on recursion). When it is at day `j`, `lowest` is the lowest
+price of the days before `j`, and `best` the best profit from selling on a
+day before `j`. Day `j`'s best sale is `p - lowest`, so after it `best`
+covers day `j` too, and the lowest takes in `p`. `best` starts at 0 and
+never falls, so a run of falling prices, a single day or no days give 0.
+
+## 6. Check it
+
+```idyll eval
+maxProfit #[7, 1, 5, 3, 6, 4]
+```
+
+```idyll eval
+maxProfit #[2, 9, 1, 3]
+```
+
+```idyll eval
+maxProfit (range 0 20000)
+```
+
+## 7. What it costs
+
+One pass, and a comparison or two a day: about `n` steps, against
+`n * n / 2` for the first idea. Two numbers are kept, whatever the number
+of days.
+
+## The ideas it uses
+
+- [Greedy choices](../greedy.lidl): a choice made once, on the spot, that
+  is never worse than the others: here, the lowest price so far.
+- [Recursion](../recursion.lidl): walk a list by taking it apart, carrying
+  what is best so far.

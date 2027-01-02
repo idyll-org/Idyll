@@ -1,0 +1,95 @@
++++
+title = "Sliding window"
++++
+# Sliding window
+
+A sliding window is a run of neighbours, from a left end to a right end,
+that moves along a list. Instead of working out each run's answer from
+scratch, keep the answer for the run you have, and when the window moves,
+change it by what comes in at the right and what goes out at the left.
+
+That is the move that turns "for every start, for every end" (`n * n`
+runs) into one pass: each end only ever moves right, so each number comes
+in once and goes out once.
+
+## A window of fixed size
+
+The sums of every 3 numbers in a row. The first window's sum is worked out
+once; after that, each step adds the number coming in and takes away the
+one going out. `zip (drop k xs) xs` pairs them up: the number `k` places
+on, with the one it pushes out.
+
+```idyll
+use Std.Cmp (max)
+use Std.Collections.List (sum, take, drop, zip, length)
+
+windowSums : Nat -> List Int -> List Int
+windowSums k xs = go (sum (take k xs)) (zip (drop k xs) xs)
+  where
+    go : Int -> List (Int, Int) -> List Int
+    go now Nil = #[now]
+    go now ((enter, leave) :: rest) = now :: go (now + enter - leave) rest
+```
+
+```idyll eval
+windowSums 3 #[1, 2, 3, 4, 5]
+```
+
+## A window that grows and shrinks
+
+The longest run of numbers, none negative, whose sum is at most `limit`.
+The right end takes in each number in turn; while the sum is over `limit`,
+the left end lets numbers go. The left end is the same list again, behind
+the right end, so letting a number go is taking it off the front.
+
+```idyll
+longestAtMost : Int -> List Int -> Int
+longestAtMost limit xs = go xs 0 0 0 xs
+  where
+    go : List Int -> Int -> Int -> Int -> List Int -> Int
+    go left size total best Nil = best
+    go left size total best (x :: rest) =
+      let (kept, keptSize, keptTotal) = shrink left (size + 1) (total + x)
+      in go kept keptSize keptTotal (max best keptSize) rest
+
+    shrink : List Int -> Int -> Int -> (List Int, Int, Int)
+    shrink Nil size total = (Nil, size, total)
+    shrink (y :: more) size total
+      | total <= limit = (y :: more, size, total)
+      | otherwise = shrink more (size - 1) (total - y)
+```
+
+```idyll eval
+longestAtMost 7 #[2, 1, 5, 1, 1, 3, 9, 1]
+```
+
+It is right only because no number is negative: then letting a number go
+never makes the sum bigger, and a window that is over `limit` can only be
+mended by shrinking it. With negative numbers, a run that is over now may
+come back under later, and the window would throw away runs that count;
+prefix sums are the tool then (see the lesson on prefix sums).
+
+## When to reach for one
+
+- The question is about runs of neighbours (substrings, stretches of a
+  list), not picks of scattered elements.
+- A fixed-size run: keep its total (or counts) and update it by what
+  comes in and goes out.
+- The longest or shortest run with some property, where a run that breaks
+  the rule only gets worse as it grows (a repeat, a sum over a limit with
+  no negatives): grow at the right, shrink at the left until it is good
+  again.
+- What the window needs to know about what is inside it (is this already
+  in?) often goes in a hash map.
+
+## Your turn
+
+Define `bestWindow`: the largest sum of `k` numbers in a row of the list,
+or 0 when the list has fewer than `k` numbers. (When `k` is 0 every window
+is empty, and its sum is 0.) So `bestWindow 2 #[1, 5, 2, 6]` is `8`, and
+`bestWindow 2 #[-5, -1, -3]` is `-4`.
+
+```idyll id=exercise
+bestWindow : Nat -> List Int -> Int
+bestWindow k xs = ?solve
+```

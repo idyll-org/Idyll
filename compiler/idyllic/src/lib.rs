@@ -11,6 +11,7 @@
 //! here: it is the `idyll` command, in idyll-driver/.
 
 #[doc(hidden)]
+pub mod compile_time;
 pub mod derive;
 pub mod editing;
 #[doc(hidden)]

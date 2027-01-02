@@ -255,6 +255,9 @@ impl Checker {
     /// so that two atoms that are the same now have the same key although a
     /// metavariable in one was solved after it was made.
     fn nat_key(&self, v: &Rc<Value>) -> String {
+        if !self.step() {
+            return String::from("!");
+        }
         let spine = |sp: &[Elim]| -> String {
             sp.iter()
                 .map(|e| match e {
@@ -320,6 +323,9 @@ impl Checker {
         if let Some(y) = flex(&b) {
             return self.unify(l, a.into_value(), y);
         }
+        if !self.steps(a.spells() + b.spells()) {
+            return true;
+        }
         let (xs, ys) = (a.spelled(), b.spelled());
         if a.constant == b.constant && xs.len() == ys.len() {
             return xs.into_iter().zip(ys).all(|(x, y)| self.unify(l, x, y));
@@ -371,6 +377,9 @@ impl Checker {
     pub(super) fn nat_core(&self, n: &NatSum, atom: &mut dyn FnMut(&Rc<Value>) -> Option<Rc<Core>>) -> Option<Rc<Core>> {
         let Some((zero, succ)) = self.nat_zero_succ(n.data) else { return Some(Rc::new(Core::Error)) };
         let con = |c: usize| Rc::new(Core::Opaque(c, self.ctors[&c].name.clone()));
+        if !self.steps(n.spells()) {
+            return Some(Rc::new(Core::Error));
+        }
         let atoms = n.spelled();
         let mut sum: Option<Rc<Core>> = None;
         if atoms.len() > 1 && self.plus_of(n.data).is_none() {
@@ -395,6 +404,9 @@ impl Checker {
                 None => number,
                 Some(rest) => Rc::new(Core::App(Rc::new(Core::App(Rc::new(Core::Opaque(plus.0, plus.1)), number)), rest)),
             });
+        }
+        if !self.steps(n.constant) {
+            return Some(Rc::new(Core::Error));
         }
         let mut out = sum.unwrap_or_else(|| con(zero));
         for _ in 0..n.constant {

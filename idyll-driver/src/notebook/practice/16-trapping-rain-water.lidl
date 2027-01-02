@@ -1,0 +1,34 @@
++++
+title = "Trapping Rain Water"
++++
+# Trapping Rain Water
+
+*Hard.* A row of bars stands side by side, each one square wide, with the
+given heights. Rain falls on them until no more can stay: water rests on a
+bar wherever it is walled in, on both its left and its right, by taller
+bars, and runs off the ends of the row.
+
+`trapped heights` is how many squares of water are left standing. Every
+height is 0 or more. A row of fewer than three bars holds none, and so does
+an empty one.
+
+## Examples
+
+- `trapped #[0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]` is `6`.
+- `trapped #[4, 2, 0, 3, 2, 5]` is `9`: 2 on the bar of 2, 4 on the 0, 1 on
+  the 3 and 2 on the other 2.
+- `trapped #[3, 0, 3]` is `3`.
+- `trapped #[1, 2, 3, 4]` is `0`: nothing walls the water in on the right.
+
+The tests also try a row of 20,000 bars.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+trapped : List Int -> Int
+trapped heights = ?solve
+```

@@ -29,7 +29,7 @@ fn idyll(dir: &Path, args: &[&str]) -> (bool, String) {
 /// A package called `name` at `dir`, with one test, `adds`.
 fn package(dir: &Path, name: &str) {
     write(&dir.join("Idyll.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"));
-    write(&dir.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n\n@test\nadds : () -> ()\nadds () = ()\n");
+    write(&dir.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = writeLine \"ran\"\n\n@test\nadds : () -> ()\nadds () = ()\n");
 }
 
 #[test]

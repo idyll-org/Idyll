@@ -1,0 +1,38 @@
++++
+title = "Longest Increasing Subsequence"
++++
+# Longest Increasing Subsequence
+
+*Hard.* Given a list of numbers, find how long the longest strictly
+increasing subsequence is.
+
+A *subsequence* keeps some of the numbers, in the order they came, and drops
+the rest; the ones it keeps need not be next to each other. It is *strictly
+increasing* when each number it keeps is bigger than the one before: two
+equal numbers do not count as increasing.
+
+`longestIncreasing xs` is the length of the longest strictly increasing
+subsequence of `xs`. The empty list has only the empty subsequence, so its
+answer is `0`; any other list has an answer of at least `1`. The numbers may
+be negative.
+
+## Examples
+
+- `longestIncreasing #[10, 9, 2, 5, 3, 7, 101, 18]` is `4`: for example
+  `2, 3, 7, 101`.
+- `longestIncreasing #[0, 1, 0, 3, 2, 3]` is `4`: `0, 1, 2, 3`.
+- `longestIncreasing #[7, 7, 7, 7]` is `1`: equal numbers are not increasing.
+- `longestIncreasing #[]` is `0`.
+
+The tests also try lists of 5,000 and 20,000 numbers.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+longestIncreasing : List Int -> Int
+longestIncreasing xs = ?solve
+```

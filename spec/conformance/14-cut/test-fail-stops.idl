@@ -2,4 +2,4 @@
 -- expect: stop
 -- | before
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in fail "two is not three"
+main () = let u = writeLine "before" in fail "two is not three"

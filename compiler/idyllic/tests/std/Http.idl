@@ -13,7 +13,8 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
 use Std.Maybe as M
-use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength)
+use Std.Bytes (stringToBytes, bytesToString)
+use Std.Bytes as Bytes
 
 -- --- checking ------------------------------------------------------------------
 
@@ -187,7 +188,7 @@ aServerStopsWhenItsListenerCloses u =
 -- How many bytes a read gave, 0 for none or for an error (a read that
 -- timed out).
 bytesRead : (r : Result String (Array UInt8)) -> Int
-bytesRead (Ok b) = bytesLength b
+bytesRead (Ok b) = Bytes.length b
 bytesRead (Err why) = 0
 
 -- One connection at a time: a second is not answered, nor taken, until the
@@ -239,7 +240,7 @@ pair u =
 ended : (c : Stream) -> Bool ! Eff
 ended c =
   case Net.read c 16 of
-    Ok b -> bytesLength b == 0
+    Ok b -> Bytes.length b == 0
     Err why -> True
 
 -- What a server taking what `lim` allows answers `raw`, sent as it is: the
@@ -439,11 +440,11 @@ aHeaderWithALineBreakIsNotSent u =
     same (statusCookieAfter (served defaultLimits (\(r : Request) ->
       splitHeader) "GET / HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n")) (Just (500, Nothing, True)) "a 500 in its place"
       :: writesRefused ()
-      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("X-A", "b\nc") :: Nil)) bytesEmpty)) "the header `X-A` has a control character in its value" "a request's header"
-      :: same (errorOf (request "GET" "http://127.0.0.1:1/a b" V.empty bytesEmpty)) "the target has a space or a control character in it" "a request's target"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("X-A", "b\nc") :: Nil)) Bytes.empty)) "the header `X-A` has a control character in its value" "a request's header"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/a b" V.empty Bytes.empty)) "the target has a space or a control character in it" "a request's target"
       :: same (statusOfServed (served defaultLimits (\(r : Request) ->
         text 99 "") (hosted "GET / HTTP/1.1\r\n\r\n"))) 500 "a status out of range, answered 500"
-      :: same (errorOf (request "GE T" "http://127.0.0.1:1/" V.empty bytesEmpty)) "the method `GE T` is not a token" "a method"
+      :: same (errorOf (request "GE T" "http://127.0.0.1:1/" V.empty Bytes.empty)) "the method `GE T` is not a token" "a method"
       :: Nil)
 
 framingGiven : Response
@@ -510,7 +511,7 @@ clientsHead u =
     Ok l ->
       let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l echo))
       in let got =
-               request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty bytesEmpty
+               request "HEAD" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/x") V.empty Bytes.empty
       in let u2 = Thread.await t
       in let y = Net.closeListener l
       in same (M.map statusAndText (resultMaybe got)) (Just (200, "")) ("the client's HEAD: " ++ errorOf got)
@@ -530,7 +531,7 @@ responseToWith lim method raw =
     Ok l ->
       let t = Thread.spawn (\(v : ()) -> answerRaw l raw)
       in let got =
-               requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+               requestWith lim method ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty Bytes.empty
       in let u = Thread.await t in let y = Net.closeListener l in got
 
 -- The next connection `l` takes answered `raw`, once its request has come.
@@ -574,7 +575,7 @@ neverAnswered u =
     Err why -> ("listen " ++ why) :: Nil
     Ok l ->
       let got =
-            requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty bytesEmpty
+            requestWith ({ defaultClientLimits | timeout = 300 }) "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") V.empty Bytes.empty
       in let y = Net.closeListener l
       in holds (M.isNothing (resultMaybe got)) "a server that never answers is waited for no longer"
 
@@ -616,17 +617,17 @@ servedOnAThread handler headers =
     Ok l ->
       let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l handler))
       in let got =
-               request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers bytesEmpty
+               request "GET" ("http://127.0.0.1:" ++ showInt (portOf l) ++ "/") headers Bytes.empty
       in let u = Thread.await t in let y = Net.closeListener l in got
 
 aClientsHeadersAreItsOwnOrInPlaceOfThem : () -> List String ! Eff
 aClientsHeadersAreItsOwnOrInPlaceOfThem u =
   all (
     same (errorOf (request "POST" "http://127.0.0.1:1/" (pairs (("content-length", "3") :: Nil)) (stringToBytes "abc"))) "`content-length` is the client's to say, not a header to give it" "a length"
-      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Transfer-Encoding", "chunked") :: Nil)) bytesEmpty)) "`Transfer-Encoding` is the client's to say, not a header to give it" "an encoding"
-      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a") :: ("host", "b") :: Nil)) bytesEmpty)) "two Host headers" "two hosts"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Transfer-Encoding", "chunked") :: Nil)) Bytes.empty)) "`Transfer-Encoding` is the client's to say, not a header to give it" "an encoding"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a") :: ("host", "b") :: Nil)) Bytes.empty)) "two Host headers" "two hosts"
       :: same (M.map bodyText (resultMaybe (servedOnAThread hostsAndAgents (pairs (("Host", "h.example") :: ("User-Agent", "mine") :: Nil))))) (Just "h.example,mine") "in place of the client's"
-      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a@b") :: Nil)) bytesEmpty)) "a Host header that is not a host" "a caller's Host that is not one"
+      :: same (errorOf (request "GET" "http://127.0.0.1:1/" (pairs (("Host", "a@b") :: Nil)) Bytes.empty)) "a Host header that is not a host" "a caller's Host that is not one"
       :: Nil)
 
 -- --- statuses, ports and hosts ---------------------------------------------------

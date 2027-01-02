@@ -51,7 +51,7 @@ fn workspace(who: &str) -> PathBuf {
         (
             "App",
             "Util = { workspace = true }\nText = { workspace = true }\n",
-            "use Util (double)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = let u = printInt (double 21) in printInt (label 5)\n",
+            "use Util (double)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = let u = println (double 21) in println (label 5)\n",
         ),
     ] {
         let short = name.rsplit('/').next().unwrap();
@@ -295,7 +295,7 @@ fn files_with(dir: &Path, part: &str) -> Vec<PathBuf> {
 fn a_package_of_several_parts_keeps_each_and_rebuilds_from_them() {
     let root = scratch("parts").join("Mods");
     write(&root.join("Idyll.toml"), "[package]\nname = \"Mods\"\n");
-    write(&root.join("src/Main.idl"), "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Eff, Div}\nmain () = putStrLn \"${even 4} ${word}\"\n");
+    write(&root.join("src/Main.idl"), "use Even (even)\nuse Words (word)\n\nmain : () -> () ! {Eff, Div}\nmain () = writeLine \"${even 4} ${word}\"\n");
     write(&root.join("src/Even.idl"), "use Odd (odd)\n\n@pub\neven : Int -> Bool ! Div\neven 0 = True\neven n = odd (n - 1)\n");
     write(&root.join("src/Odd.idl"), "use Even (even)\n\n@pub\nodd : Int -> Bool ! Div\nodd 0 = False\nodd n = even (n - 1)\n");
     write(&root.join("src/Words.idl"), "@pub\nword : String\nword = \"one\"\n");
@@ -326,7 +326,7 @@ fn an_embedded_file_edited_is_a_change() {
     write(&root.join("App/Idyll.toml"), "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
     write(
         &root.join("App/src/Main.idl"),
-        "use Util (greeting)\n\nmain : () -> () ! Eff\nmain () = let u = putStrLn greeting in putStrLn (includeStr \"own.txt\")\n",
+        "use Util (greeting)\n\nmain : () -> () ! Eff\nmain () = let u = writeLine greeting in writeLine (includeStr \"own.txt\")\n",
     );
     write(&root.join("App/src/own.txt"), "mine");
     let app = root.join("App");
@@ -366,7 +366,7 @@ fn an_embedded_file_edited_is_a_change() {
 fn a_package_with_warnings_is_kept_and_its_warnings_said_again() {
     let root = scratch("warned").join("app");
     write(&root.join("Idyll.toml"), "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n");
-    write(&root.join("src/Main.idl"), "use Util (pick)\n\nmain : () -> () ! Eff\nmain () = printInt (pick 0)\n");
+    write(&root.join("src/Main.idl"), "use Util (pick)\n\nmain : () -> () ! Eff\nmain () = println (pick 0)\n");
     let util = root.parent().unwrap().join("util");
     write(&util.join("Idyll.toml"), "[package]\nname = \"Util\"\n");
     write(&util.join("src/Lib.idl"), "@pub pick : Int -> Int\npick x = case x of\n  _ -> 1\n  0 -> 2\n");

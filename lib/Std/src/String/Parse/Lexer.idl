@@ -7,7 +7,7 @@
 --   sc : Parser String ()
 --   sc = L.space C.space1 (L.skipLineComment "--") (L.skipBlockCommentNested "{-" "-}")
 --
---   P.runParser (P.skipThen sc (P.many (L.lexeme sc L.decimal))) " 1 -- one\n 2"
+--   P.run (P.skipThen sc (P.many (L.lexeme sc L.decimal))) " 1 -- one\n 2"
 --
 -- As `Std.String.Parse.Char`'s, these are for `String` streams.
 
@@ -42,14 +42,14 @@ symbol sc text = lexeme sc (C.string text)
 
 -- This text in any mix of cases, and the space after it.
 @pub
-symbolCI : {a : Type} -> Parser String a -> String -> Parser String String
-symbolCI sc text = lexeme sc (C.stringCI text)
+symbolIgnoreCase : {a : Type} -> Parser String a -> String -> Parser String String
+symbolIgnoreCase sc text = lexeme sc (C.stringIgnoreCase text)
 
 -- A comment from `prefix` to the end of the line, the newline left.
 @pub
 skipLineComment : String -> Parser String ()
 skipLineComment prefix =
-  P.skipThen (C.string prefix) (P.void (P.takeWhileP (\(c : Char) -> Ch.code c != 10)))
+  P.skipThen (C.string prefix) (P.void (P.takeWhile (\(c : Char) -> Ch.code c != 10)))
 
 -- A comment from `start` to the first `stop`.
 @pub
@@ -82,7 +82,7 @@ digitsIn base chunk =
     |> V.foldl (\(acc : Int) (c : Char) -> acc * base + digitOf c) 0
 
 digits : Parser String String
-digits = P.takeWhile1P "a digit" Ch.isDigit
+digits = P.takeWhile1 "a digit" Ch.isDigit
 
 -- A whole number, in decimal.
 @pub
@@ -92,18 +92,18 @@ decimal = P.label "an integer" (P.map (digitsIn 10) digits)
 @pub
 binary : Parser String Int
 binary =
-  P.label "a binary integer" (P.map (digitsIn 2) (P.takeWhile1P "a binary digit" (\(c : Char) ->
+  P.label "a binary integer" (P.map (digitsIn 2) (P.takeWhile1 "a binary digit" (\(c : Char) ->
     if c == '0' then True else c == '1')))
 
 @pub
 octal : Parser String Int
 octal =
-  P.label "an octal integer" (P.map (digitsIn 8) (P.takeWhile1P "an octal digit" (Ch.isBetween '0' '7')))
+  P.label "an octal integer" (P.map (digitsIn 8) (P.takeWhile1 "an octal digit" (Ch.isBetween '0' '7')))
 
 @pub
 hexadecimal : Parser String Int
 hexadecimal =
-  P.label "a hexadecimal integer" (P.map (digitsIn 16) (P.takeWhile1P "a hexadecimal digit" Ch.isHexDigit))
+  P.label "a hexadecimal integer" (P.map (digitsIn 16) (P.takeWhile1 "a hexadecimal digit" Ch.isHexDigit))
 
 sign : Parser String Int
 sign = P.option 1 (P.alt (P.mapTo 1 (C.char '+')) (P.mapTo (0 - 1) (C.char '-')))
@@ -123,8 +123,8 @@ exponentDigits =
 -- `exponentLimit`, rather than wrapping round to a small one.
 exponent : Parser String Int
 exponent =
-  P.skipThen (P.satisfy (\(c : Char) -> if c == 'e' then True else c == 'E')) (P.lift2 (\(s
-     : Int) (n : Int) ->
+  P.skipThen (P.satisfy (\(c : Char) -> if c == 'e' then True else c == 'E')) (P.map2 (\(s : Int) (n
+     : Int) ->
     s * n) sign exponentDigits)
 
 -- The float the text stands for, to the last bit: see `F.fromDecimal`.
@@ -146,7 +146,7 @@ exponentAfter Nothing = exponent
 float : Parser String Float
 float =
   let fraction = P.optional (P.skipThen (C.char '.') digits)
-      parts = P.lift2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
+      parts = P.map2 (\(w : String) (f : Maybe String) -> (w, f)) digits fraction
   in P.label "a floating-point number" (P.try (P.bind parts floatAfter))
 
 floatAfter : (String, Maybe String) -> Parser String Float
@@ -179,11 +179,11 @@ byCode n =
 hexEscape : Parser String Char
 hexEscape =
   P.skipThen (C.char 'x') (P.map (\(ds : String) ->
-    charFromCode (digitsIn 16 ds)) (P.takeP "two hexadecimal digits" 2))
+    charFromCode (digitsIn 16 ds)) (P.take "two hexadecimal digits" 2))
 
 unicodeEscape : Parser String Char
 unicodeEscape =
-  let code = P.thenSkip (P.takeWhile1P "a hexadecimal digit" Ch.isHexDigit) (C.char '}')
+  let code = P.thenSkip (P.takeWhile1 "a hexadecimal digit" Ch.isHexDigit) (C.char '}')
   in P.skipThen (C.string "u{") (P.bind code (\(ds : String) -> byCode (digitsIn 16 ds)))
 
 -- `n` as the escape for code `k`.
@@ -232,7 +232,7 @@ columnAt input off = columnFrom input (lineStart input off) off 1
 -- multiple of 8, and one.
 @pub
 indentLevel : Parser String Int
-indentLevel = P.lift2 columnAt P.getInput P.getOffset
+indentLevel = P.map2 columnAt P.getInput P.getOffset
 
 -- A failure saying the indentation is `actual` where it should be `want`
 -- of `ref`.
@@ -312,7 +312,7 @@ itemsAt
 itemsAt ref lvl sc p pos
   | pos <= ref = P.pure V.empty
   | pos == lvl =
-    P.lift2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
+    P.map2 (\(x : b) (xs : Vector b) -> V.pushFront xs x) p (P.defer (\(u : ()) ->
       indentedItems ref lvl sc p))
   | otherwise = incorrectIndent Equal lvl pos
 

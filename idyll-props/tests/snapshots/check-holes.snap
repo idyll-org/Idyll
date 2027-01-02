@@ -88,7 +88,7 @@ Error: unsolved hole
 | f : (n : [2] Int) -> Bool
 | f n = ?rest
 
-Warning: goal ?rest
+Error: goal ?rest
    ,-[ Main.idl:2:7 ]
    |
  2 | f n = ?rest

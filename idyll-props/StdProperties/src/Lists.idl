@@ -14,7 +14,8 @@ use Std.Num.Int as I
 use Std.Num.Nat (fromInt, toInt)
 use Std.Ordering (Ordering, show)
 use Std.Ordering.Ordering.*
-use Std.Sort (isSorted, sort, sortArray, sortDesc, sortOn, sortVector)
+use Std.Sort (isSorted, sort)
+use Std.Sort as Sort
 use Std.Test (assertEq)
 use Std.Test.Property (Gen, between, vector)
 
@@ -203,7 +204,7 @@ sortingKeepsWhatIsThere u =
     let ys = sort xs
         every = M.count 0 9
         numbered = M.both xs (M.count 0 (M.size xs))
-        byKey = sortOn (\p -> case p of (k, at) -> k) I.compare numbered
+        byKey = Sort.byKey (\p -> case p of (k, at) -> k) I.compare numbered
         groups =
           M.joinAll (M.each (\k -> M.keep (\p -> case p of (x, at) -> x == k) numbered) every)
         _ =
@@ -211,11 +212,11 @@ sortingKeepsWhatIsThere u =
                 "how many there are of each"
         _ = assertEq (rises ys) True "in order"
         _ = assertEq (isSorted xs) (rises xs) "isSorted"
-        _ = assertEq (sortDesc xs) (M.backward ys) "sortDesc"
+        _ = assertEq (Sort.descending xs) (M.backward ys) "Sort.descending"
         _ = assertEq (L.sort xs) ys "List's sort"
-        _ = assertEq (xs |> A.fromList |> sortArray |> A.toList) ys "sortArray"
-        _ = assertEq (xs |> V.fromList |> sortVector |> V.toList) ys "sortVector"
-        _ = assertEq byKey groups "sortOn, those with one key in the order they were"
+        _ = assertEq (xs |> A.fromList |> Sort.array |> A.toList) ys "Sort.array"
+        _ = assertEq (xs |> V.fromList |> Sort.vector |> V.toList) ys "Sort.vector"
+        _ = assertEq byKey groups "Sort.byKey, those with one key in the order they were"
     in assertEq (L.sortBy (comparing (\p -> case p of (k, at) -> k) I.compare) numbered) groups
       "List's sortBy, the same")
 

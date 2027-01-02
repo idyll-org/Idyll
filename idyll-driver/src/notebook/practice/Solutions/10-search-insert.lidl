@@ -1,0 +1,126 @@
++++
+title = "Search Insert Position: a worked solution"
++++
+# Search Insert Position: a worked solution
+
+[Back to the problem](../10-search-insert.lidl) · Uses:
+[binary search](../binary-search.lidl), [recursion](../recursion.lidl)
+
+## 1. What is asked
+
+How many elements of the sorted array are smaller than `target`? If
+`target` is in the array, that count is its position; if not, it is the
+position where `target` would go. Either way, the answer is the first
+position whose element is at least `target`, or the length if there is
+none.
+
+## 2. The first idea that works
+
+Count the smaller elements, one by one.
+
+```idyll
+use Std.Collections.List (filter, length, foldl, map, range)
+
+slowSearchInsert : Array Int -> Int -> Int
+slowSearchInsert xs target = xs |> arrayToList |> filter (\x -> x < target) |> length
+```
+
+It is right for any array, sorted or not, and it needs no `! Div`: it
+walks a list. But it reads all `n` elements for each search: for 300
+searches in an array of 50,000, fifteen million reads.
+
+## 3. Where the time goes
+
+It never uses that the array is sorted. In a sorted array one look tells
+far more than one element's worth: if the element in the middle is smaller
+than `target`, so is every element before it, and the answer is in the
+right half. One comparison rules out half of the array.
+
+## 4. The better idea
+
+Binary search. Keep a range of positions, `lo` to `hi`, that surely holds
+the answer: every element before `lo` is smaller than `target`, and every
+element from `hi` on is at least `target`. At first that is `0` to the
+length, since nothing is known. Look at the middle, `mid`: if its element
+is smaller than `target`, the answer is after it, so `lo` moves to
+`mid + 1`; if not, the answer is `mid` or before, so `hi` moves to `mid`.
+When `lo` meets `hi`, that is the answer.
+
+## 5. The solution
+
+```idyll
+searchInsert : Array Int -> Int -> Int ! Div
+searchInsert xs target = go 0 (arrayLen xs)
+  where
+    go : Int -> Int -> Int ! Div
+    go lo hi
+      | lo >= hi = lo
+      | arrayGetOr 0 xs mid < target = go (mid + 1) hi
+      | otherwise = go lo mid
+      where
+        mid = (lo + hi) / 2
+```
+
+While `lo < hi`, `mid` is at least `lo` and below `hi`, so it is a real
+position, and either step makes the range smaller: `mid + 1` is past `lo`,
+and `mid` is below `hi`. Both steps keep the rule (before `lo`: smaller;
+from `hi` on: at least `target`), so when the range is empty, `lo` is the
+first position that is at least `target`. An element equal to `target`
+moves `hi`, not `lo`, which is why its own position is found.
+
+The range shrinks by a count, `hi - lo`, and not by taking an argument
+apart, so the checker cannot see that `go` ends. That is what `! Div` in
+its type is for: it says the function may loop, and lets it recur on
+numbers. It is the honest type here, and it travels: whatever calls
+`searchInsert` says `! Div` too, or runs where `Div` is allowed, as a
+notebook's cells are. (The lesson on binary search says more.)
+
+## 6. Check it
+
+```idyll eval
+searchInsert #[1; 3; 5; 6] 5
+```
+
+```idyll eval
+searchInsert #[1; 3; 5; 6] 2
+```
+
+```idyll eval
+searchInsert #[1; 3; 5; 6] 7
+```
+
+```idyll eval
+slowSearchInsert #[1; 3; 5; 6] 2
+```
+
+```idyll eval
+searchInsert (arrayFromList (map (\i -> i * 2) (range 0 100000))) 77777
+```
+
+And 300 searches, for the numbers 0 to 299, in the multiples of 3 below
+150,000, adding up the positions found:
+
+```idyll
+multiplesOf3 : Array Int
+multiplesOf3 = arrayFromList (map (\i -> i * 3) (range 0 50000))
+```
+
+```idyll eval
+foldl (\acc t -> acc + searchInsert multiplesOf3 t) 0 (range 0 300)
+```
+
+## 7. What it costs
+
+Each step halves the range, so a search takes about `log2 n` steps: 17 for
+100,000 elements, against 100,000 for counting. The memory is two numbers.
+The array must be sorted first, and building it costs `n` steps, so binary
+search pays off when one sorted array is searched many times, as it is in
+the last check: 300 searches of 16 steps each, against fifteen million
+reads.
+
+## The ideas it uses
+
+- [Binary search](../binary-search.lidl): keep a range that holds the
+  answer, and halve it with one look at the middle.
+- [Recursion](../recursion.lidl): a loop over numbers, not a list, needs
+  `! Div`, since the checker cannot see it end.

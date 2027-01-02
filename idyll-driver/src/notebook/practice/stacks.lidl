@@ -1,0 +1,69 @@
++++
+title = "Stacks"
++++
+# Stacks
+
+A stack is a pile: things go on at the top and come off at the top, so the
+last one put on is the first one taken off. It is the shape of anything
+that has to be finished in the reverse of the order it was started:
+brackets, which close inside out; an undo button, which undoes the latest
+change first; calls, each waiting for the calls it made.
+
+## A list is a stack
+
+In Idyll a `List` is one already. `x :: stack` puts `x` on top, and a match
+on `top :: below` takes the top off. Each is one step, however much is
+under it.
+
+Here a `<` is a backspace: it takes away the latest letter still kept.
+
+```idyll
+use Std.String (chars, fromChars)
+use Std.Collections.List (reverse)
+
+typed : String -> String
+typed s = go Nil (chars s)
+  where
+    go : List Char -> List Char -> String
+    go kept Nil = fromChars (reverse kept)
+    go kept (c :: rest)
+      | c == '<' = go (backspace kept) rest
+      | otherwise = go (c :: kept) rest
+
+    backspace : List Char -> List Char
+    backspace Nil = Nil
+    backspace (_ :: below) = below
+```
+
+```idyll eval
+typed "ab<c"
+```
+
+```idyll eval
+typed "<<a<<b"
+```
+
+The kept letters are on the stack latest first, so at the end they are
+reversed into the order they were typed. A backspace with nothing kept does
+nothing: a pop from an empty stack has to be decided on, here as on any
+stack.
+
+## When to reach for one
+
+- What opens must close in reverse order: brackets, tags, blocks.
+- "Undo the latest": a backspace, an undo list, a path walked back.
+- Each item cancels or completes the latest one still waiting.
+- Recursion keeps a stack for you, the calls waiting to finish; a walk that
+  carries a stack of its own can do the same work, and see all of it.
+
+## Your turn
+
+Define `collapse`: walk a list, and whenever a number is the same as the
+latest one still kept, both disappear. Give what is left, in order. So
+`collapse #[1, 2, 2, 1, 3]` is `#[3]`: the 2s cancel, and then the 1s meet
+and cancel too. `collapse #[1, 1, 1]` is `#[1]`.
+
+```idyll id=exercise
+collapse : List Int -> List Int
+collapse xs = ?solve
+```

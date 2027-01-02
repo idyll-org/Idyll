@@ -623,7 +623,7 @@ production the target dropped or changed with no case, at the pass.
 A case's body is **ordinary Idyll**, and may call any function — effects and
 all. A pass says what its cases perform after its target (`! State Int`),
 since Idyll's signatures name effects: one that counts with `Std.State` is
-run under `runState`. A `case` in a body is parenthesised, since `|` begins
+run under `State.run`. A `case` in a body is parenthesised, since `|` begins
 the next case.
 
 A case's body also has `here`, where the node it rewrites is; `node`, the

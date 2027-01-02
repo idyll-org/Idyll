@@ -2,17 +2,19 @@
 --
 -- The difference from Algorithm W, and the reason to write J: W builds a
 -- substitution and threads it through every recursive call, composing as
--- it goes. J keeps the type variables in one shared store instead, so
--- unifying writes the answer where everyone can already see it, and
--- nothing has to be threaded. Inferring gives a type and nothing else.
+-- it goes. J solves a type variable in place instead, so unifying writes
+-- the answer where everyone can already see it, and nothing has to be
+-- threaded. Inferring gives a type and nothing else.
 --
--- The store is a union-find (`Std.Collections.UnionFind`), which is what
--- unification is: every type variable is one of its elements, unifying
--- two variables joins their groups, and solving a variable sets what its
--- group holds (`Tv`). It is held in a `Ref`, which is why every function
--- here has `Mut` in its type. A failure, a mismatch or an unbound name, is
--- `Exn String`, which unwinds to `typeOf` with nothing between mentioning
--- it.
+-- Each type variable has a cell of its own, a `Ref`, as in OCaml's own
+-- checker. An unbound variable's cell says so; unifying it with a type
+-- links it to that type, which may be another variable. The links are a
+-- union-find, which is what unification is: following a variable's links
+-- to their end finds its representative, and `force` points every cell it
+-- passes straight at the end, so the next look is one step. Cells are why
+-- every function here has `Mut` in its type. A failure, a mismatch or an
+-- unbound name, is `Exn String`, which unwinds to `typeOf` with nothing
+-- between mentioning it.
 --
 -- Generalizing uses levels, after Rémy. Every variable records the depth
 -- of `let`s it was made at. Generalizing at depth `d`, a variable may be
@@ -23,136 +25,127 @@
 --
 -- `Expr` and `Ty` share `Int`, `Bool` and `Var`, and so does the language:
 -- every constructor here is written under its type, `Expr.Int`, `Ty.Int`,
--- `Tv.Solved`, which says which one a line means.
+-- `Tv.Link`, which says which one a line means.
 
 use Syntax (Expr, Ty, Tv, Scheme)
-use Std.Collections.UnionFind (UnionFind)
-use Std.Collections.UnionFind as UF
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
 use Std.Exn (Exn, throw, toResult)
+use Std.Ref as Ref
 
--- What inferring may do: change the store, give up with a message, and
--- recur over types, which nothing sees end.
+-- What inferring may do: change cells, give up with a message, and recur
+-- over types, which nothing sees end.
 effect Infers = {Mut, Exn String, Div}
 
--- --- the store -----------------------------------------------------------------
+-- --- type variables --------------------------------------------------------------
 --
--- One union-find for the whole run, in a `Ref`. A fresh variable is a new
--- element, in a group of its own, `Unbound` at the level it is made at.
+-- A fresh variable takes the next number from `supply`, which counts them
+-- for the whole run, and a cell of its own, `Unbound` at the level it is
+-- made at. The number is its name, for printing, the occurs check and
+-- generalizing, which compare variables.
 
-newTv : Ref (UnionFind Tv) -> Int -> Ty ! Mut
-newTv vars level =
-  let (n, grown) = UF.add (Tv.Unbound level) (getRef vars)
-      _ = setRef vars grown
-  in Ty.Var n
+newTv : Ref Int -> Int -> Ty ! Mut
+newTv supply level =
+  let n = Ref.get supply
+      _ = Ref.set supply (n + 1)
+  in Ty.Var n (Ref.new (Tv.Unbound level))
 
--- What the group of the variable `i` knows. Every variable is an element,
--- so there is always something; the `Nothing` is for the type's sake.
-known : Ref (UnionFind Tv) -> Int -> Tv ! Mut
-known vars i =
-  case UF.value i (getRef vars) of
-    Just tv -> tv
-    Nothing -> Tv.Unbound 0
+-- What a type is now: a variable's links followed to their end, each cell
+-- on the way pointed straight at it, so that two joined variables look
+-- alike.
+force : Ty -> Ty ! {Mut, Div}
+force (Ty.Var i cell) =
+  case Ref.get cell of
+    Tv.Link t ->
+      let end = force t
+          _ = Ref.set cell (Tv.Link end)
+      in end
+    Tv.Unbound _ -> Ty.Var i cell
+force other = other
 
--- The variable `i`'s group, now knowing `tv`.
-learn : Ref (UnionFind Tv) -> Int -> Tv -> () ! Mut
-learn vars i tv = setRef vars (UF.setValue i tv (getRef vars))
-
--- What a type is now: a variable's solution, or the variable named by its
--- group's representative, so that two variables in one group look alike.
-force : Ref (UnionFind Tv) -> Ty -> Ty ! Mut
-force vars (Ty.Var i) =
-  case known vars i of
-    Tv.Solved t -> t
-    Tv.Unbound l -> Ty.Var (UF.find i (getRef vars))
-force vars other = other
-
--- How deep the unbound variable `i` was made.
-levelOf : Ref (UnionFind Tv) -> Int -> Int ! Mut
-levelOf vars i =
-  case known vars i of
+-- How deep the unbound variable whose cell this is was made.
+levelOf : Ref Tv -> Int ! Mut
+levelOf cell =
+  case Ref.get cell of
     Tv.Unbound l -> l
-    Tv.Solved t -> 0
+    Tv.Link _ -> 0
 
 -- --- unification ---------------------------------------------------------------
 
 @pub
-typeName : Ref (UnionFind Tv) -> Ty -> String ! {Mut, Div}
-typeName vars t =
-  case force vars t of
+typeName : Ty -> String ! {Mut, Div}
+typeName t =
+  case force t of
     Ty.Int -> "Int"
     Ty.Bool -> "Bool"
-    Ty.Fun a b -> "(" ++ typeName vars a ++ " -> " ++ typeName vars b ++ ")"
-    Ty.Var i -> "t" ++ S.fromInt i
+    Ty.Fun a b -> "(" ++ typeName a ++ " -> " ++ typeName b ++ ")"
+    Ty.Var i _ -> "t" ++ S.fromInt i
 
 -- The occurs check, which lowers levels too.
 --
 -- Two jobs in one walk, as is usual: refuse `t = t -> t`, which would make
 -- an infinite type, and pull every variable inside `t` down to `level`, so
--- that one escaping into an outer scope stops being generalizable. `id` is
--- a representative, as `force` gives every variable.
-occursAdjust : Ref (UnionFind Tv) -> Int -> Int -> Ty -> () ! Infers
-occursAdjust vars id level t =
-  case force vars t of
-    Ty.Var i
+-- that one escaping into an outer scope stops being generalizable.
+occursAdjust : Int -> Int -> Ty -> () ! Infers
+occursAdjust id level t =
+  case force t of
+    Ty.Var i cell
       | i == id -> throw "occurs check: a type would contain itself"
-      | otherwise -> if levelOf vars i > level then learn vars i (Tv.Unbound level) else ()
-    Ty.Fun a b -> let _ = occursAdjust vars id level a in occursAdjust vars id level b
+      | levelOf cell > level -> Ref.set cell (Tv.Unbound level)
+      | otherwise -> ()
+    Ty.Fun a b -> let _ = occursAdjust id level a in occursAdjust id level b
     other -> ()
 
-unify : Ref (UnionFind Tv) -> Ty -> Ty -> () ! Infers
-unify vars a b =
-  case (force vars a, force vars b) of
+-- Two variables are joined as a variable and any other type are: one is
+-- linked to the other, and the occurs check lowers the other's level to
+-- the shallower of the two, since what either could escape into, the
+-- joined one can too.
+unify : Ty -> Ty -> () ! Infers
+unify a b =
+  case (force a, force b) of
     (Ty.Int, Ty.Int) -> ()
     (Ty.Bool, Ty.Bool) -> ()
-    (Ty.Fun a1 b1, Ty.Fun a2 b2) -> let _ = unify vars a1 a2 in unify vars b1 b2
-    (Ty.Var i, Ty.Var j) -> setRef vars (UF.unionWith shallower i j (getRef vars))
-    (Ty.Var i, other) -> bind vars i other
-    (other, Ty.Var i) -> bind vars i other
-    (x, y) -> throw ("cannot unify " ++ typeName vars x ++ " with " ++ typeName vars y)
+    (Ty.Fun a1 b1, Ty.Fun a2 b2) -> let _ = unify a1 a2 in unify b1 b2
+    (Ty.Var i ci, Ty.Var j cj)
+      | i == j -> ()
+      | otherwise -> bind i ci (Ty.Var j cj)
+    (Ty.Var i cell, other) -> bind i cell other
+    (other, Ty.Var i cell) -> bind i cell other
+    (x, y) -> throw ("cannot unify " ++ typeName x ++ " with " ++ typeName y)
 
--- Two unbound variables joined hold the shallower of their levels: what
--- either could escape into, the joined one can too. (`unionWith` calls
--- this only for two groups that were apart, and `force` gives only
--- unbound variables, so the second clause is for the type's sake.)
-shallower : Tv -> Tv -> Tv
-shallower (Tv.Unbound l1) (Tv.Unbound l2)
-  | l2 < l1 = Tv.Unbound l2
-  | otherwise = Tv.Unbound l1
-shallower x y = x
-
--- The unbound variable `i` solved to `t`, which is not a variable, once
--- the occurs check has passed and `t`'s variables are no deeper than `i`.
-bind : Ref (UnionFind Tv) -> Int -> Ty -> () ! Infers
-bind vars i t = let _ = occursAdjust vars i (levelOf vars i) t in learn vars i (Tv.Solved t)
+-- The unbound variable `i` linked to `t`, once the occurs check has passed
+-- and `t`'s variables are no deeper than `i`.
+bind : Int -> Ref Tv -> Ty -> () ! Infers
+bind i cell t = let _ = occursAdjust i (levelOf cell) t in Ref.set cell (Tv.Link t)
 
 -- --- generalizing and instantiating ----------------------------------------------
 
 -- Every unbound variable in `t` whose level is deeper than `level`: the
 -- variables this `let` owns, and so may quantify.
-freeAbove : Ref (UnionFind Tv) -> Int -> Ty -> Vector Int -> Vector Int ! {Mut, Div}
-freeAbove vars level t acc =
-  case force vars t of
-    Ty.Var i ->
-      if levelOf vars i > level then (if V.elem i acc then acc else V.pushBack acc i) else acc
-    Ty.Fun a b -> freeAbove vars level b (freeAbove vars level a acc)
+freeAbove : Int -> Ty -> Vector Int -> Vector Int ! {Mut, Div}
+freeAbove level t acc =
+  case force t of
+    Ty.Var i cell
+      | levelOf cell <= level -> acc
+      | V.elem i acc -> acc
+      | otherwise -> V.pushBack acc i
+    Ty.Fun a b -> freeAbove level b (freeAbove level a acc)
     other -> acc
 
-generalize : Ref (UnionFind Tv) -> Int -> Ty -> Scheme ! {Mut, Div}
-generalize vars level t = Scheme.Forall (freeAbove vars level t V.empty) t
+generalize : Int -> Ty -> Scheme ! {Mut, Div}
+generalize level t = Scheme.Forall (freeAbove level t V.empty) t
 
 -- Each quantified variable swapped for a fresh one. Everything else is
 -- shared, which is what makes instantiating cheap.
-substitute : Ref (UnionFind Tv) -> Vector (Int, Ty) -> Ty -> Ty ! {Mut, Div}
-substitute vars pairs t =
-  case force vars t of
-    Ty.Var i ->
+substitute : Vector (Int, Ty) -> Ty -> Ty ! {Mut, Div}
+substitute pairs t =
+  case force t of
+    Ty.Var i cell ->
       case V.find (\(p : (Int, Ty)) -> fstOf p == i) pairs of
         Just p -> sndOf p
-        Nothing -> Ty.Var i
-    Ty.Fun a b -> Ty.Fun (substitute vars pairs a) (substitute vars pairs b)
+        Nothing -> Ty.Var i cell
+    Ty.Fun a b -> Ty.Fun (substitute pairs a) (substitute pairs b)
     other -> other
 
 fstOf : (Int, Ty) -> Int
@@ -161,9 +154,9 @@ fstOf (n, t) = n
 sndOf : (Int, Ty) -> Ty
 sndOf (n, t) = t
 
-instantiate : Ref (UnionFind Tv) -> Int -> Scheme -> Ty ! {Mut, Div}
-instantiate vars level (Scheme.Forall ids body) =
-  substitute vars (V.map (\(n : Int) -> (n, newTv vars level)) ids) body
+instantiate : Ref Int -> Int -> Scheme -> Ty ! {Mut, Div}
+instantiate supply level (Scheme.Forall ids body) =
+  substitute (V.map (\(n : Int) -> (n, newTv supply level)) ids) body
 
 -- --- inference ---------------------------------------------------------------
 --
@@ -184,57 +177,57 @@ binOpType op
   | op == "/" = (Ty.Int, Ty.Int, Ty.Int)
   | otherwise = (Ty.Int, Ty.Int, Ty.Bool)
 
-infer : Ref (UnionFind Tv) -> List (String, Scheme) -> Int -> Expr -> Ty ! Infers
-infer vars env level (Expr.Int n) = Ty.Int
-infer vars env level (Expr.Bool b) = Ty.Bool
-infer vars env level (Expr.Var name) = instantiate vars level (lookupVar env name)
-infer vars env level (Expr.Lam param body) =
-  let argT = newTv vars level
-      bodyT = infer vars ((param, Scheme.Forall V.empty argT) :: env) level body
+infer : Ref Int -> List (String, Scheme) -> Int -> Expr -> Ty ! Infers
+infer supply env level (Expr.Int n) = Ty.Int
+infer supply env level (Expr.Bool b) = Ty.Bool
+infer supply env level (Expr.Var name) = instantiate supply level (lookupVar env name)
+infer supply env level (Expr.Lam param body) =
+  let argT = newTv supply level
+      bodyT = infer supply ((param, Scheme.Forall V.empty argT) :: env) level body
   in Ty.Fun argT bodyT
-infer vars env level (Expr.App f a) =
-  let fT = infer vars env level f
-      aT = infer vars env level a
-      resT = newTv vars level
-      _ = unify vars fT (Ty.Fun aT resT)
+infer supply env level (Expr.App f a) =
+  let fT = infer supply env level f
+      aT = infer supply env level a
+      resT = newTv supply level
+      _ = unify fT (Ty.Fun aT resT)
   in resT
 -- The right-hand side is checked a level deeper, so the variables it
 -- invents are marked as its own. Whatever escaped into the environment was
 -- pulled back down by `occursAdjust`, and is not generalized here.
-infer vars env level (Expr.Let name rhs body) =
-  let rhsT = infer vars env (level + 1) rhs
-      scheme = generalize vars level rhsT
-  in infer vars ((name, scheme) :: env) level body
+infer supply env level (Expr.Let name rhs body) =
+  let rhsT = infer supply env (level + 1) rhs
+      scheme = generalize level rhsT
+  in infer supply ((name, scheme) :: env) level body
 -- The name is in scope while its own definition is checked, and
 -- monomorphically: a recursive call cannot be at another type. Only then is
 -- it generalized, for the body.
-infer vars env level (Expr.LetRec name param rhs body) =
-  let fT = newTv vars (level + 1)
-      argT = newTv vars (level + 1)
-      resT = newTv vars (level + 1)
+infer supply env level (Expr.LetRec name param rhs body) =
+  let fT = newTv supply (level + 1)
+      argT = newTv supply (level + 1)
+      resT = newTv supply (level + 1)
       inner = (param, Scheme.Forall V.empty argT) :: (name, Scheme.Forall V.empty fT) :: env
-      _ = unify vars fT (Ty.Fun argT resT)
-      bodyT = infer vars inner (level + 1) rhs
-      _ = unify vars resT bodyT
-  in infer vars ((name, generalize vars level fT) :: env) level body
-infer vars env level (Expr.If c t f) =
-  let cT = infer vars env level c
-      _ = unify vars cT Ty.Bool
-      tT = infer vars env level t
-      fT = infer vars env level f
-      _ = unify vars tT fT
+      _ = unify fT (Ty.Fun argT resT)
+      bodyT = infer supply inner (level + 1) rhs
+      _ = unify resT bodyT
+  in infer supply ((name, generalize level fT) :: env) level body
+infer supply env level (Expr.If c t f) =
+  let cT = infer supply env level c
+      _ = unify cT Ty.Bool
+      tT = infer supply env level t
+      fT = infer supply env level f
+      _ = unify tT fT
   in tT
-infer vars env level (Expr.Bin op l r) =
+infer supply env level (Expr.Bin op l r) =
   case binOpType op of
     (lWant, rWant, out) ->
-      let lT = infer vars env level l
-          _ = unify vars lT lWant
-          rT = infer vars env level r
-          _ = unify vars rT rWant
+      let lT = infer supply env level l
+          _ = unify lT lWant
+          rT = infer supply env level r
+          _ = unify rT rWant
       in out
 
 -- The type of a whole expression. `Err` is what a failed unification or an
 -- unbound name threw.
 @pub
 typeOf : Expr -> Result String String ! {Mut, Div}
-typeOf e = toResult (\(u : ()) -> let vars = newRef UF.empty in typeName vars (infer vars Nil 0 e))
+typeOf e = toResult (\(u : ()) -> let supply = Ref.new 0 in typeName (infer supply Nil 0 e))

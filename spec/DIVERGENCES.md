@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 114 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 10 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 118 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 14 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -107,6 +107,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-7.7](divergences/07.md#d-77-which-recursive-definitions-that-terminate-compute-in-types) | Which recursive definitions that terminate compute in types | undecided design | yes |
 | [D-7.8](divergences/07.md#d-78-the-right-hand-side-of-an-unreachable-equation-is-not-checked) | The right-hand side of an unreachable equation is not checked | undecided design | yes |
 | [D-7.9](divergences/07.md#d-79-idyllboot-does-not-see-a-nat-counted-down-past-a-test-as-smaller) | IdyllBoot does not see a `Nat` counted down past a test as smaller | IdyllBoot gap | no |
+| [D-7.10](divergences/07.md#d-710-idyllboot-works-out-every-value-however-long-it-takes) | IdyllBoot works out every value, however long it takes | IdyllBoot gap | no |
 
 ### §8 Grades ([divergences/08.md](divergences/08.md))
 
@@ -120,6 +121,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
 | [D-8.7](divergences/08.md#d-87-a-right-hand-side-that-calls-used-a-symbolic-number-of-times) | A right-hand side that calls, used a symbolic number of times | undecided design | yes |
 | [D-8.8](divergences/08.md#d-88-is-every-constructor-field-linear) | Is every constructor field linear? | docs out of date | yes |
+| [D-8.9](divergences/08.md#d-89-a-linear-value-bound-by-a-pattern) | A linear value bound by a pattern | IdyllBoot gap | no |
 
 ### §9 Effects ([divergences/09.md](divergences/09.md))
 
@@ -185,6 +187,8 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-13.20](divergences/13.md#d-1320-a-pattern-macro-declaration-needs-a-laid-out-block-which-only-code-can-write) | A pattern-macro declaration needs a laid-out block, which only `Code` can write | undecided design | yes |
 | [D-13.21](divergences/13.md#d-1321-layout-keywords-in-a-pattern-open-a-block) | Layout keywords in a pattern open a block | undecided design | yes |
 | [D-13.22](divergences/13.md#d-1322-the-editors-tree-does-not-read-pattern-macros-or-a-call-that-starts-an-item) | The editor's tree does not read pattern macros or a call that starts an item | compiler bug | no |
+| [D-13.23](divergences/13.md#d-1323-idyllboots-include-root-is-the-repository-not-the-package) | IdyllBoot's include root is the repository, not the package | IdyllBoot gap | no |
+| [D-13.24](divergences/13.md#d-1324-what-one-call-may-be-given-and-what-is-run-after-one-that-ran-out) | What one call may be given, and what is run after one that ran out | IdyllBoot gap | no |
 
 ### §14 Cut ([divergences/14.md](divergences/14.md))
 
