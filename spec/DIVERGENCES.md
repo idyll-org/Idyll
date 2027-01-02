@@ -107,6 +107,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-7.7](divergences/07.md#d-77-which-recursive-definitions-that-terminate-compute-in-types) | Which recursive definitions that terminate compute in types | undecided design | yes |
 | [D-7.8](divergences/07.md#d-78-the-right-hand-side-of-an-unreachable-equation-is-not-checked) | The right-hand side of an unreachable equation is not checked | undecided design | yes |
 | [D-7.9](divergences/07.md#d-79-idyllboot-does-not-see-a-nat-counted-down-past-a-test-as-smaller) | IdyllBoot does not see a `Nat` counted down past a test as smaller | IdyllBoot gap | no |
+| [D-7.10](divergences/07.md#d-710-idyllboot-works-out-every-value-however-long-it-takes) | IdyllBoot works out every value, however long it takes | IdyllBoot gap | no |
 
 ### §8 Grades ([divergences/08.md](divergences/08.md))
 

@@ -6187,6 +6187,12 @@ These aren't implemented yet. This section shrinks as they land.
   out) needs `! Div`, or `@terminating` to vouch for it. Only a top-level
   recursive definition computes in types: one defined in a `let` inside a
   function stays put.
+- **Long computations in types.** A type that computes is worked out while
+  the program is checked, up to a limit no ordinary program comes near: a
+  definition whose types ask for `fib 90` is refused, "takes too much
+  work". A string longer than 1 MiB is not built in a type either, and is
+  equal only to itself there. Neither touches what a program does when it
+  runs.
 - **More of effects.** Another program run with `Std.Process` is waited for
   to its end: its input can't be written, nor its output read, as it runs.
   Rows are sets, so a handler can't handle one `State Int` and leave another.

@@ -463,6 +463,7 @@ impl Checker {
         let Some(mut usage) = uses else {
             for b in groups.iter().filter_map(|g| if let hir::BindGroup::NonRec(b) = g { Some(b) } else { None }) {
                 let Some((_, ty, _)) = ctx.lookup(&b.name) else { continue };
+                self.work_on_again(b.id, super::work::called(&b.name.text));
                 if self.is_linear(&ty) {
                     let ty = self.quote(ctx.lvl, ty);
                     self.error(b.id, TypeErrorKind::LinearTopLevel { name: b.name.text.clone(), ty });
@@ -479,6 +480,7 @@ impl Checker {
                     let n = usage.take(*unique);
                     if let hir::BindGroup::NonRec(b) = g {
                         if let Some((_, ty, _)) = ctx.lookup(&b.name) {
+                            self.work_on_again(b.id, super::work::called(&b.name.text));
                             self.linear_usage(ctx, b.id, &b.name.text, &ty, &n);
                         }
                     }
