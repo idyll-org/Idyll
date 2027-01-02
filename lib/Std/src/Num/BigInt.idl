@@ -29,6 +29,7 @@ use Std.Ordering.Ordering.*
 use Std.Cmp (Ord)
 use Std.Hash (Hash, combine)
 use Std.Num.BigInt.BigInt.*
+use Std.Collections.Array as Array
 
 -- A sign and a magnitude. Make one with `fromInt`, `fromString` or a
 -- literal, not with `Big`, whose limbs the functions here expect to be in
@@ -67,7 +68,7 @@ fromInt n
 -- A sign and a magnitude whose limbs are in range: zero if there are none.
 signed : Int -> Array Int -> BigInt
 signed s mag
-  | arrayLen mag == 0 = zero
+  | Array.length mag == 0 = zero
   | otherwise = Big s mag
 
 -- ---------------------------------------------------------------------------
@@ -93,7 +94,7 @@ isNegative (Big s mag) = s < 0
 
 @pub
 isEven : BigInt -> Bool
-isEven (Big s mag) = bitAnd (arrayGetOr 0 mag 0) 1 == 0
+isEven (Big s mag) = bitAnd (Array.getOr 0 mag 0) 1 == 0
 
 @pub
 isOdd : BigInt -> Bool
@@ -113,7 +114,7 @@ toIntExact : BigInt -> Maybe Int
 toIntExact (Big s mag)
   | bits < 64 = Just (wrapped s mag)
   -- (`Int`'s smallest, -2^63, is the one 64-bit magnitude that fits)
-  | bits == 64 and s < 0 and arrayGetOr 0 mag 0 == 0 and arrayGetOr 0 mag 1 == 0 and arrayLen mag == 3 =
+  | bits == 64 and s < 0 and Array.getOr 0 mag 0 == 0 and Array.getOr 0 mag 1 == 0 and Array.length mag == 3 =
     Just (wrapped s mag)
   | otherwise = Nothing
   where
@@ -127,20 +128,21 @@ toIntWrapping (Big s mag) = wrapped s mag
 
 wrapped : Int -> Array Int -> Int
 wrapped s mag =
-  let v = arrayGetOr 0 mag 0 + shl (arrayGetOr 0 mag 1) 31 + shl (arrayGetOr 0 mag 2) 62
+  let v = Array.getOr 0 mag 0 + shl (Array.getOr 0 mag 1) 31 + shl (Array.getOr 0 mag 2) 62
   in if s < 0 then 0 - v else v
 
 -- The nearest `Float`, or one next to it (each limb is added in turn, so
 -- the last bit may be rounded twice); infinity past `Float`'s largest.
 @pub
 toFloat : BigInt -> Float
-toFloat (Big s mag) = let f = floatFrom mag (arrayLen mag - 1) 0.0 in if s < 0 then 0.0 - f else f
+toFloat (Big s mag) =
+  let f = floatFrom mag (Array.length mag - 1) 0.0 in if s < 0 then 0.0 - f else f
 
 @terminating
 floatFrom : Array Int -> Int -> Float -> Float
 floatFrom mag i acc
   | i < 0 = acc
-  | otherwise = floatFrom mag (i - 1) (acc * 2147483648.0 + intToFloat (arrayGetOr 0 mag i))
+  | otherwise = floatFrom mag (i - 1) (acc * 2147483648.0 + intToFloat (Array.getOr 0 mag i))
 
 -- ---------------------------------------------------------------------------
 -- Arithmetic
@@ -330,7 +332,7 @@ toStringRadix radix (Big s mag)
     let r = if radix < 2 or 36 < radix then 10 else radix
         k = chunkDigits r
         digits = chunksOf r k (power r k) mag Nil
-    in charsToString (arrayFromList (if s < 0 then '-' :: digits else digits))
+    in charsToString (Array.fromList (if s < 0 then '-' :: digits else digits))
 
 -- How many digits of base `r` a chunk is: the most whose largest value is
 -- a limb.
@@ -353,7 +355,7 @@ chunksOf : Int -> Int -> Int -> Array Int -> List Char -> List Char
 chunksOf r k big mag acc =
   case magDivSmall mag big of
     (q, chunk) ->
-      if arrayLen q == 0 then leading r chunk acc else chunksOf r k big q (padded r k chunk acc)
+      if Array.length q == 0 then leading r chunk acc else chunksOf r k big q (padded r k chunk acc)
 
 -- `k` digits of `chunk`, zeros in front, before `acc`.
 @terminating
@@ -479,14 +481,14 @@ popCount (Big s mag) = popFrom mag 0 0
 @terminating
 popFrom : Array Int -> Int -> Int -> Int
 popFrom mag i acc
-  | arrayLen mag <= i = acc
-  | otherwise = popFrom mag (i + 1) (acc + Std.Num.Bits.popCount (arrayGetOr 0 mag i))
+  | Array.length mag <= i = acc
+  | otherwise = popFrom mag (i + 1) (acc + Std.Num.Bits.popCount (Array.getOr 0 mag i))
 
 -- `op` (0 and, 1 or, 2 xor) on two's complement limbs, one more than
 -- either magnitude has, so that the top one holds only sign bits.
 bitwise : Int -> BigInt -> BigInt -> BigInt
 bitwise op (Big sa a) (Big sb b) =
-  let n = I.max (arrayLen a) (arrayLen b) + 1
+  let n = I.max (Array.length a) (Array.length b) + 1
   in fromTwos (bitwiseFrom op (twos sa a n) (twos sb b n) 0 n #[;])
 
 @terminating
@@ -494,37 +496,37 @@ bitwiseFrom : Int -> Array Int -> Array Int -> Int -> Int -> Array Int -> Array 
 bitwiseFrom op a b i n acc
   | n <= i = acc
   | otherwise =
-    let x = arrayGetOr 0 a i
-        y = arrayGetOr 0 b i
+    let x = Array.getOr 0 a i
+        y = Array.getOr 0 b i
         z = if op == 0 then bitAnd x y else if op == 1 then bitOr x y else bitXor x y
-    in bitwiseFrom op a b (i + 1) n (arrayPush acc z)
+    in bitwiseFrom op a b (i + 1) n (Array.push acc z)
 
 -- `n` limbs of two's complement: the magnitude, or for a negative number
 -- the bits of `|x| - 1` flipped.
 twos : Int -> Array Int -> Int -> Array Int
 twos s mag n
   | s < 0 = flipFrom (magSub mag #[1;]) 0 n #[;]
-  | otherwise = padFrom mag (arrayLen mag) n
+  | otherwise = padFrom mag (Array.length mag) n
 
 @terminating
 flipFrom : Array Int -> Int -> Int -> Array Int -> Array Int
 flipFrom mag i n acc
   | n <= i = acc
-  | otherwise = flipFrom mag (i + 1) n (arrayPush acc (bitXor (arrayGetOr 0 mag i) 2147483647))
+  | otherwise = flipFrom mag (i + 1) n (Array.push acc (bitXor (Array.getOr 0 mag i) 2147483647))
 
 -- `mag` with zero limbs on top, to `n` of them.
 @terminating
 padFrom : Array Int -> Int -> Int -> Array Int
 padFrom mag i n
   | n <= i = mag
-  | otherwise = padFrom (arrayPush mag 0) (i + 1) n
+  | otherwise = padFrom (Array.push mag 0) (i + 1) n
 
 -- The number two's complement limbs stand for: negative if the top limb's
 -- top bit is set.
 fromTwos : Array Int -> BigInt
 fromTwos limbs =
-  let n = arrayLen limbs
-  in if bitAnd (arrayGetOr 0 limbs (n - 1)) 1073741824 == 0
+  let n = Array.length limbs
+  in if bitAnd (Array.getOr 0 limbs (n - 1)) 1073741824 == 0
     then signed 1 (trim limbs)
     else signed (0 - 1) (magAdd (trim (flipFrom limbs 0 n #[;])) #[1;])
 
@@ -592,8 +594,8 @@ instance Hash BigInt where
 @terminating
 hashFrom : Array Int -> Int -> Int -> Int
 hashFrom mag i h
-  | arrayLen mag <= i = h
-  | otherwise = hashFrom mag (i + 1) (combine h (arrayGetOr 0 mag i))
+  | Array.length mag <= i = h
+  | otherwise = hashFrom mag (i + 1) (combine h (Array.getOr 0 mag i))
 
 -- There is no width to shift within, so `ushr` is `shr`; and `popCount`
 -- counts the magnitude's bits.
@@ -615,19 +617,21 @@ instance Bits BigInt where
 
 -- Without the zero limbs at the top.
 trim : Array Int -> Array Int
-trim xs = let k = topFrom xs (arrayLen xs) in if k == arrayLen xs then xs else arraySlice xs 0 k
+trim xs =
+  let k = topFrom xs (Array.length xs) in if k == Array.length xs then xs else Array.slice xs 0 k
 
 @terminating
 topFrom : Array Int -> Int -> Int
 topFrom xs k
   | k < 1 = 0
-  | arrayGetOr 0 xs (k - 1) == 0 = topFrom xs (k - 1)
+  | Array.getOr 0 xs (k - 1) == 0 = topFrom xs (k - 1)
   | otherwise = k
 
 -- How many bits a magnitude takes.
 magBits : Array Int -> Int
 magBits mag =
-  let n = arrayLen mag in if n == 0 then 0 else 31 * (n - 1) + limbBits (arrayGetOr 0 mag (n - 1)) 0
+  let n = Array.length mag
+  in if n == 0 then 0 else 31 * (n - 1) + limbBits (Array.getOr 0 mag (n - 1)) 0
 
 -- How many bits a limb takes.
 @terminating
@@ -643,61 +647,61 @@ magCompare a b
   | m < n = 1
   | otherwise = compareFrom a b (n - 1)
   where
-    n = arrayLen a
-    m = arrayLen b
+    n = Array.length a
+    m = Array.length b
 
 @terminating
 compareFrom : Array Int -> Array Int -> Int -> Int
 compareFrom a b i
   | i < 0 = 0
   | otherwise =
-    let x = arrayGetOr 0 a i
-        y = arrayGetOr 0 b i
+    let x = Array.getOr 0 a i
+        y = Array.getOr 0 b i
     in if x < y then 0 - 1 else if y < x then 1 else compareFrom a b (i - 1)
 
 magAdd : Array Int -> Array Int -> Array Int
-magAdd a b = addFrom a b 0 (I.max (arrayLen a) (arrayLen b)) 0 #[;]
+magAdd a b = addFrom a b 0 (I.max (Array.length a) (Array.length b)) 0 #[;]
 
 @terminating
 addFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
 addFrom a b i n carry acc
-  | n <= i = if carry == 0 then acc else arrayPush acc carry
+  | n <= i = if carry == 0 then acc else Array.push acc carry
   | otherwise =
-    let t = arrayGetOr 0 a i + arrayGetOr 0 b i + carry
-    in addFrom a b (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+    let t = Array.getOr 0 a i + Array.getOr 0 b i + carry
+    in addFrom a b (i + 1) n (ushr t 31) (Array.push acc (bitAnd t 2147483647))
 
 -- `a - b`, for `a` at least `b`.
 magSub : Array Int -> Array Int -> Array Int
-magSub a b = trim (subFrom a b 0 (arrayLen a) 0 #[;])
+magSub a b = trim (subFrom a b 0 (Array.length a) 0 #[;])
 
 @terminating
 subFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
 subFrom a b i n borrow acc
   | n <= i = acc
   | otherwise =
-    let t = arrayGetOr 0 a i - arrayGetOr 0 b i - borrow
+    let t = Array.getOr 0 a i - Array.getOr 0 b i - borrow
     in if t < 0
-      then subFrom a b (i + 1) n 1 (arrayPush acc (t + 2147483648))
-      else subFrom a b (i + 1) n 0 (arrayPush acc t)
+      then subFrom a b (i + 1) n 1 (Array.push acc (t + 2147483648))
+      else subFrom a b (i + 1) n 0 (Array.push acc t)
 
 -- `a * m + c`, for `m` and `c` limbs.
 magMulSmall : Array Int -> Int -> Int -> Array Int
-magMulSmall a m c = trim (mulSmallFrom a m 0 (arrayLen a) c #[;])
+magMulSmall a m c = trim (mulSmallFrom a m 0 (Array.length a) c #[;])
 
 @terminating
 mulSmallFrom : Array Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 mulSmallFrom a m i n carry acc
   | n <= i = pushCarry carry acc
   | otherwise =
-    let t = arrayGetOr 0 a i * m + carry
-    in mulSmallFrom a m (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+    let t = Array.getOr 0 a i * m + carry
+    in mulSmallFrom a m (i + 1) n (ushr t 31) (Array.push acc (bitAnd t 2147483647))
 
 -- `acc` with the limbs of `carry` on top.
 @terminating
 pushCarry : Int -> Array Int -> Array Int
 pushCarry carry acc
   | carry == 0 = acc
-  | otherwise = pushCarry (ushr carry 31) (arrayPush acc (bitAnd carry 2147483647))
+  | otherwise = pushCarry (ushr carry 31) (Array.push acc (bitAnd carry 2147483647))
 
 -- The schoolbook product, a column at a time: column `k` is the sum of
 -- `a[i] * b[k - i]`, whose low and high halves are summed apart, so that
@@ -705,12 +709,12 @@ pushCarry carry acc
 magMul : Array Int -> Array Int -> Array Int
 magMul a b
   | n == 0 or m == 0 = #[;]
-  | m == 1 = magMulSmall a (arrayGetOr 0 b 0) 0
-  | n == 1 = magMulSmall b (arrayGetOr 0 a 0) 0
+  | m == 1 = magMulSmall a (Array.getOr 0 b 0) 0
+  | n == 1 = magMulSmall b (Array.getOr 0 a 0) 0
   | otherwise = trim (nextColumn a b n m 0 0 #[;])
   where
-    n = arrayLen a
-    m = arrayLen b
+    n = Array.length a
+    m = Array.length b
 
 -- Column `k` on, with `carry` from the columns before it.
 @terminating
@@ -735,14 +739,14 @@ column
   -> Array Int
   -> Array Int
 column a b n m k i last lo hi acc
-  | last < i = nextColumn a b n m (k + 1) (ushr lo 31 + hi) (arrayPush acc (bitAnd lo 2147483647))
+  | last < i = nextColumn a b n m (k + 1) (ushr lo 31 + hi) (Array.push acc (bitAnd lo 2147483647))
   | otherwise =
-    let p = arrayGetOr 0 a i * arrayGetOr 0 b (k - i)
+    let p = Array.getOr 0 a i * Array.getOr 0 b (k - i)
     in column a b n m k (i + 1) last (lo + bitAnd p 2147483647) (hi + ushr p 31) acc
 
 -- `a` divided by a limb `d`, not zero: the quotient and the remainder.
 magDivSmall : Array Int -> Int -> (Array Int, Int)
-magDivSmall a d = divSmallFrom a d (arrayLen a - 1) 0 #[;]
+magDivSmall a d = divSmallFrom a d (Array.length a - 1) 0 #[;]
 
 -- From the top limb down, the quotient's limbs pushed most significant
 -- first, and so reversed at the end.
@@ -751,21 +755,22 @@ divSmallFrom : Array Int -> Int -> Int -> Int -> Array Int -> (Array Int, Int)
 divSmallFrom a d i r acc
   | i < 0 = (trim (reversed acc), r)
   | otherwise =
-    let t = shl r 31 + arrayGetOr 0 a i in divSmallFrom a d (i - 1) (t % d) (arrayPush acc (t / d))
+    let t = shl r 31 + Array.getOr 0 a i
+    in divSmallFrom a d (i - 1) (t % d) (Array.push acc (t / d))
 
 reversed : Array Int -> Array Int
-reversed xs = reverseFrom xs (arrayLen xs - 1) #[;]
+reversed xs = reverseFrom xs (Array.length xs - 1) #[;]
 
 @terminating
 reverseFrom : Array Int -> Int -> Array Int -> Array Int
 reverseFrom xs i acc
   | i < 0 = acc
-  | otherwise = reverseFrom xs (i - 1) (arrayPush acc (arrayGetOr 0 xs i))
+  | otherwise = reverseFrom xs (i - 1) (Array.push acc (Array.getOr 0 xs i))
 
 -- `a` divided by `b`, not zero: the quotient and the remainder.
 magDivMod : Array Int -> Array Int -> (Array Int, Array Int)
 magDivMod a b
-  | arrayLen b == 1 = case magDivSmall a (arrayGetOr 0 b 0) of (q, r) -> (q, trim #[r;])
+  | Array.length b == 1 = case magDivSmall a (Array.getOr 0 b 0) of (q, r) -> (q, trim #[r;])
   | magCompare a b < 0 = (#[;], a)
   | otherwise = knuth a b
 
@@ -775,13 +780,13 @@ magDivMod a b
 -- two limbs of what is left is at most two too large.
 knuth : Array Int -> Array Int -> (Array Int, Array Int)
 knuth a b =
-  let shift = 31 - limbBits (arrayGetOr 0 b (arrayLen b - 1)) 0
+  let shift = 31 - limbBits (Array.getOr 0 b (Array.length b - 1)) 0
       v = shiftBits b shift
-      n = arrayLen v
+      n = Array.length v
       -- (one limb more than `a` has, which may be zero)
-      u = padFrom (shiftBits a shift) (arrayLen (shiftBits a shift)) (arrayLen a + 1)
-      m = arrayLen u - n
-  in knuthFrom u v n shift (m - 1) (arraySlice u m (m + n)) #[;]
+      u = padFrom (shiftBits a shift) (Array.length (shiftBits a shift)) (Array.length a + 1)
+      m = Array.length u - n
+  in knuthFrom u v n shift (m - 1) (Array.slice u m (m + n)) #[;]
 
 -- Quotient limb `j` on down: `r` is what is left, `n` limbs and less than
 -- `v`; brought down beside limb `j` of `u`, it is divided by `v` for one
@@ -799,23 +804,23 @@ knuthFrom
 knuthFrom u v n shift j r qs
   | j < 0 = (trim (reversed qs), unshiftBits (trim r) shift)
   | otherwise =
-    let w = arrayConcat #[arrayGetOr 0 u j;] r
+    let w = Array.append #[Array.getOr 0 u j;] r
         q = guess w v n
         d = subMulFrom w v q 0 n 0 0 #[;]
-    in if arrayGetOr 0 d (n + 1) == 0
-      then knuthFrom u v n shift (j - 1) (arraySlice d 0 n) (arrayPush qs q)
-      else knuthFrom u v n shift (j - 1) (arraySlice (addBackFrom d v 0 n 0 #[
+    in if Array.getOr 0 d (n + 1) == 0
+      then knuthFrom u v n shift (j - 1) (Array.slice d 0 n) (Array.push qs q)
+      else knuthFrom u v n shift (j - 1) (Array.slice (addBackFrom d v 0 n 0 #[
         ;
-      ]) 0 n) (arrayPush qs (q - 1))
+      ]) 0 n) (Array.push qs (q - 1))
 
 -- The quotient limb guessed from the top two limbs of `w` and the top
 -- limb of `v`, then lowered while the next limb of each shows it too
 -- large.
 guess : Array Int -> Array Int -> Int -> Int
 guess w v n =
-  let top = shl (arrayGetOr 0 w n) 31 + arrayGetOr 0 w (n - 1)
-      v1 = arrayGetOr 0 v (n - 1)
-  in lowered (top / v1) (top % v1) v1 (arrayGetOr 0 v (n - 2)) (arrayGetOr 0 w (n - 2))
+  let top = shl (Array.getOr 0 w n) 31 + Array.getOr 0 w (n - 1)
+      v1 = Array.getOr 0 v (n - 1)
+  in lowered (top / v1) (top % v1) v1 (Array.getOr 0 v (n - 2)) (Array.getOr 0 w (n - 2))
 
 @terminating
 lowered : Int -> Int -> Int -> Int -> Int -> Int
@@ -830,16 +835,16 @@ lowered q r v1 v2 w2
 subMulFrom : Array Int -> Array Int -> Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 subMulFrom w v q i n carry borrow acc
   | i == n =
-    let t = arrayGetOr 0 w n - carry - borrow
+    let t = Array.getOr 0 w n - carry - borrow
     in if t < 0
-      then arrayPush (arrayPush acc (bitAnd t 2147483647)) 1
-      else arrayPush (arrayPush acc t) 0
+      then Array.push (Array.push acc (bitAnd t 2147483647)) 1
+      else Array.push (Array.push acc t) 0
   | otherwise =
-    let p = q * arrayGetOr 0 v i + carry
-        t = arrayGetOr 0 w i - bitAnd p 2147483647 - borrow
+    let p = q * Array.getOr 0 v i + carry
+        t = Array.getOr 0 w i - bitAnd p 2147483647 - borrow
     in if t < 0
-      then subMulFrom w v q (i + 1) n (ushr p 31) 1 (arrayPush acc (t + 2147483648))
-      else subMulFrom w v q (i + 1) n (ushr p 31) 0 (arrayPush acc t)
+      then subMulFrom w v q (i + 1) n (ushr p 31) 1 (Array.push acc (t + 2147483648))
+      else subMulFrom w v q (i + 1) n (ushr p 31) 0 (Array.push acc t)
 
 -- `d + v` over `n + 1` limbs, the carry out of the top one dropped: `q`
 -- was one too large, and this puts back the `v` too many taken.
@@ -848,58 +853,59 @@ addBackFrom : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array 
 addBackFrom d v i n carry acc
   | n < i = acc
   | otherwise =
-    let t = arrayGetOr 0 d i + arrayGetOr 0 v i + carry
-    in addBackFrom d v (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+    let t = Array.getOr 0 d i + Array.getOr 0 v i + carry
+    in addBackFrom d v (i + 1) n (ushr t 31) (Array.push acc (bitAnd t 2147483647))
 
 -- Shifted left `k` bits, fewer than 31: one limb more, if the top one
 -- spills.
 shiftBits : Array Int -> Int -> Array Int
 shiftBits a k
   | k == 0 = a
-  | otherwise = shiftBitsFrom a k 0 (arrayLen a) 0 #[;]
+  | otherwise = shiftBitsFrom a k 0 (Array.length a) 0 #[;]
 
 @terminating
 shiftBitsFrom : Array Int -> Int -> Int -> Int -> Int -> Array Int -> Array Int
 shiftBitsFrom a k i n carry acc
-  | n <= i = if carry == 0 then acc else arrayPush acc carry
+  | n <= i = if carry == 0 then acc else Array.push acc carry
   | otherwise =
-    let t = shl (arrayGetOr 0 a i) k + carry
-    in shiftBitsFrom a k (i + 1) n (ushr t 31) (arrayPush acc (bitAnd t 2147483647))
+    let t = shl (Array.getOr 0 a i) k + carry
+    in shiftBitsFrom a k (i + 1) n (ushr t 31) (Array.push acc (bitAnd t 2147483647))
 
 -- Shifted right `k` bits, fewer than 31.
 unshiftBits : Array Int -> Int -> Array Int
 unshiftBits a k
   | k == 0 = a
-  | otherwise = trim (unshiftFrom a k 0 (arrayLen a) #[;])
+  | otherwise = trim (unshiftFrom a k 0 (Array.length a) #[;])
 
 @terminating
 unshiftFrom : Array Int -> Int -> Int -> Int -> Array Int -> Array Int
 unshiftFrom a k i n acc
   | n <= i = acc
   | otherwise =
-    unshiftFrom a k (i + 1) n (arrayPush acc (bitAnd (ushr (arrayGetOr 0 a i) k + shl (arrayGetOr 0 a (i + 1)) (31 - k)) 2147483647))
+    unshiftFrom a k (i + 1) n (Array.push acc (bitAnd (ushr (Array.getOr 0 a i) k + shl (Array.getOr 0 a (i + 1)) (31 - k)) 2147483647))
 
 -- Shifted left `k` bits, any number of them.
 magShiftLeft : Array Int -> Int -> Array Int
 magShiftLeft a k
-  | arrayLen a == 0 = a
-  | otherwise = arrayConcat (zeros (k / 31) #[;]) (shiftBits a (k % 31))
+  | Array.length a == 0 = a
+  | otherwise = Array.append (zeros (k / 31) #[;]) (shiftBits a (k % 31))
 
 @terminating
 zeros : Int -> Array Int -> Array Int
 zeros k acc
   | k < 1 = acc
-  | otherwise = zeros (k - 1) (arrayPush acc 0)
+  | otherwise = zeros (k - 1) (Array.push acc 0)
 
 -- Shifted right `k` bits, any number of them, rounding down.
 magShiftRight : Array Int -> Int -> Array Int
-magShiftRight a k = unshiftBits (arraySlice a (k / 31) (arrayLen a)) (k % 31)
+magShiftRight a k = unshiftBits (Array.slice a (k / 31) (Array.length a)) (k % 31)
 
 -- The greatest common divisor, by Euclid's algorithm, until both fit a
 -- limb, and then `Int`'s.
 @terminating
 magGcd : Array Int -> Array Int -> Array Int
 magGcd a b
-  | arrayLen b == 0 = a
-  | arrayLen a < 2 and arrayLen b < 2 = trim #[I.gcd (arrayGetOr 0 a 0) (arrayGetOr 0 b 0);]
+  | Array.length b == 0 = a
+  | Array.length a < 2 and Array.length b < 2 =
+    trim #[I.gcd (Array.getOr 0 a 0) (Array.getOr 0 b 0);]
   | otherwise = case magDivMod a b of (q, r) -> magGcd b r

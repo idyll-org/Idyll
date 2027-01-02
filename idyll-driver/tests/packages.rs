@@ -120,7 +120,7 @@ fn a_native_type_crosses_package_boundaries() {
 filled : (n : Int) -> MArray Int
 filled n = write (new n 1) 0 7
 
-arrayGet (freeze (filled 3)) 0 + arrayLen (freeze (filled 3))
+Std.Collections.Array.getOrAbort (freeze (filled 3)) 0 + Std.Collections.Array.length (freeze (filled 3))
 ");
     let out = pipeline::build(&app, Profile::Debug, &common::OPTS);
     assert!(said(&out).is_empty(), "{:?}", said(&out));

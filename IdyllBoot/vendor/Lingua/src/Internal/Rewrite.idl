@@ -31,6 +31,7 @@ use Lingua.Internal.Buf as B
 use Lingua.Internal.Buf (Buf)
 use Lingua.Internal.Red (Syntax)
 use Lingua.Internal.Red.Syntax.*
+use Std.Collections.Array as Array
 
 -- A piece of the new tree, and the bytes of the source it covers: a slot of
 -- the source, kept, or a node made anew -- its kind, and its pieces in order.
@@ -48,7 +49,7 @@ use Part.*
 record Origin k j = { oTree : Green k, oToks : Array Int, oConv : k -> j, oHot : Array Int }
 
 ai : Array Int -> Int -> Int
-ai xs i = arrayGetOr 0 xs i
+ai xs i = Array.getOr 0 xs i
 
 -- The tree it reads.
 @pub
@@ -95,7 +96,7 @@ sourceOfFor conv cased (Syntax g _) = sourceFor conv cased g
 -- Whether nothing under slot `i`, or `i` itself, is of a kind the pass has a
 -- case for. Never, for a pass that did not say which those are.
 quiet : {k j : Type} -> Origin k j -> Int -> Bool
-quiet src i = arrayLen src.oHot > 0 and ai src.oHot (G.after src.oTree i) == ai src.oHot i
+quiet src i = Array.length src.oHot > 0 and ai src.oHot (G.after src.oTree i) == ai src.oHot i
 
 -- The source a node of it is in.
 @pub
@@ -199,7 +200,7 @@ written src p =
            then Nothing
            else let text = S.slice (G.text g) base w.wAt
                     ks = B.freeze w.wKinds
-                    r = arrayGetOr (src.oConv (G.kind g)) ks 0
+                    r = Array.getOr (src.oConv (G.kind g)) ks 0
                 in if G.isPlaced g
                   then Just (G.fromTablesAt r text ks (B.freeze w.wStarts) (B.freeze w.wEnds) (B.freeze w.wSizes) (B.freeze w.wParents) (B.freeze w.wFroms) (B.freeze w.wTos))
                   else Just (G.fromTables r text ks (B.freeze w.wStarts) (B.freeze w.wEnds) (B.freeze w.wSizes) (B.freeze w.wParents))
@@ -304,7 +305,7 @@ maybe Nothing = V.empty
 tokensIn : {k j : Type} -> Origin k j -> Int -> Int -> Vector (Part j)
 tokensIn src a b
   | b <= a = V.empty
-  | otherwise = let n = arrayLen src.oToks in takeToks src b n (firstTok src a 0 n) V.empty
+  | otherwise = let n = Array.length src.oToks in takeToks src b n (firstTok src a 0 n) V.empty
 
 -- The first token starting at or after `a`.
 @terminating

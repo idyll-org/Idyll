@@ -18,6 +18,7 @@ use Doodle as D
 use Doodle (Buffer)
 use Lingua.Internal.Repl (Theme, Reply, Spoken, Hit, Finder, Found, Step, Opened, Manner, Paging, unfinished, candidates, byteAt, finder, finderOf, findKey, shownIn, findDrawn, find, hitName, painted, themeOr, themeName, command, commandOf, commandNames, helped, commandCandidates, editorOf, run, runMode, saying, spoke, plainManner, manner, quittingManner, pane, paging, pagingShown, pagingAt, pagesKey, pagesDrawn)
 use Std.Ref as Ref
+use Std.Collections.Array as Array
 
 -- What the prompts in these tests do: what a prompt does, and nothing more.
 effect Here = {Console, Terminal, Fs, Mut}
@@ -743,7 +744,7 @@ keptIn body saved seen =
 
 -- Bytes written, kept among the paths as that they were.
 bytesSeen : (bs : [1] Array UInt8) -> String
-bytesSeen bs = let gone = arrayToList bs in "bytes"
+bytesSeen bs = let gone = Array.toList bs in "bytes"
 
 savedOf : {a : Type} -> (a, List String, List String) -> Vector String
 savedOf (x, saved, seen) = V.reverse (V.fromList saved)

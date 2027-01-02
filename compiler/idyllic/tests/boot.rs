@@ -1220,15 +1220,15 @@ const STD_CORNERS: &[&str] = &[
     "f : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)",
     "g : Int -> (Array Int, Array Int)\ng n = let p = (\\y -> (y, y)) (new 1 0) in case p of\n  (a, b) -> (freeze a, freeze b)",
     // an array of linear values is linear
-    "xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\nf : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)\nf ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))",
+    "xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\nf : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (Std.Collections.Array.length ys)) -> (Array Int, Array Int)\nf ys ok = (freeze (write (Std.Collections.Array.atProved ys 0 ok) 0 1), freeze (Std.Collections.Array.atProved ys 0 ok))",
     // a pair of one and a number, matched: the number as often as wanted
     "split : (MArray Int, Int) -> (Array Int, Int)\nsplit p = case p of\n  (m, n) -> (freeze m, n + n)\nagain : (MArray Int, Int) -> (Array Int, Array Int)\nagain p = case p of\n  (m, n) -> (freeze m, freeze m)",
     // a parameter of a linear type given a grade, and one in a `@linear` module
     "many : (m : [] MArray Int) -> (Array Int, Array Int)\nmany m = (freeze m, freeze m)\nnone : (m : [0] MArray Int) -> Int\nnone m = 1\nonce : (m : [1] MArray Int) -> Int\nonce m = 1",
     "@linear\nkeep : (n : Int) -> MArray Int -> MArray Int\nkeep n m = write m n n\ndrop : MArray Int -> Int\ndrop m = 0",
     // what C may call uses what it uses, once, or more often
-    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)",
-    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)\n@export\nagain : Int -> Int\nagain n = arrayLen (freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = Std.Collections.Array.length (freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = Std.Collections.Array.length (freeze grid)\n@export\nagain : Int -> Int\nagain n = Std.Collections.Array.length (freeze grid)",
 ];
 
 /// Natives in a module that is not Std's, unknown natives, and natives of
@@ -2402,7 +2402,7 @@ const EVAL_CORNERS: &[&str] = &[
     "main : () -> () ! {Test, Console}\nmain u = let _ = writeLine \"testing\" in fail \"it is wrong\"\n",
     "use Std.Exn (abort)\n\nmain : () -> () ! {Console, Std.Exn.Abort}\nmain u = let _ = writeLine \"about to give up\" in abort \"gave up\"\n",
     "let z = 0 in 7 / z\n",
-    "arrayGetOr 9 #[1; 2] 5 + arrayLen (arrayPush #[1; 2] 3)\n",
+    "Std.Collections.Array.getOr 9 #[1; 2] 5 + Std.Collections.Array.length (Std.Collections.Array.push #[1; 2] 3)\n",
     // sized integers: wrapping, dividing, comparing, shown; and bits
     "(toInt8 127 + toInt8 1, toUInt8 3 - toUInt8 5, toInt16 (0 - 7) / toInt16 2, toInt32 (0 - 7) % toInt32 2, toUInt64 (0 - 1), toUInt64 (0 - 1) / toUInt64 3, toUInt64 (0 - 1) > toUInt64 1, toInt (toUInt32 (0 - 1)), toFloat (toUInt64 (0 - 1)))\n",
     "use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)\n\n(bitAnd 12 10, bitOr 12 10, bitXor 12 10, bitNot 5, shl 1 65, shr (0 - 8) 1, ushr (0 - 8) 60, popCount (0 - 1), shl (toInt8 1) 7, shr (toInt8 (0 - 128)) 3, ushr (toInt8 (0 - 128)) 3, bitNot (toUInt16 0), popCount (toUInt64 (0 - 1)))\n",
@@ -2417,10 +2417,10 @@ const EVAL_CORNERS: &[&str] = &[
     "charFromCode 55296\n",
     // the answer shown: escapes, tuples, lists, nested lists, arrays,
     // boxes, what a constructor's erased field is
-    "(\"tab\\there \\\"q\\\" \\\\ \\u{7f} \\u{200b} \\u{301} é 😀\", '\\n', '\\'', '\"', 'é', (1, (2, 3)), ((1, 2), 3), (1 :: Nil) :: Nil, Just (1 :: 2 :: Nil), arrayFromList (1 :: 2 :: Nil), arrayFromList (True :: Nil), (), #[1, 2])\n",
+    "(\"tab\\there \\\"q\\\" \\\\ \\u{7f} \\u{200b} \\u{301} é 😀\", '\\n', '\\'', '\"', 'é', (1, (2, 3)), ((1, 2), 3), (1 :: Nil) :: Nil, Just (1 :: 2 :: Nil), Std.Collections.Array.fromList (1 :: 2 :: Nil), Std.Collections.Array.fromList (True :: Nil), (), #[1, 2])\n",
     "data P (a : Type) = MkP a\n\nf : {a : Type} -> a -> P a\nf x = P.MkP x\n\n(f True, \\(x : Int) -> x)\n",
     // arrays from lists and back, sliced, set, concatenated
-    "(arrayToList (arraySlice (arrayFromList (1 :: 2 :: 3 :: 4 :: Nil)) 1 3), arraySet (arrayFromList (1 :: 2 :: 3 :: Nil)) 0 9, arrayConcat (arrayFromList (1 :: Nil)) (arrayFromList (2 :: 3 :: Nil)), arrayPop (arrayFromList (1 :: 2 :: Nil)), arraySlice (arrayFromList (1 :: 2 :: 3 :: Nil)) 2 1)\n",
+    "(Std.Collections.Array.toList (Std.Collections.Array.slice (Std.Collections.Array.fromList (1 :: 2 :: 3 :: 4 :: Nil)) 1 3), Std.Collections.Array.replace (Std.Collections.Array.fromList (1 :: 2 :: 3 :: Nil)) 0 9, Std.Collections.Array.append (Std.Collections.Array.fromList (1 :: Nil)) (Std.Collections.Array.fromList (2 :: 3 :: Nil)), Std.Collections.Array.withoutLast (Std.Collections.Array.fromList (1 :: 2 :: Nil)), Std.Collections.Array.slice (Std.Collections.Array.fromList (1 :: 2 :: 3 :: Nil)) 2 1)\n",
     // cells
     "f : () -> (Int, Int) ! Mut\nf u = let r = Std.Ref.new 1 in let a = Std.Ref.get r in let w = Std.Ref.set r 2 in (a, Std.Ref.get r)\n\nf ()\n",
     // compact regions: what is shared counted once, what is added again not

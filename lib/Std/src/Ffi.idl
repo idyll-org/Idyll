@@ -49,6 +49,7 @@
 
 use Std.Collections.List as L
 use Std.Bytes (stringToBytes)
+use Std.Collections.Array as Array
 
 -- An argument of a call of C, and what one answers, as the runtime has them
 -- (`Process`'s `ffiCall`): `Std.Ffi` makes the one and reads the other.
@@ -158,7 +159,7 @@ wire (Arg.Float32 x) = ffiArg 3 0 x ""
 -- A call, answered as the kind `answer` says: 0 nothing, 1 an integer, 2 a
 -- `double`, 3 a string, 4 a `float`.
 invoke : Function -> Int -> List Arg -> Result String FfiAnswer ! Process
-invoke (Function.Function at) answer = L.map wire >> arrayFromList >> ffiCall at answer
+invoke (Function.Function at) answer = L.map wire >> Array.fromList >> ffiCall at answer
 
 -- Call a function that answers nothing.
 @pub
@@ -244,7 +245,7 @@ withBuffer bytes body =
 -- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
 @pub
 writeInts : Ptr -> Int -> List Int -> Result String () ! Process
-writeInts p width xs = ffiWriteInts (address p) width (arrayFromList xs)
+writeInts p width xs = ffiWriteInts (address p) width (Array.fromList xs)
 
 -- Read `count` signed integers of `width` bytes from `p`.
 @pub
@@ -261,7 +262,7 @@ readUnsigned p width count = listed (ffiReadInts (address p) width False count)
 -- `float`, 8 for a `double`.
 @pub
 writeFloats : Ptr -> Int -> List Float -> Result String () ! Process
-writeFloats p width xs = ffiWriteFloats (address p) width (arrayFromList xs)
+writeFloats p width xs = ffiWriteFloats (address p) width (Array.fromList xs)
 
 -- Read `count` floats of `width` bytes from `p`.
 @pub
@@ -269,7 +270,7 @@ readFloats : Ptr -> Int -> Int -> Result String (List Float) ! Process
 readFloats p width count = listed (ffiReadFloats (address p) width count)
 
 listed : {a : Type} -> Result String (Array a) -> Result String (List a)
-listed (Ok xs) = Ok (arrayToList xs)
+listed (Ok xs) = Ok (Array.toList xs)
 listed (Err why) = Err why
 
 -- The `bytes` bytes at `p`, as text.
@@ -283,7 +284,7 @@ readText p bytes = ffiReadText (address p) bytes
 @pub
 withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
 withText text body =
-  let bytes = L.map toInt (arrayToList (stringToBytes text))
+  let bytes = L.map toInt (Array.toList (stringToBytes text))
       n = L.length bytes
   in withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
 
@@ -388,7 +389,7 @@ field p fields i = offset p (offsetOf fields i)
 readInt : Ptr -> CType -> Result String Int ! Process
 readInt p t =
   case ffiReadInts (address p) (sizeOf t) (signed t) 1 of
-    Ok xs -> Ok (arrayGetOr 0 xs 0)
+    Ok xs -> Ok (Array.getOr 0 xs 0)
     Err why -> Err why
 
 signed : CType -> Bool
@@ -421,7 +422,7 @@ writePtr p q = writeInt p CType.Pointer (address q)
 readFloat : Ptr -> CType -> Result String Float ! Process
 readFloat p t =
   case ffiReadFloats (address p) (sizeOf t) 1 of
-    Ok xs -> Ok (arrayGetOr 0.0 xs 0)
+    Ok xs -> Ok (Array.getOr 0.0 xs 0)
     Err why -> Err why
 
 -- Write `x` at `p` as an `F32` or `F64`.

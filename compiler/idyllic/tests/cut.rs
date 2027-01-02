@@ -290,11 +290,11 @@ fn abort_is_given_up_on_in_the_programs_own_code() {
 
 #[test]
 fn an_array_is_the_runtimes_array() {
-    let text = lowered("arrayGetOr 0 (arrayPush #[1; 2] 3) 0\n");
+    let text = lowered("Std.Collections.Array.arrayGetOr 0 (Std.Collections.Array.arrayPush #[1; 2] 3) 0\n");
     has(&text, "<[1, 2] | μ̃ v_N: ptr.\n    prim arrayPush(v_N, 3; μ̃ v_N: ptr.\n      prim arrayGetOr(0, v_N, 0; μ̃ answer_N: i64.");
     // `arrayAt` is the runtime's `arrayGet`, its proof erased: nothing is
     // checked at run time but what the program checked itself
-    let text = lowered("f : (xs : Array Int) -> Int\nf xs = case arrayIndex xs 1 of\n  Just ok -> arrayAt xs 1 ok\n  Nothing -> 0\n\nf #[1; 2]\n");
+    let text = lowered("f : (xs : Array Int) -> Int\nf xs = case Std.Collections.Array.inBounds xs 1 of\n  Just ok -> Std.Collections.Array.arrayAt xs 1 ok\n  Nothing -> 0\n\nf #[1; 2]\n");
     has(&text, "prim arrayGet(xs_N, 1;");
     assert!(!text.contains("arrayAt"), "{text}");
 }
@@ -303,7 +303,7 @@ fn an_array_is_the_runtimes_array() {
 fn listing_a_directory_is_the_runtimes_read_dir() {
     let text = lowered(
         "first : (r : [0..1] Result String (Array String)) -> String
-first (Ok names) = arrayGetOr \"none\" names 0
+first (Ok names) = Std.Collections.Array.arrayGetOr \"none\" names 0
 first (Err e) = e
 
 main : () -> () ! {Fs, Console}
@@ -630,7 +630,7 @@ fn the_same_program_is_always_the_same_cut() {
 #[test]
 fn a_native_with_no_primitive_is_a_def_of_the_programs_own() {
     // generic in the element, as a Cut function is: a descriptor for it
-    let text = lowered("arrayToList #[1; 2]\n");
+    let text = lowered("Std.Collections.Array.arrayToList #[1; 2]\n");
     has(&text, "def idyll:Main/\"#arrayToList\" <'a_N = d_N> (d_N: desc, xs_N: ptr; k_N: ptr) ! {} =");
     has(&text, "idyll:Main/\"#arrayToList\"(desc(i64), v_N;");
     has(&text, "prim arrayGet(xs_N, i_N; μ̃ e_N: 'a_N.");
@@ -638,7 +638,7 @@ fn a_native_with_no_primitive_is_a_def_of_the_programs_own() {
     // mutable array of its length, made full of its first element, and
     // frozen: not pushed element by element onto a persistent array, which
     // a push copies
-    let text = lowered("f : List Int -> Array Int\nf xs = arrayFromList xs\n\nf (1 :: Nil)\n");
+    let text = lowered("f : List Int -> Array Int\nf xs = Std.Collections.Array.arrayFromList xs\n\nf (1 :: Nil)\n");
     has(&text, "def idyll:Main/\"#arrayFromList\".count <'a_N = d_N> (d_N: desc, l_N: ptr, n_N: i64; k_N: ptr) ! {} =");
     has(&text, "idyll:Main/\"#arrayFromList\".count(d_N, t_N, 1; μ̃ n_N: i64.\n        prim stNewArray(n_N, h_N; μ̃ m_N: ptr.");
     has(&text, "idyll:Prelude/List.Nil =>\n      prim stFreeze(m_N; k_N);");

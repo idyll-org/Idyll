@@ -1,6 +1,8 @@
 -- spec: §14.9.7 stringToChars charCode
 -- expect: value (3, 7, 128512, 169) : (Int, Int, Int, Int)
+use Std.Collections.Array as Array
+
 s : String
 s = "aé😀"
 
-(arrayLen (stringToChars s), stringByteLength s, charCode (charFromCode 128512), stringByteAt "é" 1)
+(Array.length (stringToChars s), stringByteLength s, charCode (charFromCode 128512), stringByteAt "é" 1)

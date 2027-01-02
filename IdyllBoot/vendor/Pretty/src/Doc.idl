@@ -10,6 +10,7 @@ use Std.Collections.Vector (Vector)
 use Std.String as S
 use Std.Cmp (min)
 use UnicodeWidth (width)
+use Std.Collections.Array as Array
 
 -- A document, annotated with values of type `a`.
 --
@@ -183,15 +184,15 @@ isWhitespace c =
 @terminating
 splitFrom : Array Char -> Int -> Int -> Int -> Vector String -> Vector String
 splitFrom cs n i start acc
-  | i >= n = V.pushBack acc (charsToString (arraySlice cs start n))
-  | isWhitespace (arrayGetOr ' ' cs i) =
-    splitFrom cs n (i + 1) (i + 1) (V.pushBack acc (charsToString (arraySlice cs start i)))
+  | i >= n = V.pushBack acc (charsToString (Array.slice cs start n))
+  | isWhitespace (Array.getOr ' ' cs i) =
+    splitFrom cs n (i + 1) (i + 1) (V.pushBack acc (charsToString (Array.slice cs start i)))
   | otherwise = splitFrom cs n (i + 1) start acc
 
 -- `s` split at each whitespace character, as Rust's
 -- `str::split(char::is_whitespace)`: runs of whitespace leave empty pieces.
 splitWhitespace : String -> Vector String
-splitWhitespace s = let cs = stringToChars s in splitFrom cs (arrayLen cs) 0 0 V.empty
+splitWhitespace s = let cs = stringToChars s in splitFrom cs (Array.length cs) 0 0 V.empty
 
 -- The words of `s`, with a `softline` between each two, so that they fill
 -- lines.

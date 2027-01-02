@@ -8,6 +8,7 @@
 -- `Bytes.getU16LE` after `use Std.Bytes as Bytes`.
 
 use Std.Num.Bits (Bits, bitAnd, bitOr, shl, shr)
+use Std.Collections.Array as Array
 
 @pub
 @native
@@ -32,53 +33,53 @@ empty = stringToBytes ""
 
 @pub
 length : {a : Type} -> Array a -> Int
-length b = arrayLen b
+length b = Array.length b
 
 @pub
 isEmpty : {a : Type} -> Array a -> Bool
-isEmpty b = arrayLen b == 0
+isEmpty b = Array.length b == 0
 
 -- `Just` the byte at `i`, or `Nothing` if `i` is out of range.
 @pub
 get : {a : Type} -> Array a -> Int -> Maybe a
 get b i =
-  case arrayIndex b i of
-    Just ok -> Just (arrayAt b i ok)
+  case Array.inBounds b i of
+    Just ok -> Just (Array.atProved b i ok)
     Nothing -> Nothing
 
 -- The byte at `i`, or `default` out of range.
 @pub
 getOr : {a : Type} -> a -> Array a -> Int -> a
-getOr default b i = arrayGetOr default b i
+getOr default b i = Array.getOr default b i
 
 -- `b` with byte `i` set to the low 8 bits of `v`, which may be any integer.
 @pub
 set : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-set b i v = arraySet b i (uint8FromInt (toInt v))
+set b i v = Array.replace b i (uint8FromInt (toInt v))
 
 -- `b` with the low 8 bits of `v` after it.
 @pub
 push : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> n -> Array UInt8
-push b v = arrayPush b (uint8FromInt (toInt v))
+push b v = Array.push b (uint8FromInt (toInt v))
 
 @pub
 pop : {a : Type} -> Array a -> Array a
-pop b = arrayPop b
+pop b = Array.withoutLast b
 
 -- The bytes from `from` up to but not including `to`, kept within bounds.
 @pub
 slice : {a : Type} -> Array a -> Int -> Int -> Array a
-slice b from to = arraySlice b from to
+slice b from to = Array.slice b from to
 
 -- `x`, then `y` (as `Array.append`).
 @pub
 append : {a : Type} -> Array a -> Array a -> Array a
-append x y = arrayConcat x y
+append x y = Array.append x y
 
 -- --- reads of several bytes (a byte past the end reads as 0) ------------------
 
 at : Array UInt8 -> Int -> Int
-at b i = toInt (arrayGetOr (uint8FromInt 0) b i)
+at b i = toInt (Array.getOr (uint8FromInt 0) b i)
 
 -- `n` bytes from `i`, the first the least significant.
 @terminating
@@ -128,14 +129,14 @@ getU64BE b i = uint64FromInt (big b i 8)
 putLittle : Array UInt8 -> Int -> Int -> Int -> Array UInt8
 putLittle b i n v
   | n <= 0 = b
-  | otherwise = putLittle (arraySet b i (uint8FromInt v)) (i + 1) (n - 1) (shr v 8)
+  | otherwise = putLittle (Array.replace b i (uint8FromInt v)) (i + 1) (n - 1) (shr v 8)
 
 -- The same, the most significant first.
 @terminating
 putBig : Array UInt8 -> Int -> Int -> Int -> Array UInt8
 putBig b i n v
   | n <= 0 = b
-  | otherwise = putBig (arraySet b (i + n - 1) (uint8FromInt v)) i (n - 1) (shr v 8)
+  | otherwise = putBig (Array.replace b (i + n - 1) (uint8FromInt v)) i (n - 1) (shr v 8)
 
 @pub
 setU16LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8

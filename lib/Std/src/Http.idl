@@ -86,6 +86,7 @@ use Std.Bytes as Bytes
 use Std.Tuple (fst, snd)
 use Std.Num.Int (max, min)
 use Std.Bool (not)
+use Std.Collections.Array as Array
 
 -- --- requests and responses --------------------------------------------------
 
@@ -313,7 +314,7 @@ joinRange parts lo hi
 
 -- The byte at `i` of `b`, as an `Int`.
 byteOf : Array UInt8 -> Int -> Int
-byteOf b i = toInt (arrayGetOr (uint8FromInt 0) b i)
+byteOf b i = toInt (Array.getOr (uint8FromInt 0) b i)
 
 -- Does `keep` hold of every byte of `t`?
 allBytes : (Int -> Bool) -> String -> Bool

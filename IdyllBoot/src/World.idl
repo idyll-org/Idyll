@@ -232,9 +232,9 @@ spawned : Arg -> Arg -> Arg -> Arg -> Maybe (Result String ProcessOutput) ! Eff
 spawned (Arg.Str program) (Arg.Seq args) (Arg.Opt dir) (Arg.Seq vs) =
   case (strs args, dir, vars vs) of
     (Just ss, Nothing, Just ev) ->
-      Just (spawnCaptured program (arrayFromList ss) Nothing (arrayFromList ev))
+      Just (spawnCaptured program (A.fromList ss) Nothing (A.fromList ev))
     (Just ss, Just (Arg.Str d), Just ev) ->
-      Just (spawnCaptured program (arrayFromList ss) (Just d) (arrayFromList ev))
+      Just (spawnCaptured program (A.fromList ss) (Just d) (A.fromList ev))
     _ -> Nothing
 spawned program args dir vs = Nothing
 
@@ -366,7 +366,7 @@ fsPerform op args =
 byteArray : List Arg -> Maybe (Array UInt8) ! Div
 byteArray args =
   case byteInts args of
-    Just ns -> Just (arrayFromList (L.map uint8FromInt ns))
+    Just ns -> Just (A.fromList (L.map uint8FromInt ns))
     Nothing -> Nothing
 
 byteInts : List Arg -> Maybe (List Int)

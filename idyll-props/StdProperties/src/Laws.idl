@@ -26,6 +26,7 @@ use Std.Result as R
 use Std.String as S
 use Std.Test (assert, assertEq)
 use Std.Test.Property (Gen, between, bool, element, maybe, vector)
+use Std.Collections.Array as Array
 
 -- `if a then b`, said of what should hold.
 follows : Bool -> Bool -> String -> () ! Test
@@ -168,7 +169,7 @@ whatHoldsOthersHashesAlike u =
   forEvery 400 lists (\xyz ->
     let head = \xs -> M.at xs 0
         _ = holds "List" (\xs -> xs) xyz
-        _ = holds "Array" (\xs -> arrayFromList xs) xyz
+        _ = holds "Array" (\xs -> Array.fromList xs) xyz
         _ = holds "Vector" (\xs -> V.fromList xs) xyz
         _ = holds "Set" (\xs -> Z.fromList xs) xyz
         _ = holds "Tree" (\xs -> treeOf xs) xyz

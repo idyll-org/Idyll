@@ -133,7 +133,7 @@ nested, Chris, 2026-12-26: "Tighten the pipe lint"):
   pipes the range, not its length;
 - given beside another value of its type: `combine a b`, `alt p q`;
 - given beside a value of the type the call gives, which it adds to: the
-  element in `V.pushBack acc x`, `arraySet xs i v`;
+  element in `V.pushBack acc x`, `Array.replace xs i v`;
 - for the innermost call, given beside a name of a type of its own that is
   not a function's: `c` in `preCompare v c`.
 

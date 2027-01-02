@@ -1,5 +1,6 @@
 -- spec: §14.9.8 bytesToString
 -- expect: value "�A" : String
 use Std.Bytes (bytesToString)
+use Std.Collections.Array as Array
 
-bytesToString (arrayFromList (toUInt8 255 :: toUInt8 65 :: Nil))
+bytesToString (Array.fromList (toUInt8 255 :: toUInt8 65 :: Nil))
