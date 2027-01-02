@@ -491,7 +491,7 @@ fn a_lesson_and_a_section_of_the_tour_are_not_written_through_a_link() {
     let dir = scratch("first-time");
     for (n, lesson) in learn::course().lessons.iter().enumerate().take(1) {
         std::os::unix::fs::symlink("victim.txt", dir.join(&lesson.file)).expect("linked");
-        let path = learn::open_in(&dir, n).expect("a path");
+        let path = learn::course().open_in(&dir, n).expect("a path");
         assert!(Notebook::open(&path).is_err(), "a link is refused");
     }
     let section = idyll::tour::STEPS[0].section;

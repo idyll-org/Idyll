@@ -1,0 +1,33 @@
++++
+title = "Palindrome"
++++
+# Palindrome
+
+*Warm-up.* Say whether a string reads the same forwards and backwards.
+
+`isPalindrome s` is `True` when the characters of `s`, read from the last
+to the first, are the characters of `s` read from the first to the last,
+and `False` otherwise. Every character counts as it is: a capital is not
+the same as its small letter, and a space or a comma is a character like
+any other. The empty string, and a string of one character, are
+palindromes. Characters are compared, not bytes, so `"été"` is one.
+
+## Examples
+
+- `isPalindrome "racecar"` is `True`.
+- `isPalindrome "abca"` is `False`: `b` and `c` don't match.
+- `isPalindrome "Racecar"` is `False`: `R` is not `r`.
+- `isPalindrome ""` is `True`.
+
+The tests also try strings of 20,000 characters.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+isPalindrome : String -> Bool
+isPalindrome s = ?solve
+```

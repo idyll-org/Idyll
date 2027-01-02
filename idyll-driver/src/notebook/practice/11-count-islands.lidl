@@ -1,0 +1,34 @@
++++
+title = "Count the Islands"
++++
+# Count the Islands
+
+*Medium.* A map is a grid of land and water, given as a list of rows: each
+row a string of `#` (land) and `.` (water), every row the same length. Two
+land squares are on the same island when they touch up, down, left or
+right, or are joined by a chain of land squares that do. Touching only at a
+corner does not join them.
+
+`islands rows` is the number of islands on the map. A map with no rows, or
+with no land, has none.
+
+## Examples
+
+- `islands #["##..", "#..#", "..##"]` is `2`: the three squares at the top
+  left are one island, the three at the right another.
+- `islands #["#.#", "###"]` is `1`: the bottom row joins both arms.
+- `islands #["#.#", ".#."]` is `3`: corners do not join.
+- `islands #[]` is `0`.
+
+The tests also try a map of 100 rows of 100 squares.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+islands : List String -> Int
+islands rows = ?solve
+```

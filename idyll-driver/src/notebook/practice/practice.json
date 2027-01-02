@@ -1,0 +1,1516 @@
+{
+  "parts": [
+    "Warm-up",
+    "Easy",
+    "Medium",
+    "Hard",
+    "Concepts"
+  ],
+  "lessons": [
+    {
+      "id": "running-total",
+      "file": "01-running-total.lidl",
+      "part": 0,
+      "kind": "define",
+      "name": "runningTotal",
+      "want": "List Int -> List Int",
+      "tests": [
+        [
+          "runningTotal #[1, 2, 3]",
+          "#[1, 3, 6] : List Int"
+        ],
+        [
+          "runningTotal #[3, -1, 4]",
+          "#[3, 2, 6] : List Int"
+        ],
+        [
+          "runningTotal #[]",
+          "#[] : List Int"
+        ],
+        [
+          "runningTotal #[5]",
+          "#[5] : List Int"
+        ],
+        [
+          "runningTotal #[0, 0, 0]",
+          "#[0, 0, 0] : List Int"
+        ],
+        [
+          "runningTotal #[-2, -3, -4]",
+          "#[-2, -5, -9] : List Int"
+        ],
+        [
+          "runningTotal #[10, -10, 10, -10]",
+          "#[10, 0, 10, 0] : List Int"
+        ],
+        [
+          "runningTotal #[3, 1, 4, 1, 5, 9, 2, 6]",
+          "#[3, 4, 8, 9, 14, 23, 25, 31] : List Int"
+        ],
+        [
+          "Std.Collections.List.last (runningTotal (Std.Collections.List.range 0 20000))",
+          "Just 199990000 : Maybe Int"
+        ],
+        [
+          "Std.Collections.List.length (runningTotal (Std.Collections.List.range 0 20000))",
+          "20000 : Int"
+        ],
+        [
+          "Std.Collections.List.sum (runningTotal (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - 500) (Std.Collections.List.range 0 5000)))",
+          "-6082500 : Int"
+        ]
+      ],
+      "hints": [
+        "Each total is the total before it plus one more number: `1 + 2 + 3` is `(1 + 2) + 3`. Adding up each prefix again from the start repeats almost all the work.",
+        "Walk the list once, carrying the sum of the numbers passed so far. At each number, the new total goes in the answer and is carried on.",
+        "A helper `go : Int -> List Int -> List Int` takes the total so far and the rest of the list: `go before Nil = Nil`, and for `x :: rest` it puts `before + x` in front of `go (before + x) rest`. Start it at `0`."
+      ],
+      "solution": "runningTotal : List Int -> List Int\nrunningTotal xs = go 0 xs\n  where\n    go : Int -> List Int -> List Int\n    go before Nil = Nil\n    go before (x :: rest) = let total = before + x in total :: go total rest\n",
+      "wrong": "runningTotal : List Int -> List Int\nrunningTotal xs = go 0 xs\n  where\n    go : Int -> List Int -> List Int\n    go before Nil = Nil\n    go before (x :: rest) = before :: go (before + x) rest\n",
+      "why": "One walk, carrying the total so far: each total is the one before it plus one number, so nothing is added twice. These are the list's prefix sums.",
+      "walkthrough": "Solutions/01-running-total.lidl",
+      "concepts": [
+        "prefix-sums",
+        "recursion"
+      ]
+    },
+    {
+      "id": "palindrome",
+      "file": "02-palindrome.lidl",
+      "part": 0,
+      "kind": "define",
+      "name": "isPalindrome",
+      "want": "String -> Bool",
+      "tests": [
+        [
+          "isPalindrome \"racecar\"",
+          "True : Bool"
+        ],
+        [
+          "isPalindrome \"abba\"",
+          "True : Bool"
+        ],
+        [
+          "isPalindrome \"abca\"",
+          "False : Bool"
+        ],
+        [
+          "isPalindrome \"\"",
+          "True : Bool"
+        ],
+        [
+          "isPalindrome \"a\"",
+          "True : Bool"
+        ],
+        [
+          "isPalindrome \"ab\"",
+          "False : Bool"
+        ],
+        [
+          "isPalindrome \"Racecar\"",
+          "False : Bool"
+        ],
+        [
+          "isPalindrome \"été\"",
+          "True : Bool"
+        ],
+        [
+          "Std.Collections.List.map isPalindrome #[\"\", \"x\", \"xy\", \"xyx\", \"xyyx\", \"xyzx\", \"nurses run\", \"a, a\", \"never odd or even\"]",
+          "#[True, True, False, True, True, False, False, False, False] : List Bool"
+        ],
+        [
+          "isPalindrome (Std.String.concat (Std.String.repeat \"ab\" 10000) \"a\")",
+          "True : Bool"
+        ],
+        [
+          "isPalindrome (Std.String.concat (Std.String.repeat \"ab\" 10000) \"ba\")",
+          "False : Bool"
+        ]
+      ],
+      "hints": [
+        "Compare the first character with the last, the second with the one before the last, and so on. How many pairs are there, and which character is the middle one's partner?",
+        "Put the characters in an array with `stringToChars s`, so that `arrayGetOr ' ' cs i` looks at position `i` in one step. Walk two positions, `i` from the front and `j` from the back, towards each other, and stop at the first pair that differs.",
+        "The walk has `arrayLen cs / 2` pairs to check, known before it starts: give a helper `meet : Nat -> Int -> Int -> Bool` that many steps as a `Nat` (`Std.Num.Nat.fromInt`), with `meet Nat.Z i j = True` and `meet (Nat.S pairs) i j` checking `i` against `j` and going on with `pairs`, `i + 1`, `j - 1`. Then the checker sees that it ends."
+      ],
+      "solution": "isPalindrome : String -> Bool\nisPalindrome s = meet (Std.Num.Nat.fromInt (arrayLen cs / 2)) 0 (arrayLen cs - 1)\n  where\n    cs : Array Char\n    cs = stringToChars s\n\n    meet : Nat -> Int -> Int -> Bool\n    meet Nat.Z i j = True\n    meet (Nat.S pairs) i j\n      | arrayGetOr ' ' cs i != arrayGetOr ' ' cs j = False\n      | otherwise = meet pairs (i + 1) (j - 1)\n",
+      "wrong": "isPalindrome : String -> Bool\nisPalindrome s = meet (Std.Num.Nat.fromInt (arrayLen cs / 2 - 1)) 0 (arrayLen cs - 1)\n  where\n    cs : Array Char\n    cs = stringToChars s\n\n    meet : Nat -> Int -> Int -> Bool\n    meet Nat.Z i j = True\n    meet (Nat.S pairs) i j\n      | arrayGetOr ' ' cs i != arrayGetOr ' ' cs j = False\n      | otherwise = meet pairs (i + 1) (j - 1)\n",
+      "why": "Two positions close in from both ends of the array of characters, one pair a step, and stop at the first pair that differs: at most `n / 2` comparisons, and the count of pairs, as a `Nat`, is what lets the checker see that the walk ends.",
+      "walkthrough": "Solutions/02-palindrome.lidl",
+      "concepts": [
+        "two-pointers",
+        "recursion"
+      ]
+    },
+    {
+      "id": "digital-root",
+      "file": "03-digital-root.lidl",
+      "part": 0,
+      "kind": "define",
+      "name": "digitalRoot",
+      "want": "Int -> Int ! Div",
+      "tests": [
+        [
+          "digitalRoot 38",
+          "2 : Int"
+        ],
+        [
+          "digitalRoot 7",
+          "7 : Int"
+        ],
+        [
+          "digitalRoot 0",
+          "0 : Int"
+        ],
+        [
+          "digitalRoot 9",
+          "9 : Int"
+        ],
+        [
+          "digitalRoot 10",
+          "1 : Int"
+        ],
+        [
+          "digitalRoot 99",
+          "9 : Int"
+        ],
+        [
+          "digitalRoot 123456789",
+          "9 : Int"
+        ],
+        [
+          "digitalRoot 987654321012",
+          "3 : Int"
+        ],
+        [
+          "Std.Collections.List.map digitalRoot (Std.Collections.List.range 0 20)",
+          "#[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1] : List Int"
+        ],
+        [
+          "Std.Collections.List.sum (Std.Collections.List.map digitalRoot (Std.Collections.List.range 0 20000))",
+          "99991 : Int"
+        ],
+        [
+          "digitalRoot 9223372036854775807",
+          "7 : Int"
+        ]
+      ],
+      "hints": [
+        "Two loops: one that sums the digits of a number (`n % 10` is the last digit, `n / 10` is the rest), and one that keeps taking digit sums while the number is 10 or more.",
+        "Neither loop takes its argument apart, so each needs `! Div` in its type, as `digitalRoot`'s has. That is enough to pass. For more: work out `digitalRoot` of 1 to 20 and look at the pattern.",
+        "A number and its digit sum leave the same remainder when divided by 9, since 10, 100, 1000... are each one more than a multiple of 9. So the answer is `n`'s remainder mod 9, but `9` where that is `0`, and `0` for `n = 0`: `1 + (n - 1) % 9`."
+      ],
+      "solution": "digitalRoot : Int -> Int\ndigitalRoot n\n  | n == 0 = 0\n  | otherwise = 1 + (n - 1) % 9\n",
+      "wrong": "digitalRoot : Int -> Int\ndigitalRoot n\n  | n < 10 = n\n  | otherwise = n % 9\n",
+      "why": "A number and its digit sum have the same remainder mod 9 (casting out nines), so the digital root of `n > 0` is the digit from 1 to 9 with `n`'s remainder: `1 + (n - 1) % 9`, with no loop at all.",
+      "walkthrough": "Solutions/03-digital-root.lidl",
+      "concepts": [
+        "recursion"
+      ]
+    },
+    {
+      "id": "two-sum",
+      "file": "04-two-sum.lidl",
+      "part": 1,
+      "kind": "define",
+      "name": "twoSum",
+      "want": "List Int -> Int -> Maybe (Int, Int)",
+      "tests": [
+        [
+          "twoSum #[2, 7, 11, 15] 9",
+          "Just (0, 1) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[3, 2, 4] 6",
+          "Just (1, 2) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[1, 2, 3] 7",
+          "Nothing : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[3, 3] 6",
+          "Just (0, 1) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[] 0",
+          "Nothing : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[5, 1, 5, 1] 6",
+          "Just (0, 1) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[1, 1, 5] 6",
+          "Just (0, 2) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum #[-4, 8, 2, 9] 5",
+          "Just (0, 3) : Maybe (Int, Int)"
+        ],
+        [
+          "twoSum (Std.Collections.List.range 0 20000) 39997",
+          "Just (19998, 19999) : Maybe (Int, Int)"
+        ]
+      ],
+      "hints": [
+        "For each number `x`, the only partner that works is `target - x`. The question is whether you have seen it already, and where.",
+        "Walk the list once, keeping a hash map from each number seen to the first position it was at. Look up `target - x` before you add `x`.",
+        "A helper `go : HashMap Int Int -> Int -> List Int -> Maybe (Int, Int)`, taking the map, the position and the rest of the list, walks it: see the lesson on hash maps."
+      ],
+      "solution": "twoSum : List Int -> Int -> Maybe (Int, Int)\ntwoSum xs target = go Std.Collections.HashMap.empty 0 xs\n  where\n    go : Std.Collections.HashMap.HashMap Int Int -> Int -> List Int -> Maybe (Int, Int)\n    go seen j Nil = Nothing\n    go seen j (x :: rest) =\n      case Std.Collections.HashMap.lookup (target - x) seen of\n        Just i -> Just (i, j)\n        Nothing -> go (remember x j seen) (j + 1) rest\n\n    remember : Int -> Int -> Std.Collections.HashMap.HashMap Int Int -> Std.Collections.HashMap.HashMap Int Int\n    remember x j seen\n      | Std.Collections.HashMap.member x seen = seen\n      | otherwise = Std.Collections.HashMap.insert x j seen\n",
+      "wrong": "twoSum : List Int -> Int -> Maybe (Int, Int)\ntwoSum xs target = go Std.Collections.HashMap.empty 0 xs\n  where\n    go : Std.Collections.HashMap.HashMap Int Int -> Int -> List Int -> Maybe (Int, Int)\n    go seen j Nil = Nothing\n    go seen j (x :: rest) =\n      case Std.Collections.HashMap.lookup (target - x) seen of\n        Just i -> Just (i, j)\n        Nothing -> go (Std.Collections.HashMap.insert x j seen) (j + 1) rest\n",
+      "why": "One pass with a hash map from each number to where it was first seen: at `x`, `target - x` is looked up before `x` is added, so a number is never its own partner, and the first hit has the smallest `j`.",
+      "walkthrough": "Solutions/04-two-sum.lidl",
+      "concepts": [
+        "hash-maps",
+        "recursion"
+      ]
+    },
+    {
+      "id": "balanced-brackets",
+      "file": "05-balanced-brackets.lidl",
+      "part": 1,
+      "kind": "define",
+      "name": "balanced",
+      "want": "String -> Bool",
+      "tests": [
+        [
+          "balanced \"([]{})\"",
+          "True : Bool"
+        ],
+        [
+          "balanced \"([)]\"",
+          "False : Bool"
+        ],
+        [
+          "balanced \"(a + b) * [c]\"",
+          "True : Bool"
+        ],
+        [
+          "balanced \"((\"",
+          "False : Bool"
+        ],
+        [
+          "balanced \"\"",
+          "True : Bool"
+        ],
+        [
+          "balanced \"no brackets\"",
+          "True : Bool"
+        ],
+        [
+          "balanced \"}\"",
+          "False : Bool"
+        ],
+        [
+          "balanced \")(\"",
+          "False : Bool"
+        ],
+        [
+          "Std.Collections.List.map balanced #[\"([)]\", \"(]\", \"{[()]}\", \"(()\", \"a{b}c\"]",
+          "#[False, False, True, False, True] : List Bool"
+        ],
+        [
+          "balanced (Std.String.repeat \"(\" 5000 ++ Std.String.repeat \")\" 5000)",
+          "True : Bool"
+        ],
+        [
+          "balanced (Std.String.repeat \"([)]\" 3000)",
+          "False : Bool"
+        ]
+      ],
+      "hints": [
+        "Read the string from left to right. When a closing bracket comes, which opening bracket is the only one it can close?",
+        "It must close the latest opening bracket that is still open, and be of its kind. Keep the open brackets in order, the latest at the front: an opening bracket goes on the front, and a matching closer takes the front one off.",
+        "Carry a `List Char` as a stack, walking `Std.String.chars s` with a helper `go : List Char -> List Char -> Bool`. A closer that does not match the top, or comes with nothing open, is `False` at once, and at the end the stack must be empty: see the lesson on stacks."
+      ],
+      "solution": "balanced : String -> Bool\nbalanced s = go Nil (Std.String.chars s)\n  where\n    go : List Char -> List Char -> Bool\n    go waiting Nil = Std.Collections.List.isEmpty waiting\n    go waiting (c :: rest) =\n      case closerOf c of\n        Just close -> go (close :: waiting) rest\n        Nothing\n          | isCloser c -> closes c waiting rest\n          | otherwise -> go waiting rest\n\n    closes : Char -> List Char -> List Char -> Bool\n    closes c (top :: below) rest\n      | top == c = go below rest\n    closes _ _ _ = False\n\n    closerOf : Char -> Maybe Char\n    closerOf '(' = Just ')'\n    closerOf '[' = Just ']'\n    closerOf '{' = Just '}'\n    closerOf _ = Nothing\n\n    isCloser : Char -> Bool\n    isCloser c = Std.Collections.List.any (\\b -> b == c) (Std.String.chars \")]}\")\n",
+      "wrong": "balanced : String -> Bool\nbalanced s = go 0 (Std.String.chars s)\n  where\n    go : Int -> List Char -> Bool\n    go depth Nil = depth == 0\n    go depth (c :: rest)\n      | depth < 0 = False\n      | opens c = go (depth + 1) rest\n      | closes c = go (depth - 1) rest\n      | otherwise = go depth rest\n\n    opens : Char -> Bool\n    opens c = Std.Collections.List.any (\\b -> b == c) (Std.String.chars \"([{\")\n\n    closes : Char -> Bool\n    closes c = Std.Collections.List.any (\\b -> b == c) (Std.String.chars \")]}\")\n",
+      "why": "A stack of the closers that the open brackets wait for, the latest on top: each closer must be the one on top, so the pairs nest, and the string is balanced when nothing is left waiting. One pass, a push or a pop a bracket.",
+      "walkthrough": "Solutions/05-balanced-brackets.lidl",
+      "concepts": [
+        "stacks",
+        "recursion"
+      ]
+    },
+    {
+      "id": "climbing-stairs",
+      "file": "06-climbing-stairs.lidl",
+      "part": 1,
+      "kind": "define",
+      "name": "ways",
+      "want": "Nat -> Int",
+      "tests": [
+        [
+          "ways 0",
+          "1 : Int"
+        ],
+        [
+          "ways 1",
+          "1 : Int"
+        ],
+        [
+          "ways 2",
+          "2 : Int"
+        ],
+        [
+          "ways 3",
+          "3 : Int"
+        ],
+        [
+          "ways 5",
+          "8 : Int"
+        ],
+        [
+          "Std.Collections.List.map ways #[0, 1, 2, 3, 4, 5, 6, 7]",
+          "#[1, 1, 2, 3, 5, 8, 13, 21] : List Int"
+        ],
+        [
+          "ways 10",
+          "89 : Int"
+        ],
+        [
+          "ways 30",
+          "1346269 : Int"
+        ],
+        [
+          "ways 80",
+          "37889062373143906 : Int"
+        ],
+        [
+          "ways 91",
+          "7540113804746346429 : Int"
+        ]
+      ],
+      "hints": [
+        "Look at the last move. To stand on step `n`, you came from step `n - 1`, with a 1-step, or from step `n - 2`, with a 2-step.",
+        "So the ways to `n` are the ways to `n - 1` plus the ways to `n - 2`. Written as that recursion it is right, but far too slow for `n = 80`: it works the same smaller answers out again and again.",
+        "Work up from the bottom, carrying only the last two answers: a helper `go : Nat -> Int -> Int -> Int` that takes the `Nat` apart a step at a time, starting from `ways 0 = 1` and `ways 1 = 1`. See the lesson on dynamic programming."
+      ],
+      "solution": "ways : Nat -> Int\nways n = go n 1 1\n  where\n    go : Nat -> Int -> Int -> Int\n    go Nat.Z here above = here\n    go (Nat.S k) here above = go k above (here + above)\n",
+      "wrong": "ways : Nat -> Int\nways n = go n 0 1\n  where\n    go : Nat -> Int -> Int -> Int\n    go Nat.Z here above = here\n    go (Nat.S k) here above = go k above (here + above)\n",
+      "why": "Each step is reached from one or two steps below, so `ways i` is the two answers before it added. Climbing from step 0 while carrying just those two answers takes `n` steps, where the plain recursion repeats the same work exponentially often.",
+      "walkthrough": "Solutions/06-climbing-stairs.lidl",
+      "concepts": [
+        "recursion",
+        "dynamic-programming"
+      ]
+    },
+    {
+      "id": "best-time-to-sell",
+      "file": "07-best-time-to-sell.lidl",
+      "part": 1,
+      "kind": "define",
+      "name": "maxProfit",
+      "want": "List Int -> Int",
+      "tests": [
+        [
+          "maxProfit #[7, 1, 5, 3, 6, 4]",
+          "5 : Int"
+        ],
+        [
+          "maxProfit #[7, 6, 4, 3, 1]",
+          "0 : Int"
+        ],
+        [
+          "maxProfit #[2, 9, 1, 3]",
+          "7 : Int"
+        ],
+        [
+          "maxProfit #[]",
+          "0 : Int"
+        ],
+        [
+          "maxProfit #[5]",
+          "0 : Int"
+        ],
+        [
+          "maxProfit #[3, 3]",
+          "0 : Int"
+        ],
+        [
+          "maxProfit #[1, 2]",
+          "1 : Int"
+        ],
+        [
+          "maxProfit #[4, 1, 2, 10, 0, 9]",
+          "9 : Int"
+        ],
+        [
+          "maxProfit (Std.Collections.List.range 0 20000)",
+          "19999 : Int"
+        ],
+        [
+          "maxProfit (Std.Collections.List.reverse (Std.Collections.List.range 0 20000))",
+          "0 : Int"
+        ],
+        [
+          "maxProfit (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - i / 10) (Std.Collections.List.range 0 20000))",
+          "973 : Int"
+        ]
+      ],
+      "hints": [
+        "Look at it from the selling day. If you sell on day `j`, which earlier day is the best one to have bought on?",
+        "The one with the lowest price before `j`. And the lowest price so far changes by at most one comparison a day.",
+        "Walk the prices once, carrying the lowest price so far and the best profit so far: a helper `go : Int -> Int -> List Int -> Int`. On each day, try selling at today's price, then let today's price become the lowest if it is. See the lesson on greedy choices."
+      ],
+      "solution": "maxProfit : List Int -> Int\nmaxProfit Nil = 0\nmaxProfit (first :: rest) = go first 0 rest\n  where\n    go : Int -> Int -> List Int -> Int\n    go lowest best Nil = best\n    go lowest best (p :: later) = go (Std.Cmp.min lowest p) (Std.Cmp.max best (p - lowest)) later\n",
+      "wrong": "maxProfit : List Int -> Int\nmaxProfit Nil = 0\nmaxProfit (first :: rest) = sellAfter (Std.Collections.List.foldl Std.Cmp.min first rest) (first :: rest)\n  where\n    sellAfter : Int -> List Int -> Int\n    sellAfter low Nil = 0\n    sellAfter low (p :: later)\n      | p == low = Std.Collections.List.foldl Std.Cmp.max low later - low\n      | otherwise = sellAfter low later\n",
+      "why": "The best sale on any day is from the lowest price before it, so one pass carrying the lowest price so far and the best profit so far finds the best pair. Buying at the lowest price of all is not enough: it may come after the highest.",
+      "walkthrough": "Solutions/07-best-time-to-sell.lidl",
+      "concepts": [
+        "greedy",
+        "recursion"
+      ]
+    },
+    {
+      "id": "longest-unique-run",
+      "file": "08-longest-unique-run.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "longestUnique",
+      "want": "String -> Int",
+      "tests": [
+        [
+          "longestUnique \"abcabcbb\"",
+          "3 : Int"
+        ],
+        [
+          "longestUnique \"bbbbb\"",
+          "1 : Int"
+        ],
+        [
+          "longestUnique \"pwwkew\"",
+          "3 : Int"
+        ],
+        [
+          "longestUnique \"\"",
+          "0 : Int"
+        ],
+        [
+          "longestUnique \"abba\"",
+          "2 : Int"
+        ],
+        [
+          "longestUnique \"tmmzuxt\"",
+          "5 : Int"
+        ],
+        [
+          "longestUnique \"dvdf\"",
+          "3 : Int"
+        ],
+        [
+          "longestUnique \"abcdef\"",
+          "6 : Int"
+        ],
+        [
+          "longestUnique \"a b a\"",
+          "3 : Int"
+        ],
+        [
+          "longestUnique (Std.String.fromChars (Std.Collections.List.map (\\i -> charFromCode (97 + i % 26)) (Std.Collections.List.range 0 20000)))",
+          "26 : Int"
+        ],
+        [
+          "longestUnique (Std.String.fromChars (Std.Collections.List.map (\\i -> charFromCode (256 + i % 1000)) (Std.Collections.List.range 0 20000)))",
+          "1000 : Int"
+        ]
+      ],
+      "hints": [
+        "Every run without a repeat is found by some start and end. Instead of trying them all, keep one run and move its two ends only to the right.",
+        "Read the characters one at a time, adding each to the right of the run. If the new character is already in the run, the run's left end has to jump past its earlier copy. A hash map from each character to where it was last seen finds that copy in one step.",
+        "Carry a `HashMap Char Int` from each character to the position just after it was last seen, the run's start, the position, and the best length. At `c`, the new start is the larger of the old start and the map's entry for `c` (an entry before the start is out of the run): see the lessons on sliding windows and hash maps."
+      ],
+      "solution": "longestUnique : String -> Int\nlongestUnique s = go Std.Collections.HashMap.empty 0 0 0 (Std.String.chars s)\n  where\n    go : Std.Collections.HashMap.HashMap Char Int -> Int -> Int -> Int -> List Char -> Int\n    go next start j best Nil = best\n    go next start j best (c :: rest) =\n      let from = Std.Cmp.max start (Std.Collections.HashMap.getOr 0 c next)\n      in go (Std.Collections.HashMap.insert c (j + 1) next) from (j + 1) (Std.Cmp.max best (j + 1 - from)) rest\n",
+      "wrong": "longestUnique : String -> Int\nlongestUnique s = go Std.Collections.HashMap.empty 0 0 0 (Std.String.chars s)\n  where\n    go : Std.Collections.HashMap.HashMap Char Int -> Int -> Int -> Int -> List Char -> Int\n    go next start j best Nil = best\n    go next start j best (c :: rest) =\n      let from = Std.Collections.HashMap.getOr start c next\n      in go (Std.Collections.HashMap.insert c (j + 1) next) from (j + 1) (Std.Cmp.max best (j + 1 - from)) rest\n",
+      "why": "A sliding window with a hash map from each character to where it was last seen: the run's left end jumps past an earlier copy of the new character, but never back before where it already is, so the string is read once.",
+      "walkthrough": "Solutions/08-longest-unique-run.lidl",
+      "concepts": [
+        "sliding-window",
+        "hash-maps"
+      ]
+    },
+    {
+      "id": "max-subarray",
+      "file": "09-max-subarray.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "maxSubarray",
+      "want": "List Int -> Int",
+      "tests": [
+        [
+          "maxSubarray #[-2, 1, -3, 4, -1, 2, 1, -5, 4]",
+          "6 : Int"
+        ],
+        [
+          "maxSubarray #[5, 4, -1, 7, 8]",
+          "23 : Int"
+        ],
+        [
+          "maxSubarray #[-3, -1, -2]",
+          "-1 : Int"
+        ],
+        [
+          "maxSubarray #[]",
+          "0 : Int"
+        ],
+        [
+          "maxSubarray #[-5]",
+          "-5 : Int"
+        ],
+        [
+          "maxSubarray #[2, -1, 2]",
+          "3 : Int"
+        ],
+        [
+          "maxSubarray #[3, -10, 4]",
+          "4 : Int"
+        ],
+        [
+          "maxSubarray #[-7, -8, -9, -4, -6]",
+          "-4 : Int"
+        ],
+        [
+          "maxSubarray (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - 500) (Std.Collections.List.range 0 5000))",
+          "2924 : Int"
+        ],
+        [
+          "maxSubarray (Std.Collections.List.map (\\i -> i - 10000) (Std.Collections.List.range 0 20000))",
+          "49995000 : Int"
+        ]
+      ],
+      "hints": [
+        "Instead of the best run starting at each position, think about the best run ending at each position.",
+        "A run ending at a number `y` is either `y` alone or a run ending just before it, with `y` added. So the best sum ending at `y` is the larger of `y` and the best sum ending just before, plus `y`.",
+        "Walk the list carrying two numbers, the best sum of a run ending here and the best seen so far, both starting at the first number (not at 0: a run has at least one number). See the lesson on dynamic programming."
+      ],
+      "solution": "maxSubarray : List Int -> Int\nmaxSubarray Nil = 0\nmaxSubarray (x :: rest) = go x x rest\n  where\n    go : Int -> Int -> List Int -> Int\n    go here best Nil = best\n    go here best (y :: more) =\n      let ending = Std.Cmp.max y (here + y) in go ending (Std.Cmp.max best ending) more\n",
+      "wrong": "maxSubarray : List Int -> Int\nmaxSubarray xs = go 0 0 xs\n  where\n    go : Int -> Int -> List Int -> Int\n    go here best Nil = best\n    go here best (y :: more) =\n      let ending = Std.Cmp.max 0 (here + y) in go ending (Std.Cmp.max best ending) more\n",
+      "why": "The best run ending at each number is that number, or the best run ending just before with it added: one pass carrying that and the best so far, both starting at the first number so an all-negative list gives its largest number.",
+      "walkthrough": "Solutions/09-max-subarray.lidl",
+      "concepts": [
+        "dynamic-programming",
+        "greedy"
+      ]
+    },
+    {
+      "id": "search-insert",
+      "file": "10-search-insert.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "searchInsert",
+      "want": "Array Int -> Int -> Int ! Div",
+      "tests": [
+        [
+          "searchInsert #[1; 3; 5; 6] 5",
+          "2 : Int"
+        ],
+        [
+          "searchInsert #[1; 3; 5; 6] 2",
+          "1 : Int"
+        ],
+        [
+          "searchInsert #[1; 3; 5; 6] 7",
+          "4 : Int"
+        ],
+        [
+          "searchInsert #[1; 3; 5; 6] 0",
+          "0 : Int"
+        ],
+        [
+          "searchInsert #[;] 4",
+          "0 : Int"
+        ],
+        [
+          "searchInsert #[4; 9] 9",
+          "1 : Int"
+        ],
+        [
+          "searchInsert #[-10; -3; 0; 8] -3",
+          "1 : Int"
+        ],
+        [
+          "searchInsert (arrayFromList (Std.Collections.List.map (\\i -> i * 2) (Std.Collections.List.range 0 100000))) 77777",
+          "38889 : Int"
+        ],
+        [
+          "searchInsert (arrayFromList (Std.Collections.List.map (\\i -> i * 2) (Std.Collections.List.range 0 100000))) 200000",
+          "100000 : Int"
+        ],
+        [
+          "let a = (arrayFromList (Std.Collections.List.map (\\i -> i * 3) (Std.Collections.List.range 0 50000))) in Std.Collections.List.foldl (\\acc t -> acc + searchInsert a t) 0 (Std.Collections.List.range 0 300)",
+          "15050 : Int"
+        ]
+      ],
+      "hints": [
+        "The array is sorted. If the element in the middle is smaller than the target, what do you know about every element before it?",
+        "Keep a range `lo` to `hi` that surely holds the answer: everything before `lo` is smaller than the target, everything from `hi` on is at least the target. Start with `0` and the array's length.",
+        "A helper `go : Int -> Int -> Int ! Div`: when `lo >= hi`, the answer is `lo`; otherwise look at `mid = (lo + hi) / 2` with `arrayGetOr 0 xs mid`, and move `lo` to `mid + 1` if it is smaller than the target, or `hi` to `mid` if not. See the lesson on binary search."
+      ],
+      "solution": "searchInsert : Array Int -> Int -> Int ! Div\nsearchInsert xs target = go 0 (arrayLen xs)\n  where\n    go : Int -> Int -> Int ! Div\n    go lo hi\n      | lo >= hi = lo\n      | arrayGetOr 0 xs mid < target = go (mid + 1) hi\n      | otherwise = go lo mid\n      where\n        mid = (lo + hi) / 2\n",
+      "wrong": "searchInsert : Array Int -> Int -> Int ! Div\nsearchInsert xs target = go 0 (arrayLen xs)\n  where\n    go : Int -> Int -> Int ! Div\n    go lo hi\n      | lo >= hi = lo\n      | arrayGetOr 0 xs mid <= target = go (mid + 1) hi\n      | otherwise = go lo mid\n      where\n        mid = (lo + hi) / 2\n",
+      "why": "Binary search: a range that always holds the answer (smaller before `lo`, at least the target from `hi` on) is halved with one look at its middle, so a search takes about `log2 n` steps.",
+      "walkthrough": "Solutions/10-search-insert.lidl",
+      "concepts": [
+        "binary-search",
+        "recursion"
+      ]
+    },
+    {
+      "id": "count-islands",
+      "file": "11-count-islands.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "islands",
+      "want": "List String -> Int",
+      "tests": [
+        [
+          "islands #[\"##..\", \"#..#\", \"..##\"]",
+          "2 : Int"
+        ],
+        [
+          "islands #[\"#.#\", \"###\"]",
+          "1 : Int"
+        ],
+        [
+          "islands #[\"#.#\", \".#.\"]",
+          "3 : Int"
+        ],
+        [
+          "islands #[]",
+          "0 : Int"
+        ],
+        [
+          "islands #[\"....\", \"....\"]",
+          "0 : Int"
+        ],
+        [
+          "islands #[\"#\"]",
+          "1 : Int"
+        ],
+        [
+          "islands #[\"###\", \"#.#\", \"###\"]",
+          "1 : Int"
+        ],
+        [
+          "islands #[\"#.#.#\", \".#.#.\", \"#.#.#\"]",
+          "8 : Int"
+        ],
+        [
+          "islands #[\"#####\", \"....#\", \"###.#\", \"#...#\", \"#####\"]",
+          "1 : Int"
+        ],
+        [
+          "islands #[\".#.\", \"##.\", \"..#\", \"###\"]",
+          "2 : Int"
+        ],
+        [
+          "islands #[Std.String.repeat \"#.#.\" 50, Std.String.repeat \"###.\" 50]",
+          "50 : Int"
+        ],
+        [
+          "islands (Std.Collections.List.replicate 100 (Std.String.repeat \"#\" 100))",
+          "1 : Int"
+        ],
+        [
+          "islands (Std.Collections.List.map (\\r -> Std.String.repeat (if r % 2 == 0 then \"#.\" else \".#\") 30) (Std.Collections.List.range 0 60))",
+          "1800 : Int"
+        ]
+      ],
+      "hints": [
+        "Walk the map square by square. A land square that is not part of an island you have already counted starts a new one: count it, and then make sure none of the rest of that island is counted again.",
+        "When you find a new island, visit all of it at once: mark the square, then visit each of the four squares around it that is land and not marked yet. Keep the marked squares in a `HashMap (Int, Int) Bool`.",
+        "A `flood : Nat -> HashMap (Int, Int) Bool -> (Int, Int) -> HashMap (Int, Int) Bool` marks a square and folds itself over its four neighbours. The checker can't see that it ends, so give it fuel: a `Nat` that each call takes one from (`flood (S k)` calls `flood k`), starting at the number of squares. See the lesson on depth-first search."
+      ],
+      "solution": "islands : List String -> Int\nislands rows = cells |> Std.Collections.List.foldl count (0, Std.Collections.HashMap.empty) |> Std.Tuple.fst\n  where\n    grid : Array (Array Char)\n    grid = rows |> Std.Collections.List.map stringToChars |> arrayFromList\n\n    cells : List (Int, Int)\n    cells =\n      Std.Collections.List.range 0 (Std.Num.Nat.fromInt (arrayLen grid))\n        |> Std.Collections.List.concatMap (\\r -> Std.Collections.List.range 0 (Std.Num.Nat.fromInt (arrayLen (arrayGetOr (arrayFromList Nil) grid r))) |> Std.Collections.List.map (\\c -> (r, c)))\n\n    fuel : Nat\n    fuel = Std.Num.Nat.fromInt (Std.Collections.List.length cells)\n\n    fresh : Std.Collections.HashMap.HashMap (Int, Int) Bool -> (Int, Int) -> Bool\n    fresh seen (r, c) = arrayGetOr '.' (arrayGetOr (arrayFromList Nil) grid r) c == '#' and Std.Bool.not (Std.Collections.HashMap.member (r, c) seen)\n\n    count : (Int, Std.Collections.HashMap.HashMap (Int, Int) Bool) -> (Int, Int) -> (Int, Std.Collections.HashMap.HashMap (Int, Int) Bool)\n    count (n, seen) p\n      | fresh seen p = (n + 1, flood fuel seen p)\n      | otherwise = (n, seen)\n\n    flood : Nat -> Std.Collections.HashMap.HashMap (Int, Int) Bool -> (Int, Int) -> Std.Collections.HashMap.HashMap (Int, Int) Bool\n    flood Nat.Z seen p = seen\n    flood (Nat.S k) seen (r, c)\n      | fresh seen (r, c) = #[(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)] |> Std.Collections.List.foldl (flood k) (Std.Collections.HashMap.insert (r, c) True seen)\n      | otherwise = seen\n",
+      "wrong": "islands : List String -> Int\nislands rows = cells |> Std.Collections.List.filter corner |> Std.Collections.List.length\n  where\n    grid : Array (Array Char)\n    grid = rows |> Std.Collections.List.map stringToChars |> arrayFromList\n\n    cells : List (Int, Int)\n    cells =\n      Std.Collections.List.range 0 (Std.Num.Nat.fromInt (arrayLen grid))\n        |> Std.Collections.List.concatMap (\\r -> Std.Collections.List.range 0 (Std.Num.Nat.fromInt (arrayLen (arrayGetOr (arrayFromList Nil) grid r))) |> Std.Collections.List.map (\\c -> (r, c)))\n\n    land : (Int, Int) -> Bool\n    land (r, c) = arrayGetOr '.' (arrayGetOr (arrayFromList Nil) grid r) c == '#'\n\n    corner : (Int, Int) -> Bool\n    corner (r, c) = land (r, c) and Std.Bool.not (land (r - 1, c)) and Std.Bool.not (land (r, c - 1))\n",
+      "why": "Each island is counted at its first land square in reading order, and a depth-first flood from there marks the whole island, so it is never counted again. Each square is marked once: about `n` steps for `n` squares.",
+      "walkthrough": "Solutions/11-count-islands.lidl",
+      "concepts": [
+        "depth-first-search",
+        "recursion"
+      ]
+    },
+    {
+      "id": "subarray-sum",
+      "file": "12-subarray-sum.lidl",
+      "part": 2,
+      "kind": "define",
+      "name": "countSums",
+      "want": "List Int -> Int -> Int",
+      "tests": [
+        [
+          "countSums #[1, 1, 1] 2",
+          "2 : Int"
+        ],
+        [
+          "countSums #[1, 2, 3] 3",
+          "2 : Int"
+        ],
+        [
+          "countSums #[1, -1, 0] 0",
+          "3 : Int"
+        ],
+        [
+          "countSums #[] 0",
+          "0 : Int"
+        ],
+        [
+          "countSums #[5] 5",
+          "1 : Int"
+        ],
+        [
+          "countSums #[3, 4, 7, 2, -3, 1, 4, 2] 7",
+          "4 : Int"
+        ],
+        [
+          "countSums #[0, 0, 0] 0",
+          "6 : Int"
+        ],
+        [
+          "countSums #[1, 2, 3] 7",
+          "0 : Int"
+        ],
+        [
+          "countSums #[-1, -1, 1] 0",
+          "1 : Int"
+        ],
+        [
+          "countSums (Std.Collections.List.replicate 5000 0) 0",
+          "12502500 : Int"
+        ],
+        [
+          "countSums (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - 500) (Std.Collections.List.range 0 20000)) 100",
+          "40068 : Int"
+        ]
+      ],
+      "hints": [
+        "Write down the running totals from the front of the list. How can you get the sum of any run from two of them?",
+        "A run ending here sums to `k` exactly when the running total just before its start was (the running total now) minus `k`. So count how many earlier running totals were that.",
+        "Walk the list with a `HashMap Int Int` from each running total seen to how many times, starting with 0 seen once (the total before any number). At each number, add the count for `now - k`, then count `now`. See the lessons on prefix sums and hash maps."
+      ],
+      "solution": "countSums : List Int -> Int -> Int\ncountSums xs k = go (Std.Collections.HashMap.insert 0 1 Std.Collections.HashMap.empty) 0 0 xs\n  where\n    go : Std.Collections.HashMap.HashMap Int Int -> Int -> Int -> List Int -> Int\n    go seen total found Nil = found\n    go seen total found (x :: rest) =\n      let now = total + x\n      in go (Std.Collections.HashMap.insert now (Std.Collections.HashMap.getOr 0 now seen + 1) seen) now (found + Std.Collections.HashMap.getOr 0 (now - k) seen) rest\n",
+      "wrong": "countSums : List Int -> Int -> Int\ncountSums xs k = go Std.Collections.HashMap.empty 0 0 xs\n  where\n    go : Std.Collections.HashMap.HashMap Int Int -> Int -> Int -> List Int -> Int\n    go seen total found Nil = found\n    go seen total found (x :: rest) =\n      let now = total + x\n      in go (Std.Collections.HashMap.insert now (Std.Collections.HashMap.getOr 0 now seen + 1) seen) now (found + Std.Collections.HashMap.getOr 0 (now - k) seen) rest\n",
+      "why": "A run's sum is the running total at its end less the one before its start, so a hash map counting the running totals seen (0 once, before any number) counts the runs ending at each number in one step.",
+      "walkthrough": "Solutions/12-subarray-sum.lidl",
+      "concepts": [
+        "prefix-sums",
+        "hash-maps"
+      ]
+    },
+    {
+      "id": "coin-change",
+      "file": "13-coin-change.lidl",
+      "part": 3,
+      "kind": "define",
+      "name": "fewestCoins",
+      "want": "List Int -> Int -> Maybe Int",
+      "tests": [
+        [
+          "fewestCoins #[1, 2, 5] 11",
+          "Just 3 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[1, 3, 4] 6",
+          "Just 2 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[2] 3",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "fewestCoins #[7] 0",
+          "Just 0 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[5, 3] 9",
+          "Just 3 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[] 5",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "fewestCoins #[2, 4] 7",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "fewestCoins #[1, 5, 10, 25] 63",
+          "Just 6 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[3, 3, 7] 13",
+          "Just 3 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[1, 2] (0 - 4)",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "fewestCoins #[186, 419, 83, 408] 6249",
+          "Just 20 : Maybe Int"
+        ],
+        [
+          "fewestCoins #[7, 11] 9997",
+          "Just 911 : Maybe Int"
+        ]
+      ],
+      "hints": [
+        "Taking the biggest coin that fits is not always best: with coins 1, 3 and 4, it makes 6 as 4 + 1 + 1, but 3 + 3 is fewer. Think about the last coin instead: whichever it is, the coins before it make a smaller amount.",
+        "The fewest coins for `a` is one more than the fewest for `a - c`, for the best coin `c` that fits. Trying every coin by recursion is right but asks about the same amounts again and again.",
+        "Fill in a table of answers for every amount from 0 up to `amount`, smallest first, so that each entry's answers are already there: a `Std.Collections.Vector (Maybe Int)` that starts as `Just 0` and grows with `pushBack`, one amount at a time, in a fold over `range 1 amount`. See the lesson on dynamic programming."
+      ],
+      "solution": "fewestCoins : List Int -> Int -> Maybe Int\nfewestCoins coins amount\n  | amount < 0 = Nothing\n  | otherwise = Std.Collections.Vector.getOr Nothing table amount\n  where\n    table : Std.Collections.Vector.Vector (Maybe Int)\n    table = Std.Collections.List.range 1 (Std.Num.Nat.fromInt amount) |> Std.Collections.List.foldl fill (Std.Collections.Vector.singleton (Just 0))\n\n    fill : Std.Collections.Vector.Vector (Maybe Int) -> Int -> Std.Collections.Vector.Vector (Maybe Int)\n    fill best a = Std.Collections.Vector.pushBack best (coins |> Std.Collections.List.map (after best a) |> Std.Collections.List.foldl fewer Nothing)\n\n    after : Std.Collections.Vector.Vector (Maybe Int) -> Int -> Int -> Maybe Int\n    after best a c\n      | c > a = Nothing\n      | otherwise = Std.Collections.Vector.getOr Nothing best (a - c) |> Std.Maybe.map (\\n -> n + 1)\n\n    fewer : Maybe Int -> Maybe Int -> Maybe Int\n    fewer (Just x) (Just y)\n      | y < x = Just y\n      | otherwise = Just x\n    fewer Nothing m = m\n    fewer m Nothing = m\n",
+      "wrong": "fewestCoins : List Int -> Int -> Maybe Int\nfewestCoins coins amount = go (Std.Sort.sortDesc coins) amount 0\n  where\n    go : List Int -> Int -> Int -> Maybe Int\n    go cs left n\n      | left == 0 = Just n\n      | left < 0 = Nothing\n    go Nil left n = Nothing\n    go (c :: rest) left n = go rest (left % c) (n + left / c)\n",
+      "why": "Dynamic programming: the fewest coins for each amount from 0 up is one more than the best answer for the amount less one coin, and every such answer is already in the table. Greedy fails when a big coin spoils the rest, as `1, 3, 4` for 6 shows.",
+      "walkthrough": "Solutions/13-coin-change.lidl",
+      "concepts": [
+        "dynamic-programming",
+        "greedy"
+      ]
+    },
+    {
+      "id": "longest-increasing",
+      "file": "14-longest-increasing.lidl",
+      "part": 3,
+      "kind": "define",
+      "name": "longestIncreasing",
+      "want": "List Int -> Int",
+      "tests": [
+        [
+          "longestIncreasing #[10, 9, 2, 5, 3, 7, 101, 18]",
+          "4 : Int"
+        ],
+        [
+          "longestIncreasing #[0, 1, 0, 3, 2, 3]",
+          "4 : Int"
+        ],
+        [
+          "longestIncreasing #[7, 7, 7, 7]",
+          "1 : Int"
+        ],
+        [
+          "longestIncreasing #[]",
+          "0 : Int"
+        ],
+        [
+          "longestIncreasing #[42]",
+          "1 : Int"
+        ],
+        [
+          "longestIncreasing #[5, 4, 3, 2, 1]",
+          "1 : Int"
+        ],
+        [
+          "longestIncreasing #[-3, -1, -2, 0]",
+          "3 : Int"
+        ],
+        [
+          "longestIncreasing #[2, 2, 3, 3, 4]",
+          "3 : Int"
+        ],
+        [
+          "longestIncreasing #[3, 10, 2, 1, 20, 4, 6, 7]",
+          "4 : Int"
+        ],
+        [
+          "longestIncreasing (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - 500) (Std.Collections.List.range 0 5000))",
+          "150 : Int"
+        ],
+        [
+          "longestIncreasing (Std.Collections.List.range 0 20000)",
+          "20000 : Int"
+        ],
+        [
+          "longestIncreasing (Std.Collections.List.map (\\i -> (i * i) % 10007) (Std.Collections.List.range 0 20000))",
+          "299 : Int"
+        ]
+      ],
+      "hints": [
+        "Ask a smaller question at each position: how long is the longest increasing subsequence that ends right here? It is one more than the best answer at an earlier, smaller number. That works, but it looks back at every earlier number, too slow for 20,000.",
+        "For each length, only the smallest number that an increasing subsequence of that length can end with matters. Keep those smallest ends, one a length, in order: they are always increasing, and how many there are is the answer.",
+        "Keep the ends in a `Std.Collections.Vector`. For each `x`, binary search for the first end that is `x` or bigger and put `x` in its place, or add `x` at the back if there is none: see the lesson on binary search. Give the search a `Nat` of steps to count down (the number of ends is enough) so the checker sees it end."
+      ],
+      "solution": "longestIncreasing : List Int -> Int\nlongestIncreasing xs = Std.Collections.Vector.length (Std.Collections.List.foldl place Std.Collections.Vector.empty xs)\n  where\n    place : Std.Collections.Vector.Vector Int -> Int -> Std.Collections.Vector.Vector Int\n    place tails x\n      | at == Std.Collections.Vector.length tails = Std.Collections.Vector.pushBack tails x\n      | otherwise = Std.Collections.Vector.set tails at x\n      where\n        at = firstAtLeast x tails (Std.Num.Nat.fromInt (Std.Collections.Vector.length tails)) 0 (Std.Collections.Vector.length tails)\n\n    firstAtLeast : Int -> Std.Collections.Vector.Vector Int -> Nat -> Int -> Int -> Int\n    firstAtLeast x tails Nat.Z lo hi = lo\n    firstAtLeast x tails (Nat.S steps) lo hi\n      | lo >= hi = lo\n      | Std.Collections.Vector.getOr 0 tails mid < x = firstAtLeast x tails steps (mid + 1) hi\n      | otherwise = firstAtLeast x tails steps lo mid\n      where\n        mid = (lo + hi) / 2\n",
+      "wrong": "longestIncreasing : List Int -> Int\nlongestIncreasing xs = Std.Collections.Vector.length (Std.Collections.List.foldl place Std.Collections.Vector.empty xs)\n  where\n    place : Std.Collections.Vector.Vector Int -> Int -> Std.Collections.Vector.Vector Int\n    place tails x\n      | at == Std.Collections.Vector.length tails = Std.Collections.Vector.pushBack tails x\n      | otherwise = Std.Collections.Vector.set tails at x\n      where\n        at = firstAtLeast x tails (Std.Num.Nat.fromInt (Std.Collections.Vector.length tails)) 0 (Std.Collections.Vector.length tails)\n\n    firstAtLeast : Int -> Std.Collections.Vector.Vector Int -> Nat -> Int -> Int -> Int\n    firstAtLeast x tails Nat.Z lo hi = lo\n    firstAtLeast x tails (Nat.S steps) lo hi\n      | lo >= hi = lo\n      | Std.Collections.Vector.getOr 0 tails mid <= x = firstAtLeast x tails steps (mid + 1) hi\n      | otherwise = firstAtLeast x tails steps lo mid\n      where\n        mid = (lo + hi) / 2\n",
+      "why": "Keep, for each length, the smallest number an increasing subsequence of that length can end with; those ends stay in order, so each new number finds its place by binary search, and looking for the first end that is not smaller keeps equal numbers from counting as increasing.",
+      "walkthrough": "Solutions/14-longest-increasing.lidl",
+      "concepts": [
+        "dynamic-programming",
+        "binary-search"
+      ]
+    },
+    {
+      "id": "edit-distance",
+      "file": "15-edit-distance.lidl",
+      "part": 3,
+      "kind": "define",
+      "name": "editDistance",
+      "want": "String -> String -> Int",
+      "tests": [
+        [
+          "editDistance \"horse\" \"ros\"",
+          "3 : Int"
+        ],
+        [
+          "editDistance \"intention\" \"execution\"",
+          "5 : Int"
+        ],
+        [
+          "editDistance \"kitten\" \"sitting\"",
+          "3 : Int"
+        ],
+        [
+          "editDistance \"\" \"abc\"",
+          "3 : Int"
+        ],
+        [
+          "editDistance \"abc\" \"\"",
+          "3 : Int"
+        ],
+        [
+          "editDistance \"\" \"\"",
+          "0 : Int"
+        ],
+        [
+          "editDistance \"same\" \"same\"",
+          "0 : Int"
+        ],
+        [
+          "editDistance \"flaw\" \"lawn\"",
+          "2 : Int"
+        ],
+        [
+          "editDistance \"sunday\" \"saturday\"",
+          "3 : Int"
+        ],
+        [
+          "editDistance \"a\" \"A\"",
+          "1 : Int"
+        ],
+        [
+          "editDistance (Std.String.repeat \"abc\" 200) (Std.String.repeat \"acb\" 200)",
+          "400 : Int"
+        ],
+        [
+          "editDistance (Std.String.repeat \"abcd\" 150) (Std.String.repeat \"bcda\" 150)",
+          "2 : Int"
+        ]
+      ],
+      "hints": [
+        "Look at the last characters of the two strings. The best way to end is one of three: delete `a`'s last character, insert `b`'s last character, or make one into the other (free if they are equal). Each leaves a question about shorter strings.",
+        "That recursion is right but asks the same questions millions of times. Every question is about the first `i` characters of `a` and the first `j` of `b`: a table with a row for each `i` and a column for each `j`.",
+        "Fill the table a row at a time: the top row is `0, 1, 2, ...`, each row starts one more than the row above, and each other entry is the smallest of above + 1, left + 1, and above-left + (0 or 1). Keep only the row above: fold over `a`'s characters, carrying it. See the lesson on dynamic programming."
+      ],
+      "solution": "editDistance : String -> String -> Int\neditDistance a b = Std.Maybe.withDefault 0 (Std.Collections.List.last (Std.Collections.List.foldl (nextRow bs) (Std.Collections.List.range 0 (Nat.S (Std.Collections.List.size bs))) (chars a)))\n  where\n    bs = chars b\n\n    chars : String -> List Char\n    chars s = arrayToList (stringToChars s)\n\n    nextRow : List Char -> List Int -> Char -> List Int\n    nextRow ds Nil c = Nil\n    nextRow ds (corner :: above) c = Std.Collections.List.reverse (go c ds corner above (corner + 1) #[corner + 1])\n\n    go : Char -> List Char -> Int -> List Int -> Int -> List Int -> List Int\n    go c (d :: ds) diag (up :: ups) left done =\n      let here = Std.Cmp.min (Std.Cmp.min (up + 1) (left + 1)) (diag + cost c d)\n      in go c ds up ups here (here :: done)\n    go c _ _ _ _ done = done\n\n    cost : Char -> Char -> Int\n    cost x y\n      | x == y = 0\n      | otherwise = 1\n",
+      "wrong": "editDistance : String -> String -> Int\neditDistance a b = go (arrayToList (stringToChars a)) (arrayToList (stringToChars b))\n  where\n    go : List Char -> List Char -> Int\n    go Nil ys = Std.Collections.List.length ys\n    go xs Nil = Std.Collections.List.length xs\n    go (x :: xs) (y :: ys)\n      | x == y = go xs ys\n      | otherwise = 1 + go xs ys\n",
+      "why": "The distance between two beginnings is the best of three smaller ones (delete, insert, keep or replace), so a table filled row by row answers each once; a row needs only the row above, so one row is all that is kept.",
+      "walkthrough": "Solutions/15-edit-distance.lidl",
+      "concepts": [
+        "dynamic-programming",
+        "recursion"
+      ]
+    },
+    {
+      "id": "trapping-rain-water",
+      "file": "16-trapping-rain-water.lidl",
+      "part": 3,
+      "kind": "define",
+      "name": "trapped",
+      "want": "List Int -> Int",
+      "tests": [
+        [
+          "trapped #[0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]",
+          "6 : Int"
+        ],
+        [
+          "trapped #[4, 2, 0, 3, 2, 5]",
+          "9 : Int"
+        ],
+        [
+          "trapped #[3, 0, 3]",
+          "3 : Int"
+        ],
+        [
+          "trapped #[1, 2, 3, 4]",
+          "0 : Int"
+        ],
+        [
+          "trapped #[]",
+          "0 : Int"
+        ],
+        [
+          "trapped #[5]",
+          "0 : Int"
+        ],
+        [
+          "trapped #[5, 0, 0, 0, 1]",
+          "3 : Int"
+        ],
+        [
+          "trapped #[2, 0, 2, 0, 2]",
+          "4 : Int"
+        ],
+        [
+          "trapped #[0, 0, 0]",
+          "0 : Int"
+        ],
+        [
+          "trapped #[5, 4, 1, 2]",
+          "1 : Int"
+        ],
+        [
+          "trapped (Std.Collections.List.map (\\i -> (i * 7919) % 1000) (Std.Collections.List.range 0 20000))",
+          "9976140 : Int"
+        ],
+        [
+          "trapped (Std.Collections.List.append (Std.Collections.List.reverse (Std.Collections.List.range 0 10000)) (Std.Collections.List.range 0 10000))",
+          "99990000 : Int"
+        ]
+      ],
+      "hints": [
+        "Look at one bar. The water above it rises to the lower of two walls: the tallest bar at or left of it, and the tallest at or right of it. The water there is that level less the bar's height.",
+        "Both walls of every bar can be found in one walk each: the tallest so far from the left is a running maximum, and the same from the right. That is fast, but keeps two more lists.",
+        "Walk in from both ends at once with two positions, `lo` and `hi`, keeping the tallest bar seen on each side. Whichever of the two bars is lower has its water settled now, by its own side's tallest: add it and move that position in. The positions meet after `n - 1` steps, so a fold over `range 0 (n - 1)` can drive it. See the lesson on two pointers."
+      ],
+      "solution": "trapped : List Int -> Int\ntrapped heights = Std.Collections.List.range 0 (Std.Num.Nat.fromInt (n - 1)) |> Std.Collections.List.foldl step (0, n - 1, 0, 0, 0) |> water\n  where\n    bars : Array Int\n    bars = arrayFromList heights\n\n    n : Int\n    n = arrayLen bars\n\n    at : Int -> Int\n    at = arrayGetOr 0 bars\n\n    water : (Int, Int, Int, Int, Int) -> Int\n    water (lo, hi, leftMax, rightMax, w) = w\n\n    step : (Int, Int, Int, Int, Int) -> Int -> (Int, Int, Int, Int, Int)\n    step (lo, hi, leftMax, rightMax, w) k\n      | at lo < at hi = (lo + 1, hi, Std.Cmp.max leftMax (at lo), rightMax, w + Std.Cmp.max leftMax (at lo) - at lo)\n      | otherwise = (lo, hi - 1, leftMax, Std.Cmp.max rightMax (at hi), w + Std.Cmp.max rightMax (at hi) - at hi)\n",
+      "wrong": "trapped : List Int -> Int\ntrapped heights = heights |> Std.Collections.List.foldl step (0, 0, 0) |> done\n  where\n    step : (Int, Int, Int) -> Int -> (Int, Int, Int)\n    step (wall, pending, total) h\n      | h >= wall = (h, 0, total + pending)\n      | otherwise = (wall, pending + wall - h, total)\n\n    done : (Int, Int, Int) -> Int\n    done (wall, pending, total) = total\n",
+      "why": "Two pointers: the lower of the two end bars has a taller wall on the far side, so its water is set by the tallest bar on its own side. One walk, and five numbers of state.",
+      "walkthrough": "Solutions/16-trapping-rain-water.lidl",
+      "concepts": [
+        "two-pointers",
+        "prefix-sums"
+      ]
+    },
+    {
+      "id": "recursion",
+      "file": "recursion.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "countDown",
+      "want": "Nat -> List Int",
+      "tests": [
+        [
+          "countDown 3",
+          "#[3, 2, 1] : List Int"
+        ],
+        [
+          "countDown 0",
+          "#[] : List Int"
+        ],
+        [
+          "countDown 1",
+          "#[1] : List Int"
+        ]
+      ],
+      "hints": [
+        "Two equations: one for `Z`, the base case, and one for `S k`.",
+        "`countDown (S k)` is `S k`'s number in front of `countDown k`: `toInt (S k) :: countDown k`."
+      ],
+      "solution": "countDown : Nat -> List Int\ncountDown Z = Nil\ncountDown (S k) = toInt (S k) :: countDown k\n",
+      "wrong": "countDown : Nat -> List Int\ncountDown Z = Nil\ncountDown (S k) = toInt k :: countDown k\n",
+      "why": "`Z` has nothing to count, and `S k` puts its own number in front of the count down from `k`, which is smaller, so it ends.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "hash-maps",
+      "file": "hash-maps.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "firstRepeat",
+      "want": "List Int -> Maybe Int",
+      "tests": [
+        [
+          "firstRepeat #[3, 1, 4, 1, 5, 3]",
+          "Just 1 : Maybe Int"
+        ],
+        [
+          "firstRepeat #[1, 2, 3]",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "firstRepeat #[]",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "firstRepeat #[7, 7]",
+          "Just 7 : Maybe Int"
+        ],
+        [
+          "firstRepeat (Std.Collections.List.append (Std.Collections.List.range 0 5000) #[4999, 0])",
+          "Just 4999 : Maybe Int"
+        ]
+      ],
+      "hints": [
+        "Walk the list, carrying the numbers seen so far. A number already among them is the answer.",
+        "Carry a `HashMap Int Bool` (or `Std.Collections.Set`): `H.member x seen` asks, `H.insert x True seen` remembers."
+      ],
+      "solution": "firstRepeat : List Int -> Maybe Int\nfirstRepeat xs = go Std.Collections.HashMap.empty xs\n  where\n    go : Std.Collections.HashMap.HashMap Int Bool -> List Int -> Maybe Int\n    go seen Nil = Nothing\n    go seen (x :: rest)\n      | Std.Collections.HashMap.member x seen = Just x\n      | otherwise = go (Std.Collections.HashMap.insert x True seen) rest\n",
+      "wrong": "firstRepeat : List Int -> Maybe Int\nfirstRepeat xs = Std.Collections.List.head xs\n",
+      "why": "A map of the numbers seen answers whether `x` came before in one step, so one walk finds the first repeat.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "prefix-sums",
+      "file": "prefix-sums.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "balanceIndex",
+      "want": "List Int -> Maybe Int",
+      "tests": [
+        [
+          "balanceIndex #[1, 7, 3, 6, 5, 6]",
+          "Just 3 : Maybe Int"
+        ],
+        [
+          "balanceIndex #[1, 2, 3]",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "balanceIndex #[2, 1, -1]",
+          "Just 0 : Maybe Int"
+        ],
+        [
+          "balanceIndex #[1, -1, 5]",
+          "Just 2 : Maybe Int"
+        ],
+        [
+          "balanceIndex #[]",
+          "Nothing : Maybe Int"
+        ],
+        [
+          "balanceIndex (Std.Collections.List.append (Std.Collections.List.range 1 3000) (0 :: Std.Collections.List.reverse (Std.Collections.List.range 1 3000)))",
+          "Just 3000 : Maybe Int"
+        ]
+      ],
+      "hints": [
+        "The sum after a position is the total of the list less the sum before it and the number at it. The total takes one walk, once.",
+        "Walk the list with the position and the sum of the numbers before it, `before`; at `x`, the sum after is `total - before - x`."
+      ],
+      "solution": "balanceIndex : List Int -> Maybe Int\nbalanceIndex xs = go 0 0 xs\n  where\n    total : Int\n    total = Std.Collections.List.sum xs\n\n    go : Int -> Int -> List Int -> Maybe Int\n    go i before Nil = Nothing\n    go i before (x :: rest)\n      | before == total - before - x = Just i\n      | otherwise = go (i + 1) (before + x) rest\n",
+      "wrong": "balanceIndex : List Int -> Maybe Int\nbalanceIndex xs = go 0 0 xs\n  where\n    total : Int\n    total = Std.Collections.List.sum xs\n\n    go : Int -> Int -> List Int -> Maybe Int\n    go i before Nil = Nothing\n    go i before (x :: rest)\n      | before == total - before = Just i\n      | otherwise = go (i + 1) (before + x) rest\n",
+      "why": "With the total worked out once, the sum before each position is carried along the walk, and the sum after is the total less the sum before and the number itself: one step a position.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "two-pointers",
+      "file": "two-pointers.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "sortedSquares",
+      "want": "List Int -> List Int",
+      "tests": [
+        [
+          "sortedSquares #[-4, -1, 0, 3, 10]",
+          "#[0, 1, 9, 16, 100] : List Int"
+        ],
+        [
+          "sortedSquares #[]",
+          "#[] : List Int"
+        ],
+        [
+          "sortedSquares #[-3, -2, -1]",
+          "#[1, 4, 9] : List Int"
+        ],
+        [
+          "sortedSquares #[-2, 2]",
+          "#[4, 4] : List Int"
+        ],
+        [
+          "sortedSquares #[1, 2, 3]",
+          "#[1, 4, 9] : List Int"
+        ],
+        [
+          "Std.Collections.List.take 4 (sortedSquares (Std.Collections.List.range -3000 5000))",
+          "#[0, 1, 1, 4] : List Int"
+        ]
+      ],
+      "hints": [
+        "The largest square is at one end of the list or the other, never in the middle. So the squares come out largest first, from the two ends inwards.",
+        "Put the numbers in an array, and walk `i` from the front and `j` from the back, with a `Nat` of steps (the length) so that the walk ends. At each step, the larger of the two squares goes in front of the answer so far, and its pointer moves in."
+      ],
+      "solution": "sortedSquares : List Int -> List Int\nsortedSquares xs = go (Std.Num.Nat.fromInt (arrayLen a)) 0 (arrayLen a - 1) Nil\n  where\n    a : Array Int\n    a = arrayFromList xs\n\n    square : Int -> Int\n    square k = arrayGetOr 0 a k * arrayGetOr 0 a k\n\n    go : Nat -> Int -> Int -> List Int -> List Int\n    go Nat.Z i j done = done\n    go (Nat.S steps) i j done\n      | square i > square j = go steps (i + 1) j (square i :: done)\n      | otherwise = go steps i (j - 1) (square j :: done)\n",
+      "wrong": "sortedSquares : List Int -> List Int\nsortedSquares xs = Std.Collections.List.map (\\x -> x * x) xs\n",
+      "why": "The largest square left is always at one of the two ends, so two pointers closing in find the squares largest first, and putting each in front of the answer so far gives them in order, in one pass.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "stacks",
+      "file": "stacks.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "collapse",
+      "want": "List Int -> List Int",
+      "tests": [
+        [
+          "collapse #[1, 2, 2, 1, 3]",
+          "#[3] : List Int"
+        ],
+        [
+          "collapse #[1, 1, 1]",
+          "#[1] : List Int"
+        ],
+        [
+          "collapse #[]",
+          "#[] : List Int"
+        ],
+        [
+          "collapse #[1, 2, 3]",
+          "#[1, 2, 3] : List Int"
+        ],
+        [
+          "collapse #[4, 5, 5, 6]",
+          "#[4, 6] : List Int"
+        ],
+        [
+          "collapse (Std.Collections.List.append (Std.Collections.List.range 0 5000) (Std.Collections.List.reverse (Std.Collections.List.range 0 5000)))",
+          "#[] : List Int"
+        ]
+      ],
+      "hints": [
+        "Keep the numbers still standing on a stack, the latest on top. Each new number either cancels the top or goes on.",
+        "A helper `go : List Int -> List Int -> List Int`, given the stack and the rest of the list. At the end, `reverse` the stack: it holds the latest first."
+      ],
+      "solution": "collapse : List Int -> List Int\ncollapse xs = go Nil xs\n  where\n    go : List Int -> List Int -> List Int\n    go stack Nil = Std.Collections.List.reverse stack\n    go (top :: below) (x :: rest)\n      | top == x = go below rest\n    go stack (x :: rest) = go (x :: stack) rest\n",
+      "wrong": "collapse : List Int -> List Int\ncollapse xs = go Nil xs\n  where\n    go : List Int -> List Int -> List Int\n    go stack Nil = stack\n    go (top :: below) (x :: rest)\n      | top == x = go below rest\n    go stack (x :: rest) = go (x :: stack) rest\n",
+      "why": "Only the latest number still kept can cancel, so the kept numbers are a stack: a match pops the top, anything else is pushed, and the stack, reversed, is what is left.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "greedy",
+      "file": "greedy.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "canReach",
+      "want": "List Int -> Bool",
+      "tests": [
+        [
+          "canReach #[2, 3, 1, 1, 4]",
+          "True : Bool"
+        ],
+        [
+          "canReach #[3, 2, 1, 0, 4]",
+          "False : Bool"
+        ],
+        [
+          "canReach #[0]",
+          "True : Bool"
+        ],
+        [
+          "canReach #[]",
+          "True : Bool"
+        ],
+        [
+          "canReach #[0, 1]",
+          "False : Bool"
+        ],
+        [
+          "canReach #[2, 0, 0]",
+          "True : Bool"
+        ],
+        [
+          "Std.Collections.List.map canReach #[#[2, 3, 1, 1, 4], #[3, 2, 1, 0, 4], #[1, 0, 1], #[2, 0, 0], #[1, 2, 0, 1]]",
+          "#[True, False, False, True, True] : List Bool"
+        ],
+        [
+          "canReach (Std.Collections.List.replicate 5000 1)",
+          "True : Bool"
+        ],
+        [
+          "canReach (Std.Collections.List.append (Std.Collections.List.replicate 5000 1) #[0, 0])",
+          "False : Bool"
+        ]
+      ],
+      "hints": [
+        "Walk the list once, carrying the farthest position you can reach so far.",
+        "At position `i`, holding `x`: if `i` is past the farthest reach, you are stuck; if not, the farthest reach becomes the larger of it and `i + x`. Getting to the end of the list means the last position was reached. A helper `go : Int -> Int -> List Int -> Bool`."
+      ],
+      "solution": "canReach : List Int -> Bool\ncanReach xs = go 0 0 xs\n  where\n    go : Int -> Int -> List Int -> Bool\n    go i far Nil = True\n    go i far (x :: rest)\n      | i > far = False\n      | otherwise = go (i + 1) (Std.Cmp.max far (i + x)) rest\n",
+      "wrong": "canReach : List Int -> Bool\ncanReach Nil = True\ncanReach (x :: Nil) = True\ncanReach (x :: rest)\n  | x == 0 = False\n  | otherwise = canReach rest\n",
+      "why": "Every position up to the farthest reach so far can be reached, so that one number says all there is to know: the walk fails only at a position past it.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "dynamic-programming",
+      "file": "dynamic-programming.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "payWays",
+      "want": "Nat -> Int",
+      "tests": [
+        [
+          "payWays 0",
+          "1 : Int"
+        ],
+        [
+          "payWays 4",
+          "4 : Int"
+        ],
+        [
+          "Std.Collections.List.map payWays #[0, 1, 2, 3, 4, 5, 6, 7]",
+          "#[1, 1, 1, 2, 4, 6, 9, 15] : List Int"
+        ],
+        [
+          "payWays 20",
+          "7921 : Int"
+        ],
+        [
+          "payWays 90",
+          "3372041405099481409 : Int"
+        ]
+      ],
+      "hints": [
+        "The last coin paid is a 1, a 3 or a 4, so `payWays n` is `payWays (n - 1) + payWays (n - 3) + payWays (n - 4)`, leaving out the amounts below 0.",
+        "Work up from 0 carrying the last four answers, with 0 for the amounts below 0: a helper `go : Nat -> Int -> Int -> Int -> Int -> Int` that takes the `Nat` apart a step at a time, starting from `go n 1 0 0 0`."
+      ],
+      "solution": "payWays : Nat -> Int\npayWays n = go n 1 0 0 0\n  where\n    go : Nat -> Int -> Int -> Int -> Int -> Int\n    go Nat.Z w1 w2 w3 w4 = w1\n    go (Nat.S k) w1 w2 w3 w4 = go k (w1 + w3 + w4) w1 w2 w3\n",
+      "wrong": "payWays : Nat -> Int\npayWays n = go n 1 0 0 0\n  where\n    go : Nat -> Int -> Int -> Int -> Int -> Int\n    go Nat.Z w1 w2 w3 w4 = w1\n    go (Nat.S k) w1 w2 w3 w4 = go k (w1 + w2 + w4) w1 w2 w3\n",
+      "why": "Each amount's ways are the ways for the amounts one, three and four below it, so working up from 0 and carrying the last four answers answers each amount once.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "sliding-window",
+      "file": "sliding-window.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "bestWindow",
+      "want": "Nat -> List Int -> Int",
+      "tests": [
+        [
+          "bestWindow 2 #[1, 5, 2, 6]",
+          "8 : Int"
+        ],
+        [
+          "bestWindow 2 #[-5, -1, -3]",
+          "-4 : Int"
+        ],
+        [
+          "bestWindow 3 #[1, 2, 3, 4, 5]",
+          "12 : Int"
+        ],
+        [
+          "bestWindow 4 #[1, 2]",
+          "0 : Int"
+        ],
+        [
+          "bestWindow 0 #[1, 2]",
+          "0 : Int"
+        ],
+        [
+          "bestWindow 100 (Std.Collections.List.map (\\i -> (i * 7919) % 1000 - 500) (Std.Collections.List.range 0 20000))",
+          "1750 : Int"
+        ]
+      ],
+      "hints": [
+        "Work out the first window's sum once. Moving the window one place on adds the number coming in and takes away the one going out.",
+        "`Std.Collections.List.zip (drop k xs) xs` pairs each number coming in with the one it pushes out, as `windowSums` does above. Keep the best sum, starting from the first window's (not 0: the sums may be negative)."
+      ],
+      "solution": "bestWindow : Nat -> List Int -> Int\nbestWindow k xs\n  | length xs < toInt k = 0\n  | otherwise = go first first (zip (drop k xs) xs)\n  where\n    first = sum (take k xs)\n\n    go : Int -> Int -> List (Int, Int) -> Int\n    go now best Nil = best\n    go now best ((enter, leave) :: rest) =\n      let next = now + enter - leave in go next (max best next) rest\n",
+      "wrong": "bestWindow : Nat -> List Int -> Int\nbestWindow k xs\n  | length xs < toInt k = 0\n  | otherwise = go (sum (take k xs)) 0 (zip (drop k xs) xs)\n  where\n    go : Int -> Int -> List (Int, Int) -> Int\n    go now best Nil = max best now\n    go now best ((enter, leave) :: rest) = go (now + enter - leave) (max best now) rest\n",
+      "why": "Each step of the window adds the number coming in and takes away the one going out, so every window's sum costs one step, and the best starts from the first window's sum, not 0.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "binary-search",
+      "file": "binary-search.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "isqrt",
+      "want": "Int -> Int ! Div",
+      "tests": [
+        [
+          "isqrt 15",
+          "3 : Int"
+        ],
+        [
+          "isqrt 16",
+          "4 : Int"
+        ],
+        [
+          "isqrt 0",
+          "0 : Int"
+        ],
+        [
+          "isqrt 1",
+          "1 : Int"
+        ],
+        [
+          "isqrt 999999",
+          "999 : Int"
+        ],
+        [
+          "isqrt 2147395600",
+          "46340 : Int"
+        ],
+        [
+          "isqrt 2147395599",
+          "46339 : Int"
+        ]
+      ],
+      "hints": [
+        "*Is `r * r` more than `n`?* is no, no, ..., then yes from some `r` on. The answer is one less than the first yes.",
+        "Search `r` from `0` to `n + 1` with `firstTrue (\\r -> r * r > n) 0 (n + 1)` from above, or a `go lo hi` of your own, and take one away."
+      ],
+      "solution": "isqrt : Int -> Int ! Div\nisqrt n = go 0 (n + 1)\n  where\n    go : Int -> Int -> Int ! Div\n    go lo hi\n      | lo >= hi = lo - 1\n      | mid * mid > n = go lo mid\n      | otherwise = go (mid + 1) hi\n      where\n        mid = (lo + hi) / 2\n",
+      "wrong": "isqrt : Int -> Int ! Div\nisqrt n = firstTrue (\\r -> r * r >= n) 0 (n + 1)\n",
+      "why": "`r * r > n` turns from false to true once, so a binary search finds the first `r` where it holds in about 32 looks, and the answer is the one before it.",
+      "walkthrough": "",
+      "concepts": []
+    },
+    {
+      "id": "depth-first-search",
+      "file": "depth-first-search.lidl",
+      "part": 4,
+      "kind": "define",
+      "name": "reachable",
+      "want": "List (Int, Int) -> Int -> Int",
+      "tests": [
+        [
+          "reachable #[(1, 2), (2, 3)] 1",
+          "3 : Int"
+        ],
+        [
+          "reachable #[(1, 2), (2, 3)] 3",
+          "1 : Int"
+        ],
+        [
+          "reachable #[(1, 2), (2, 1), (3, 4)] 1",
+          "2 : Int"
+        ],
+        [
+          "reachable #[] 5",
+          "1 : Int"
+        ],
+        [
+          "reachable #[(1, 2), (2, 3), (3, 1), (3, 4), (5, 4)] 2",
+          "4 : Int"
+        ],
+        [
+          "reachable #[(1, 2), (1, 3), (2, 4), (3, 4), (4, 5), (4, 6)] 1",
+          "6 : Int"
+        ],
+        [
+          "reachable (Std.Collections.List.map (\\i -> (i, i + 1)) (Std.Collections.List.range 0 500)) 0",
+          "501 : Int"
+        ]
+      ],
+      "hints": [
+        "Search from `from`, marking each town you reach, then count the towns marked: `Std.Collections.HashMap.size`.",
+        "Carry a `HashMap Int Bool` of the towns seen. A `visit` stops at a town seen already; otherwise it marks it and folds itself over the towns its roads lead to. Give it fuel, a `Nat` one more than the number of roads, that each call takes one from, as `visitOrder` does."
+      ],
+      "solution": "reachable : List (Int, Int) -> Int -> Int\nreachable edges from = visit (Std.Num.Nat.fromInt (Std.Collections.List.length edges + 1)) Std.Collections.HashMap.empty from |> Std.Collections.HashMap.size\n  where\n    visit : Nat -> Std.Collections.HashMap.HashMap Int Bool -> Int -> Std.Collections.HashMap.HashMap Int Bool\n    visit Nat.Z seen x = seen\n    visit (Nat.S k) seen x\n      | Std.Collections.HashMap.member x seen = seen\n      | otherwise =\n        edges\n          |> Std.Collections.List.filter (\\e -> Std.Tuple.fst e == x)\n          |> Std.Collections.List.map Std.Tuple.snd\n          |> Std.Collections.List.foldl (visit k) (Std.Collections.HashMap.insert x True seen)\n",
+      "wrong": "reachable : List (Int, Int) -> Int -> Int\nreachable edges from = 1 + Std.Collections.List.length (Std.Collections.List.filter (\\e -> Std.Tuple.fst e == from) edges)\n",
+      "why": "A depth-first search from `from` marks every town the roads reach, each once, and the seen map stops it going round a loop for ever or counting a town twice.",
+      "walkthrough": "",
+      "concepts": []
+    }
+  ]
+}

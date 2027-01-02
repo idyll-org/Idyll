@@ -1,0 +1,33 @@
++++
+title = "Balanced Brackets"
++++
+# Balanced Brackets
+
+*Easy.* Given a string, say whether its brackets are balanced.
+
+`balanced s` is `True` when every opening bracket in `s`, `(`, `[` or `{`,
+is closed by a later closing bracket of the same kind, `)`, `]` or `}`, and
+every closing bracket closes one that is open; and the pairs nest, so a pair
+that opens inside another also closes inside it. Every other character is
+ignored. A string with no brackets, the empty string too, is balanced.
+
+## Examples
+
+- `balanced "([]{})"` is `True`.
+- `balanced "([)]"` is `False`: the `(` is closed while the `[` opened
+  inside it is still open.
+- `balanced "(a + b) * [c]"` is `True`: the letters and signs don't count.
+- `balanced "(("` is `False`: two brackets are never closed.
+
+The tests also try strings of 10,000 brackets, nested 5,000 deep.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+balanced : String -> Bool
+balanced s = ?solve
+```

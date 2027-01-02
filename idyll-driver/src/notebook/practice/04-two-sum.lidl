@@ -1,0 +1,32 @@
++++
+title = "Two Sum"
++++
+# Two Sum
+
+*Easy.* Given a list of numbers and a target, find two different positions
+whose numbers add up to the target.
+
+`twoSum xs target` is `Just (i, j)`, with `i < j`, when the numbers at
+positions `i` and `j` of `xs` (counted from 0) add up to `target`, and
+`Nothing` when no two do. When more than one pair works, give the one whose
+`j` is smallest, and for that `j` the smallest `i`.
+
+## Examples
+
+- `twoSum #[2, 7, 11, 15] 9` is `Just (0, 1)`: `2 + 7 = 9`.
+- `twoSum #[3, 2, 4] 6` is `Just (1, 2)`: `2 + 4 = 6`. (`3 + 3` would be 6
+  too, but it uses one position twice.)
+- `twoSum #[1, 2, 3] 7` is `Nothing`.
+
+The tests also try a list of 20,000 numbers.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+twoSum : List Int -> Int -> Maybe (Int, Int)
+twoSum xs target = ?solve
+```

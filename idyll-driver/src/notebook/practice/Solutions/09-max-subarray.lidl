@@ -1,0 +1,114 @@
++++
+title = "Maximum Subarray: a worked solution"
++++
+# Maximum Subarray: a worked solution
+
+[Back to the problem](../09-max-subarray.lidl) · Uses:
+[dynamic programming](../dynamic-programming.lidl), [greedy](../greedy.lidl)
+
+## 1. What is asked
+
+Each run of neighbours is fixed by where it starts and where it ends. Of
+all the runs with at least one number, which sum is largest? For an empty
+list there are none, and the answer is 0 by the problem's rule.
+
+## 2. The first idea that works
+
+Try every start. From each, add the numbers one at a time, and keep the
+best sum seen at any end.
+
+```idyll
+use Std.Cmp (max)
+use Std.Collections.List (map, range)
+
+slowMaxSubarray : List Int -> Int
+slowMaxSubarray Nil = 0
+slowMaxSubarray (x :: Nil) = x
+slowMaxSubarray (x :: rest) = max (bestFrom x x rest) (slowMaxSubarray rest)
+  where
+    bestFrom : Int -> Int -> List Int -> Int
+    bestFrom total best Nil = best
+    bestFrom total best (y :: more) = bestFrom (total + y) (max best (total + y)) more
+```
+
+A start reads on to the end of the list, so `n` numbers cost about
+`n * n / 2` additions: 200 million for the test of 20,000.
+
+## 3. Where the time goes
+
+Turn the question round: instead of the best run *starting* at each
+position, ask for the best run *ending* at each. A run ending at position
+`j` is either the number at `j` alone, or a run ending at `j - 1` with that
+number added. So the best one ending at `j` is made from the best one
+ending at `j - 1`, which was just worked out. The first idea works each of
+these out afresh, from scratch, at every start.
+
+## 4. The better idea
+
+Dynamic programming: name the smaller question whose answers build the
+big one, and work them out in order, each from the one before. Here the
+smaller question is *the best sum of a run that ends here*:
+
+- at the first number it is that number;
+- at each number `y` after it, it is `y` or the last answer plus `y`,
+  whichever is larger.
+
+The answer is the largest of these. Each step needs only the one answer
+before it, so a walk carries two numbers: the best run ending here, and the
+best seen so far. (This is Kadane's algorithm.)
+
+It can also be read as a greedy rule: keep adding to the run, but when the
+run so far has a negative sum it can only drag down what follows, so drop
+it and start again at `y`.
+
+## 5. The solution
+
+```idyll
+maxSubarray : List Int -> Int
+maxSubarray Nil = 0
+maxSubarray (x :: rest) = go x x rest
+  where
+    go : Int -> Int -> List Int -> Int
+    go here best Nil = best
+    go here best (y :: more) = let ending = max y (here + y) in go ending (max best ending) more
+```
+
+Both numbers start at the first number, the one run that ends there. At
+each `y`, `ending` is the best run ending at `y`, by the rule above, and
+`best` takes it in. Every run ends somewhere, so the best of the `ending`s
+is the answer.
+
+Starting `best` at 0, as if the empty run counted, is the trap: for
+`#[-3, -1, -2]` it would say 0, though no run of at least one number sums
+to that.
+
+## 6. Check it
+
+```idyll eval
+maxSubarray #[-2, 1, -3, 4, -1, 2, 1, -5, 4]
+```
+
+```idyll eval
+maxSubarray #[-3, -1, -2]
+```
+
+```idyll eval
+slowMaxSubarray #[-2, 1, -3, 4, -1, 2, 1, -5, 4]
+```
+
+```idyll eval
+maxSubarray (map (\i -> (i * 7919) % 1000 - 500) (range 0 5000))
+```
+
+## 7. What it costs
+
+One pass, two additions and two comparisons a number: about `n` steps,
+against `n * n / 2` for the first idea. It keeps two numbers, whatever the
+length of the list, where a table of every `ending` would keep `n`.
+
+## The ideas it uses
+
+- [Dynamic programming](../dynamic-programming.lidl): the best run ending
+  here is built from the best run ending just before.
+- [Greedy](../greedy.lidl): a run whose sum has gone negative is never worth
+  keeping, so drop it at once.

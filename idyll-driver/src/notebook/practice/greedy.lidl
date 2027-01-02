@@ -1,0 +1,79 @@
++++
+title = "Greedy choices"
++++
+# Greedy choices
+
+A greedy method builds its answer a step at a time and, at each step, takes
+what looks best right now, never going back to change it. When it works it
+is as simple and as fast as a method gets: one pass, a number or two carried
+along, no table. The catch is *when it works*. The choice that looks best
+now has to be one that some best answer makes too.
+
+## Change with the fewest coins
+
+With coins of 25, 10, 5 and 1, the greedy way to make change is to take as
+many of the largest coin as fit, then as many of the next, and so on:
+
+```idyll
+use Std.Collections.List (foldl)
+use Std.Tuple (snd)
+
+change : List Int -> Int -> Int
+change coins amount = snd (foldl take (amount, 0) coins)
+  where
+    take : (Int, Int) -> Int -> (Int, Int)
+    -- `left` is still to pay, `count` the coins so far.
+    take (left, count) c = (left % c, count + left / c)
+```
+
+```idyll eval
+change #[25, 10, 5, 1] 68
+```
+
+Two 25s, a 10, a 5 and three 1s: seven coins, and no way uses fewer.
+
+## When it is wrong
+
+With coins of 4, 3 and 1, the same method makes 6 as `4 + 1 + 1`, three
+coins, when `3 + 3` is two:
+
+```idyll eval
+change #[4, 3, 1] 6
+```
+
+Taking the 4 looked best, but it left 2, which only 1s can pay. For coins
+like these, the choices depend on each other, and it takes
+[dynamic programming](dynamic-programming.lidl) to weigh them all.
+
+## How to be sure
+
+- **Swap it in.** Take any best answer. Where it first differs from the
+  greedy one, show that it can be changed to make the greedy choice there
+  without getting worse. Then the greedy answer is as good as the best.
+- **Carry an invariant.** Say what the numbers carried mean, "the lowest
+  price so far", "the farthest position reachable so far", and check that
+  each step keeps it true. Then at the end it says what was asked.
+- **Test it small.** A greedy method that is wrong is usually wrong on an
+  example of three or four items. Check it against a slow, sure answer on
+  every small case.
+
+## When to reach for it
+
+- One choice at each step is clearly never worse than the others: the
+  lowest price so far, the meeting that ends first, the farthest reach.
+- What matters about the past fits in a number or two carried along.
+- Be wary when a choice now limits the choices later, as the coins do:
+  try small cases against a brute force first.
+
+## Your turn
+
+Define `canReach`. Each number of a list says how many positions you may
+jump forward from there, at most. You start at position 0: can you get to
+the last position? So `canReach #[2, 3, 1, 1, 4]` is `True` (from 0 jump 1,
+then 3), and `canReach #[3, 2, 1, 0, 4]` is `False`: every way lands on the
+0. A list of one number, or none, is `True`: you are there already.
+
+```idyll id=exercise
+canReach : List Int -> Bool
+canReach xs = ?solve
+```

@@ -1,0 +1,209 @@
++++
+title = "Count the Islands: a worked solution"
++++
+# Count the Islands: a worked solution
+
+[Back to the problem](../11-count-islands.lidl) · Uses:
+[depth-first search](../depth-first-search.lidl), [recursion](../recursion.lidl),
+[hash maps](../hash-maps.lidl)
+
+## 1. What is asked
+
+The land squares fall into groups: two squares are in one group when a path
+of land squares, each a step up, down, left or right from the one before,
+runs from one to the other. Count the groups. Water, and squares off the
+map, belong to none.
+
+## 2. The first idea that works
+
+A few small helpers first, used all through: the map as an array of rows,
+so that a square is found in a step; whether a square is land (a square off
+the map is not); every square of the map, in reading order; and the four
+squares around one.
+
+```idyll
+use Nat.*
+use Std.Bool (not)
+use Std.Cmp (min)
+use Std.Collections.Array as A
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Collections.List (concatMap, filter, foldl, length, map, range)
+use Std.Num.Nat as N
+use Std.Tuple (fst)
+
+grid : List String -> Array (Array Char)
+grid = map stringToChars >> arrayFromList
+
+isLand : Array (Array Char) -> (Int, Int) -> Bool
+isLand g (r, c) = arrayGetOr '.' (arrayGetOr A.empty g r) c == '#'
+
+squares : Array (Array Char) -> List (Int, Int)
+squares g =
+  range 0 (N.fromInt (arrayLen g))
+    |> concatMap (\r ->
+      range 0 (N.fromInt (arrayLen (arrayGetOr A.empty g r))) |> map (\c -> (r, c)))
+
+around : (Int, Int) -> List (Int, Int)
+around (r, c) = #[(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
+```
+
+Now the idea. Give every land square a label, its own number in reading
+order. Then, over and over, let each land square take the smallest label
+among its own and its land neighbours'. A small label spreads a step a
+pass, so it runs through its island and no further, and once a pass changes
+nothing, every square holds the smallest number on its island. An island is
+then counted once, at the one square whose label is still its own.
+
+```idyll
+slowIslands : List String -> Int
+slowIslands rows = land |> filter (\p -> H.getOr 0 p final == number p) |> length
+  where
+    g : Array (Array Char)
+    g = grid rows
+
+    land : List (Int, Int)
+    land = g |> squares |> filter (isLand g)
+
+    number : (Int, Int) -> Int
+    number (r, c) = r * arrayLen (arrayGetOr A.empty g 0) + c
+
+    start : HashMap (Int, Int) Int
+    start = land |> foldl (\m p -> H.insert p (number p) m) H.empty
+
+    final : HashMap (Int, Int) Int
+    final = settle (N.fromInt (length land)) start
+
+    lowest : HashMap (Int, Int) Int -> (Int, Int) -> Int
+    lowest m p =
+      around p |> filter (isLand g) |> foldl (\k q -> min k (H.getOr k q m)) (H.getOr 0 p m)
+
+    relabel : (Bool, HashMap (Int, Int) Int) -> (Int, Int) -> (Bool, HashMap (Int, Int) Int)
+    relabel (changed, m) p
+      | lowest m p < H.getOr 0 p m = (True, H.insert p (lowest m p) m)
+      | otherwise = (changed, m)
+
+    settle : Nat -> HashMap (Int, Int) Int -> HashMap (Int, Int) Int
+    settle Z m = m
+    settle (S k) m =
+      case foldl relabel (False, m) land of
+        (True, next) -> settle k next
+        (False, same) -> same
+```
+
+"Until nothing changes" is not a recursion on a smaller piece of anything,
+so `settle` is given a count of passes it may still make, a `Nat` that each
+pass takes one from. A label travels at least a square a pass, and no path
+through an island is longer than the land, so as many passes as there are
+land squares are always enough.
+
+It is right, but slow. A long winding island, a snake of `L` squares, takes
+about `L` passes of `L` squares each: for a 100 by 100 map whose land winds
+back and forth, some 25 million square visits.
+
+## 3. Where the time goes
+
+Each pass looks at every land square again, though only the squares at the
+edge of a spreading label can change. Almost all of every pass is spent
+finding out that nothing new has happened.
+
+## 4. The better idea
+
+Go where the news is. Walk the map in reading order; at a land square not
+seen yet, a new island starts here, so count one and at once visit all of
+it: mark the square seen, then do the same from each of the four squares
+around it that are land and not seen yet. This is a **depth-first search**:
+it follows one way as far as it goes before it turns back to try the next.
+Every land square is marked once, and the walk that goes on afterwards
+passes over it, since it is seen. The seen squares are kept in a
+**hash map**, so that asking about one is a step.
+
+(Why not an array of `Bool`s, one a square? `arraySet` on the prelude's
+array makes a copy, so marking all `n` squares would cost `n * n`. A hash
+map gives a new map in a few steps.)
+
+## 5. The solution
+
+```idyll
+islands : List String -> Int
+islands rows = g |> squares |> foldl count (0, H.empty) |> fst
+  where
+    g : Array (Array Char)
+    g = grid rows
+
+    fuel : Nat
+    fuel = g |> squares |> length |> N.fromInt
+
+    fresh : HashMap (Int, Int) Bool -> (Int, Int) -> Bool
+    fresh seen p = isLand g p and not (H.member p seen)
+
+    count : (Int, HashMap (Int, Int) Bool) -> (Int, Int) -> (Int, HashMap (Int, Int) Bool)
+    count (n, seen) p
+      | fresh seen p = (n + 1, flood fuel seen p)
+      | otherwise = (n, seen)
+
+    flood : Nat -> HashMap (Int, Int) Bool -> (Int, Int) -> HashMap (Int, Int) Bool
+    flood Z seen p = seen
+    flood (S k) seen p
+      | fresh seen p = around p |> foldl (flood k) (H.insert p True seen)
+      | otherwise = seen
+```
+
+`count` walks every square once, carrying the islands found so far and the
+squares seen. `flood` is the search: it marks `p` and then floods from each
+square around it in turn, each time with the map as the last flood left it,
+so a square marked down one way is not visited again from another.
+
+`flood` calls itself on the squares around `p`, which are not smaller
+pieces of anything, so the checker cannot see that it ends. Writing
+`! Div` in its type would say "this may not end", and then `islands`
+would have to say it too, though the problem wants a plain `Int`. What
+*does* make it end is that each call that goes a level deeper has just
+marked a new square, and there are only so many squares. The `Nat` argument,
+the *fuel*, says that in the code: each level takes one from it, and it
+starts at the number of squares on the map, so it never runs out while a
+fresh square is left. (`flood Z` is never reached on a fresh square.)
+
+Why it is right: an island's first square in reading order is fresh when
+`count` reaches it, since nothing before it joins it, and `flood` marks the
+whole island from there and nothing else, since it steps only onto land.
+So each island is counted exactly once.
+
+## 6. Check it
+
+```idyll eval
+islands #["##..", "#..#", "..##"]
+```
+
+```idyll eval
+islands #["#.#", "###"]
+```
+
+```idyll eval
+islands #["#####", "....#", "###.#", "#...#", "#####"]
+```
+
+```idyll eval
+slowIslands #["#####", "....#", "###.#", "#...#", "#####"]
+```
+
+```idyll eval
+islands (Std.Collections.List.replicate 100 (Std.String.repeat "#" 100))
+```
+
+## 7. What it costs
+
+For a map of `n` squares, `count` visits each square once and `flood` marks
+each land square once and looks at its four neighbours: about `5 * n` steps,
+each a hash map operation, against up to `n * n / 4` for spreading labels.
+The seen map holds up to `n` squares, and the search goes as deep as the
+longest path it follows, at most `n` calls.
+
+## The ideas it uses
+
+- [Depth-first search](../depth-first-search.lidl): visit everything joined
+  to a starting point, each thing once, following one way to its end first.
+- [Recursion](../recursion.lidl): a search whose calls do not take an
+  argument apart ends on fuel, a `Nat` counted down one a level.
+- [Hash maps](../hash-maps.lidl): remember what has been seen, and ask about
+  it in one step.
