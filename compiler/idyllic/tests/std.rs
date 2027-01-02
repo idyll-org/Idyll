@@ -2269,6 +2269,71 @@ fn low_indices_are_proved_in_bounds_and_lengths_are_not_claimed() {
     assert!(said.iter().any(|m| m.contains("private")), "{said:#?}");
 }
 
+/// What the checker says of `src`, which is not run.
+fn checked(src: &str) -> Vec<String> {
+    pipeline::check(src, &OPTS).diagnostics.iter().map(|d| d.message.clone()).collect()
+}
+
+#[test]
+fn low_an_index_known_when_compiled_needs_no_test() {
+    // `3 < 64` at `UInt32` is `uint32Lt 3 64`, which the checker computes:
+    // `So.Oh` is its proof, given by hand or found by the search
+    let at = "at : {len : UInt32} -> Buffer UInt32 len -> (i : UInt32) -> {auto ok : [0] So (i < len)} -> UInt32 ! Mem\nat b i @{ok} = index b i ok\n\n";
+    let src = format!(
+        "{LOW}{at}third : (b : Buffer UInt32 64) -> UInt32 ! Mem\nthird b = index b 3 So.Oh\n\n\
+         found : (b : Buffer UInt32 64) -> UInt32 ! Mem\nfound b = at b 5\n\n\
+         withDefault 0 (runMem (\\(u : ()) -> let b = malloc (7 : UInt32) 64 in third b + found b))\n"
+    );
+    assert_eq!(value(&src), "14");
+    // the last one in is too
+    assert_eq!(checked(&format!("{LOW}{at}last : (b : Buffer UInt32 64) -> UInt32 ! Mem\nlast b = index b 63 So.Oh + at b 63\n\n1\n")), Vec::<String>::new());
+    // one past the end is not, nor is one found by the search
+    let said = checked(&format!("{LOW}past : (b : Buffer UInt32 64) -> UInt32 ! Mem\npast b = index b 64 So.Oh\n\n1\n"));
+    assert!(said.iter().any(|m| m.contains("mismatch")), "{said:#?}");
+    assert!(!checked(&format!("{LOW}{at}past : (b : Buffer UInt32 64) -> UInt32 ! Mem\npast b = at b 64\n\n1\n")).is_empty());
+    // and an index the checker does not know still needs its test
+    assert!(!checked(&format!("{LOW}{at}some : (b : Buffer UInt32 64) -> (i : UInt32) -> UInt32 ! Mem\nsome b i = at b i\n\n1\n")).is_empty());
+}
+
+#[test]
+fn sized_natives_compute_on_literals_in_types() {
+    // each width's arithmetic, comparisons and bits, wrapping as they do
+    // when run
+    let bits = "use Std.Num.Bits (bitAnd, shr, popCount)\n\n";
+    for (test, holds) in [
+        ("uint32Lt 3 64", true),
+        ("uint32Lt 64 64", false),
+        ("(3 : UInt32) < 64", true),
+        ("(3 : UInt32) + 1 == 4", true),
+        ("(3 : UInt8) != 4", true),
+        ("(255 : UInt8) + 1 != 0", false),
+        ("uint8Eq (uint8Add 255 1) 0", true),
+        ("int8Lt (int8Add 127 1) 0", true),
+        ("uint64Eq (uint64Mul 4294967296 4294967296) 0", true),
+        ("uint16Eq (bitAnd 65535 255) 255", true),
+        ("int32Eq (shr (int32FromInt (0 - 8)) 1) (int32FromInt (0 - 4))", true),
+        ("intLt (uint32ToInt 4294967295) 0", false),
+        ("intEq (popCount (255 : Int)) 8", true),
+        ("intEq (uint8ToInt (uint8FromInt 300)) 44", true),
+    ] {
+        let said = checked(&format!("{bits}ok : So ({test})\nok = So.Oh\n\n1\n"));
+        if holds {
+            assert_eq!(said, Vec::<String>::new(), "{test}");
+        } else {
+            assert!(said.iter().any(|m| m.contains("mismatch")), "{test}: {said:#?}");
+        }
+    }
+    // a division by zero is no value: it stays as it is written, and no
+    // proof of it is found
+    for test in ["uint32Eq (uint32Div 1 0) 0", "uint32Eq (uint32Mod 1 0) 1", "int8Eq (int8Div 1 0) 0"] {
+        let said = checked(&format!("ok : So ({test})\nok = So.Oh\n\n1\n"));
+        assert!(said.iter().any(|m| m.contains("mismatch")), "{test}: {said:#?}");
+    }
+    // and a float is never computed
+    let said = checked("ok : So (floatLt 1.0 2.0)\nok = So.Oh\n\n1\n");
+    assert!(said.iter().any(|m| m.contains("mismatch")), "{said:#?}");
+}
+
 #[test]
 fn low_free_takes_its_handle_once() {
     // a handle held once is freed once: freeing it twice is a usage error,

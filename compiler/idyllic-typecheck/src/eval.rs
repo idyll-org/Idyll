@@ -12,7 +12,7 @@ use super::judging::{after, first_then, is_around};
 use super::value::{vvar, Closure, Elim, Env, Poly, Row, Spine, Value};
 use super::{Checker, MetaEntry};
 use idyllic_ast::Lit;
-use idyllic_builtins::{IntResult, Prim};
+use idyllic_builtins::{IntResult, Native, Prim};
 use crate::grade::Grade;
 use std::rc::Rc;
 
@@ -123,6 +123,15 @@ impl Checker {
                     Some(unfolded) => unfolded,
                     None => return v,
                 },
+                // an integer native given all it takes, each a literal:
+                // `uint32Lt 3 64` is `True` (and what it was given next,
+                // a `case` on it, goes on)
+                Value::Opaque(u, _, sp) if self.natives.get(u).is_some_and(|n| matches!(n.native, Native::Num(..))) => {
+                    match self.reduce_native(*u, sp) {
+                        Some(reduced) => reduced,
+                        None => return v,
+                    }
+                }
                 // a definition named before its value was known (the
                 // prelude's, in a dependency's exported right-hand side)
                 Value::Opaque(u, _, sp) if unfold => match self.global(*u) {
@@ -172,6 +181,45 @@ impl Checker {
             }))),
             _ => None,
         }
+    }
+
+    /// Compute an integer native (`uint32Lt`, `int8Add`, `intBitAnd`, ..)
+    /// whose arguments are all integer literals, as the runtimes do
+    /// (`idyllic_builtins::num::apply`), and go on with what it was given
+    /// after them. `None` means it is stuck: too few arguments, one not a
+    /// literal yet, or an operation with no literal answer here. What is on
+    /// or gives a float, or text, is never computed (a float's rounding is
+    /// the platform's, and conversion must not depend on it), nor a hash;
+    /// a division by zero is stuck, as `1 / 0` is (Eq-Prim).
+    fn reduce_native(&self, u: usize, sp: &Spine) -> Option<Rc<Value>> {
+        use idyllic_builtins::num::{self, Answer, Number};
+        use idyllic_builtins::NumOp;
+        let info = self.natives.get(&u)?;
+        let Native::Num(op, ty) = info.native else { return None };
+        if ty.is_float() || matches!(op, NumOp::Show | NumOp::Hash | NumOp::ToFloat | NumOp::ToFloat32 | NumOp::Floor) {
+            return None;
+        }
+        let taken = info.params + op.arity();
+        if sp.len() < taken {
+            return None;
+        }
+        // as `reduce_prim`: the first argument that is no literal settles it
+        let mut numbers = Vec::with_capacity(op.arity());
+        for e in &sp[info.params..taken] {
+            let Elim::App(a) = e else { return None };
+            numbers.push(match &*self.force(a.clone()) {
+                Value::Lit(Lit::Int(n)) => Number::Int(*n),
+                Value::Lit(Lit::Word(w, b)) => Number::Word(*w, *b),
+                _ => return None,
+            });
+        }
+        let lit = match num::apply(op, ty, &numbers).ok()? {
+            Answer::Num(Number::Int(n)) => Lit::Int(n),
+            Answer::Num(Number::Word(w, b)) => Lit::Word(w, b),
+            Answer::Bool(t) => Lit::Bool(t),
+            Answer::Num(Number::Float(_) | Number::Float32(_)) | Answer::Text(_) => return None,
+        };
+        Some(self.apply_spine(Rc::new(Value::Lit(lit)), &sp[taken..]))
     }
 
     /// The value of the [`Env::push_delayed`] slot `id`, of `body` in
