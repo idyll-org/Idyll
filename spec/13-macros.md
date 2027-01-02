@@ -1062,13 +1062,22 @@ Every compile-time run is bounded. The limits are:
 | nesting of expansions | 64 | depth | none |
 | macro calls per package | 1,000 | runs, every run counted: nested calls, and each re-run of a call set aside | `IDYLL_MACRO_CALLS` **[D-13.17]** |
 | tokens per package | 200,000 | tokens given (all tokens of each call, name, `!`, brackets and virtual tokens) plus tokens written (one per token tree, two per `Group`'s brackets plus its contents, the trees of a `Laid`'s items, and the whitespace-separated words of a `Code`, at least one) | `IDYLL_MACRO_TOKENS` **[D-13.17]** |
+| tokens given to one call | 8,000 | tokens given, counted as above, checked before the call's program is compiled | none **[D-13.23]** |
 
 A run over its steps is an error at the call: "m! did not finish: it took
 more than 200000000 steps" (for a derive, "@derive(D) did not finish …").
 When a package's calls or tokens are spent, the error "expanding m! made
-more than N macro calls" (or "was given and wrote more than N tokens") is
-reported **once**, at the call written in the package whose expansion spent
-the last of it, and every call after that expands to nothing.
+more than N macro calls" (or "was given and wrote more than N tokens", or
+"gave one call more than N tokens") is reported **once**, at the call written
+in the package whose expansion spent the last of it, and every call after
+that expands to nothing. So does every call after one that ran out of steps
+or memory, each of which might take as long in turn; the error is then that
+call's alone. Derives likewise: after one that ran out, no other of its
+package is run. **[D-13.23]**
+
+An editor may run less than a build does while an answer is waited for. What
+it has not run it must say at the call, as a warning, and it must not report
+as an error what may only follow from that.
 
 **Note.** The call and token budgets are what stop a macro whose answer
 calls it twice (2^64 calls within depth 64) or doubles its input; before

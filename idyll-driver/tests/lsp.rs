@@ -1695,3 +1695,61 @@ lt = intLt 1 2
     s.stop();
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+/// A macro that never ends, in a package this one depends on, holds up no
+/// answer for longer than the editor waits for macros: what is asked is
+/// answered without what it would have written, and with no error for want
+/// of it; and while nothing is asked it is run until a build would stop it,
+/// which is then said.
+#[test]
+fn a_macro_that_never_ends_holds_up_no_answer() {
+    let mut s = Server::start("endless");
+    let app = s.dir.join("App");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("Mac/src")).unwrap();
+    std::fs::write(app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nMac = { path = \"Mac\" }\n").unwrap();
+    std::fs::write(app.join("Mac/Idyll.toml"), "[package]\nname = \"Mac\"\nversion = \"0.1.0\"\n").unwrap();
+    let mac = "use Std.Macro (TokenTree, Expand)\n\n@terminating\nspin : Int -> Int\nspin n = spin (n + 1)\n\n@pub\nloop : List TokenTree -> List TokenTree ! Expand\nloop ts = if spin 0 == 0 then ts else ts\n";
+    std::fs::write(app.join("Mac/src/Lib.idl"), mac).unwrap();
+    let main = "use Mac (loop)\n\nloop! { limit }\n\ndouble : Int -> Int\ndouble n = n * limit\n\nmain : () -> () ! Eff\nmain () = printInt (double 3)\n";
+    let file = app.join("src/Main.idl");
+    std::fs::write(&file, main).unwrap();
+    let uri = uri(&file);
+    s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "idyll", "version": 1, "text": main } }));
+    // (the first answer waits for the dependency to be compiled)
+    let hover = json!({ "textDocument": { "uri": uri }, "position": { "line": 8, "character": 21 } });
+    let first = s.ask("textDocument/hover", hover.clone());
+    assert!(first["result"].to_string().contains("Int -> Int"), "{first}");
+    // what is published at once: the call, and nothing about `limit`, which
+    // it may yet write
+    let said = s.published(&uri, |d| !d.is_empty());
+    assert!(said.iter().all(|d| d["severity"] != 1), "{said:#?}");
+    assert!(said.iter().any(|d| d["severity"] == 2 && d["message"].as_str().unwrap().starts_with("loop! has not been run to its end in the editor")), "{said:#?}");
+    // (now it is being run while nothing is asked: what is asked stops it)
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..3 {
+        let asked = std::time::Instant::now();
+        let hovered = s.ask("textDocument/hover", hover.clone());
+        assert!(hovered["result"].to_string().contains("Int -> Int"), "{hovered}");
+        // (well under what its steps take, whatever else the machine does)
+        assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
+    }
+    // left alone, it is run until a build would stop it
+    let said = s.published(&uri, |d| d.iter().any(|d| d["severity"] == 1));
+    assert!(said.iter().any(|d| d["message"].as_str().unwrap().starts_with("loop! did not finish: it took more than 200000000 steps")), "{said:#?}");
+    s.stop();
+}
+
+/// A call that the editor has run is not run again for what is asked next,
+/// and what it wrote is known: a package's macros that finish are as they
+/// are in a build.
+#[test]
+fn what_a_macro_wrote_is_known_in_the_editor() {
+    let main = "macro constant where\n  ($name:ident $value:tt) => $name : Int; $name = $value\n\nconstant! { limit 7 }\n\nsmall : Bool\nsmall = limit < 8\n";
+    let mut s = Server::start_files("macros", &[], &[("Limits.idl", main)]);
+    let said = s.diagnostics("Limits", |_| true);
+    assert!(said.iter().all(|d| d["source"] == "idyll lint"), "{said:#?}");
+    let hover = s.at("textDocument/hover", "Limits", 6, 9, json!({}));
+    assert!(hover["result"].to_string().contains("limit : Int"), "{hover}");
+    s.stop();
+}

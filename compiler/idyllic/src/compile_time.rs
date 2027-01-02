@@ -8,31 +8,40 @@
 //! nothing while a macro runs, and it analyses the package again after
 //! every edit. So on a thread that [`keep_runs`]:
 //!
-//! - what a run came to is kept, and a program that is run again, the same
-//!   to the byte and against the same packages, is not;
-//! - while the editor waits for an answer ([`When::Answering`]) the runs
-//!   have so long in all, and what is left is put off ([`put_off`]): what
-//!   is asked is answered with those calls expanding to nothing;
-//! - while it waits for nothing ([`When::Quiet`]) each run has all its
-//!   steps, but is let go the moment the editor asks for something
-//!   ([`Interrupted`]), and run again once it is quiet.
+//! - what a run came to is kept, and the same program run again against the
+//!   same packages is not run;
+//! - while the editor waits for an answer ([`answering`]), an analysis has
+//!   [`ANSWERING`] for all its runs, and what is left then is put off: it
+//!   expands to nothing, with a warning that says so ([`unfinished`]), and
+//!   the analysis says of itself that it is not all there is ([`put_off`]);
+//! - while the editor waits for nothing ([`quietly`]), a run has all the
+//!   steps it has in a build, but stops, put off, the moment the editor
+//!   sends something. So a macro that a build runs is run here too, and
+//!   what is wrong in the end is what a build says is.
 
 use crate::pipeline::{self, Deps, Options, PackageSource, Stage};
 use idyll_eval::{EvalError, Value};
 use idyllic_diagnostics::Diagnostic;
+use idyllic_span::Span;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// How long the runs of one analysis may take in all while an editor waits
+/// for what it finds.
+pub const ANSWERING: Duration = Duration::from_secs(2);
+
 /// How much more memory a run may take than the process held when it
 /// started, before it is stopped, where that can be read (it is the whole
 /// process's, so it is generous).
 const MEMORY: u64 = 2 << 30;
 
-/// How many runs are kept, at most.
-const KEPT: usize = 10_000;
+/// How many runs are kept before those that the last few analyses made no
+/// use of are let go, and how many analyses those are.
+const KEPT: usize = 256;
+const KEPT_FOR: u64 = 8;
 
 /// What a run came to.
 #[derive(Clone)]
@@ -55,22 +64,18 @@ pub(crate) enum Ran {
 /// `fuel` steps. `about` is what else it means: what `source` does not say
 /// and `deps` cannot tell.
 pub(crate) fn run(source: &PackageSource, deps: Deps<'_>, opts: &Options, about: usize, fuel: u64) -> Ran {
-    let key = match EDITOR.with_borrow_mut(|e| e.as_mut().map(|e| e.before(source, deps, about))) {
-        None => None,
-        Some(Before::Known(ran)) => return ran,
-        Some(Before::PutOff) => return Ran::PutOff,
-        Some(Before::Interrupted) => std::panic::resume_unwind(Box::new(Interrupted)),
-        Some(Before::Run(key)) => Some(key),
-    };
     let started = Instant::now();
+    let key = match EDITOR.with_borrow_mut(|e| e.as_mut().map(|e| e.before(source, deps, about))) {
+        None => return running(source, deps, opts, fuel, started),
+        Some(Err(known)) => return known,
+        Some(Ok(key)) => key,
+    };
     let ran = running(source, deps, opts, fuel, started);
-    if let Some(key) = key {
-        EDITOR.with_borrow_mut(|e| {
-            if let Some(e) = e {
-                e.after(key, &ran, started.elapsed());
-            }
-        });
-    }
+    EDITOR.with_borrow_mut(|e| {
+        if let Some(e) = e {
+            e.after(key, &ran, started.elapsed());
+        }
+    });
     ran
 }
 
@@ -81,11 +86,11 @@ fn running(source: &PackageSource, deps: Deps<'_>, opts: &Options, fuel: u64, st
     }
     let Some(checked) = built.checked else { return Ran::Nothing };
     let start = resident();
-    // (what stopped it, if this did)
-    let (waiting, ran_away) = (Cell::new(None), Cell::new(false));
+    // (which of the two stopped it, if either did)
+    let (put_off, ran_away) = (Cell::new(false), Cell::new(false));
     let mut watch = |_| {
-        waiting.set(EDITOR.with_borrow(|e| e.as_ref().and_then(|e| e.waiting(started.elapsed()))));
-        if waiting.get().is_some() {
+        put_off.set(EDITOR.with_borrow(|e| e.as_ref().is_some_and(|e| e.waits(started.elapsed()))));
+        if put_off.get() {
             return Some(String::new());
         }
         let (Some(start), Some(now)) = (start, resident()) else { return None };
@@ -94,18 +99,24 @@ fn running(source: &PackageSource, deps: Deps<'_>, opts: &Options, fuel: u64, st
     };
     let mut world = idyllic_world::World::captured();
     let ran = idyll_eval::evaluate_watched(&checked, fuel, &mut world, &mut watch);
-    match waiting.get() {
-        Some(Waiting::Answer) => return Ran::PutOff,
-        Some(Waiting::Message) => std::panic::resume_unwind(Box::new(Interrupted)),
-        None => {}
-    }
     match ran {
+        _ if put_off.get() => Ran::PutOff,
         Some(Ok(outcome)) => Ran::Answered(outcome.value),
         Some(Err(EvalError::OutOfFuel)) => Ran::RanAway(format!("it took more than {fuel} steps")),
         Some(Err(e)) if ran_away.get() => Ran::RanAway(e.to_string()),
         Some(Err(e)) => Ran::Stopped(e.to_string()),
         None => Ran::Nothing,
     }
+}
+
+/// What is said of `what`, called at `at`, whose run was put off.
+pub(crate) fn unfinished(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::warning(format!("{what} has not been run to its end in the editor"))
+        .label(at, "what this writes is left out until it has")
+        .help(format!(
+            "an editor waits no longer than {} seconds for a package's macros and derives: the rest is run while nothing is asked of it, and errors about types and names wait until then (docs/MACROS.md)",
+            ANSWERING.as_secs()
+        ))
 }
 
 /// How much memory the process holds, in bytes, where that can be read.
@@ -123,92 +134,69 @@ fn resident() -> Option<u64> {
 // For an editor
 // ---------------------------------------------------------------------------
 
-/// What an analysis was for, in an editor.
-pub enum When {
-    /// The editor waits for it: its runs may take so long in all.
-    Answering(Duration),
-    /// The editor waits for nothing, until this says that it does: the run
-    /// then going is let go, and the analysis with it, by a panic that
-    /// carries [`Interrupted`] (and that no hook is told of).
-    Quiet(Box<dyn Fn() -> bool>),
-    /// It is to be right, however long it takes.
-    Waited,
+/// How long a run may take, in an editor.
+enum Until {
+    /// so long, for all there are
+    Spent(Duration),
+    /// as long as in a build, or until this says that the editor waits
+    Asked(Box<dyn Fn() -> bool>),
 }
-
-/// What an analysis let go of in the middle of a run unwinds with.
-pub struct Interrupted;
 
 /// What a thread that analyses for an editor has of the runs.
 struct Editor {
-    when: When,
-    /// what each program came to, by [`Editor::key`]
-    known: HashMap<u64, Ran>,
-    /// those that took longer than there was while the editor waited: not
-    /// tried again until it does not
+    until: Until,
+    /// what each program came to, by [`Editor::key`], and the last analysis
+    /// that asked
+    known: HashMap<u64, (Ran, u64)>,
+    /// those that take longer than [`ANSWERING`] alone: not tried again
+    /// while the editor waits
     slow: HashSet<u64>,
-    /// whether any was put off since [`analysing`] began
+    /// how many analyses there have been
+    analyses: u64,
+    /// whether a run was put off in this one
     put_off: bool,
-}
-
-enum Before {
-    Known(Ran),
-    PutOff,
-    Interrupted,
-    Run(u64),
-}
-
-/// Who a run is stopped for: the editor waits for the answer that it is
-/// part of, or has sent something else.
-#[derive(Clone, Copy)]
-enum Waiting {
-    Answer,
-    Message,
 }
 
 thread_local! {
     static EDITOR: RefCell<Option<Editor>> = const { RefCell::new(None) };
 }
 
-/// Keep what runs on this thread come to, from now on.
+/// This thread analyses for an editor from now on. Said again when a
+/// package it has read is let go: what was run against it is forgotten.
 pub fn keep_runs() {
-    forget();
+    EDITOR.set(Some(Editor { until: Until::Spent(ANSWERING), known: HashMap::new(), slow: HashSet::new(), analyses: 0, put_off: false }));
 }
 
-/// Forget what they came to: a package they were run against is gone.
-pub fn forget() {
-    EDITOR.set(Some(Editor { when: When::Waited, known: HashMap::new(), slow: HashSet::new(), put_off: false }));
+/// The analysis that comes next is one the editor waits for.
+pub fn answering() {
+    begin(Until::Spent(ANSWERING));
 }
 
-/// `f`, an analysis for an editor, and whether a run of it was put off. On
-/// a thread that does not [`keep_runs`], `f` as it is.
-pub fn analysing<R>(when: When, f: impl FnOnce() -> R) -> (R, bool) {
-    /// Puts back what was there, whichever way `f` ends.
-    struct Outer(Option<(When, bool)>);
-    impl Drop for Outer {
-        fn drop(&mut self) {
-            if let Some((when, put_off)) = self.0.take() {
-                EDITOR.with_borrow_mut(|e| {
-                    if let Some(e) = e {
-                        e.when = when;
-                        e.put_off |= put_off;
-                    }
-                });
-            }
+/// The analysis that comes next is one it does not wait for, until `asked`
+/// says that it waits for something.
+pub fn quietly(asked: impl Fn() -> bool + 'static) {
+    begin(Until::Asked(Box::new(asked)));
+}
+
+fn begin(until: Until) {
+    EDITOR.with_borrow_mut(|e| {
+        if let Some(e) = e {
+            e.until = until;
+            e.analyses += 1;
+            e.put_off = false;
         }
-    }
-    let _outer = Outer(EDITOR.with_borrow_mut(|e| e.as_mut().map(|e| (std::mem::replace(&mut e.when, when), std::mem::take(&mut e.put_off)))));
-    let out = f();
-    (out, put_off())
+    });
 }
 
-/// Whether a run was put off in the analysis going on (see [`analysing`]):
-/// what it finds is then not all there is, and not to be kept.
+/// Whether a run was put off in the analysis going on: what it finds is
+/// then not all there is, and not to be kept.
 pub fn put_off() -> bool {
     EDITOR.with_borrow(|e| e.as_ref().is_some_and(|e| e.put_off))
 }
 
 /// `f`, its runs as a build's are: for what is compiled, not analysed.
 pub fn as_built<R>(f: impl FnOnce() -> R) -> R {
+    /// Puts back what was there, whichever way `f` ends.
     struct Outer(Option<Editor>);
     impl Drop for Outer {
         fn drop(&mut self) {
@@ -220,50 +208,59 @@ pub fn as_built<R>(f: impl FnOnce() -> R) -> R {
 }
 
 impl Editor {
-    /// What is known of `source` before it is run.
-    fn before(&mut self, source: &PackageSource, deps: Deps<'_>, about: usize) -> Before {
+    /// What `source` is known by, if it is to be run; what it came to, if it
+    /// is not.
+    fn before(&mut self, source: &PackageSource, deps: Deps<'_>, about: usize) -> Result<u64, Ran> {
         let key = Editor::key(source, deps, about);
-        if let Some(ran) = self.known.get(&key) {
-            return Before::Known(ran.clone());
+        if let Some((ran, asked)) = self.known.get_mut(&key) {
+            *asked = self.analyses;
+            return Err(ran.clone());
         }
-        match &self.when {
-            When::Answering(left) if left.is_zero() || self.slow.contains(&key) => {
-                self.put_off = true;
-                Before::PutOff
-            }
-            When::Quiet(waiting) if waiting() => Before::Interrupted,
-            _ => Before::Run(key),
+        // (once one is put off the rest are: what it would have defined,
+        // they may ask for)
+        let waits = match &self.until {
+            Until::Spent(left) => left.is_zero() || self.slow.contains(&key),
+            Until::Asked(asked) => asked(),
+        };
+        if self.put_off || waits {
+            self.put_off = true;
+            return Err(Ran::PutOff);
         }
+        Ok(key)
     }
 
     fn after(&mut self, key: u64, ran: &Ran, took: Duration) {
-        if let When::Answering(left) = &mut self.when {
+        let mut all = false;
+        if let Until::Spent(left) = &mut self.until {
+            all = *left == ANSWERING;
             *left = left.saturating_sub(took);
         }
         if let Ran::PutOff = ran {
             self.put_off = true;
-            self.slow.insert(key);
+            if all {
+                self.slow.insert(key);
+            }
             return;
         }
-        if self.known.len() >= KEPT {
-            self.known.clear();
-        }
         self.slow.remove(&key);
-        self.known.insert(key, ran.clone());
+        if self.known.len() >= KEPT {
+            let since = self.analyses.saturating_sub(KEPT_FOR);
+            self.known.retain(|_, (_, asked)| *asked >= since);
+        }
+        self.known.insert(key, (ran.clone(), self.analyses));
     }
 
-    /// Whom a run that has gone for `taken` is to be stopped for.
-    fn waiting(&self, taken: Duration) -> Option<Waiting> {
-        match &self.when {
-            When::Answering(left) => (taken > *left).then_some(Waiting::Answer),
-            When::Quiet(waiting) => waiting().then_some(Waiting::Message),
-            When::Waited => None,
+    /// Whether a run that has gone for `taken` is to stop for the editor.
+    fn waits(&self, taken: Duration) -> bool {
+        match &self.until {
+            Until::Spent(left) => taken > *left,
+            Until::Asked(asked) => asked(),
         }
     }
 
     /// What a run is known by: what it says, and the packages it is run
     /// against, which are where they are for as long as an editor has the
-    /// package (see [`forget`]).
+    /// package (see [`keep_runs`]).
     fn key(source: &PackageSource, deps: Deps<'_>, about: usize) -> u64 {
         let mut h = std::hash::DefaultHasher::new();
         source.name.hash(&mut h);

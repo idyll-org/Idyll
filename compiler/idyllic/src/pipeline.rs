@@ -1161,6 +1161,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // what derives write, as the package is compiled with it (docs/ELAB.md):
     // its names are bound in files of their own, never in the package's
     let mut asts = asts;
+    let read = diagnostics.len();
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
     let found = crate::derive::find(package, deps, &asts.iter().collect::<Vec<_>>());
     crate::derive::expand(package, deps, &opts, &found, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
@@ -1195,6 +1196,9 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     if let Some(checked) = &checked {
         occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
     }
+    let mut said = diagnostics.split_off(read);
+    crate::editing::drop_follow_ons(&mut said);
+    diagnostics.extend(said);
     Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked, imported: Vec::new() }
 }
 

@@ -45,6 +45,13 @@ const FUEL: u64 = 200_000_000;
 const CALLS: usize = 1_000;
 const TOKENS: usize = 200_000;
 
+/// How many tokens one call may be given. They are built by the program
+/// that runs the call, a term for each, so what a call costs to compile
+/// grows with them, and one that doubles them has run a call of each size
+/// up to here. The largest call in Cut is given 679 (and all of Cut's are
+/// given and write 19,396).
+const GIVEN: usize = 8_000;
+
 /// What the environment variable `name` says a budget is, or `default`.
 fn budget(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
@@ -159,7 +166,7 @@ fn expand_noting(
                     Diagnostic::error(format!("expanding {name}! {why}"))
                         .label(at, "this call")
                         .help(format!(
-                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all: \
+                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all, {GIVEN} in one call: \
                              one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)",
                             budget("IDYLL_MACRO_CALLS", CALLS),
                             budget("IDYLL_MACRO_TOKENS", TOKENS)
@@ -476,6 +483,10 @@ impl Expander<'_, '_> {
             self.spent = Some(Some(format!("was given and wrote more than {} tokens", budget("IDYLL_MACRO_TOKENS", TOKENS))));
             return Ran::Failed;
         }
+        if call.end - call.start > GIVEN {
+            self.spent = Some(Some(format!("gave one call more than {GIVEN} tokens")));
+            return Ran::Failed;
+        }
         let input = match self.reflect(&tokens[call.start + 3..call.end - 1]) {
             Ok(input) => input,
             Err((span, why)) => {
@@ -520,9 +531,13 @@ impl Expander<'_, '_> {
             compile_time::Ran::Answered(answer) => answer,
             stopped => {
                 // (one that ran away has spent what the package had: no
-                // call after it is run, each to run away in turn)
-                if let compile_time::Ran::RanAway(_) = stopped {
+                // call after it is run, each to run away in turn; nor after
+                // one put off, which may have defined what they ask for)
+                if let compile_time::Ran::RanAway(_) | compile_time::Ran::PutOff = stopped {
                     self.spent = Some(None);
+                }
+                if let compile_time::Ran::PutOff = stopped {
+                    self.diagnostics.push(compile_time::unfinished(&format!("{}!", call.name), call.at));
                 }
                 if let compile_time::Ran::Stopped(why) | compile_time::Ran::RanAway(why) = stopped {
                     self.diagnostics.push(Diagnostic::error(format!("{}! did not finish: {why}", call.name)).label(call.at, "this call"));
@@ -530,9 +545,6 @@ impl Expander<'_, '_> {
                 return Ran::Failed;
             }
         };
-        if std::env::var_os("TRACE").is_some() {
-            eprintln!("CALL {} {} depth={depth} tokens={}", self.package.name, call.name, call.end - call.start);
-        }
         match read_expansion(&answer) {
             Some(Expansion::Waiting) => Ran::Waiting,
             Some(Expansion::Failed(at, why)) => {

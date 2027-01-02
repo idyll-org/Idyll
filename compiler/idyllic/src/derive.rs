@@ -125,7 +125,7 @@ struct Runner<'a, 'd> {
     /// which of `diagnostics` the lexer and the parser said of what a
     /// derive wrote (for [`recording`])
     foreign: Vec<usize>,
-    /// whether one of the package's derives ran away
+    /// whether one of the package's derives ran away, or was put off
     ran_away: bool,
 }
 
@@ -216,8 +216,12 @@ impl Runner<'_, '_> {
                 return None;
             }
             stopped => {
-                // (as of a macro: once one has run away, no more are run)
-                self.ran_away = matches!(stopped, Ran::RanAway(_));
+                // (as of a macro: once one has run away, or was put off, no
+                // more are run)
+                self.ran_away = matches!(stopped, Ran::RanAway(_) | Ran::PutOff);
+                if let Ran::PutOff = stopped {
+                    self.diagnostics.push(compile_time::unfinished(&format!("@derive({})", name.node), at));
+                }
                 if let Ran::Stopped(why) | Ran::RanAway(why) = stopped {
                     self.diagnostics.push(Diagnostic::error(format!("@derive({}) did not finish: {why}", name.node)).label(at, format!("{function} stopped here")));
                 }

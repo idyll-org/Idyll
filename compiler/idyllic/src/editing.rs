@@ -143,6 +143,16 @@ pub struct Diagnosed {
     pub tests: Vec<(idyllic_span::Span, Rc<idyllic_typecheck::core::Core>)>,
 }
 
+/// Where a macro's or a derive's run was put off (see
+/// [`crate::compile_time`]), the errors in `said` are left out: a name it
+/// would have written is not there yet, which is no mistake of the
+/// package's.
+pub(crate) fn drop_follow_ons(said: &mut Vec<Diagnostic>) {
+    if crate::compile_time::put_off() {
+        said.retain(|d| !d.is_error());
+    }
+}
+
 /// The package read once for one analysis: its files lexed at their
 /// places, its modules parsed (read back where unchanged), its parts.
 struct Read {
@@ -449,7 +459,13 @@ impl<'r> Run<'r> {
                 Some((at, ty))
             })
             .collect();
-        let kept = Kept { first: self.first(k), key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), order: done.found.take(), tests };
+        // (one read without what a run put off would have written is not what
+        // its key says)
+        let put_off = crate::compile_time::put_off();
+        let key = if put_off { 0 } else { key };
+        let order = done.found.take().filter(|_| !put_off);
+        drop_follow_ons(&mut done.said);
+        let kept = Kept { first: self.first(k), key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), order, tests };
         memory.parts.insert(id, kept);
         memory.checked += 1;
         memory.times += done.times;
