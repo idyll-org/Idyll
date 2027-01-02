@@ -1,4 +1,6 @@
 -- spec: §14.12.2, §14.11.1
 -- expect: exit 1
+use Std.Collections.Array as Array
+
 main : () -> () ! Eff
-main () = println (arrayGet (arrayFromList (1 :: 2 :: Nil)) 2)
+main () = println (Array.getOrAbort (Array.fromList (1 :: 2 :: Nil)) 2)

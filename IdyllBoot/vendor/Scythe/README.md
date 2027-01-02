@@ -200,7 +200,7 @@ reachTokenBefore : String -> Int -> Int -> Int
   same two, reading `input` as if it stopped at byte `end`: nothing at `end`
   or after it is read, and `Ok Nothing` is the answer at `end`. A part of a
   text — the code inside a string's `${…}` hole, say — is lexed where it is,
-  without `stringSlice` cutting it out and every span then being moved back.
+  without `Std.String.slice` cutting it out and every span then being moved back.
   An `end` past the input is its end.
 - `token l`, `start l`, `stop l` — the token and the bytes it covers.
 - `errorAt e` — where a scan stopped, when nothing matched.
@@ -349,7 +349,7 @@ What `src/Gen.idl` writes is logos's shape:
   with a chain of tests on one `Int`. Classes that lead to the same state share
   an arm.
 - **lookup tables, packed.** A byte's class is one byte of a 256-byte string
-  literal, read with `stringByteAt`, which is one load. A state with an edge
+  literal, read with `Std.String.byteOrStop`, which is one load. A state with an edge
   back to itself — an identifier, a number, a run of spaces — gets one _bit_ of
   a second table, which says of each byte whether the state stays put on it.
   That is logos's fast loop, and its trick of packing several such tables into

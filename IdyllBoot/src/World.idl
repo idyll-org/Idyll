@@ -20,6 +20,7 @@ use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Bool (not)
 use Std.Ref as Ref
+use Std.Process as Proc
 
 -- What an operation is given.
 @pub
@@ -142,23 +143,23 @@ readExactOf w n0 =
   let n = (if n0 < 0 then 0 else n0)
       all = S.concatAll (L.map (\(l : String) -> l ++ "\n") (Ref.get w.wInput))
       _ = Ref.set w.wInput Nil
-      len = stringByteLength all
+      len = S.byteLength all
   in if len < n
     then Nothing
-    else let rest = stringSlice all n len
-             rl = stringByteLength rest
+    else let rest = S.slice all n len
+             rl = S.byteLength rest
              _ =
-               (if rl > 0 and stringByteAt rest (rl - 1) == 10
-                 then Ref.set w.wInput (splitLines (stringSlice rest 0 (rl - 1)) 0 0 Nil)
+               (if rl > 0 and S.byteOrStop rest (rl - 1) == 10
+                 then Ref.set w.wInput (splitLines (S.slice rest 0 (rl - 1)) 0 0 Nil)
                  else ())
-         in Just (stringSlice all 0 n)
+         in Just (S.slice all 0 n)
 
 -- `s` split at each newline, as Rust's `split('\n')` splits it: an empty
 -- string is one empty line. `start` is where the line being read began.
 splitLines : String -> Int -> Int -> List String -> List String ! Div
 splitLines s start i acc
-  | i >= stringByteLength s = L.reverse (stringSlice s start i :: acc)
-  | stringByteAt s i == 10 = splitLines s (i + 1) (i + 1) (stringSlice s start i :: acc)
+  | i >= S.byteLength s = L.reverse (S.slice s start i :: acc)
+  | S.byteOrStop s i == 10 = splitLines s (i + 1) (i + 1) (S.slice s start i :: acc)
   | otherwise = splitLines s start (i + 1) acc
 
 -- SplitMix64, as the runtimes' `Random` has it.
@@ -232,9 +233,9 @@ spawned : Arg -> Arg -> Arg -> Arg -> Maybe (Result String ProcessOutput) ! Eff
 spawned (Arg.Str program) (Arg.Seq args) (Arg.Opt dir) (Arg.Seq vs) =
   case (strs args, dir, vars vs) of
     (Just ss, Nothing, Just ev) ->
-      Just (spawnCaptured program (arrayFromList ss) Nothing (arrayFromList ev))
+      Just (spawnCaptured program (A.fromList ss) Nothing (A.fromList ev))
     (Just ss, Just (Arg.Str d), Just ev) ->
-      Just (spawnCaptured program (arrayFromList ss) (Just d) (arrayFromList ev))
+      Just (spawnCaptured program (A.fromList ss) (Just d) (A.fromList ev))
     _ -> Nothing
 spawned program args dir vs = Nothing
 
@@ -289,15 +290,15 @@ perform w op args =
     ("spawnCaptured", program :: as :: dir :: vs :: Nil) ->
       (case spawned program as dir vs of
         Just (Ok out) ->
-          Gave (result (Ok (Answer.Array (Answer.Int (processStatus out) :: Answer.Str (processStdout out) :: Answer.Str (processStderr out) :: Nil))))
+          Gave (result (Ok (Answer.Array (Answer.Int (Proc.status out) :: Answer.Str (Proc.stdout out) :: Answer.Str (Proc.stderr out) :: Nil))))
         Just (Err e) -> Gave (result (Err e))
         Nothing -> NotOurs)
     ("spawnInherited", program :: as :: dir :: vs :: Nil) ->
       (case spawned program as dir vs of
         Just (Ok out) ->
-          let _ = printOut w (processStdout out)
-              _ = printError w (processStderr out)
-          in Gave (result (Ok (Answer.Int (processStatus out))))
+          let _ = printOut w (Proc.stdout out)
+              _ = printError w (Proc.stderr out)
+          in Gave (result (Ok (Answer.Int (Proc.status out))))
         Just (Err e) -> Gave (result (Err e))
         Nothing -> NotOurs)
     -- calling C, which only Glade and Silo do: here a library is never
@@ -366,7 +367,7 @@ fsPerform op args =
 byteArray : List Arg -> Maybe (Array UInt8) ! Div
 byteArray args =
   case byteInts args of
-    Just ns -> Just (arrayFromList (L.map uint8FromInt ns))
+    Just ns -> Just (A.fromList (L.map uint8FromInt ns))
     Nothing -> Nothing
 
 byteInts : List Arg -> Maybe (List Int)
@@ -383,7 +384,7 @@ listed names = Answer.Array (names |> A.toList |> sorted |> L.map Answer.Str)
 
 -- Names in order, byte by byte.
 sorted : List String -> List String ! Div
-sorted names = L.sortBy (\(a : String) (b : String) -> ordering (stringCompare a b)) names
+sorted names = L.sortBy (\(a : String) (b : String) -> ordering (S.compareBytes a b)) names
 
 ordering : Int -> Ordering
 ordering c

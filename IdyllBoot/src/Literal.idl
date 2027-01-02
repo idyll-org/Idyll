@@ -7,6 +7,7 @@
 use Lex (byte)
 use Std.String as S
 use Std.Num.Float as F
+use Std.Char as C
 
 -- ---------------------------------------------------------------------------
 -- Numbers
@@ -34,7 +35,7 @@ minInt = 0 - maxInt - 1
 integer : String -> Maybe Int ! Div
 integer text
   | byte text 0 == 45 =
-    let digits = stringSlice text 1 (stringByteLength text)
+    let digits = S.slice text 1 (S.byteLength text)
         second = byte digits 1
     in if second == 120
       then negativeFrom digits 16 2 0
@@ -53,18 +54,18 @@ integer text
 -- no positive of its own, is read.
 negativeFrom : String -> Int -> Int -> Int -> Maybe Int ! Div
 negativeFrom text radix i acc
-  | i >= stringByteLength text = Just acc
+  | i >= S.byteLength text = Just acc
   | otherwise =
-    let d = digitValue (stringByteAt text i)
+    let d = digitValue (S.byteOrStop text i)
     in if acc < (minInt + d) / radix
       then Nothing
       else negativeFrom text radix (i + 1) (acc * radix - d)
 
 digitsFrom : String -> Int -> Int -> Int -> Maybe Int ! Div
 digitsFrom text radix i acc
-  | i >= stringByteLength text = Just acc
+  | i >= S.byteLength text = Just acc
   | otherwise =
-    let d = digitValue (stringByteAt text i)
+    let d = digitValue (S.byteOrStop text i)
     in if acc > (maxInt - d) / radix
       then Nothing
       else digitsFrom text radix (i + 1) (acc * radix + d)
@@ -84,12 +85,11 @@ float text = floatShow (floatValue text)
 floatValue : String -> Float ! Div
 floatValue text
   | text == "inf" = 1.0 / 0.0
-  | stringByteAt text 0 == 45 =
-    (0.0 - 1.0) * floatValue (stringSlice text 1 (stringByteLength text))
+  | S.byteOrStop text 0 == 45 = (0.0 - 1.0) * floatValue (S.slice text 1 (S.byteLength text))
   | otherwise =
-    let point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text }
-        frac = stringSlice text (point + 1) (stringByteLength text)
-    in F.fromDecimal (stringSlice text 0 point ++ frac) (0 - stringByteLength frac)
+    let point = case S.indexOf "." text of { Just p -> p; Nothing -> S.byteLength text }
+        frac = S.slice text (point + 1) (S.byteLength text)
+    in F.fromDecimal (S.slice text 0 point ++ frac) (0 - S.byteLength frac)
 
 -- The text of the `Float32` nearest the double a float's text stands for,
 -- as Rust prints it (`as f32`, then its own shortest form).
@@ -104,7 +104,7 @@ float32Text text = text |> floatValue |> floatToFloat32 |> float32Show
 -- A character's code as UTF-8.
 @pub
 encode : Int -> String
-encode c = charString (charFromCode c)
+encode c = C.toString (C.fromCode c)
 
 -- The bytes of the character whose first byte is `b`.
 widthOf : Int -> Int
@@ -146,10 +146,10 @@ unescape s =
 -- The pieces from `run`, the text from `run` to `i` not yet taken.
 unescapeFrom : String -> Int -> Int -> Maybe (List String) ! Div
 unescapeFrom s run i
-  | i >= stringByteLength s = Just (stringSlice s run i :: Nil)
-  | stringByteAt s i != 92 = unescapeFrom s run (i + 1)
+  | i >= S.byteLength s = Just (S.slice s run i :: Nil)
+  | S.byteOrStop s i != 92 = unescapeFrom s run (i + 1)
   | otherwise =
-    let before = stringSlice s run i
+    let before = S.slice s run i
         e = byte s (i + 1)
     in if e < 0
       then Nothing
@@ -213,7 +213,7 @@ simpleEscape e
 -- A string literal's text, with its quotes: what it says.
 @pub
 string : String -> Maybe String ! Div
-string text = unescape (stringSlice text 1 (stringByteLength text - 1))
+string text = unescape (S.slice text 1 (S.byteLength text - 1))
 
 -- A character literal's text, with its quotes: its character's code, if it
 -- says exactly one.
@@ -222,7 +222,6 @@ character : String -> Maybe Int ! Div
 character text =
   case string text of
     Just c
-      | stringByteLength c > 0 and widthOf (stringByteAt c 0) == stringByteLength c ->
-        Just (codeAt c 0)
+      | S.byteLength c > 0 and widthOf (S.byteOrStop c 0) == S.byteLength c -> Just (codeAt c 0)
       | otherwise -> Nothing
     Nothing -> Nothing

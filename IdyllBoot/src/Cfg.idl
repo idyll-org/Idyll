@@ -165,8 +165,8 @@ fieldsOf (part :: rest) c =
   case S.indexOf "=" part of
     Nothing -> Nothing
     Just at ->
-      let k = stringSlice part 0 at
-          v = stringSlice part (at + 1) (stringByteLength part)
+      let k = S.slice part 0 at
+          v = S.slice part (at + 1) (S.byteLength part)
       in case setField c k v of
         Just c2 -> fieldsOf rest c2
         Nothing -> Nothing

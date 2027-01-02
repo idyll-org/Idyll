@@ -14,30 +14,13 @@
 use Std.Bool (not)
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
+use Std.String as S
 
-@pub
 @native
 charCode : (c : [1] Char) -> Int
 
-@pub
 @native
 charFromCode : (code : [1] Int) -> Char
-
-@pub
-charLt : (x : [] Char) -> (y : [] Char) -> Bool
-charLt x y = intLt (charCode x) (charCode y)
-
-@pub
-charGt : (x : [] Char) -> (y : [] Char) -> Bool
-charGt x y = intLt (charCode y) (charCode x)
-
-@pub
-charLe : (x : [] Char) -> (y : [] Char) -> Bool
-charLe x y = if intLt (charCode y) (charCode x) then False else True
-
-@pub
-charGe : (x : [] Char) -> (y : [] Char) -> Bool
-charGe x y = if intLt (charCode x) (charCode y) then False else True
 
 -- ---------------------------------------------------------------------------
 -- Codes
@@ -45,14 +28,14 @@ charGe x y = if intLt (charCode x) (charCode y) then False else True
 
 -- The Unicode scalar value: `code 'A'` is 65.
 @pub
-code : Char -> Int
+code : (c : [1] Char) -> Int
 code c = charCode c
 
 -- The character of a code point. One that is no Unicode scalar value (a
 -- surrogate, or past U+10FFFF) is an error at run time; `fromCodeSafe`
 -- checks first.
 @pub
-fromCode : Int -> Char
+fromCode : (code : [1] Int) -> Char
 fromCode n = charFromCode n
 
 -- Whether `lo <= n <= hi`.
@@ -71,13 +54,13 @@ isScalar n
 @pub
 fromCodeSafe : Int -> Maybe Char
 fromCodeSafe n
-  | isScalar n = Just (charFromCode n)
+  | isScalar n = Just (fromCode n)
   | otherwise = Nothing
 
 -- A string of just `c`.
 @pub
 toString : Char -> String
-toString c = charsToString #[c;]
+toString c = S.fromCharArray #[c;]
 
 -- ---------------------------------------------------------------------------
 -- Classification (ASCII)
@@ -130,13 +113,13 @@ isSpace c = let n = code c in if n == 32 then True else between 9 13 n
 @pub
 toUpper : Char -> Char
 toUpper c
-  | isLower c = charFromCode (code c - 32)
+  | isLower c = fromCode (code c - 32)
   | otherwise = c
 
 @pub
 toLower : Char -> Char
 toLower c
-  | isUpper c = charFromCode (code c + 32)
+  | isUpper c = fromCode (code c + 32)
   | otherwise = c
 
 -- ---------------------------------------------------------------------------
@@ -154,8 +137,8 @@ digitToInt c
 @pub
 fromHexDigit : Int -> Maybe Char
 fromHexDigit n
-  | between 0 9 n = Just (charFromCode (48 + n))
-  | between 10 15 n = Just (charFromCode (87 + n))
+  | between 0 9 n = Just (fromCode (48 + n))
+  | between 10 15 n = Just (fromCode (87 + n))
   | otherwise = Nothing
 
 @pub
@@ -184,6 +167,23 @@ compare a b
   | code a < code b = Less
   | code a == code b = Equal
   | otherwise = Greater
+
+-- Whether `a` sorts before `b`, and the rest, by code point.
+@pub
+lessThan : Char -> Char -> Bool
+lessThan a b = intLt (code a) (code b)
+
+@pub
+greaterThan : Char -> Char -> Bool
+greaterThan a b = intLt (code b) (code a)
+
+@pub
+lessOrEqual : Char -> Char -> Bool
+lessOrEqual a b = not (greaterThan a b)
+
+@pub
+greaterOrEqual : Char -> Char -> Bool
+greaterOrEqual a b = not (lessThan a b)
 
 @pub
 isBetween : Char -> Char -> Char -> Bool

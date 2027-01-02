@@ -892,7 +892,7 @@ impl Gen<'_> {
             Ty::Pair(a, b) => Is::Pair(self.small(env, a), self.small(env, b)),
             Ty::Array(a) if !self.can_be(env, a) => {
                 let none = term(list(Ty::clone(a)), Is::Ctor { data: LIST, ctor: 0, args: Vec::new() });
-                Is::Call("arrayFromList", vec![none])
+                Is::Call("Std.Collections.Array.fromList", vec![none])
             }
             Ty::Array(a) => Is::Array(vec![self.small(env, a), self.small(env, a)]),
             Ty::Vec(n, a) => Is::Vec((0..*n).map(|_| self.small(env, a)).collect()),
@@ -1692,7 +1692,7 @@ impl Gen<'_> {
                 0 => {
                     let at = term(Ty::Int, Is::Lit(Lit::Int(self.below(4) as i64 - 1)));
                     let from = Ty::Array(Rc::new(t.clone()));
-                    Is::Call("arrayGetOr", vec![self.term(env, t, depth), self.term(env, &from, depth), at])
+                    Is::Call("Std.Collections.Array.getOr", vec![self.term(env, t, depth), self.term(env, &from, depth), at])
                 }
                 1 => {
                     let from = Ty::Vec(self.pick(&[1, 2]), Rc::new(t.clone()));
@@ -1706,11 +1706,11 @@ impl Gen<'_> {
                 0..=2 => self.arithmetic(env, t, depth),
                 3 => {
                     let from = Ty::Array(Rc::new(any(self)));
-                    Is::Call("arrayLen", vec![self.term(env, &from, depth)])
+                    Is::Call("Std.Collections.Array.length", vec![self.term(env, &from, depth)])
                 }
-                4 => Is::Call("stringByteLength", vec![self.term(env, &Ty::Str, depth)]),
-                5 => Is::Call("charCode", vec![self.term(env, &Ty::Char, depth)]),
-                6 => Is::Call("stringCompare", vec![self.term(env, &Ty::Str, depth), self.term(env, &Ty::Str, depth)]),
+                4 => Is::Call("Std.String.byteLength", vec![self.term(env, &Ty::Str, depth)]),
+                5 => Is::Call("Std.Char.code", vec![self.term(env, &Ty::Char, depth)]),
+                6 => Is::Call("Std.String.compareBytes", vec![self.term(env, &Ty::Str, depth), self.term(env, &Ty::Str, depth)]),
                 _ => {
                     let w = Ty::Word(self.pick(&Width::ALL));
                     Is::Call("toInt", vec![self.term(env, &w, depth)])
@@ -1732,7 +1732,7 @@ impl Gen<'_> {
                 let (before, after) = (self.pick(&STRINGS), self.pick(&STRINGS));
                 Is::Holes(before.into(), self.term(env, &of, depth), after.into())
             }
-            (_, Ty::Data(LIST, args)) if self.chance(50) => Is::Call("arrayToList", vec![self.term(env, &Ty::Array(Rc::new(args[0].clone())), depth)]),
+            (_, Ty::Data(LIST, args)) if self.chance(50) => Is::Call("Std.Collections.Array.toList", vec![self.term(env, &Ty::Array(Rc::new(args[0].clone())), depth)]),
             (_, Ty::Data(LIST, args)) => match &args[0] {
                 e if !self.can_be(env, e) => Is::Call("vlist", vec![term(Ty::Vec(0, Rc::new(e.clone())), Is::Vec(Vec::new()))]),
                 Ty::Pair(a, b) => {
@@ -1747,9 +1747,9 @@ impl Gen<'_> {
                 }
             },
             (_, Ty::Array(a)) => match self.below(4) {
-                0 => Is::Call("arrayFromList", vec![self.term(env, &list(Ty::clone(a)), depth)]),
-                1 | 2 if self.can_be(env, a) => Is::Call("arrayPush", vec![self.term(env, t, depth), self.term(env, a, depth)]),
-                _ => Is::Call("arrayConcat", vec![self.term(env, t, depth), self.term(env, t, depth)]),
+                0 => Is::Call("Std.Collections.Array.fromList", vec![self.term(env, &list(Ty::clone(a)), depth)]),
+                1 | 2 if self.can_be(env, a) => Is::Call("Std.Collections.Array.push", vec![self.term(env, t, depth), self.term(env, a, depth)]),
+                _ => Is::Call("Std.Collections.Array.append", vec![self.term(env, t, depth), self.term(env, t, depth)]),
             },
             (_, Ty::Vec(n, b)) => {
                 let a = any(self);

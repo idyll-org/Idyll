@@ -22,6 +22,7 @@ use Token.Kind (Op, Backtick, ConOp, InterpStart, InterpMid, InterpEnd, LParen, 
 use Syntax (Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, Param, Grade, Ctor, Data, Effect, OpSig, Program)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
+use Std.String as S
 
 -- How deep a program may nest: far deeper than anything written by hand,
 -- and shallow enough that every pass after the parser has stack to spare.
@@ -91,8 +92,8 @@ isOperator k = k == Op or k == ConOp or k == Backtick
 -- An operator's name: a backticked name without its backticks.
 opText : String -> Tok -> String
 opText src t
-  | Tok.kind t == Backtick = stringSlice src (t.start + 1) (t.stop - 1)
-  | otherwise = stringSlice src t.start t.stop
+  | Tok.kind t == Backtick = S.slice src (t.start + 1) (t.stop - 1)
+  | otherwise = S.slice src t.start t.stop
 
 -- One node of a program, to be measured.
 data Node = Term Term | Pat Pat

@@ -1,6 +1,8 @@
 -- spec: §14.9.9 arraySlice
 -- expect: value (#[1; 2], #[;], #[2; 3]) : (Array Int, Array Int, Array Int)
-xs : Array Int
-xs = arrayFromList (1 :: 2 :: 3 :: Nil)
+use Std.Collections.Array as Array
 
-(arraySlice xs (0 - 5) 2, arraySlice xs 2 1, arraySlice xs 1 99)
+xs : Array Int
+xs = Array.fromList (1 :: 2 :: 3 :: Nil)
+
+(Array.slice xs (0 - 5) 2, Array.slice xs 2 1, Array.slice xs 1 99)

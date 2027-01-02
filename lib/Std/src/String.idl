@@ -1,8 +1,8 @@
 -- Strings: UTF-8 text. Offsets and lengths are counted in *bytes*, not
--- characters: exact for ASCII, byte-oriented above U+007F. The
--- natives underneath, `stringByteLength`, `stringByteAt`, `stringSlice`,
--- `stringIndexOf` and `stringCompare`, read a string where it is, so a length
--- or a byte costs nothing and a slice what it takes. A slice through the
+-- characters: exact for ASCII, byte-oriented above U+007F. `byteLength`,
+-- `byteOrStop`, `slice`, `search` and `compareBytes`, the runtime's own
+-- natives, read a string where it is, so a length or a byte costs nothing
+-- and a slice what it takes. A slice through the
 -- middle of a character comes out with U+FFFD in its place, so `slice` and the
 -- rest want offsets from `indexOf`, or from a parser, not ones guessed.
 --
@@ -18,54 +18,28 @@ use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Collections.List as L
 use Std.Char as C
+use Std.Collections.Array as Array
 
-@pub
 @native
 stringByteLength : (s : [0..1] String) -> Int
 
-@pub
 @native
 stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
 
-@pub
 @native
 stringSlice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
 
-@pub
 @native
 stringCompare : (a : [0..1] String) -> (b : [0..1] String) -> Int
 
-@pub
 @native
 stringIndexOf : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
 
-@pub
 @native
 stringToChars : (s : [0..1] String) -> Array Char
 
-@pub
 @native
 charsToString : (cs : [0..1] Array Char) -> String
-
-@pub
-charString : (c : [] Char) -> String
-charString c = charsToString (arrayFromList (c :: Nil))
-
-@pub
-stringLt : (x : [] String) -> (y : [] String) -> Bool
-stringLt x y = intLt (stringCompare x y) 0
-
-@pub
-stringGt : (x : [] String) -> (y : [] String) -> Bool
-stringGt x y = intLt 0 (stringCompare x y)
-
-@pub
-stringLe : (x : [] String) -> (y : [] String) -> Bool
-stringLe x y = intLt (stringCompare x y) 1
-
-@pub
-stringGe : (x : [] String) -> (y : [] String) -> Bool
-stringGe x y = intLt (intSub 0 1) (stringCompare x y)
 
 -- ---------------------------------------------------------------------------
 -- Measuring
@@ -73,7 +47,7 @@ stringGe x y = intLt (intSub 0 1) (stringCompare x y)
 
 -- How many *bytes* `s` takes.
 @pub
-byteLength : String -> Int
+byteLength : (s : [0..1] String) -> Int
 byteLength s = stringByteLength s
 
 @pub
@@ -153,7 +127,7 @@ parens s = "(" ++ s ++ ")"
 -- The bytes of `s` from `from` up to (not including) `to`, clamped to its
 -- ends.
 @pub
-slice : String -> Int -> Int -> String
+slice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
 slice s from to = stringSlice s from to
 
 -- The first `n` bytes.
@@ -171,18 +145,30 @@ drop s n = slice s n (byteLength s)
 byteAt : String -> Int -> Maybe Int
 byteAt s i
   | i < 0 = Nothing
-  | i < byteLength s = Just (stringByteAt s i)
+  | i < byteLength s = Just (byteOrStop s i)
   | otherwise = Nothing
+
+-- The byte at `i`, which must be in `s`: one that is not stops the program.
+@pub
+byteOrStop : (s : [0..1] String) -> (i : [1] Int) -> Int
+byteOrStop s i = stringByteAt s i
 
 -- ---------------------------------------------------------------------------
 -- Searching
 -- ---------------------------------------------------------------------------
 
+-- The byte offset of the first `needle` in `s` at or after byte `from` (0
+-- for a `from` below 0), or -1 if it is not there. An empty needle is found
+-- where it is looked for, if that is in `s`.
+@pub
+search : (s : [0..1] String) -> (needle : [0..1] String) -> (from : [1] Int) -> Int
+search s needle from = stringIndexOf s needle from
+
 -- The byte offset of the first `needle` in `s` at or after byte `from`, if
 -- it is there.
 @pub
 indexOfFrom : String -> String -> Int -> Maybe Int
-indexOfFrom needle s from = let i = stringIndexOf s needle from in if i < 0 then Nothing else Just i
+indexOfFrom needle s from = let i = search s needle from in if i < 0 then Nothing else Just i
 
 -- The byte offset of the first `needle` in `s`, if it is there. An empty
 -- needle is found at 0.
@@ -192,7 +178,7 @@ indexOf needle s = indexOfFrom needle s 0
 
 @pub
 contains : String -> String -> Bool
-contains needle s = 0 - 1 < stringIndexOf s needle 0
+contains needle s = 0 - 1 < search s needle 0
 
 @pub
 startsWith : String -> String -> Bool
@@ -210,7 +196,7 @@ endsWith suffix s =
 @terminating
 cutFrom : String -> String -> Int -> List String
 cutFrom s sep i =
-  let k = stringIndexOf s sep i
+  let k = search s sep i
   in if k < 0
     then slice s i (byteLength s) :: Nil
     else slice s i k :: cutFrom s sep (k + byteLength sep)
@@ -227,10 +213,16 @@ split sep s
 -- Comparing
 -- ---------------------------------------------------------------------------
 
+-- -1, 0 or 1 as `a` sorts before, with or after `b`, byte by byte, as
+-- `compare` says with an `Ordering`.
+@pub
+compareBytes : (a : [0..1] String) -> (b : [0..1] String) -> Int
+compareBytes a b = stringCompare a b
+
 -- Whether `a` and `b` are the same string.
 @pub
 equal : String -> String -> Bool
-equal a b = stringCompare a b == 0
+equal a b = compareBytes a b == 0
 
 -- How `a` sorts against `b`: byte by byte, which for UTF-8 is the order of
 -- the characters' code points, and a prefix before what it prefixes.
@@ -241,35 +233,35 @@ compare a b
   | n == 0 = Equal
   | otherwise = Greater
   where
-    n = stringCompare a b
+    n = compareBytes a b
 
 @pub
 lessThan : String -> String -> Bool
-lessThan a b = stringCompare a b < 0
+lessThan a b = compareBytes a b < 0
 
 @pub
 lessOrEqual : String -> String -> Bool
-lessOrEqual a b = stringCompare a b < 1
+lessOrEqual a b = compareBytes a b < 1
 
 @pub
 greaterThan : String -> String -> Bool
-greaterThan a b = 0 < stringCompare a b
+greaterThan a b = 0 < compareBytes a b
 
 @pub
 greaterOrEqual : String -> String -> Bool
-greaterOrEqual a b = 0 - 1 < stringCompare a b
+greaterOrEqual a b = 0 - 1 < compareBytes a b
 
 -- The one that sorts first, and the one that sorts last.
 @pub
 minOf : String -> String -> String
 minOf a b
-  | stringCompare b a < 0 = b
+  | compareBytes b a < 0 = b
   | otherwise = a
 
 @pub
 maxOf : String -> String -> String
 maxOf a b
-  | 0 < stringCompare b a = b
+  | 0 < compareBytes b a = b
   | otherwise = a
 
 -- ---------------------------------------------------------------------------
@@ -289,14 +281,14 @@ isSpaceByte c
 startOfText : String -> Int -> Int
 startOfText s i
   | byteLength s <= i = i
-  | isSpaceByte (stringByteAt s i) = startOfText s (i + 1)
+  | isSpaceByte (byteOrStop s i) = startOfText s (i + 1)
   | otherwise = i
 
 @terminating
 endOfText : String -> Int -> Int
 endOfText s i
   | i < 1 = 0
-  | isSpaceByte (stringByteAt s (i - 1)) = endOfText s (i - 1)
+  | isSpaceByte (byteOrStop s (i - 1)) = endOfText s (i - 1)
   | otherwise = i
 
 @pub
@@ -325,7 +317,7 @@ words = spaced >> trim >> split " " >> nonEmpty
 
 -- Every whitespace byte made a space.
 spaced : String -> String
-spaced = chars >> L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' ' else c) >> fromChars
+spaced = chars >> L.map (\(c : Char) -> if isSpaceByte (C.code c) then ' ' else c) >> fromChars
 
 nonEmpty : List String -> List String
 nonEmpty Nil = Nil
@@ -375,7 +367,7 @@ digitsFrom : String -> Int -> Int -> Maybe Int
 digitsFrom s i acc
   | byteLength s <= i = Just acc
   | otherwise =
-    let c = stringByteAt s i
+    let c = byteOrStop s i
     in if (if 47 < c then c < 58 else False)
       then (if acc < (leastInt + (c - 48)) / 10
         then Nothing
@@ -390,7 +382,7 @@ digitsFrom s i acc
 toInt : String -> Maybe Int
 toInt s
   | isEmpty s = Nothing
-  | stringByteAt s 0 == 45 = if byteLength s == 1 then Nothing else digitsFrom s 1 0
+  | byteOrStop s 0 == 45 = if byteLength s == 1 then Nothing else digitsFrom s 1 0
   | otherwise = negated (digitsFrom s 0 0)
 
 -- The opposite of a number read as `digitsFrom` reads it: `Nothing` for
@@ -408,25 +400,35 @@ negated (Just n)
 -- Its characters, decoded from the UTF-8.
 @pub
 chars : String -> List Char
-chars s = arrayToList (stringToChars s)
+chars s = Array.toList (toCharArray s)
 
 -- These characters, encoded.
 @pub
 fromChars : List Char -> String
-fromChars cs = charsToString (arrayFromList cs)
+fromChars cs = fromCharArray (Array.fromList cs)
+
+-- Its characters, as an array.
+@pub
+toCharArray : (s : [0..1] String) -> Array Char
+toCharArray s = stringToChars s
+
+-- An array of characters, encoded.
+@pub
+fromCharArray : (cs : [0..1] Array Char) -> String
+fromCharArray cs = charsToString cs
 
 -- How many *characters* `s` has, which is `byteLength` only for ASCII.
 @pub
 charLength : String -> Int
-charLength s = arrayLen (stringToChars s)
+charLength s = Array.length (toCharArray s)
 
 -- The character at `i`, counting characters, if there is one.
 @pub
 charAt : String -> Int -> Maybe Char
 charAt s i =
-  let cs = stringToChars s
-  in case arrayIndex cs i of
-    Just ok -> Just (arrayAt cs i ok)
+  let cs = toCharArray s
+  in case Array.inBounds cs i of
+    Just ok -> Just (Array.atProved cs i ok)
     Nothing -> Nothing
 
 -- ---------------------------------------------------------------------------

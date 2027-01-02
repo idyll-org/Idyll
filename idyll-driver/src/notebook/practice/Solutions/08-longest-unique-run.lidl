@@ -19,6 +19,7 @@ Try every start. From each, read on until a character comes that the run
 has already seen, and keep the longest run found.
 
 ```idyll
+use Std.Char as Char
 use Std.Cmp (max)
 use Std.Collections.List (any, map, range)
 use Std.Collections.HashMap (HashMap)
@@ -110,7 +111,7 @@ slowLongestUnique "pwwkew"
 ```
 
 ```idyll eval
-longestUnique (fromChars (map (\i -> charFromCode (256 + i % 1000)) (range 0 20000)))
+longestUnique (fromChars (map (\i -> Char.fromCode (256 + i % 1000)) (range 0 20000)))
 ```
 
 ## 7. What it costs

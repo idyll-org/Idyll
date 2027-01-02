@@ -77,7 +77,7 @@ digitOf c =
 digitsIn : Int -> String -> Int
 digitsIn base chunk =
   chunk
-    |> stringToChars
+    |> S.toCharArray
     |> V.fromArray
     |> V.foldl (\(acc : Int) (c : Char) -> acc * base + digitOf c) 0
 
@@ -117,7 +117,7 @@ exponentDigits : Parser String Int
 exponentDigits =
   let grow = \(acc : Int) (c : Char) -> if acc > exponentLimit then acc else acc * 10 + digitOf c
   in P.label "an integer" (P.map (\(ds : String) ->
-    ds |> stringToChars |> V.fromArray |> V.foldl grow 0) digits)
+    ds |> S.toCharArray |> V.fromArray |> V.foldl grow 0) digits)
 
 -- `e7`, `E-3`, `e+2`: the power of ten. One too long for an `Int` stops at
 -- `exponentLimit`, rather than wrapping round to a small one.
@@ -179,7 +179,7 @@ byCode n =
 hexEscape : Parser String Char
 hexEscape =
   P.skipThen (C.char 'x') (P.map (\(ds : String) ->
-    charFromCode (digitsIn 16 ds)) (P.take "two hexadecimal digits" 2))
+    Ch.fromCode (digitsIn 16 ds)) (P.take "two hexadecimal digits" 2))
 
 unicodeEscape : Parser String Char
 unicodeEscape =

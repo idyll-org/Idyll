@@ -30,19 +30,19 @@ use Std.Collections.HashMap (HashMap)
 use Std.Collections.HashMap as H
 use Std.Collections.List (concatMap, filter, foldl, length, map, range)
 use Std.Num.Nat as N
+use Std.String as String
 use Std.Tuple (fst)
 
 grid : List String -> Array (Array Char)
-grid = map stringToChars >> arrayFromList
+grid = map String.toCharArray >> A.fromList
 
 isLand : Array (Array Char) -> (Int, Int) -> Bool
-isLand g (r, c) = arrayGetOr '.' (arrayGetOr A.empty g r) c == '#'
+isLand g (r, c) = A.getOr '.' (A.getOr A.empty g r) c == '#'
 
 squares : Array (Array Char) -> List (Int, Int)
 squares g =
-  range 0 (N.fromInt (arrayLen g))
-    |> concatMap (\r ->
-      range 0 (N.fromInt (arrayLen (arrayGetOr A.empty g r))) |> map (\c -> (r, c)))
+  range 0 (N.fromInt (A.length g))
+    |> concatMap (\r -> range 0 (N.fromInt (A.length (A.getOr A.empty g r))) |> map (\c -> (r, c)))
 
 around : (Int, Int) -> List (Int, Int)
 around (r, c) = #[(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
@@ -66,7 +66,7 @@ slowIslands rows = land |> filter (\p -> H.getOr 0 p final == number p) |> lengt
     land = g |> squares |> filter (isLand g)
 
     number : (Int, Int) -> Int
-    number (r, c) = r * arrayLen (arrayGetOr A.empty g 0) + c
+    number (r, c) = r * A.length (A.getOr A.empty g 0) + c
 
     start : HashMap (Int, Int) Int
     start = land |> foldl (\m p -> H.insert p (number p) m) H.empty
@@ -118,7 +118,7 @@ Every land square is marked once, and the walk that goes on afterwards
 passes over it, since it is seen. The seen squares are kept in a
 **hash map**, so that asking about one is a step.
 
-(Why not an array of `Bool`s, one a square? `arraySet` on the prelude's
+(Why not an array of `Bool`s, one a square? `Array.replace` on the prelude's
 array makes a copy, so marking all `n` squares would cost `n * n`. A hash
 map gives a new map in a few steps.)
 

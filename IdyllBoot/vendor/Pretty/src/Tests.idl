@@ -221,7 +221,7 @@ check
   -> Vector (Int, Renderings, Renderings)
   -> (Int, Vector (Int, Renderings, Renderings))
 check s i n bad
-  | i >= stringByteLength s = (n, bad)
+  | i >= S.byteLength s = (n, bad)
   | otherwise =
     case runCase s i of
       ((want, got), next) ->

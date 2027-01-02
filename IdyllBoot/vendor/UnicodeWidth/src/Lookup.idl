@@ -2,7 +2,7 @@
 --
 -- Each table is a string of fixed-width records whose fields are base-64
 -- digits, `'0'` standing for 0 up to `'o'` for 63, most significant first. A
--- digit is one byte, and `stringByteAt` reads a byte in constant time, so a
+-- digit is one byte, and `S.byteOrStop` reads a byte in constant time, so a
 -- field costs a few subtractions and the tables are never unpacked.
 --
 -- The widths come from the crate's three-level trie, exactly as it stores
@@ -16,12 +16,13 @@
 use Std.Num.Bits (bitAnd, shr)
 use Std.Bool (not)
 use UnicodeWidth.Tables.*
+use Std.String as S
 
 -- --- fields ------------------------------------------------------------------------
 
 -- The digit at byte `i`.
 digit : String -> Int -> Int
-digit s i = stringByteAt s i - 48
+digit s i = S.byteOrStop s i - 48
 
 -- The two-digit field at `i`: one byte of the crate's tables.
 byte : String -> Int -> Int
@@ -47,7 +48,7 @@ searchFrom table size cp lo hi
       else if cp > codePoint table (at + 4) then searchFrom table size cp (mid + 1) hi else at
 
 search : String -> Int -> Int -> Int
-search table size cp = searchFrom table size cp 0 (stringByteLength table / size)
+search table size cp = searchFrom table size cp 0 (S.byteLength table / size)
 
 -- Whether a `lo hi` range in `table` holds `cp`.
 inRanges : String -> Int -> Bool

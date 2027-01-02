@@ -1,3 +1,6 @@
 -- spec: §14.9.7 stringCompare
 -- expect: value (-1, 0, 1, -1) : (Int, Int, Int, Int)
-(stringCompare "ab" "b", stringCompare "b" "b", stringCompare "ba" "b", stringCompare "z" "é")
+
+use Std.String as S
+
+(S.compareBytes "ab" "b", S.compareBytes "b" "b", S.compareBytes "ba" "b", S.compareBytes "z" "é")

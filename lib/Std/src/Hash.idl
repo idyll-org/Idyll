@@ -17,6 +17,7 @@
 -- request's head and body).
 
 use Std.Num.Bits (Bits, bitXor, bitOr, shl, ushr)
+use Std.Collections.Array as Array
 
 @pub
 trait PartialEq a => Hash (a : Type) where
@@ -117,7 +118,7 @@ hashList h Nil = h
 hashList h (x :: rest) = hashList (combine h (hash x)) rest
 
 instance Hash a => Hash (Array a) where
-  hash xs = hashList 14 (arrayToList xs)
+  hash xs = hashList 14 (Array.toList xs)
 
 instance Hash a => Hash (Maybe a) where
   hash Nothing = 11

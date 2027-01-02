@@ -38,7 +38,6 @@ use Typer (Typer, newTyper)
 use Lower (paramsOfNative)
 use Literal as L
 use World (World, Answer, Performed, Stop)
-use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex)
 use World.Performed.*
 use World as W
 use OrdMap as M
@@ -50,6 +49,8 @@ use Std.Collections.Array as A
 use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, ushr, popCount)
 use Std.Hash (hash)
 use Std.Ref as Ref
+use Std.Char as Ch
+use Std.Bytes as B
 
 -- ---------------------------------------------------------------------------
 -- Values and environments
@@ -814,7 +815,7 @@ bytesOf n v =
     Err e -> Err e
     Ok items ->
       (case bytesIn n (A.toList items) Nil of
-        Ok bs -> Ok (arrayFromList bs)
+        Ok bs -> Ok (A.fromList bs)
         Err e -> Err e)
 
 bytesIn : String -> List Val -> List UInt8 -> Result EvalError (List UInt8) ! Div
@@ -1041,29 +1042,29 @@ textNative p n args =
       a1 = argAt args 1
       a2 = argAt args 2
   in if n == "stringByteLength"
-    then (case textOf n a0 of { Ok s -> Ok (Val.Int (stringByteLength s)); Err e -> Err e })
+    then (case textOf n a0 of { Ok s -> Ok (Val.Int (S.byteLength s)); Err e -> Err e })
     else if n == "stringByteAt"
       then (case (textOf n a0, intOf n a1) of
         (Ok s, Ok i)
-          | i >= 0 and i < stringByteLength s -> Ok (Val.Int (stringByteAt s i))
+          | i >= 0 and i < S.byteLength s -> Ok (Val.Int (S.byteOrStop s i))
           | otherwise ->
-            stopped ("index " ++ showInt i ++ " is out of bounds for a string of " ++ showInt (stringByteLength s) ++ " bytes")
+            stopped ("index " ++ showInt i ++ " is out of bounds for a string of " ++ showInt (S.byteLength s) ++ " bytes")
         (Err e, i) -> Err e
         (s, Err e) -> Err e)
       else if n == "stringSlice"
         then (case (textOf n a0, intOf n a1, intOf n a2) of
-          (Ok s, Ok f, Ok t) -> Ok (Str (stringSlice s f t))
+          (Ok s, Ok f, Ok t) -> Ok (Str (S.slice s f t))
           (Err e, f, t) -> Err e
           (s, Err e, t) -> Err e
           (s, f, Err e) -> Err e)
         else if n == "stringCompare"
           then (case (textOf n a0, textOf n a1) of
-            (Ok a, Ok b) -> Ok (Val.Int (stringCompare a b))
+            (Ok a, Ok b) -> Ok (Val.Int (S.compareBytes a b))
             (Err e, b) -> Err e
             (a, Err e) -> Err e)
           else if n == "stringIndexOf"
             then (case (textOf n a0, textOf n a1, intOf n a2) of
-              (Ok h, Ok s, Ok f) -> Ok (Val.Int (stringIndexOf h s f))
+              (Ok h, Ok s, Ok f) -> Ok (Val.Int (S.search h s f))
               (Err e, s, f) -> Err e
               (h, Err e, f) -> Err e
               (h, s, Err e) -> Err e)
@@ -1071,7 +1072,7 @@ textNative p n args =
               then (case textOf n a0 of
                 Ok s ->
                   Ok (Val.Array (fresh p) (A.fromList (Li.map (\(c : Char) ->
-                    Val.Char (charCode c)) (A.toList (stringToChars s)))))
+                    Val.Char (Ch.code c)) (A.toList (S.toCharArray s)))))
                 Err e -> Err e)
               else charNative p n a0
 
@@ -1100,7 +1101,7 @@ charNative p n a0
       Err e -> Err e
   | n == "charHash" =
     case a0 of
-      Val.Char c -> Ok (Val.Int (hash (charFromCode c)))
+      Val.Char c -> Ok (Val.Int (hash (Ch.fromCode c)))
       _ -> stuckIn "charHash is given something that is not a character"
   | n == "boolHash" =
     case a0 of
@@ -1117,20 +1118,20 @@ bytesNative : Prog -> String -> Val -> Result EvalError Val ! {Mut, Div}
 bytesNative p n a0
   | n == "stringToBytes" =
     case textOf n a0 of
-      Ok s -> Ok (byteArray p (stringToBytes s))
+      Ok s -> Ok (byteArray p (B.fromString s))
       Err e -> Err e
   | n == "bytesToString" =
     case bytesOf n a0 of
-      Ok bs -> Ok (Str (bytesToString bs))
+      Ok bs -> Ok (Str (B.toString bs))
       Err e -> Err e
   | n == "bytesToHex" =
     case bytesOf n a0 of
-      Ok bs -> Ok (Str (bytesToHex bs))
+      Ok bs -> Ok (Str (B.toHex bs))
       Err e -> Err e
   | n == "bytesFromHex" =
     case textOf n a0 of
       Ok s ->
-        (case bytesFromHex s of
+        (case B.fromHex s of
           Just bs -> Ok (Con (fresh p) "Just" 1 (byteArray p bs :: Nil) False False)
           Nothing -> Ok (nothingVal p))
       Err e -> Err e
@@ -1602,7 +1603,7 @@ showChar c
 @pub
 debugString : String -> String ! Div
 debugString s =
-  "\"" ++ S.concatAll (Li.map escapedChar (Li.map charCode (A.toList (stringToChars s)))) ++ "\""
+  "\"" ++ S.concatAll (Li.map escapedChar (Li.map Ch.code (A.toList (S.toCharArray s)))) ++ "\""
 
 -- A character as Rust's `{:?}` writes it in a string (`escape_debug_ext`,
 -- a grapheme extender escaped, and a single quote not).
@@ -1624,7 +1625,7 @@ hex n
   | otherwise = hex (n / 16) ++ hexDigit (n % 16)
 
 hexDigit : Int -> String ! Div
-hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
+hexDigit d = S.slice "0123456789abcdef" d (d + 1)
 
 within : Int -> List (Int, Int) -> Bool
 within c Nil = False

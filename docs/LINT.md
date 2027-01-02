@@ -106,7 +106,7 @@ constructor (`Just (Left (f x))`), an operator or a section, a lambda, a
 argument (`f {Int} x`). Nothing in a type, a pattern, a macro's call or a
 string's hole is looked at, and a chain whose value is not every step's
 last argument is not one. Nor is one that gives its value to a step again,
-`stringToChars (stringSlice s i (stringByteLength s))`.
+`S.toCharArray (S.slice s i (S.byteLength s))`.
 
 What is piped is the data the calls work on, as an object language's `.`
 chain starts from it; chains that pipe an index or a literal key are
@@ -133,7 +133,7 @@ nested, Chris, 2026-12-26: "Tighten the pipe lint"):
   pipes the range, not its length;
 - given beside another value of its type: `combine a b`, `alt p q`;
 - given beside a value of the type the call gives, which it adds to: the
-  element in `V.pushBack acc x`, `arraySet xs i v`;
+  element in `V.pushBack acc x`, `Array.replace xs i v`;
 - for the innermost call, given beside a name of a type of its own that is
   not a function's: `c` in `preCompare v c`.
 

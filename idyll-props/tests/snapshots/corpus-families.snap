@@ -2829,7 +2829,7 @@ lookup : {t : Ty} -> {ts : List Ty} -> (_ : [1] Elem t ts) -> (_ : [0..1] Env ts
 | instance Show Float where
 |   show x = if x > 2.0 then "big" else "small"
 | instance Show Char where
-|   show c = showInt (charCode c)
+|   show c = showInt (Std.Char.code c)
 |
 | data Ty = TF | TB | TC | TI
 | use Ty.*
@@ -3713,7 +3713,7 @@ cell : {b : Nat -> Type} -> (x : b Z) -> (y : b Z) -> (b Z, b Z) ! Mut
 
 | -- w3
 | arr : {f : Type -> Type} -> {a : Type} -> (x : [] f a) -> (d : [] f a) -> (Int, f a)
-| arr x d = let xs = #[x; d; x] in (arrayLen xs, arrayGetOr d xs 1)
+| arr x d = let xs = #[x; d; x] in (Std.Collections.Array.length xs, Std.Collections.Array.getOr d xs 1)
 | (arr {\a -> a} {Int} 3 140698833649664, arr {Maybe} {Int} (Just 1) Nothing, arr {\a -> Float} {Int} 1.5 2.5)
 arr : {f : Type -> Type} -> {a : Type} -> (x : f a) -> (d : f a) -> (Int, f a)
 : ((Int, Int), (Int, Maybe Int), Int, Float)
@@ -3993,7 +3993,7 @@ go : () -> Int ! Ask
 | get False s = 0
 |
 | arrs : (b : Bool) -> Int
-| arrs b = let xs = #[pick b; pick b] in get b (arrayGetOr (pick b) xs 1) + arrayLen xs
+| arrs b = let xs = #[pick b; pick b] in get b (Std.Collections.Array.getOr (pick b) xs 1) + Std.Collections.Array.length xs
 | refs : (b : Bool) -> Int ! Mut
 | refs b = let r = Std.Ref.new (pick b) in let u = Std.Ref.set r (pick b) in get b (Std.Ref.get r)
 | (arrs True, arrs False, refs True, refs False)
@@ -7093,7 +7093,7 @@ M2.c : T
 | get True n = n + 1
 | get False s = 0
 | f : (b : [] Bool) -> Int
-| f b = if b then get b (arrayGetOr (pick b) #[pick b; pick b] 1) else arrayLen #[pick b; pick b; pick b]
+| f b = if b then get b (Std.Collections.Array.getOr (pick b) #[pick b; pick b] 1) else Std.Collections.Array.length #[pick b; pick b; pick b]
 |
 | (f True, f False)
 Of : (_ : [1] Bool) -> Type
@@ -8638,7 +8638,7 @@ c : (Int, String)
 | bump True n = n + 1
 | bump False s = s ++ "!"
 | p : (b : [] Bool) -> (Of b, Int, String, List Int) ! H
-| p b = (hh {Of} b (pick b) (bump b), nn "abc" (\s -> stringByteLength s), nn 4 (\n -> "x"), tt {List} (3 :: Nil) 2)
+| p b = (hh {Of} b (pick b) (bump b), nn "abc" (\s -> Std.String.byteLength s), nn 4 (\n -> "x"), tt {List} (3 :: Nil) 2)
 | rn : (b : [] Bool) -> (Of b, Int, String, List Int)
 | rn b = handle p b with
 |   return r -> r
@@ -8748,7 +8748,7 @@ m2 : List (Int, String)
 | dp (Dp x g h) = (app g x, g (h True))
 | Id : Type -> Type
 | Id a = a
-| (each sh all, each sh2 all, run 5 (Ob 1 (\n -> n * 2) (\n -> n)), run 3 (Ob "" (\s -> s ++ "ab") (\s -> stringByteLength s)), runL 4 (Ob (0, 1) (\p -> case p of { (a, b) -> (b, a + b) }) (\p -> case p of { (a, b) -> a })), cn (Cn {List} (1 :: 2 :: Nil) (\xs -> len xs) Nil), cn (Cn {Id} 5 (\n -> n + 1) "a"), cn (Cn {\a -> Maybe a} (Just 3) (\m -> case m of { Just n -> n; Nothing -> 0 }) Nothing), dp (Dp {Of} 4 (\n -> n + 1) pick), dp (Dp {\b -> String} "xyz" (\s -> stringByteLength s) (\c -> "q")))
+| (each sh all, each sh2 all, run 5 (Ob 1 (\n -> n * 2) (\n -> n)), run 3 (Ob "" (\s -> s ++ "ab") (\s -> Std.String.byteLength s)), runL 4 (Ob (0, 1) (\p -> case p of { (a, b) -> (b, a + b) }) (\p -> case p of { (a, b) -> a })), cn (Cn {List} (1 :: 2 :: Nil) (\xs -> len xs) Nil), cn (Cn {Id} 5 (\n -> n + 1) "a"), cn (Cn {\a -> Maybe a} (Just 3) (\m -> case m of { Just n -> n; Nothing -> 0 }) Nothing), dp (Dp {Of} 4 (\n -> n + 1) pick), dp (Dp {\b -> String} "xyz" (\s -> Std.String.byteLength s) (\c -> "q")))
 idf : {a : Type} -> (_ : [1] a) -> a
 map : {a : Type} -> {b : Type} -> (f : a -> b) -> List a -> List b
 len : {a : Type} -> (_ : [0..1] List a) -> Int
@@ -8827,7 +8827,7 @@ Id : (_ : [1] Type) -> Type
 |   sz n = n
 |   up n = n + 1
 | instance Sz String where
-|   sz s = stringByteLength s
+|   sz s = Std.String.byteLength s
 |   up s = s ++ "x"
 | data Any : Type 1 where
 |   Any : {a : Type} -> {auto d : [] Sz a} -> a -> Any
@@ -8857,7 +8857,7 @@ Id : (_ : [1] Type) -> Type
 | counted : Fold Int String
 | counted = Fold "" (\s i -> s ++ "|") (\s -> s)
 |
-| (eval (swap (Pr (L 3) (L "s"))), eval (swap (Lt (L 4) (\n -> (n, n :: Nil)))), eval (Ls (2.5 :: 1.5 :: Nil) (\x -> if x > 2.0 then 2 else 1)), eval (Mp (\n -> n + 1) (Mp (\s -> stringByteLength s) (L "four"))), eval (Eq' (\a b -> a == b) (L 3) (Fst (Pr (L 3) (L 2.5)))), size (swap (Lt (L 4) (\n -> (n, n :: Nil)))), szs (bump (Any 3)), szs (Any "ab"), two (Two (\n -> "${n}") (\s -> stringByteLength s) 1234 (\s -> s ++ "!")), two (flip (Two (\n -> "${n}") (\s -> stringByteLength s) 1234 (\s -> s ++ "!"))), fold (both summed counted) (3 :: 4 :: 5 :: Nil))
+| (eval (swap (Pr (L 3) (L "s"))), eval (swap (Lt (L 4) (\n -> (n, n :: Nil)))), eval (Ls (2.5 :: 1.5 :: Nil) (\x -> if x > 2.0 then 2 else 1)), eval (Mp (\n -> n + 1) (Mp (\s -> Std.String.byteLength s) (L "four"))), eval (Eq' (\a b -> a == b) (L 3) (Fst (Pr (L 3) (L 2.5)))), size (swap (Lt (L 4) (\n -> (n, n :: Nil)))), szs (bump (Any 3)), szs (Any "ab"), two (Two (\n -> "${n}") (\s -> Std.String.byteLength s) 1234 (\s -> s ++ "!")), two (flip (Two (\n -> "${n}") (\s -> Std.String.byteLength s) 1234 (\s -> s ++ "!"))), fold (both summed counted) (3 :: 4 :: 5 :: Nil))
 Nat : Type
 Nat.Z : Nat
 Nat.S : (_ : [1] Nat) -> Nat
@@ -9006,7 +9006,7 @@ g : (b : [1] Bool) -> W b -> Int
 | q u = (ft 3 + 1, fs "abc")
 | ql : () -> (List Int, Int) ! Ft List
 | ql u = (9 :: ft 3, fs ("a" :: "b" :: Nil))
-| (handle gt () + 1 with { return r -> r; gt u k -> (let j = k in j 3); pt x k -> k () }, fd 0 (3 :: 4 :: Nil) (ac (\u -> gt () * 10 + gt ())), fd "" ("a" :: "b" :: Nil) (ac (\u -> gt () ++ gt ())), st cnt 4, h True, h False, (handle q () with { return r -> r; ft n k -> (let j = k in j n); fs s k -> app k (stringByteLength s) }), (handle ql () with { return r -> r; ft n k -> (let j = k in j (n :: n :: Nil)); fs s k -> app k (case s of { Nil -> 0; x :: r -> stringByteLength x }) }))
+| (handle gt () + 1 with { return r -> r; gt u k -> (let j = k in j 3); pt x k -> k () }, fd 0 (3 :: 4 :: Nil) (ac (\u -> gt () * 10 + gt ())), fd "" ("a" :: "b" :: Nil) (ac (\u -> gt () ++ gt ())), st cnt 4, h True, h False, (handle q () with { return r -> r; ft n k -> (let j = k in j n); fs s k -> app k (Std.String.byteLength s) }), (handle ql () with { return r -> r; ft n k -> (let j = k in j (n :: n :: Nil)); fs s k -> app k (case s of { Nil -> 0; x :: r -> Std.String.byteLength x }) }))
 Of : (_ : [1] Bool) -> Type
 pick : (b : [1] Bool) -> Of b
 app : {a : Type} -> {b : Type} -> (_ : [1] a -> b) -> a -> b
@@ -9041,7 +9041,7 @@ ql : () -> (List Int, Int) ! Ft List
 | run : {a c : Type} -> Path a c -> a -> c
 | run Path.End x = x
 | run (Path.Step f p) x = run p (f x)
-| run (Path.Step (\n -> "${n + 1}") (Path.Step (\s -> stringByteLength s) Path.End)) 99
+| run (Path.Step (\n -> "${n + 1}") (Path.Step (\s -> Std.String.byteLength s) Path.End)) 99
 Path : Type -> Type -> Type 1
 Path.End : {a : Type} -> Path a a
 Path.Step : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] a -> b) -> Path b c -> Path a c
@@ -9301,7 +9301,7 @@ use3 : (d : Cn) -> Int
 |   by b x = get b x
 | instance Tf String where
 |   G = \b -> Maybe Int
-|   at s b = Just (stringByteLength s)
+|   at s b = Just (Std.String.byteLength s)
 |   by b x = case x of { Just n -> n; Nothing -> 0 }
 | gen : {c : Type} -> {auto d : [] Tf c} -> c -> (b : Bool) -> Int
 | gen {c} @{d} x b = d.by b (d.at x b)
@@ -9418,7 +9418,7 @@ ru : (d : Bg) -> Int
 | h2 m g = g True
 | ad : (b : Bool) -> Of b -> Of b -> Int
 | ad True x y = x + y
-| ad False s t = stringByteLength (s ++ t)
+| ad False s t = Std.String.byteLength (s ++ t)
 | wa : {f : Bool -> Type} -> (g : (b : Bool) -> f b -> f b -> Int) -> (b : Bool) -> f b -> f b -> Int
 | wa g = g
 | pt : (b : [] Bool) -> Int

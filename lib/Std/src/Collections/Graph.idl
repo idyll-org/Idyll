@@ -170,7 +170,7 @@ gathered n es =
     |> below
     |> V.fromArray
     |> V.map (\(u : Int) ->
-      V.fromArray (arraySlice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1))))
+      V.fromArray (A.slice seconds (A.getOr 0 ends u) (A.getOr 0 ends (u + 1))))
 
 -- How many firsts are `u`, at `u + 1`.
 counted : List (Int, Int) -> M.Array Int -> M.Array Int
@@ -230,7 +230,7 @@ setValue v x (Graph values outs count) = Graph (V.set values v x) outs count
 -- The vertices, in order.
 @pub
 vertices : {a : Type} -> Graph a -> List Int
-vertices = size >> below >> arrayToList
+vertices = size >> below >> A.toList
 
 -- What each vertex holds, in order.
 @pub
@@ -240,7 +240,7 @@ values (Graph held outs count) = V.toList held
 -- The vertices `v`'s edges go to, in the order they were added.
 @pub
 successors : {a : Type} -> Int -> Graph a -> List Int
-successors v g = arrayToList (outOf g v)
+successors v g = A.toList (outOf g v)
 
 -- Whether there is an edge from `u` to `v`.
 @pub
@@ -364,9 +364,9 @@ walkOn g (v :: roots) Nil seen met left =
         then walkOn g roots Nil seen2 met left
         else walkOn g roots (Step v (outOf g v) 0 :: Nil) (M.write seen2 v True) (v :: met) left
 walkOn g roots (Step v outs i :: up) seen met left
-  | i >= arrayLen outs = walkOn g roots up seen met (v :: left)
+  | i >= A.length outs = walkOn g roots up seen met (v :: left)
   | otherwise =
-    let w = arrayGetOr 0 outs i
+    let w = A.getOr 0 outs i
     in case M.readOr True seen w of
       (b, seen2) ->
         let [old] = b
@@ -467,9 +467,9 @@ spreadOver
   -> List Int
   -> (List Int, M.Array Int, List Int)
 spreadOver v outs i next before met
-  | i >= arrayLen outs = (next, before, met)
+  | i >= A.length outs = (next, before, met)
   | otherwise =
-    let w = arrayGetOr 0 outs i
+    let w = A.getOr 0 outs i
     in case M.readOr 0 before w of
       (b, before2) ->
         let [from] = b
@@ -533,8 +533,8 @@ tarjan g root Nil marks open next found
           then tarjan g (root + 1) (Visit root next next (outOf g root) 0 :: Nil) (M.write marks2 root next) (root :: open) (next + 1) found
           else tarjan g (root + 1) Nil marks2 open next found
 tarjan g root (Visit v number low outs i :: up) marks open next found
-  | i < arrayLen outs =
-    let w = arrayGetOr 0 outs i
+  | i < A.length outs =
+    let w = A.getOr 0 outs i
     in case M.readOr settled marks w of
       (b, marks2) ->
         let [mark] = b
@@ -598,7 +598,7 @@ sources : Vector (Vector Int) -> List (Int, Int)
 sources ins =
   L.concatMap (\(v : Int) ->
     L.map (\(u : Int) ->
-      (u, v)) (V.toList (V.getOr V.empty ins v))) (ins |> V.len |> below |> arrayToList)
+      (u, v)) (V.toList (V.getOr V.empty ins v))) (ins |> V.len |> below |> A.toList)
 
 -- One of each run of the same number.
 distinct : Vector Int -> Vector Int
