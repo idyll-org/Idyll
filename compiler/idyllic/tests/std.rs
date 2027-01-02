@@ -443,7 +443,7 @@ fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
 #[test]
 fn an_array_read_with_a_default_is_total_on_every_runtime() {
     let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = arrayGetOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
-               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.bytesGetOr 3 xs (0 - 1))";
+               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.getOr 3 xs (0 - 1))";
     assert_eq!(value_on_both(src), "(4, 5, 9, 9, 9, 495, 9, 3)");
 }
 
@@ -649,11 +649,11 @@ fn either_sorting_and_comparing() {
     let e = "use Std.Either (Either, either, partitionEithers, lefts)\nuse Std.Either.Either.*\n\n";
     assert_eq!(value(&format!("{e}either (\\(n : Int) -> n + 1) (\\(m : Int) -> m * 2) (Left 41 : Either Int Int)")), "42");
     assert_eq!(value(&format!("{e}lefts #[Left 1, Right \"a\", Left 2]")), "#[1, 2]");
-    let s = "use Std.Sort (sortBy, sort, sortDesc, isSorted, sortArray)\n\n";
+    let s = "use Std.Sort (sort, isSorted)\nuse Std.Sort as Sort\n\n";
     assert_eq!(value(&format!("{s}sort #[5, 3, 9, 1, 3]")), "#[1, 3, 3, 5, 9]");
-    assert_eq!(value(&format!("{s}sortDesc #[5, 3, 9]")), "#[9, 5, 3]");
+    assert_eq!(value(&format!("{s}Sort.descending #[5, 3, 9]")), "#[9, 5, 3]");
     assert_eq!(value(&format!("{s}isSorted (sort #[4, 2, 8, 6])")), "True");
-    assert_eq!(value(&format!("{s}sortArray #[3; 1; 2]")), "#[1; 2; 3]");
+    assert_eq!(value(&format!("{s}Sort.array #[3; 1; 2]")), "#[1; 2; 3]");
     assert_eq!(value("Std.Cmp.lexicographic Std.Num.Int.compare #[1, 2] #[1, 3]"), "Less");
 }
 
@@ -989,12 +989,12 @@ fn a_clock_of_ones_own_answers_the_time() {
 
 #[test]
 fn bytes_are_read_and_written() {
-    let src = "use Std.Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
+    let src = "use Std.Bytes (bytesToHex, bytesToString, bytesFromHex, stringToBytes)\nuse Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
                (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
-               bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes \"abcd\") 0 305419896), \
-               bytesGetOr (toUInt8 0) (bytesSet b 0 511) 0, bytesGet b 5, \
-               bytesGetU64LE (bytesSetU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (bytesSetU16LE (stringToBytes \"ab\") 0 4660), \
-               bytesLength (bytesPush b 4), bytesIsEmpty bytesEmpty)\n";
+               Bytes.getU16LE b 0, Bytes.getU16BE b 0, bytesToHex (Bytes.setU32BE (stringToBytes \"abcd\") 0 305419896), \
+               Bytes.getOr (toUInt8 0) (Bytes.set b 0 511) 0, Bytes.get b 5, \
+               Bytes.getU64LE (Bytes.setU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (Bytes.setU16LE (stringToBytes \"ab\") 0 4660), \
+               Bytes.length (Bytes.push b 4), Bytes.isEmpty Bytes.empty)\n";
     assert_eq!(
         value(src),
         "(\"68c3a921\", \"hé\", Just #[10; 255], Nothing, 4660, 13330, \"12345678\", 255, Nothing, 18446744073709551615, \"3412\", 4, True)"

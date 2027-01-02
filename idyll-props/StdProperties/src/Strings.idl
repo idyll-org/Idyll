@@ -146,7 +146,7 @@ charactersComeBack u =
         _ = assertEq (B.bytesToString bytes) s "`bytesToString` of `stringToBytes`"
         _ =
           assertEq (M.each (\i ->
-            toInt (B.bytesGetOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
+            toInt (B.getOr 0 bytes i)) (M.count 0 (bytesIn cs))) (M.each (stringByteAt s) (M.count 0 (bytesIn cs)))
                 "its bytes, against `stringByteAt`"
     in assertEq (B.bytesFromHex (B.bytesToHex bytes)) (Just bytes) "`bytesFromHex` of `bytesToHex`")
 
@@ -286,22 +286,19 @@ bytesHoldNumbers : () -> () ! {Test, Process}
 bytesHoldNumbers u =
   forEvery 300 (\v -> (V.toList (vector 8 byte), integer (), between 0 4)) (\(extra, n, i) ->
     let room = A.fromList (M.each toUInt8 (M.join (M.count 0 12) extra))
-        l16 = B.bytesSetU16LE room i n
-        b16 = B.bytesSetU16BE room i n
-        l32 = B.bytesSetU32LE room i n
-        b32 = B.bytesSetU32BE room i n
-        l64 = B.bytesSetU64LE room i n
-        b64 = B.bytesSetU64BE room i n
-        _ =
-          assertEq (B.bytesGetU16LE l16 i, B.bytesGetU16BE b16 i) (toUInt16 n, toUInt16 n) "16 bits"
-        _ =
-          assertEq (B.bytesGetU32LE l32 i, B.bytesGetU32BE b32 i) (toUInt32 n, toUInt32 n) "32 bits"
-        _ =
-          assertEq (B.bytesGetU64LE l64 i, B.bytesGetU64BE b64 i) (toUInt64 n, toUInt64 n) "64 bits"
+        l16 = B.setU16LE room i n
+        b16 = B.setU16BE room i n
+        l32 = B.setU32LE room i n
+        b32 = B.setU32BE room i n
+        l64 = B.setU64LE room i n
+        b64 = B.setU64BE room i n
+        _ = assertEq (B.getU16LE l16 i, B.getU16BE b16 i) (toUInt16 n, toUInt16 n) "16 bits"
+        _ = assertEq (B.getU32LE l32 i, B.getU32BE b32 i) (toUInt32 n, toUInt32 n) "32 bits"
+        _ = assertEq (B.getU64LE l64 i, B.getU64BE b64 i) (toUInt64 n, toUInt64 n) "64 bits"
         _ = assertEq (A.toList b16) (turned l16 i 2) "16 bits, the other end first"
         _ = assertEq (A.toList b32) (turned l32 i 4) "32 bits, the other end first"
         _ = assertEq (A.toList b64) (turned l64 i 8) "64 bits, the other end first"
-    in assertEq (B.bytesSlice l64 0 i, B.bytesSlice l64 (i + 8) 100) (A.slice room 0 i, A.slice room (i + 8) 100)
+    in assertEq (B.slice l64 0 i, B.slice l64 (i + 8) 100) (A.slice room 0 i, A.slice room (i + 8) 100)
       "the bytes beside")
 
 -- `bytes`, with the `n` from `i` on in the other order.

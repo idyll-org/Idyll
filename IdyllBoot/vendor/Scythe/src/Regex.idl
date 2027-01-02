@@ -22,7 +22,7 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Bytes (stringToBytes)
 use Std.Bool (not)
-use Std.Sort (sortOn)
+use Std.Sort as Sort
 
 @pub
 @derive(PartialEq, Debug)
@@ -285,7 +285,7 @@ classOf u negated ranges
   | not u or (not negated and V.all (\r -> highOf r < 128) ranges) = Class negated ranges
   | otherwise =
     utf8Of (if negated
-      then codeGaps (sortOn lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
+      then codeGaps (Sort.byKey lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
       else ranges)
 
 -- Every character in `ranges` of code points, as a pattern over its bytes.
