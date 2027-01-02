@@ -93,7 +93,11 @@ pub enum Term {
     Range(Box<LTerm>, Box<LTerm>),
     /// Unboxing, `let [x] = e in body`: `x` gets the box's grade.
     LetBox(Ident, Box<LTerm>, Box<LTerm>),
-    Let(Vec<LDecl>, Box<LTerm>),
+    /// `let` and a block of declarations, or what a `where` defines, around
+    /// what is in their scope; and the names of those `@terminating` is on,
+    /// which end, though the checker cannot see it (as `Program::terminating`
+    /// says of the top level).
+    Let(Vec<LDecl>, Vec<Ident>, Box<LTerm>),
     /// `case e of { p -> a; p | g -> b; .. }`.  `if c then a else b` is a
     /// `case` on a `Bool`.
     Case(Box<LTerm>, Vec<Alt>),

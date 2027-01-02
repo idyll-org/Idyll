@@ -1788,7 +1788,7 @@ declaration may have several:
 | `@derive_macro(Lexer)` | a signature | it is the derive that `@derive(Lexer)` runs: docs/ELAB.md |
 | `@seq(nil = Nil, cons = Cons)` | a data type | what `#[..]` builds it with: [Sequences](#sequences) |
 | `@hint` | a signature | a search may find it: [Auto arguments](#auto-arguments) |
-| `@terminating` | a signature, an instance | it ends, though the checker can't see why: [Div](#div) |
+| `@terminating` | a signature (a local one too), an instance | it ends, though the checker can't see why: [Div](#div) |
 | `@match_pattern` | a signature | a pattern may name it: [Patterns by name](#patterns-by-name-match_pattern) |
 | `@test` | a signature | `idyll test` runs it: [Tests](#tests-idyll-test) |
 | `@export`, `@export(c_name)` | a signature | C may call it: the package is built as a library |
@@ -1798,6 +1798,21 @@ declaration may have several:
 
 `@native` is only for the prelude and Std. Any other attribute is an error,
 except on a data type with a derive written in Idyll, which may read it.
+
+A definition in a `where` or a `let` may have `@terminating`, `@cfg` and
+`@allow` too, written the same way, and they mean what they mean at the top
+level; the rest are for top-level declarations:
+
+```idris
+fib : Int -> Int
+fib = loop 0 1
+  where
+    @terminating
+    loop : Int -> Int -> Int -> Int
+    loop a b i
+      | i == 0 = a
+      | otherwise = loop b (a + b) (i - 1)
+```
 
 ### Doc comments
 
@@ -3451,6 +3466,7 @@ halve : Int -> Int
 3 : Int
 ```
 
+A local definition's signature, in a `where` or a `let`, may have it too.
 That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
@@ -6061,7 +6077,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: arrays, say. Only for `Std` |
-| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature (a local one too) or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e`, `\() -> e` | lambda; `_` for a parameter it doesn't name, `()` for one of type `()` |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |
