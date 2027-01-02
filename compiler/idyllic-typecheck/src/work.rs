@@ -20,6 +20,7 @@
 //! read off an error value would be a wrong one.
 
 use super::{Checker, TypeErrorKind};
+use idyllic_ast::Lit;
 use idyllic_hir::NodeId;
 use std::cell::{Cell, RefCell};
 
@@ -31,8 +32,9 @@ pub const STEPS: u64 = 50_000_000;
 
 /// How much stack, in bytes, checking may take: what the commands run on
 /// (`STACK` in `idyllic`'s and the driver's `main.rs`, 256 MiB) but for some
-/// to spare. Those declarations take 4 MiB at most.
-const STACK: usize = 192 << 20;
+/// to spare. Those declarations take 4 MiB at most, but a program nested as
+/// deep as one may be (`idyllic_parser::depth::LIMIT`) takes most of it.
+const STACK: usize = 240 << 20;
 
 /// How long a string, in bytes, appending two makes one: a string appended
 /// to itself forty times is 2^41 bytes long.
@@ -134,9 +136,20 @@ impl Checker {
         self.work.step(n.min(u128::from(STEPS) + 1) as u64)
     }
 
-    /// As many steps as building a string of `len` bytes is worth.
+    /// As many steps as a string of `len` bytes is worth, which copying it
+    /// takes the memory of: [`STRING`]'s at most, as one that is longer is
+    /// written so (`includeStr` of a big file), and is no more work than it
+    /// is long.
     pub(super) fn steps_for(&self, len: usize) -> bool {
-        self.steps(1 + len as u128 / 64)
+        self.steps(1 + len.min(STRING) as u128 / 32)
+    }
+
+    /// The steps copying a literal takes: none for a number.
+    pub(super) fn steps_for_lit(&self, lit: &Lit) -> bool {
+        match lit {
+            Lit::Str(s) if s.len() >= 32 => self.steps_for(s.len()),
+            _ => true,
+        }
     }
 
     /// Whether what is being checked has taken all its steps, so that what

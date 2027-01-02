@@ -791,6 +791,7 @@ impl Checker {
         Some(Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),
             Value::LitTy(b) => Core::LitTy(*b),
+            Value::Lit(l) if !self.steps_for_lit(l) => Core::Error,
             Value::Lit(l) => Core::Lit(l.clone()),
             Value::Error => Core::Error,
             Value::Flex(m2, sp) => {

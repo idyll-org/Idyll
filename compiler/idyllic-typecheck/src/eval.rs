@@ -370,6 +370,7 @@ impl Checker {
         match c {
             Core::Type(n) => Rc::new(Value::Type(*n)),
             Core::LitTy(b) => Rc::new(Value::LitTy(*b)),
+            Core::Lit(l) if !self.steps_for_lit(l) => Rc::new(Value::Error),
             Core::Lit(l) => Rc::new(Value::Lit(l.clone())),
             Core::Prim(p) => Rc::new(Value::Prim(*p, Vec::new())),
             Core::Error => Rc::new(Value::Error),
@@ -635,6 +636,7 @@ impl Checker {
         Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),
             Value::LitTy(b) => Core::LitTy(*b),
+            Value::Lit(x) if !self.steps_for_lit(x) => Core::Error,
             Value::Lit(x) => Core::Lit(x.clone()),
             Value::Error => Core::Error,
             Value::Flex(m, sp) => return self.quote_spine(l, Rc::new(Core::Meta(*m)), sp),

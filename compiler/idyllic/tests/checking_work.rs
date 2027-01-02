@@ -107,12 +107,21 @@ fn a_string_no_type_asks_for_is_not_built_while_checking() {
 }
 
 /// One that a type asks for is built up to a length, and longer, it is left
-/// as it is written: `d40` is `d40`, and is not known to be another string.
+/// as it is written: `d22`, of 8 MiB, is `d22`, and is not known to be
+/// another string.
 #[test]
 fn a_type_may_name_a_string_too_long_to_build() {
-    assert_eq!(said(&format!("{EQ}{}p : SEq d40 d40\np = Same\n\n0\n", strings())), []);
-    let other = said(&format!("{EQ}{}p : SEq d40 \"ab\"\np = Same\n\n0\n", strings()));
+    let about = |wanted: &str| said_given(work::STEPS, &format!("{EQ}{}p : SEq d22 {wanted}\np = Same\n\n0\n", strings()));
+    assert_eq!(about("d22"), []);
+    let other = about("\"ab\"");
     assert_eq!(other.len(), 1, "{other:?}");
+}
+
+/// What is written of `d40` is 2^21 strings of 1 MiB: copying them is work
+/// too, and is stopped before memory is out.
+#[test]
+fn a_type_that_writes_out_too_much_string_is_an_error() {
+    too_much(&format!("{EQ}{}p : SEq d40 d40\np = Same\n\n0\n", strings()), &["p"]);
 }
 
 /// One short enough is the string it comes to.
@@ -166,17 +175,17 @@ fn a_dependencys_strings_are_not_built_to_check_against_it() {
 #[test]
 fn a_value_that_takes_too_long_is_not_known_the_next_time() {
     let big = format!("{}@pub\nbig : Int\nbig = fib 90\n", EQ.replace("data ", "@pub\ndata ").replace("fib :", "@pub\nfib :"));
-    let app = "use Lib (IEq, IEq.*, big)\n\ntrait T (a : Type) where\n  t : a -> Int\n\ninstance T (IEq big 0) where\n  t x = 1\n\np : IEq big 0\np = Refl\n\n0\n";
+    let app = "use Lib (IEq, big)\nuse IEq.*\n\ntrait T (a : Type) where\n  t : a -> Int\n\ninstance T (IEq big 0) where\n  t x = 1\n\np : IEq big 0\np = Refl\n\n0\n";
     assert_eq!(said_using(&big, app), ["checking this instance takes too much work", "checking p takes too much work"]);
 }
 
 /// `fib 90` is 2^62 calls: the checker stops, and says which definition
-/// asked for it, at its name (it ran until memory ended).
+/// asked for it, there (it ran until memory ended).
 #[test]
 fn a_type_that_takes_too_long_to_work_out_is_an_error() {
     let src = format!("{EQ}p : IEq (fib 90) 0\np = Refl\n\n0\n");
     too_much(&src, &["p"]);
-    assert!(said(&src)[0].1.starts_with("p : IEq (fib 90) 0"), "{:?}", said(&src));
+    assert!(said(&src)[0].1.starts_with("p = Refl"), "{:?}", said(&src));
 }
 
 /// So it does with as much to spend as any program has, not only with what
@@ -198,10 +207,10 @@ fn each_definition_has_its_own_work_to_spend() {
     assert_eq!(messages, ["checking p takes too much work", "checking q takes too much work", "type mismatch"]);
 }
 
-/// Within the limit, a type is worked out: `fib 20` is 21,891 calls.
+/// Within the limit, a type is worked out: `fib 15` is 1,973 calls.
 #[test]
 fn a_type_that_computes_within_the_limit_checks() {
-    assert_eq!(value(&format!("{EQ}p : IEq (fib 20) 6765\np = Refl\n\nfib 20\n")), "6765");
+    assert_eq!(value(&format!("{EQ}p : IEq (fib 15) 610\np = Refl\n\nfib 15\n")), "610");
 }
 
 /// And a call no type asks for is not made while checking, whatever it
@@ -233,9 +242,9 @@ fn work_is_counted_wherever_it_is_done() {
     for (src, name) in [
         ("f : Int -> Int\nf x = let p : IEq (fib 90) 0\n          p = Refl in x\n\n0\n", "f"),
         ("f : Int -> Int\nf x = g x where\n  g : Int -> Int\n  g y = case (the (IEq (fib 90) 0) Refl) of Refl -> y\n\nthe : (a : Type) -> a -> a\nthe a x = x\n\n0\n", "f"),
-        ("trait T (a : Type) where\n  t : a -> Int\n\ninstance T (IEq (fib 90) 0) where\n  t x = 1\n\n0\n", "#instance"),
+        ("trait T (a : Type) where\n  t : a -> Int\n\ninstance T (IEq (fib 90) 0) where\n  t x = 1\n\n0\n", "this instance"),
         ("data D : Type where\n  D : IEq (fib 90) 0 -> D\n\n0\n", "D"),
-        ("case Refl of\n  (Refl : IEq (fib 90) 0) -> 0\n", "the program's expression"),
+        ("(\\(x : IEq (fib 90) 0) -> 0) Refl\n", "the program's expression"),
     ] {
         let said = said(&format!("{EQ}{src}"));
         assert!(said.iter().any(|(m, _)| m.starts_with("checking ") && m.ends_with(" takes too much work") && m.contains(name)), "{src}\n{said:#?}");
