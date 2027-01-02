@@ -194,7 +194,7 @@ fn each_alternative_has_its_own_type() {
 
 /// The one quotient no `Int` holds: it wraps round, as every other sum does,
 /// where a machine's own division stops the program. (Of an `Int32` there is a
-/// test in `compiler/idyllic/tests/low.rs`; of an `Int` there was none.)
+/// test in `compiler/idyllic/tests/low_arith.rs`; of an `Int` there was none.)
 #[test]
 fn the_least_int_by_minus_one_wraps() {
     // given as arguments, so that nothing is worked out ahead

@@ -355,8 +355,10 @@ runtime (it includes only `stdbool.h`, `stdint.h`, `stdio.h` and
 `stdlib.h`); `<name>.h`, the marked functions' prototypes; the library built
 of it by `cc -O2` (or `$CC`), `lib<name>.so`, or `.dylib` or `<name>.dll`
 where the system calls it that; and `<Name>C.idl`, an Idyll module binding
-the library at the functions' types. The crate is `compiler/idyllic-extract`;
-the tests are `compiler/idyllic/tests/low.rs`.
+the library at the functions' types. The crate is `compiler/idyllic-extract`
+(its top comment says where a new type, operation or test goes); the tests
+are `compiler/idyllic/tests/low.rs` and a `low_<feature>.rs` beside it for
+each feature, sharing `tests/low/common.rs`.
 
 ```idris
 @extract
