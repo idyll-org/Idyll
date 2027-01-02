@@ -1,0 +1,8 @@
+-- spec: §2.3.3
+-- expect: reject
+-- There are no block comments: `{-` is a brace and an operator.
+{- not a comment -}
+x : Int
+x = 1
+
+x

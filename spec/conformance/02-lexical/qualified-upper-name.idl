@@ -1,0 +1,6 @@
+-- spec: §2.4.2 L-Qual
+-- expect: value Green : Color
+-- `Color.Green` is one token: a constructor under its type.
+data Color = Red | Green
+
+Color.Green

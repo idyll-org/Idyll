@@ -1,0 +1,15 @@
+-- spec: §10.3 El-Delay; El-Force
+-- expect: value 42
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk)
+
+mul : Int -> Int -> Int
+mul a b = a * b
+
+later : Thunk Int
+later = mul 6 7
+
+f : (t : Thunk Int) -> Int
+f t = mul t 1
+
+f later

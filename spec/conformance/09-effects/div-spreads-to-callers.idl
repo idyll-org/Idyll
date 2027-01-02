@@ -1,0 +1,11 @@
+-- spec: §9.11.1; §9.5 E-App
+-- expect: reject effect
+count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+pure : Int -> Int
+pure n = count n
+
+0

@@ -4,18 +4,35 @@ use Std.Num.Nat (Nat)
 
 -- `x |> f` is `f x`, so that a pipeline reads in the order it runs; `f <| x`
 -- is `f x` too, and saves a pair of parentheses. Both are looser than every
--- other operator.
+-- other operator. Each calls `f` the once, so `f` may be a function to be
+-- called only once.
 @pub
 infixl 1 |>
 infixr 0 <|
 
+-- `f >> g` is `f`, then `g`: the function a pipe through them would be, so
+-- `\x -> x |> f |> g` is `f >> g`. `g << f` is the same function, written
+-- the other way round. Both are tighter than every other operator, and
+-- looser only than a call.
 @pub
-(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> ((y : [r] a) -> b ! e) -> b ! e
+infixl 9 >>
+infixr 9 <<
+
+@pub
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : [1] ((y : [r] a) -> b ! e)) -> b ! e
 x |> f = f x
 
 @pub
-(<|) : {a b : Type} -> {r : Grade} -> ((y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
+(<|) : {a b : Type} -> {r : Grade} -> (f : [1] ((y : [r] a) -> b ! e)) -> (x : [r] a) -> b ! e
 f <| x = f x
+
+@pub
+(>>) : {a b c : Type} -> (a -> b ! e) -> (b -> c ! e) -> a -> c ! e
+f >> g = \x -> g (f x)
+
+@pub
+(<<) : {a b c : Type} -> (b -> c ! e) -> (a -> b ! e) -> a -> c ! e
+g << f = \x -> g (f x)
 
 -- The function that gives back what it is given.
 @pub

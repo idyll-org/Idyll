@@ -1,0 +1,6 @@
+-- spec: §11.5.1 El-Ins-Imp; §11.4.11 El-ImpLam
+-- expect: value 42 : Int
+id : {a : Type} -> a -> a
+id x = x
+
+id 41 + 1

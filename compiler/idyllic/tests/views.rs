@@ -70,7 +70,7 @@ fn a_view_tells_the_checker_what_the_number_is() {
            ... | Odd k = k\n\n\
          (half (S (S (S (S (S Z))))), half (S (S (S (S Z)))))\n"
     );
-    assert_eq!(result(&src), "(S (S Z), S (S Z)) : (Nat, Nat)");
+    assert_eq!(result(&src), "(2, 2) : (Nat, Nat)");
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn an_equation_under_a_with_may_spell_out_its_patterns() {
            half .(S (double k)) | Odd k = k\n\n\
          half (S (S (S Z)))\n"
     );
-    assert_eq!(result(&src), "S Z : Nat");
+    assert_eq!(result(&src), "1 : Nat");
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn a_pattern_may_name_a_definition_marked_match_pattern() {
 #[test]
 fn a_definition_marked_match_pattern_is_still_a_definition() {
     let src = format!("{NAT}{PATTERNS}pick : Nat -> Nat\npick n = case n of\n  succ2 two -> two\n  _ -> succ2 Z\n\n(pick (S (S (S (S Z)))), pick Z)\n");
-    assert_eq!(result(&src), "(S (S Z), S (S Z)) : (Nat, Nat)");
+    assert_eq!(result(&src), "(2, 2) : (Nat, Nat)");
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn what_a_definition_unfolds_to_is_held_to_cover_the_cases() {
 fn a_local_variable_hides_a_definition_marked_match_pattern() {
     // `two` is the lambda's own variable here, which matches anything
     let src = format!("{NAT}{PATTERNS}f : Nat -> Nat\nf = \\two -> case Z of\n  two -> S two\n\nf Z\n");
-    assert_eq!(result(&src), "S Z : Nat");
+    assert_eq!(result(&src), "1 : Nat");
 }
 
 #[test]

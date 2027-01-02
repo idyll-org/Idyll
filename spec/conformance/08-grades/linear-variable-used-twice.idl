@@ -1,0 +1,8 @@
+-- spec: §8.10.2 G-LinUse
+-- expect: reject grade
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+twice : MArray Int -> (Array Int, Array Int)
+twice m = (freeze (write m 0 1), freeze m)
+
+0

@@ -1,0 +1,5 @@
+-- spec: §4.3, §5.6.3
+-- expect: reject parse
+@pub(pkg) use Std.Collections.List (map)
+
+1

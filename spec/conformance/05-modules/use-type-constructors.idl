@@ -1,0 +1,8 @@
+-- spec: §5.6.1
+-- expect: value (Red, Green)
+data Colour = Red | Green | Blue
+
+use Colour (Red)
+use Colour.*
+
+(Red, Green)

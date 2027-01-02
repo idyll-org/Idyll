@@ -1,0 +1,5 @@
+-- spec: §14.11.3
+-- divergence: D-14.5
+-- expect: exit 44
+main : () -> () ! Eff
+main () = exit 300

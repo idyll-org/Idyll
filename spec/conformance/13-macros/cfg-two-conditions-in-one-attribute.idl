@@ -1,0 +1,7 @@
+-- spec: §13.2.3 M-Cfg-Arity
+-- expect: reject parse
+@cfg(all(), all())
+x : Int
+x = 1
+
+x

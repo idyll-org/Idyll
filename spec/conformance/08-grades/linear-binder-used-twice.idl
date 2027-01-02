@@ -1,0 +1,6 @@
+-- spec: §8.5.2 G-Lam
+-- expect: reject grade
+f : (x : [1] Int) -> Int
+f x = x + x
+
+f 1

@@ -1,0 +1,6 @@
+-- spec: §13.5.4
+-- expect: reject macro
+macro flat where
+  ($($x:tt)*) => $x
+
+flat!(1 2)

@@ -1,0 +1,13 @@
+-- spec: §5.9.2
+-- expect: reject rename
+module A where
+  x : Int
+  x = 1
+
+  @pub
+  y : Int
+  y = 2
+
+use A (x)
+
+x

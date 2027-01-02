@@ -58,6 +58,8 @@ use Std.Bool (not)
 use Std.String as S
 use Literal as L
 use Certain (certain)
+use Nats (recognised, counted)
+use Counting (Fast)
 
 -- ---------------------------------------------------------------------------
 -- What the lowering keeps
@@ -167,7 +169,10 @@ record Learned = {
   lnWants : Ref (Map String (Map Int Bool)),
   lnKnown : Ref (Map Int Known),
   lnCopies : Ref (Map String Int),
-  lnAgain : Ref Bool
+  lnAgain : Ref Bool,
+  -- (not learned, but the same each time: the recursive definitions on
+  -- natural numbers that need not count, `Nats.recognised`)
+  lnFast : Map Int (Int, Fast)
 }
 
 -- What a `def` made of part of another is given of it.
@@ -2700,13 +2705,26 @@ application l env c k0 =
         (Producer.Float (x |> L.floatValue |> floatToFloat32 |> float32ToFloat |> floatShow) :: Nil)
         (k :: Nil)
     _ ->
-      (case appliedTo c of
-        (head, args0) ->
-          -- (a lambda read back from a value, its binders' types from where
-          -- it is passed)
-          let args = Y.annotateArgs l.lwTy env.eScope head args0
-              wk = walkOf l env head args
-          in applicationWalked l env c head args wk k0)
+      -- a literal at a type of natural numbers, the number it is (see
+      -- `Nats`)
+      (case Y.countedLiteral l.lwTy env.eScope c of
+        Just n ->
+          let x = name l "n"
+          in Prim
+            "toBig"
+            (Producer.Int n :: Nil)
+            (MuTilde (bnd x Ptr) (Statement.Cut (Var x) k0) :: Nil)
+        Nothing -> appliedApplication l env c k0)
+
+appliedApplication : Lw -> Env -> Core -> Consumer -> Statement ! Checks
+appliedApplication l env c k0 =
+  case appliedTo c of
+    (head, args0) ->
+      -- (a lambda read back from a value, its binders' types from where it
+      -- is passed)
+      let args = Y.annotateArgs l.lwTy env.eScope head args0
+          wk = walkOf l env head args
+      in applicationWalked l env c head args wk k0
 
 -- The number bits `bits` of the sized integer type `b` stand for, as an
 -- `Int` holds it (`Width::value`, as `i64`).
@@ -6294,6 +6312,12 @@ showAnswer l s t k =
         Nothing -> Nothing
         Just r -> Just (r, MuTilde (bnd v r) body))
 
+-- The entry's statement when what computes its value computes the text
+-- to show (the checker's `ckAnswerDebug`): that text, handed to `k` as it
+-- is.
+answerText : Lw -> Consumer -> (Rep, Consumer) ! Checks
+answerText l k = let v = name l "answer" in (Str, MuTilde (bnd v Str) (Statement.Cut (Var v) k))
+
 -- A representation for a closed type.
 flatRep : Lw -> Scope -> Value -> Maybe Rep ! Checks
 flatRep l s t =
@@ -6397,25 +6421,30 @@ showValue l s t x k atom =
       (case arrayShow l s t elem of
         Just sym -> Just (Call sym (x :: Nil) (k :: Nil))
         Nothing -> Nothing)
-    Data key0 cs ->
-      let key = shownAs l s key0 t
-      in (case dataShow l s key cs of
-        Nothing -> Nothing
-        Just defs ->
-          let which =
-                (case (atom, defs.sdAtom) of
-                  (True, Just a) ->
-                    -- made the first time a field needs it
-                    if memberS key (getRef l.lwAtoms)
-                      then Just a
-                      else let _ = insertS l.lwAtoms key
-                           in (case atomDef l s defs a cs of
-                             Just u -> Just a
-                             Nothing -> Nothing)
-                  _ -> Just defs.sdShow)
-          in (case which of
-            Just w -> Just (Call w (x :: Nil) (k :: Nil))
-            Nothing -> Nothing))
+    Data key0 cs -- a natural number, as the number it counts
+      | counts l cs ->
+        (case natShow l s (shownAs l s key0 t) cs of
+          Just sym -> Just (Call sym (x :: Nil) (k :: Nil))
+          Nothing -> Nothing)
+      | otherwise ->
+        let key = shownAs l s key0 t
+        in (case dataShow l s key cs of
+          Nothing -> Nothing
+          Just defs ->
+            let which =
+                  (case (atom, defs.sdAtom) of
+                    (True, Just a) ->
+                      -- made the first time a field needs it
+                      if memberS key (getRef l.lwAtoms)
+                        then Just a
+                        else let _ = insertS l.lwAtoms key
+                             in (case atomDef l s defs a cs of
+                               Just u -> Just a
+                               Nothing -> Nothing)
+                    _ -> Just defs.sdShow)
+            in (case which of
+              Just w -> Just (Call w (x :: Nil) (k :: Nil))
+              Nothing -> Nothing))
     Hidden -> Nothing
 
 -- Several values shown in turn, then `done` with their strings.
@@ -6458,6 +6487,43 @@ indexOfList x (y :: rest) i
   | intsEq x y = Just i
   | otherwise = indexOfList x rest (i + 1)
 
+-- Whether these are a type of natural numbers' zero and successor
+-- (`ciNat`), whose values are shown as numbers.
+counts : Lw -> List ShownCtor -> Bool ! Checks
+counts l (z :: n :: Nil) = countsBy l z and countsBy l n
+counts l cs = False
+
+countsBy : Lw -> ShownCtor -> Bool ! Checks
+countsBy l c =
+  case M.lookup c.scUnique (ctors l) of
+    Just i -> i.ciNat
+    Nothing -> False
+
+-- `55`, and not fifty-five `S`s round a `Z`: a natural number is held as
+-- the number it counts (see `Nats`), which the runtime writes as it writes
+-- any number, however large.
+natShow : Lw -> Scope -> String -> List ShownCtor -> Maybe Symbol ! Checks
+natShow l s key cs =
+  case M.lookup key (getRef l.lwShows) of
+    Just known -> (case known of { Just d -> Just d.sdShow; Nothing -> Nothing })
+    Nothing ->
+      let showS = named l.lwPackage "show" key
+          defs = ShowDefs { sdShow = showS, sdAtom = Nothing, sdItems = Nothing }
+          _ = setRef l.lwShows (M.insert key (Just defs) (getRef l.lwShows))
+          _ = natDatas l cs
+          x = name l "x"
+          k = name l "k"
+          _ = pushShow l showS x k (Prim "display" (Var x :: Nil) (Consumer.Var k :: Nil))
+      in Just showS
+
+natDatas : Lw -> List ShownCtor -> () ! Checks
+natDatas l Nil = ()
+natDatas l (c :: rest) =
+  let _ =
+        (case M.lookup c.scUnique (ctors l) of {
+          Just i -> setRef l.lwDatas (M.insert i.ciData True (getRef l.lwDatas)); Nothing -> () })
+  in natDatas l rest
+
 isPair : ShownCtor -> Bool
 isPair c = c.scName == "Pair" and V.lengthL c.scFields == 2
 
@@ -6481,12 +6547,15 @@ dataShow l s key cs =
         then Nothing
         else let tuple =
                    (case cs of { c :: Nil -> isPair c and isPrelude l c.scUnique; _ -> False })
-                 compound = (if tuple then False else anyFields cs)
+                 list = isList cs
+                 compound = (if tuple or list then False else anyFields cs)
                  defs =
                    ShowDefs {
                      sdShow = named l.lwPackage "show" key,
                      sdAtom = (if compound then Just (named l.lwPackage "atom" key) else Nothing),
-                     sdItems = (if tuple then Just (named l.lwPackage "items" key) else Nothing)
+                     sdItems = (if tuple or list
+                       then Just (named l.lwPackage "items" key)
+                       else Nothing)
                    }
                  -- known before its body is made: a type may contain itself
                  _ = setRef l.lwShows (M.insert key (Just defs) (getRef l.lwShows))
@@ -6517,21 +6586,103 @@ anyFields : List ShownCtor -> Bool
 anyFields Nil = False
 anyFields (c :: rest) = (case c.scFields of { Nil -> False; _ -> True }) or anyFields rest
 
--- `Just (Ok 3)`, `x :: xs`: a case on the constructor.
+-- Whether a type's constructors are a list's, `Nil` and `::`, whose values
+-- are shown as a list literal is written, `#[1, 2]`.
+isList : List ShownCtor -> Bool
+isList (nil :: cons :: Nil) =
+  nil.scName == "Nil" and V.lengthL nil.scFields == 0 and cons.scName == "::" and V.lengthL cons.scFields == 2
+isList cs = False
+
+-- `Just (Ok 3)`: a case on the constructor, each field shown as an
+-- argument is. A list is shown as its literal is, `#[1, 2]` (see
+-- `listDefs`).
 dataDefs : Lw -> Scope -> ShowDefs -> List ShownCtor -> Maybe () ! Checks
 dataDefs l s defs cs =
+  case defs.sdItems of
+    Just items -> listDefs l s defs.sdShow items cs
+    Nothing -> caseDef l s defs.sdShow cs (dataArm l s)
+
+-- A constructor's value: its name, then each field as an argument is.
+dataArm : Lw -> Scope -> ShownCtor -> List Producer -> Consumer -> Maybe Statement ! Checks
+dataArm l s c vars kv =
+  case c.scFields of
+    Nil -> Just (Statement.Cut (Producer.Str c.scName) kv)
+    tys ->
+      showAll l s (zipFields tys vars) Nil (\(ss : List Producer) ->
+        concat (Producer.Str c.scName :: spaced ss) kv)
+
+-- `#[1, 2]`, `#[]`: a list as its literal is written. `items` writes what
+-- is between the brackets, `1, 2`, a cons cell at a time: the head, then
+-- the rest's items after a comma, if there are any.
+listDefs : Lw -> Scope -> Symbol -> Symbol -> List ShownCtor -> Maybe () ! Checks
+listDefs l s showS items cs =
+  case caseDef l s items cs (listArm l s items) of
+    Nothing -> Nothing
+    Just u ->
+      let x = name l "x"
+          k = name l "k"
+          t = name l "s"
+          wrap = concat (text "#[" :: Var t :: text "]" :: Nil) (Consumer.Var k)
+          _ = pushShow l showS x k (Call items (Var x :: Nil) (strBinder t wrap :: Nil))
+      in Just ()
+
+-- A cons cell's items, or none for `Nil`.
+listArm
+   : Lw
+  -> Scope
+  -> Symbol
+  -> ShownCtor
+  -> List Producer
+  -> Consumer
+  -> Maybe Statement ! Checks
+listArm l s items c vars kv =
+  case c.scFields of
+    ShownField.Value head :: _ :: Nil ->
+      let sh = name l "s"
+          st = name l "s"
+          n = name l "n"
+          joined = concat (Var sh :: text ", " :: Var st :: Nil) kv
+          last = Statement.Cut (Var sh) kv
+          which = testEq l (Var n) (Producer.Int 0) joined last
+          rest =
+            Call
+              items
+              (nthOr vars 1 :: Nil)
+              (strBinder st (primThen "stringByteLength" (Var st :: Nil) n I64 which) :: Nil)
+      in showValue l s head (nthOr vars 0) (strBinder sh rest) False
+    _ :: _ :: Nil -> Nothing
+    _ -> Just (Statement.Cut (text "") kv)
+
+-- A `def` of one value, `x`, and a continuation, `k`: a case on its
+-- constructor, each arm's body what `arm` makes of the constructor, what
+-- stands for each of its fields, and `k`.
+caseDef
+   : Lw
+  -> Scope
+  -> Symbol
+  -> List ShownCtor
+  -> (ShownCtor -> List Producer -> Consumer -> Maybe Statement ! Checks)
+  -> Maybe () ! Checks
+caseDef l s sym cs arm =
   let x = name l "x"
       k = name l "k"
-  in case dataArms l s cs k Nil of
+  in case dataArms l s cs k arm Nil of
     Nothing -> Nothing
     Just arms ->
       let body = Statement.Cut (Var x) (Case arms)
-          _ = pushShow l defs.sdShow x k body
+          _ = pushShow l sym x k body
       in Just ()
 
-dataArms : Lw -> Scope -> List ShownCtor -> String -> List Arm -> Maybe (List Arm) ! Checks
-dataArms l s Nil k acc = Just acc
-dataArms l s (c :: rest) k acc =
+dataArms
+   : Lw
+  -> Scope
+  -> List ShownCtor
+  -> String
+  -> (ShownCtor -> List Producer -> Consumer -> Maybe Statement ! Checks)
+  -> List Arm
+  -> Maybe (List Arm) ! Checks
+dataArms l s Nil k arm acc = Just acc
+dataArms l s (c :: rest) k arm acc =
   let _ =
         (case M.lookup c.scUnique (ctors l) of {
           Just i -> setRef l.lwDatas (M.insert i.ciData True (getRef l.lwDatas)); Nothing -> () })
@@ -6541,19 +6692,7 @@ dataArms l s (c :: rest) k acc =
       (case shownFields l s c of
         Nothing -> Nothing
         Just (fields, vars) ->
-          let kv = Consumer.Var k
-              bodyM =
-                (case (c.scName, c.scFields) of
-                  (nm, Nil) -> Just (Statement.Cut (Producer.Str nm) kv)
-                  -- `x :: xs`, written as it is read
-                  ("::", head :: tail :: Nil) ->
-                    showAll l s ((head, nthOr vars 0, True) :: (tail, nthOr vars 1, False) :: Nil) Nil (\(ss
-                       : List Producer) ->
-                      concat (nthOr ss 0 :: Producer.Str " :: " :: nthOr ss 1 :: Nil) kv)
-                  (nm, tys) ->
-                    showAll l s (zipFields tys vars) Nil (\(ss : List Producer) ->
-                      concat (Producer.Str nm :: spaced ss) kv))
-          in (case bodyM of
+          (case arm c vars (Consumer.Var k) of
             Nothing -> Nothing
             Just body0 ->
               -- (a word of a type that depends on another field comes in a box)
@@ -6570,7 +6709,7 @@ dataArms l s (c :: rest) k acc =
                     }
               in (case heldFields l nowhere fields body0 Nil of
                 (body, heldBs) ->
-                  dataArms l s rest k (V.snoc acc (K.Arm {
+                  dataArms l s rest k arm (V.snoc acc (K.Arm {
                     armCtor = Just sym,
                     armFields = heldBs,
                     armBody = body
@@ -7414,7 +7553,10 @@ loweredMarked ck0 mark =
                       lnWants = newRef M.empty,
                       lnKnown = newRef M.empty,
                       lnCopies = newRef M.empty,
-                      lnAgain = newRef False
+                      lnAgain = newRef False,
+                      -- the recursive definitions on natural numbers that
+                      -- need not count
+                      lnFast = recognised ck live
                     }
               in roundsFrom ck ty learned program live mark 0))
 
@@ -7596,7 +7738,10 @@ entryOf l env c program mark =
                           (bnd s Str)
                           (Prim concatName (primArgs concatName (Producer.Str m :: Var s :: Nil)) (Consumer.Var k :: Nil))
                       Nothing -> Consumer.Var k)
-              in showAnswer l env.eScope tv kAnswer
+              in (if l.lwCk.ckAnswerDebug
+                -- already the text its `Debug` instance writes
+                then Just (answerText l kAnswer)
+                else showAnswer l env.eScope tv kAnswer)
           Nothing -> Nothing)
       answer = (case shown of { Just x -> True; Nothing -> False })
       kEntry = (case shown of { Just (r, sk) -> sk; Nothing -> Consumer.Var k })
@@ -7642,7 +7787,10 @@ entryOf l env c program mark =
           dfRow = Nothing,
           dfBody = body
         })
-      p = declarations l entry answer
+      p0 = declarations l entry answer
+      -- a natural number is held as the number it is (see `Nats`)
+      p =
+        counted p0 (natCtors l False) (natCtors l True) (fastBySymbol l (M.toList l.lwLearned.lnFast) M.empty) (getRef l.lwFresh)
   in case getRef l.lwUnsup of
     Just why -> Text ("(unsupported " ++ why ++ ")")
     Nothing ->
@@ -7656,6 +7804,31 @@ entryOf l env c program mark =
             wrongs ->
               Text ("(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's"))
         es -> Text ("(not lowered)\n" ++ S.join "\n" es))
+
+-- The constructors of the types of natural numbers: their successors, or
+-- their zeros.
+natCtors : Lw -> Bool -> List Symbol ! Checks
+natCtors l succ = natCtorsOf l succ (M.toList (ctors l))
+
+natCtorsOf : Lw -> Bool -> List (Int, CtorInfo) -> List Symbol ! Checks
+natCtorsOf l succ Nil = Nil
+natCtorsOf l succ ((u, c) :: rest)
+  | c.ciNat and (c.ciFields == 1) == succ =
+    case symbol l u of
+      Just s -> s :: natCtorsOf l succ rest
+      Nothing -> natCtorsOf l succ rest
+  | otherwise = natCtorsOf l succ rest
+
+fastBySymbol
+   : Lw
+  -> List (Int, (Int, Fast))
+  -> Map String (Int, Fast)
+  -> Map String (Int, Fast) ! Checks
+fastBySymbol l Nil acc = acc
+fastBySymbol l ((u, f) :: rest) acc =
+  case symbol l u of
+    Just s -> fastBySymbol l rest (M.insert (symbolText s) f acc)
+    Nothing -> fastBySymbol l rest acc
 
 -- What a program run marked writes on standard output just before it
 -- exits of its own accord (`EXIT_MARK`).

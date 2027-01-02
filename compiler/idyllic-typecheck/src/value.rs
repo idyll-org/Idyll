@@ -260,6 +260,12 @@ pub enum Value {
     Lam(String, Closure),
     /// The graded modality `a [r]`: grade, then type.
     BoxTy(Rc<Value>, VTy),
+    /// A function that may be called at most once, because it holds what
+    /// may be used at most once: a value of a linear type, a continuation
+    /// resumed at most once, or a function graded so (`linear.rs`). Never
+    /// written; inferred for a lambda, a partial application or a
+    /// `handle`, and itself linear.
+    Once(VTy),
     /// A promoted value `[v]`.
     BoxIntro(Rc<Value>),
     /// Stuck on an *unsolved* metavariable.  Becomes reducible the moment
@@ -647,6 +653,7 @@ pub fn atom_key(v: &Value) -> String {
         Value::Error => "!".into(),
         Value::BoxIntro(e) => format!("[{}]", atom_key(e)),
         Value::BoxTy(g, a) => format!("{} [{}]", atom_key(a), atom_key(g)),
+        Value::Once(a) => format!("once({})", atom_key(a)),
         Value::GradeRange(lo, hi) => format!("({}..{})", atom_key(lo), atom_key(hi)),
         Value::Grade(p) => {
             let terms: Vec<String> = p.terms.iter().map(|(k, (_, g))| format!("{g}*{}", k.join("*"))).collect();

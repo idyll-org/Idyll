@@ -1,0 +1,8 @@
+-- spec: §13.6.1
+-- expect: reject macro
+use Std.Macro (TokenTree, Expand)
+
+mine : List TokenTree -> List TokenTree ! Expand
+mine ts = ts
+
+mine!(1)

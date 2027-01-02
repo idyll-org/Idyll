@@ -96,6 +96,94 @@ pub fn notebooks_dir() -> Option<PathBuf> {
     }
 }
 
+/// The user's `config.toml`, in [`config_dir`].
+pub fn config_file() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("config.toml"))
+}
+
+/// A top-level `key = "value"` of the user's `config.toml`, if it is set.
+pub fn config_setting(key: &str) -> Option<String> {
+    config_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| setting(&t, key))
+}
+
+/// What a new `config.toml` says: each setting there is, explained.
+const NEW_CONFIG: &str = "# Idyll's settings: each is `name = \"value\"`, above any [table].
+
+# The keys the notebook's editor uses: \"vim\" (the default) or \"helix\".
+# The line REPL (`idyll repl`) uses vim's keys too, or with \"helix\" its own.
+keys = \"vim\"
+
+# Where new notebooks go (otherwise Idyll in the documents folder).
+# notebooks = \"~/Idyll\"
+";
+
+/// The lines a `config.toml` with no `keys` setting gets at its top.
+const KEYS_SETTING: &str = "# The keys the notebook's editor uses: \"vim\" (the default) or \"helix\".
+# The line REPL (`idyll repl`) uses vim's keys too, or with \"helix\" its own.
+keys = \"vim\"
+
+";
+
+/// The user's `config.toml`, for them to edit (`:config` in a notebook):
+/// made, saying what each setting is, if it is not there, and with a
+/// `keys` line put at its top if it has none.
+pub fn config_to_edit() -> Result<PathBuf, String> {
+    let file = config_file().ok_or("there is no config folder: neither HOME nor APPDATA is set")?;
+    ready_to_edit(&file)?;
+    Ok(file)
+}
+
+/// `file`, a `config.toml`, made or given its `keys` line as
+/// [`config_to_edit`] says.
+fn ready_to_edit(file: &Path) -> Result<(), String> {
+    let shown = file.display();
+    match std::fs::read_to_string(file) {
+        Ok(text) if setting(&text, "keys").is_some() => {}
+        Ok(text) => std::fs::write(file, format!("{KEYS_SETTING}{text}")).map_err(|e| format!("could not write {shown}: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            ensure(file.parent().expect("a file in a folder")).map_err(|e| format!("could not make the folder for {shown}: {e}"))?;
+            std::fs::write(file, NEW_CONFIG).map_err(|e| format!("could not write {shown}: {e}"))?;
+        }
+        Err(e) => return Err(format!("could not read {shown}: {e}")),
+    }
+    Ok(())
+}
+
+/// A file watched for changes by when it last changed and how long it is,
+/// as the notebook watches its own file: `config.toml`, whose settings
+/// apply as soon as it is saved, from the notebook or from anywhere else.
+pub struct Watch {
+    path: Option<PathBuf>,
+    seen: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Watch {
+    /// A watch on the user's `config.toml`.
+    pub fn config() -> Watch {
+        Watch::at(config_file())
+    }
+
+    /// A watch on `path`, as it is now.
+    pub fn at(path: Option<PathBuf>) -> Watch {
+        let seen = path.as_deref().and_then(Watch::stamp);
+        Watch { path, seen }
+    }
+
+    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Whether the file changed (or was made, or went) since it was last
+    /// looked at.
+    pub fn changed(&mut self) -> bool {
+        let now = self.path.as_deref().and_then(Watch::stamp);
+        let changed = now != self.seen;
+        self.seen = now;
+        changed
+    }
+}
+
 /// A top-level `key = "value"` of a TOML file, before its first table.
 fn setting(toml: &str, key: &str) -> Option<String> {
     for line in toml.lines() {
@@ -136,6 +224,41 @@ fn home() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watch_sees_a_file_change_come_and_go() {
+        let dir = std::env::temp_dir().join(format!("IdyllWatch{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        let file = dir.join("config.toml");
+        let mut watch = Watch::at(Some(file.clone()));
+        assert!(!watch.changed(), "nothing there, nothing changed");
+        std::fs::write(&file, "keys = \"vim\"\n").expect("write");
+        assert!(watch.changed(), "made");
+        assert!(!watch.changed(), "once");
+        std::fs::write(&file, "keys = \"helix\"\n").expect("write");
+        assert!(watch.changed(), "saved again");
+        std::fs::remove_file(&file).expect("gone");
+        assert!(watch.changed(), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_config_to_edit_is_made_or_given_a_keys_line_and_otherwise_left_alone() {
+        let dir = std::env::temp_dir().join(format!("IdyllConfig{}", std::process::id()));
+        let file = dir.join("idyll").join("config.toml");
+        ready_to_edit(&file).expect("made");
+        let made = std::fs::read_to_string(&file).expect("there");
+        assert_eq!(setting(&made, "keys").as_deref(), Some("vim"), "{made}");
+        std::fs::write(&file, "notebooks = \"~/n\"\n").expect("write");
+        ready_to_edit(&file).expect("keys added");
+        let added = std::fs::read_to_string(&file).expect("there");
+        assert_eq!(setting(&added, "keys").as_deref(), Some("vim"), "{added}");
+        assert_eq!(setting(&added, "notebooks").as_deref(), Some("~/n"), "what was there stays: {added}");
+        std::fs::write(&file, "keys = \"helix\"\n").expect("write");
+        ready_to_edit(&file).expect("left");
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), "keys = \"helix\"\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_setting_is_read_before_the_first_table() {

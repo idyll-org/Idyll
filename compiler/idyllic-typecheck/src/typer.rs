@@ -178,6 +178,9 @@ pub enum ShownField {
 }
 
 /// A program's types after checking: see the module docs.
+/// The largest literal [`Typer::counted_literal`] works out.
+pub const COUNTED_LITERAL: i64 = 1 << 10;
+
 pub struct Typer {
     chk: Checker,
     /// what each [`Rep::Of`] is of: the family, by its variable's level,
@@ -362,6 +365,30 @@ impl Typer {
         self.ty(s, c)
     }
 
+    /// A number literal at a type of natural numbers (see `CtorInfo::nat`),
+    /// `fromInt 5` as the literal `5` elaborates there, as the number it
+    /// computes to, where checking can tell: its instance's `fromInt` is
+    /// worked out as checking works out a term in a type, which unfolds only
+    /// what is seen to end. So it is what the program would compute, once,
+    /// when compiled. Only a literal up to [`COUNTED_LITERAL`], which takes
+    /// checking few steps to count out; a larger one is left to run.
+    pub fn counted_literal(&mut self, s: &Scope, c: &Rc<Core>) -> Option<u128> {
+        let Core::App(_, arg) = &**c else { return None };
+        let Core::Lit(idyllic_ast::Lit::Int(k)) = &**arg else { return None };
+        if !(0..=COUNTED_LITERAL).contains(k) {
+            return None;
+        }
+        let ty = self.ty(s, c)?;
+        let Value::Opaque(data, _, sp) = &*self.chk.force(ty) else { return None };
+        if !sp.is_empty() || self.chk.nat_zero_succ(*data).is_none() {
+            return None;
+        }
+        match &*self.chk.force(self.chk.eval(&s.ctx.env, c)) {
+            Value::Nat(n) if n.data == *data && n.atoms.is_empty() => Some(n.constant),
+            _ => None,
+        }
+    }
+
     /// How a value of a term in `s` is represented: [`Rep::Any`] if its
     /// type cannot be worked out.
     pub fn rep_of(&mut self, s: &Scope, c: &Rc<Core>) -> Rep {
@@ -513,6 +540,8 @@ impl Typer {
     fn known(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
         let v = self.chk.force(self.chk.split_comp(ty.clone()).0);
         match &*v {
+            // (at run time a function to be called once is the function)
+            Value::Once(f) => self.known(s, f),
             Value::Pi { .. } | Value::BoxTy(..) | Value::LitTy(_) | Value::Type(_) => v,
             _ if s.matched.is_empty() => v,
             _ => self.chk.force(self.matched_in(s, &v)),
@@ -584,7 +613,7 @@ impl Typer {
             Value::LitTy(Builtin::Float32) => Rep::F32,
             Value::LitTy(b) if b.width().is_some() => Rep::Word(b.width().expect("guarded")),
             Value::LitTy(_) | Value::Type(_) | Value::Row(_) => Rep::Erased,
-            Value::Pi { .. } | Value::BoxTy(..) => Rep::Ptr,
+            Value::Pi { .. } | Value::BoxTy(..) | Value::Once(_) => Rep::Ptr,
             Value::Comp(a, _) => self.rep_as(s, a),
             Value::Opaque(ANY | HEAP, _, _) => Rep::Any,
             // a data type is on the heap; an effect is no value at all
@@ -2342,7 +2371,7 @@ impl Typer {
             },
             Core::Type(n) => return erased(Rc::new(Value::Type(n + 1))),
             Core::LitTy(Builtin::Div) => return erased(Rc::new(Value::LitTy(Builtin::Effect))),
-            Core::LitTy(_) | Core::Pi { .. } | Core::BoxTy(..) | Core::Comp(..) => Rc::new(Value::Type(0)),
+            Core::LitTy(_) | Core::Pi { .. } | Core::BoxTy(..) | Core::Once(_) | Core::Comp(..) => Rc::new(Value::Type(0)),
             Core::GradeLit(_) | Core::GradeAdd(..) | Core::GradeMul(..) | Core::GradeRange(..) => {
                 Rc::new(Value::LitTy(Builtin::Grade))
             }

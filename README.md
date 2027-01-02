@@ -41,8 +41,6 @@ Effects are tracked in types as rows and handled by handlers. The syntax
 looks like Haskell, or like Agda wherever something is dependent:
 
 ```idris
-use Std.Num.Nat (Nat)
-
 data Vec : Nat -> Type -> Type where
   Nil : Vec 0 a
   Cons : a -> Vec n a -> Vec (n + 1) a
@@ -141,26 +139,13 @@ and the [roadmap](ROADMAP.md) what is still to come, phase by phase.
 
 ### Known gaps
 
-**A linear value can be copied by a closure that captures it.** A linear
-value, such as a mutable array, may be used at most once, and the checker
-holds a variable to that. But a function given only some of its arguments
-can capture one, and may itself be called any number of times, each call
-giving the same array again:
-
-```idris
-use Std.Collections.Mut.Array as M
-
-hold : M.Array Int -> () -> M.Array Int
-hold m u = m
-
-let get = hold (M.new 2 0)
-in (M.freeze (M.write (get ()) 0 1), M.freeze (get ()))
-```
-
-The checker should refuse this and doesn't. It comes to
-`(#[1; 0], #[1; 0])`: the second array has what was written to the first.
-Until it is refused, call a function that holds a linear value once, and not
-after an operation that a handler resumes twice.
+**A linear value can be used again when a handler resumes twice.** A
+linear value, such as a mutable array, may be used at most once, and a
+function that holds one may be called at most once. But a `handle` can still
+use an array from outside it, in its body or its `return` clause, after an
+`@many` operation that one of its own clauses resumes twice, and each run of
+the rest then has the same array. Until that is refused, use an array from
+outside a `handle` only where none of its clauses resumes more than once.
 
 ## The repository
 

@@ -127,6 +127,21 @@ impl Start {
         }
     }
 
+    /// New notebooks to go to `folder` (`config.toml` changed), with
+    /// `recent` and what is in it listed in place of what was: whether
+    /// anything changed. The course's contents have no folder.
+    pub fn refolder(&mut self, folder: Option<PathBuf>, recent: Vec<PathBuf>) -> bool {
+        if self.contents || folder == self.folder {
+            return false;
+        }
+        let fresh = Start::new(folder, recent);
+        self.folder = fresh.folder;
+        self.items = fresh.items;
+        self.selected = self.selected.min(self.items.len() - 1);
+        self.top = 0;
+        true
+    }
+
     /// The course's contents: each lesson, by part, the first not done
     /// chosen.
     pub fn contents(done: Vec<String>) -> Start {
@@ -654,6 +669,22 @@ fn cut_path(path: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_notebooks_folder_lists_what_is_in_it() {
+        let dir = std::env::temp_dir().join(format!("IdyllRefolder{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("made");
+        std::fs::write(dir.join("Moved.lidl"), "# Moved\n").expect("write");
+        let mut s = Start::new(None, Vec::new());
+        assert!(!s.items.iter().any(|i| matches!(i, Item::Open(_))));
+        assert!(s.refolder(Some(dir.clone()), Vec::new()), "a folder named");
+        assert_eq!(s.folder.as_deref(), Some(dir.as_path()));
+        assert!(s.items.iter().any(|i| matches!(i, Item::Open(p) if p.ends_with("Moved.lidl"))));
+        assert!(!s.refolder(Some(dir.clone()), Vec::new()), "the same folder is nothing new");
+        let mut contents = Start::contents(Vec::new());
+        assert!(!contents.refolder(Some(dir.clone()), Vec::new()), "the course's contents have no folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 

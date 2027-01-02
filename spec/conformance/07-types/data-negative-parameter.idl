@@ -1,0 +1,5 @@
+-- spec: §6.9.3 T-Pos-Nested, §6.9.5
+-- expect: reject type
+data Neg a = Neg (a -> Int)
+
+data Bad = Bad (Neg Bad)

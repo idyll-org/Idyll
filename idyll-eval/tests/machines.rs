@@ -43,6 +43,10 @@ mod corpora;
 #[allow(dead_code)]
 mod tutorial_examples;
 
+#[path = "../../compiler/idyllic/tests/support/conformance.rs"]
+#[allow(dead_code)]
+mod conformance;
+
 /// The programs the AxCut machine is known to disagree on, each named by a
 /// line of its source (a name by its place in a corpus or the tutorial moves
 /// when another program is added before it) and with why. An entry whose
@@ -68,6 +72,11 @@ const MACHINE_KNOWN_FAILURES: &[(&str, Known)] = &[
     ("-- erased-any", ERASED_AS_TYPED),
     ("-- constructor-of-fn", ERASED_AS_TYPED),
     ("-- given-fn-partial-call", ERASED_AS_TYPED),
+    // (spec/conformance/14-cut/an-erased-argument-is-not-computed.idl)
+    ("(\\(n : [0] Int) -> 5) (1 / 0)", ERASED_AS_TYPED),
+    // (spec/conformance/11-elaboration/auto-proof-search.idl: the erased
+    // `auto` proof, given as `()` where the proof's data is declared)
+    ("minus (S m) (S n) @{LTE.Succ p} = minus m n @{p}", ERASED_AS_TYPED),
     ("-- given-fn-iterated", ERASED_AS_TYPED),
     ("-- erased-in-closure", ERASED_AS_TYPED),
     ("-- vd", UNIT_AS_ANY),
@@ -318,10 +327,51 @@ fn every_tutorial_session() {
     hold(&sources, tallies, (175, 130));
 }
 
+/// Each conformance program of the specification (`spec/conformance/`) that
+/// runs, compiled as `idyll run` compiles a file: a package of one module,
+/// with Std. What its Cut is lowered to is what Glade and Silo compile
+/// (spec §17.8), so this holds the lowering to Cut's meaning (Requirement
+/// 17.8.2) on the programs the specification is written with. A program
+/// whose header names a divergence of the Rust compiler's is left out: it is
+/// an expected failure of `compiler/idyllic/tests/spec_conformance.rs`, and
+/// its entry says what is wrong.
+#[test]
+fn the_specifications_conformance_programs() {
+    use idyllic::pipeline::PackageSource;
+    let programs: Vec<conformance::Program> = runnable_conformance_programs();
+    let sources: Vec<String> = programs.iter().map(|p| p.source.clone()).collect();
+    let tallies = corpora::each(programs, |p: &conformance::Program| {
+        let mut tally = Tally::default();
+        let package = PackageSource::single("Main", &p.path.to_string_lossy(), &p.source);
+        check(&p.name, &p.source, &pipeline::compile_package(&package, &OPTIONS), &mut tally);
+        tally
+    });
+    hold(&sources, tallies, (250, 100));
+}
+
+/// The conformance programs that run, but those that name a divergence of
+/// the Rust compiler's.
+fn runnable_conformance_programs() -> Vec<conformance::Program> {
+    conformance::programs()
+        .into_iter()
+        .filter(|p| matches!(&p.header, Ok(h) if h.divergences.is_empty() || h.boot_only))
+        .filter(|p| {
+            matches!(
+                p.header,
+                Ok(conformance::Header {
+                    expect: conformance::Expect::Value(_) | conformance::Expect::Output(_) | conformance::Expect::Stop(_) | conformance::Expect::Exit(..),
+                    ..
+                })
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn every_known_failure_is_a_program_there_is() {
     let corpora = ["handwritten", "tutorial", "families", "idioms"].into_iter().flat_map(corpora::corpus);
-    let programs: Vec<Program> = corpora.chain(corpora::sessions().into_iter().flatten()).collect();
+    let conformance = runnable_conformance_programs().into_iter().map(|p| Program { name: p.name, source: p.source });
+    let programs: Vec<Program> = corpora.chain(corpora::sessions().into_iter().flatten()).chain(conformance).collect();
     let gone: Vec<&str> =
         MACHINE_KNOWN_FAILURES.iter().map(|(line, _)| *line).filter(|line| !programs.iter().any(|p| has_line(&p.source, line))).collect();
     assert!(gone.is_empty(), "listed as known to fail, and no longer in any corpus: take them off the list\n{}", gone.join("\n"));

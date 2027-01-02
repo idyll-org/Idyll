@@ -489,8 +489,8 @@ fn state_is_a_handler_returning_a_function() {
                counter : () -> Int ! State Int\n\
                counter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\n\
                run : (s : [] Int) -> Int\n\
-               run = handle counter () with\n  return x -> \\(s : [] Int) -> x\n  \
-               get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2\n\n\
+               run s0 = ((handle counter () with\n  return x -> \\(s : [] Int) -> x\n  \
+               get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0\n\n\
                run 4\n";
     assert_eq!(value(src), "50 : Int");
 }
@@ -572,13 +572,13 @@ fn a_producer_can_go_on_for_ever_if_its_consumer_stops() {
                from : (n : [] Int) -> () ! {Yield, Div}\n\
                from n = let u = yield n in from (n + 1)\n\
                \n\
-               first : () -> ((n : [] Int) -> List Int ! Div) ! Div\n\
-               first u = handle from 0 with\n  \
+               first : () -> (start : [] Int) -> List Int ! Div\n\
+               first u start = ((handle from 0 with\n  \
                return v -> \\(n : [] Int) -> Nil\n  \
-               yield x k -> \\(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)\n\
+               yield x k -> \\(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)) : (n : [] Int) -> List Int ! Div) start\n\
                \n\
                first () 5\n";
-    assert_eq!(value(src), "0 :: 1 :: 2 :: 3 :: 4 :: Nil : List Int");
+    assert_eq!(value(src), "#[0, 1, 2, 3, 4] : List Int");
 }
 
 // ---------------------------------------------------------------------------
@@ -761,7 +761,7 @@ fn the_runtime_does_the_worlds_operations() {
     assert_eq!(value("exists \"no/such/file\"\n"), "False");
     // a test's world has no input, and no arguments
     assert_eq!(value("readLine ()\n"), "Nothing");
-    assert_eq!(value("args ()\n"), "Nil");
+    assert_eq!(value("args ()\n"), "#[]");
     assert_eq!(value("let u = setEnv \"IDYLLIC_TEST_VAR\" \"set\" in getEnv \"IDYLLIC_TEST_VAR\"\n"), "Just \"set\"");
     let t = "let a = monotonic () in let u = sleep 5 in let b = monotonic () in b - a < 5000000\n";
     assert_eq!(value(t), "False");
@@ -785,7 +785,7 @@ fn files_are_written_read_and_listed() {
     let listed = format!(
         "case readDir \"{dir}\" of\n  Ok names -> names\n  Err e -> #[e]\n"
     );
-    assert_eq!(accepts(&listed).evaluation, Some(Evaluation::Value("\"a.txt\" :: Nil".into())));
+    assert_eq!(accepts(&listed).evaluation, Some(Evaluation::Value("#[\"a.txt\"]".into())));
     let gone = format!("let r = removeDirAll \"{dir}\" in exists \"{dir}\"\n");
     assert_eq!(accepts(&gone).evaluation, Some(Evaluation::Value("False".into())));
 }
@@ -840,7 +840,7 @@ fn a_row_variable_made_inside_a_lambda_meets_one_made_outside() {
                table : (xs : List Int) -> (ys : List Int) -> List (List Int)\n\
                table xs ys = map (\\(x : Int) -> map (\\(y : Int) -> x * y) ys) xs\n\n\
                table #[1, 2] #[3, 4]";
-    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("(3 :: 4 :: Nil) :: (6 :: 8 :: Nil) :: Nil".into())));
+    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("#[#[3, 4], #[6, 8]]".into())));
     // and a resumption handed to a function polymorphic in its row: that
     // row's variable, made in the clause, is pruned of the clause's binders
     let search = "effect Search where\n  @many choose : Int -> Int -> Int\n\n\
@@ -849,7 +849,7 @@ fn a_row_variable_made_inside_a_lambda_meets_one_made_outside() {
                   all : (body : () -> a ! {Search, Div | e}) -> List a ! {Div | e}\n\
                   all body = handle body () with\n  return x -> x :: Nil\n  choose lo hi k -> each lo hi k\n\n\
                   all (\\() -> let a = choose 1 2 in let b = choose a 2 in (a, b))";
-    assert_eq!(accepts(search).evaluation, Some(Evaluation::Value("(1, 1) :: (1, 2) :: (2, 2) :: Nil".into())));
+    assert_eq!(accepts(search).evaluation, Some(Evaluation::Value("#[(1, 1), (1, 2), (2, 2)]".into())));
     // which also lets an argument's type be found from how it is used
     assert_eq!(ty("(\\f -> f 1) (\\n -> True)"), "Bool");
 }
@@ -971,7 +971,7 @@ fn matching_a_resumptions_answer_resumes_it_once() {
                told : {a : Type} -> (body : (u : ()) -> a ! {Tell | e}) -> (a, List Int) ! e\n\
                told body = handle body () with\n  return x -> (x, Nil)\n  tell n k -> case k () of\n    (x, said) -> (x, n :: said)\n\n\
                told (\\u -> let a = tell 1 in tell 2)";
-    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("((), 1 :: 2 :: Nil)".into())));
+    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("((), #[1, 2])".into())));
     // a field used twice still may be, the value matched taken as often
     assert_eq!(value("pair : () -> (Int, Int)\npair u = (2, 3)\n\ncase pair () of\n  (x, y) -> x + x + y"), "7 : Int");
     // and resuming inside a pattern whose fields are used twice is refused
@@ -998,7 +998,7 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
         &["resuming this Store handler does what its clauses may not: resuming runs the rest of the handled computation, which has the effects Div"],
     );
     // with a signature, as Std.State's `threaded` has, it is fine
-    accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
+    accepts(&format!("{store}threaded : (u : ()) -> (start : Int) -> Int ! Div\nthreaded u start = (({handler}) : (s : Int) -> Int ! Div) start\n\nthreaded () 3\n"));
 }
 
 #[test]
@@ -1036,11 +1036,11 @@ fn a_row_has_one_of_each_effect() {
 #[test]
 fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
-    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\n\
-               threadSt body = handle body () with\n  \
+    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> (start : s) -> a ! e\n\
+               threadSt body start = ((handle body () with\n  \
                  return x -> \\(st : s) -> x\n  \
                  get u k -> \\(st : s) -> k st st\n  \
-                 put new k -> \\(st : s) -> k () new\n\n\
+                 put new k -> \\(st : s) -> k () new) : (st : s) -> a ! e) start\n\n\
                runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
                runSt init body = threadSt body init\n\n";
     let answers = |e: &str| {

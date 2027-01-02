@@ -1,0 +1,18 @@
+-- spec: §9.8.3 E-Handle; §8.10.3 G-LinClosure
+-- expect: reject
+-- divergence: D-9.2 (IdyllBoot)
+effect Ask where
+  ask : () -> Int
+
+g : () -> Int ! Ask
+g u = ask () + 1
+
+h : () -> Int
+h u =
+  let r =
+        handle g () with
+          return x -> \y -> x
+          ask _ k -> \y -> k y y
+  in r 1 + r 2
+
+h ()

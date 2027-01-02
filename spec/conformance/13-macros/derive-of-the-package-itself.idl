@@ -1,0 +1,13 @@
+-- spec: §13.8.2
+-- expect: reject
+use Std.Elab (Data, Decl, Elab)
+
+@pub
+@derive_macro(Mine)
+mine : Data -> List Decl ! Elab
+mine d = Nil
+
+@derive(Mine)
+data T = A
+
+0

@@ -1,0 +1,11 @@
+-- spec: §7.5.3 Eq-Delta
+-- expect: accept
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+three : Int
+three = 3
+
+pf : IEq three 3
+pf = IRefl

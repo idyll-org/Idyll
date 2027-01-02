@@ -120,6 +120,7 @@ pub(super) fn shift(c: &Rc<Core>, by: usize, cutoff: usize) -> Rc<Core> {
         Core::BoxTy(g, a) => Core::BoxTy(s(g), s(a)),
         Core::BoxIntro(a) => Core::BoxIntro(s(a)),
         Core::Unbox(a) => Core::Unbox(s(a)),
+        Core::Once(a) => Core::Once(s(a)),
         Core::Let(x, e, body) => Core::Let(x.clone(), s(e), under(body, 1)),
         Core::GradeAdd(a, b) => Core::GradeAdd(s(a), s(b)),
         Core::GradeMul(a, b) => Core::GradeMul(s(a), s(b)),

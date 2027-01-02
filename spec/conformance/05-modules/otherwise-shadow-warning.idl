@@ -1,0 +1,8 @@
+-- spec: §5.5.8
+-- expect: value 1
+f : Bool -> Int
+f otherwise
+  | otherwise = 1
+  | True = 2
+
+f True

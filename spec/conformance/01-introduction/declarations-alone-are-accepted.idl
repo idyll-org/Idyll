@@ -1,0 +1,9 @@
+-- spec: §1.5
+-- expect: accept
+data Colour = Red | Green | Blue
+
+use Colour.*
+
+warm : Colour -> Bool
+warm Red = True
+warm _ = False

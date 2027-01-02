@@ -1,0 +1,10 @@
+-- spec: §13.5.1 §13.2.4
+-- expect: reject macro
+@cfg(all())
+macro two where
+  ($a:tt $b:tt) => $a + $b
+
+x : Int
+x = 1
+
+x

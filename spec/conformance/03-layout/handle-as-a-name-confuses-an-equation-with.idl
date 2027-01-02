@@ -1,0 +1,24 @@
+-- spec: §3.3.3 Lay-Mark-Handle [D-3.4]
+-- expect: reject parse
+-- Marking counts every `handle` the lexer read, before §3.6 decides which
+-- are names: the function `handle` on the first line makes the `with`
+-- below a handler's, and its equations are not read as a view's.
+handle : Int -> Int
+handle x = x
+
+data B = T | F
+
+use B.*
+
+isT : Int -> B
+isT _ = T
+
+f : Int -> Int
+f n = handle (g n)
+  where
+    g : Int -> Int
+    g m with isT m
+      g m | T = m
+      g m | F = 0
+
+f 3

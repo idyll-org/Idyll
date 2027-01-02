@@ -1,0 +1,9 @@
+-- spec: §17.8.3 effects (a segment cut off and put back); §17.6 AX-Invoke
+-- expect: value 11
+effect Ask where
+  ask : () -> Int
+
+sum3 : () -> Int ! Ask
+sum3 u = ask () + ask () + 1
+
+handle sum3 () with ask u k -> k 5

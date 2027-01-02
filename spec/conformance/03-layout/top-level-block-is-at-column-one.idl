@@ -1,0 +1,6 @@
+-- spec: §3.4 Lay-Init
+-- expect: reject
+-- The file's block is at column 1, not the column of its first token, so
+-- two declarations indented alike are one item.
+  x : Int
+  x = 1

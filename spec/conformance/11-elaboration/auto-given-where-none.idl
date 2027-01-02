@@ -1,0 +1,6 @@
+-- spec: §11.7.3 El-AutoApp
+-- expect: reject type
+f : Int -> Int
+f x = x
+
+f @{3} 4

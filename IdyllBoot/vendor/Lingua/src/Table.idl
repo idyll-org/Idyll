@@ -42,13 +42,14 @@ done : {v a : Type} -> (a, Buf v) -> (a, Vector v)
 done (x, t) = (x, V.fromArray (B.freeze t))
 
 -- `act`, its entries written into the buffer it is given.
-filling : {v a : Type} -> (() -> a ! {Table v | e}) -> (Buf v -> (a, Buf v) ! e) ! e
-filling body =
-  handle body () with
+filling : {v a : Type} -> (() -> a ! {Table v | e}) -> Buf v -> (a, Buf v) ! e
+filling body start =
+  ((handle body () with
     return x -> \(t : Buf v) -> (x, t)
     enter x k -> \(t : Buf v) -> k (B.len t) (B.push t x)
     entry i k -> \(t : Buf v) -> k (B.get t i) t
-    revise p k -> \(t : Buf v) -> k () (revised t p)
+    revise p k -> \(t : Buf v) -> k () (revised t p)) : Buf v -> (a, Buf v) ! e)
+    start
 
 revised : {v : Type} -> Buf v -> (Int, v) -> Buf v
 revised t (i, y)

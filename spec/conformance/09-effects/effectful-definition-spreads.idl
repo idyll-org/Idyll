@@ -1,0 +1,9 @@
+-- spec: §9.11.2
+-- expect: reject effect
+half : Int ! Abort
+half = if 1 == 1 then 2 else abort "odd"
+
+double : Int
+double = half + half
+
+0

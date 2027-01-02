@@ -1,0 +1,5 @@
+-- spec: §11.18.5 El-Main
+-- expect: output
+-- | hi
+main : () -> () ! Console
+main () = putStrLn "hi"

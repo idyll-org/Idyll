@@ -1,0 +1,7 @@
+-- spec: §2.10 L-Interp
+-- expect: value "n = 42, s = \"a\", t = 43, inner {x}" : String
+-- A hole is lexed as code: a string, braces and `:?` inside it included.
+n : Int
+n = 42
+
+"n = ${n}, s = ${"a":?}, t = ${n + 1:?}, inner ${"{x}"}"

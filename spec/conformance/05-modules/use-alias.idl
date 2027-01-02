@@ -1,0 +1,12 @@
+-- spec: §5.6.1
+-- expect: value 6
+module A where
+  x : Int
+  x = 1
+
+  z : Int
+  z = 5
+
+use A as B (z)
+
+B.x + z

@@ -1,0 +1,6 @@
+-- spec: §5.10.3, §5.8
+-- expect: value 2
+f : (x : Int) -> (x : Int) -> Int
+f a b = b
+
+f 1 2

@@ -53,6 +53,7 @@ kinds! {
     }
     types {
         Mismatch: [
+            "use Std.Collections.Mut.Array (Array)\nwrap : Array Int -> Maybe (() -> Array Int)\nwrap m = Just (\\(u : ()) -> m)",
             r#"1 + "one""#,
             r#"
 module M where
@@ -162,6 +163,11 @@ y = handle f () with
     linear {
         LinearUsage: ["use Std.Collections.Mut.Array (Array)\nf : Array Int -> (Array Int, Array Int)\nf m = (m, m)"],
         LinearBox: ["use Std.Collections.Mut.Array (Array)\nf : Array Int -> (Array Int) []\nf m = [m]"],
+        CalledOnce: [
+            "use Std.Collections.Mut.Array (Array)\nuse Std.Collections.List (map)\nf : Array Int -> List (Array Int)\nf m = map (\\(u : ()) -> m) (() :: Nil)",
+            "use Std.Collections.Mut.Array (Array)\nf : Array Int -> () -> Array Int\nf m =\n  let g = \\(u : ()) -> m\n  in g",
+            "use Std.Collections.Mut.Array (Array, new)\nhold : Array Int -> () -> Array Int\nhold m u = m\n\ntwice : (() -> Array Int) -> (Array Int, Array Int)\ntwice f = (f (), f ())\n\ntwice (hold (new 2 0))",
+        ],
         LinearAcrossMany: [
             r#"
 use Std.Collections.Mut.Array (Array)
@@ -345,6 +351,7 @@ instance T Void where
             "f : Int -> Int\nf 0 = 0\nf n = f (n - 1)",
             "f : Int -> Int\nf n = f (n + 1)",
             "f : Int -> Int -> Int\nf i n = if i < n then f (i + 2) n else i",
+            "use Std.Num.Nat (Nat)\nf : Nat -> Nat\nf i = f (i - 1)",
             r#"
 f : Int -> Int -> Int
 f n k = if n <= 0 then 0 else go k

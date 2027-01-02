@@ -1,0 +1,11 @@
+-- spec: §7.10.4
+-- expect: value 5 : Nat
+data Nat = Z | S Nat
+use Nat.*
+
+ack : Nat -> Nat -> Nat
+ack Z m = S m
+ack (S n) Z = ack n (S Z)
+ack (S n) (S m) = ack n (ack (S n) m)
+
+ack (S (S Z)) (S Z)

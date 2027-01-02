@@ -92,12 +92,12 @@ fn lists() {
     // each element of a list is used once: `map` is given a function of a
     // linear argument
     assert_eq!(value(&format!("{l}sum (map (\\(x : Int) -> x + 1) #[1, 2, 3])")), "9");
-    assert_eq!(value(&format!("{l}reverse #[1, 2, 3]")), "3 :: 2 :: 1 :: Nil");
+    assert_eq!(value(&format!("{l}reverse #[1, 2, 3]")), "#[3, 2, 1]");
     assert_eq!(value(&format!("{l}foldl (\\(acc : Int) (x : Int) -> acc - x) 10 #[1, 2, 3]")), "4");
-    assert_eq!(value(&format!("{l}filter (\\(x : [] Int) -> x % 2 == 0) (range 1 (fromInt 6))")), "2 :: 4 :: 6 :: Nil");
+    assert_eq!(value(&format!("{l}filter (\\(x : [] Int) -> x % 2 == 0) (range 1 (fromInt 6))")), "#[2, 4, 6]");
     assert_eq!(value(&format!("{l}length (take (fromInt 2) (drop (fromInt 1) #[1, 2, 3, 4]))")), "2");
-    assert_eq!(value(&format!("{l}zipWith (\\(a : Int) (b : Int) -> a * b) #[1, 2, 3] #[4, 5]")), "4 :: 10 :: Nil");
-    assert_eq!(value(&format!("{l}sortBy Std.Num.Int.compare #[3, 1, 2]")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value(&format!("{l}zipWith (\\(a : Int) (b : Int) -> a * b) #[1, 2, 3] #[4, 5]")), "#[4, 10]");
+    assert_eq!(value(&format!("{l}sortBy Std.Num.Int.compare #[3, 1, 2]")), "#[1, 2, 3]");
     assert_eq!(value(&format!("{l}maximum #[3, 9, 2]")), "Just 9");
 }
 
@@ -115,9 +115,9 @@ fn a_list_is_indexed_safely_with_a_fin() {
 fn vectors_carry_their_length() {
     let v = "use Std.Collections.Vec (Vec, head, append, zip, reverse, toList, fromList, index, splitAt)\nuse Std.Collections.Vec.Vec.*\nuse Std.Num.Nat.Nat.*\nuse Std.Num.Fin.Fin.*\nuse Std.Tuple (fst)\n\n";
     assert_eq!(value(&format!("{v}head (Cons 1 (Cons 2 Nil))")), "1");
-    assert_eq!(value(&format!("{v}toList (reverse (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))))")), "3 :: 2 :: 1 :: Nil");
+    assert_eq!(value(&format!("{v}toList (reverse (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))))")), "#[3, 2, 1]");
     assert_eq!(value(&format!("{v}index (FS (FS FZ)) (fromList #[5, 6, 7])")), "7");
-    assert_eq!(value(&format!("{v}toList (fst (splitAt (S Z) (fromList #[5, 6, 7])))")), "5 :: Nil");
+    assert_eq!(value(&format!("{v}toList (fst (splitAt (S Z) (fromList #[5, 6, 7])))")), "#[5]");
     // the head of an empty vector is not a run-time error: there is none
     assert!(!rejected(&format!("{v}head Nil")).is_empty());
     // nor is zipping two of different lengths
@@ -194,8 +194,8 @@ fn a_state_is_run_for_its_answer_or_its_end() {
 #[test]
 fn inclusive_ranges_of_arrays_and_vectors() {
     let r = "use Std.Collections.Vector as V\nuse Std.Collections.Array as A\n\n";
-    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 1 4)")), "1 :: 2 :: 3 :: 4 :: Nil");
-    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 3 2)")), "Nil");
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 1 4)")), "#[1, 2, 3, 4]");
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 3 2)")), "#[]");
     assert_eq!(value(&format!("{r}(arrayLen (A.rangeInclusive 0 0), arrayLen (A.rangeInclusive 0 (0 - 1)))")), "(1, 0)");
     // up to the largest `Int`, which nothing counts past
     assert_eq!(value(&format!("{r}arrayLen (A.rangeInclusive 9223372036854775805 9223372036854775807)")), "3");
@@ -211,10 +211,10 @@ fn union_find_joins_groups_and_keeps_the_old_ones() {
     let got = |e: &str| value(&format!("{u}{e}\n"));
     // each element alone to begin with
     assert_eq!(got("let uf = UF.make 5 () in (UF.size uf, UF.count uf, UF.same 0 1 uf, UF.sizeOf 3 uf, UF.find 4 uf)"), "(5, 5, False, 1, 4)");
-    assert_eq!(got("(UF.size (UF.empty : UnionFind Int), UF.count (UF.make 0 ()), UF.size (UF.make (0 - 2) ()), UF.groups (UF.empty : UnionFind ()))"), "(0, 0, 0, Nil)");
+    assert_eq!(got("(UF.size (UF.empty : UnionFind Int), UF.count (UF.make 0 ()), UF.size (UF.make (0 - 2) ()), UF.groups (UF.empty : UnionFind ()))"), "(0, 0, 0, #[])");
     // 0 reaches 2 through 1 and 3, but not 4
     assert_eq!(got("(UF.same 0 2 six, UF.same 0 4 six, UF.count six, UF.sizeOf 2 six, UF.find 0 six == UF.find 2 six)"), "(True, False, 3, 4, True)");
-    assert_eq!(got("UF.groups six"), "(0 :: 1 :: 2 :: 3 :: Nil) :: (4 :: Nil) :: (5 :: Nil) :: Nil");
+    assert_eq!(got("UF.groups six"), "#[#[0, 1, 2, 3], #[4], #[5]]");
     // joining what is one already changes nothing
     assert_eq!(got("let j = UF.union 0 1 (UF.make 3 ()) in (UF.count (UF.union 1 0 j), UF.count (UF.union 0 0 j), UF.sizeOf 0 (UF.union 1 0 j))"), "(2, 2, 2)");
     // the one it was made from is still there, unjoined
@@ -247,7 +247,7 @@ fn union_find_stays_shallow_and_finds_components() {
     let edges = "(0, 1) :: (1, 2) :: (3, 4) :: (5, 6) :: (6, 7) :: (7, 5) :: Nil";
     assert_eq!(
         value(&format!("{u}UF.groups (L.foldl (\\(uf : UnionFind ()) (e : (Int, Int)) -> UF.union (Std.Tuple.fst e) (Std.Tuple.snd e) uf) (UF.make 8 ()) ({edges}))\n")),
-        "(0 :: 1 :: 2 :: Nil) :: (3 :: 4 :: Nil) :: (5 :: 6 :: 7 :: Nil) :: Nil"
+        "#[#[0, 1, 2], #[3, 4], #[5, 6, 7]]"
     );
 }
 
@@ -281,7 +281,7 @@ fn exceptions_state_and_generators_are_effects_with_handlers() {
     assert_eq!(value(&format!("{state}runState 4 count")), "(50, 50)");
     // every value yielded, gathered into a list
     let yield_ = "use Std.Yield (Yield, yield, collect, each)\n\n";
-    assert_eq!(value(&format!("{yield_}collect (\\(u : ()) -> each #[1, 2, 3])")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value(&format!("{yield_}collect (\\(u : ()) -> each #[1, 2, 3])")), "#[1, 2, 3]");
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn arrays() {
     // an index checked once, then used without failing
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 2 of\n  Just i -> at xs i\n  Nothing -> 0")), "30");
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 3 of\n  Just i -> at xs i\n  Nothing -> 0")), "0");
-    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (arrayLen xs)) -> at xs i) (indices xs)")), "10 :: 20 :: 30 :: Nil");
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (arrayLen xs)) -> at xs i) (indices xs)")), "#[10, 20, 30]");
     // an index of one array is not one of another
     let other = format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nys : Array Int\nys = #[1;]\n\ncase checkIndex xs 2 of\n  Just i -> at ys i\n  Nothing -> 0");
     assert!(rejected(&other).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(&other));
@@ -380,11 +380,11 @@ fn an_array_is_made_of_a_list_in_one_pass_over_it() {
     // into place once, whatever the elements are held as
     let made = "made : {a : Type} -> List a -> Array a\nmade xs = arrayFromList xs\n\n";
     assert_eq!(value_on_both(&format!("{made}arrayLen (made (Nil : List Int))")), "0");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "7 :: Nil");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "1 :: 2 :: 3 :: Nil");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "0.5 :: 1.5 :: Nil");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "\"a\" :: \"b\" :: Nil");
-    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "(1 :: Nil) :: Nil :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "#[7]");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "#[1, 2, 3]");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "#[0.5, 1.5]");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "#[\"a\", \"b\"]");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "#[#[1], #[]]");
     // and a long one in a moment: pushed one element at a time onto a
     // persistent array, which Glade copies on each push, 300000 elements
     // took minutes
@@ -471,7 +471,7 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
     let src = "use Std.Collections.List (map, foldr, all)\n\n\
                double : Int -> Int\ndouble n = n + n\n\n\
                (map double #[1, 2], foldr (\\x acc -> if x < acc then acc else x) 0 #[3, 1], all (\\x -> 0 < x + x) #[1])";
-    assert_eq!(value(src), "(2 :: 4 :: Nil, 3, True)");
+    assert_eq!(value(src), "(#[2, 4], 3, True)");
     let state = "use Std.State (State, get, put, runState)\n\n\
                  bump : () -> Int ! State Int\nbump u = let n = get () in let v = put (n + n) in n\n\n\
                  runState 4 bump";
@@ -562,18 +562,18 @@ fn for_each_does_what_it_is_given_to_each_element_in_order() {
              use Std.Collections.Tree as T\nuse Std.Collections.Set as Set\nuse Std.Collections.Map as Map\n\
              use Std.Collections.HashMap as H\nuse Std.Maybe as M\nuse Std.Num.Nat.Nat.*\n\n";
     let got = |e: &str| value(&format!("{y}collect (\\(u : ()) -> {e})\n"));
-    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "10 :: 20 :: 30 :: Nil");
-    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "Nil");
-    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "4 :: Nil");
-    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "Nil");
-    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil");
-    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "1 :: 2 :: Nil");
-    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "1 :: 2 :: Nil");
-    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "3 :: 5 :: 8 :: Nil");
-    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "#[10, 20, 30]");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "#[]");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "#[4]");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "#[]");
+    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "#[1, 2, 3]");
+    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "#[1, 2]");
+    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "#[1, 2]");
+    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "#[3, 5, 8]");
+    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "#[3, 5, 8]");
     assert_eq!(
         got("Map.forEach (\\(k : Int) (v : String) -> yield (k, v)) (Map.fromList ((2, \"b\") :: (1, \"a\") :: Nil))"),
-        "(1, \"a\") :: (2, \"b\") :: Nil"
+        "#[(1, \"a\"), (2, \"b\")]"
     );
     // a hash map's order is its hashes', so only what is visited is checked
     assert_eq!(
@@ -610,7 +610,7 @@ fn rrb_vectors() {
     let v = "use Std.Collections.Vector (Vector, fromList, toList, len, get, set, pushBack, pushFront, popBack, popFront, append, take, drop, map, filter, foldl, reverse, range, sum, maximum, empty, isEmpty, splitAt, zip, concat, takeWhile)\n\n\
              big : (n : [] Int) -> Vector Int\nbig n = foldl (\\(v : [] Vector Int) (x : [] Int) -> pushBack v x) empty (range 0 n)\n\n\
              front : (n : [] Int) -> Vector Int\nfront n = foldl (\\(v : [] Vector Int) (x : [] Int) -> pushFront v x) empty (range 0 n)\n\n";
-    assert_eq!(value(&format!("{v}toList (fromList #[1, 2, 3])")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value(&format!("{v}toList (fromList #[1, 2, 3])")), "#[1, 2, 3]");
     assert_eq!(value(&format!("{v}get (fromList #[1, 2, 3]) 3")), "Nothing");
     // past one chunk, so into the tree, at both ends
     assert_eq!(value(&format!("{v}len (big 200)")), "200");
@@ -622,15 +622,15 @@ fn rrb_vectors() {
     assert_eq!(value(&format!("{v}get (popFront (big 100)) 0")), "Just 1");
     assert_eq!(value(&format!("{v}sum (append (big 50) (big 50))")), "2450");
     assert_eq!(value(&format!("{v}sum (take (big 100) 10) + sum (drop (big 100) 10)")), "4950");
-    assert_eq!(value(&format!("{v}toList (map (\\(x : [] Int) -> x * 2) (fromList #[1, 2, 3]))")), "2 :: 4 :: 6 :: Nil");
+    assert_eq!(value(&format!("{v}toList (map (\\(x : [] Int) -> x * 2) (fromList #[1, 2, 3]))")), "#[2, 4, 6]");
     assert_eq!(value(&format!("{v}len (filter (\\(x : [] Int) -> x % 2 == 0) (big 100))")), "50");
     assert_eq!(value(&format!("{v}get (reverse (big 100)) 0")), "Just 99");
     assert_eq!(value(&format!("{v}maximum (fromList #[1, 3, 2])")), "Just 3");
     // emptied, a vector is the empty vector, whichever way
     assert_eq!(value(&format!("{v}isEmpty (popBack (fromList #[1]))")), "True");
     assert_eq!(value(&format!("{v}isEmpty (drop (fromList #[1, 2]) 2)")), "True");
-    assert_eq!(value(&format!("{v}toList (takeWhile (\\(x : [] Int) -> x < 3) (fromList #[1, 2, 3, 1]))")), "1 :: 2 :: Nil");
-    assert_eq!(value(&format!("{v}toList (concat (fromList #[fromList #[1, 2], fromList #[3]]))")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value(&format!("{v}toList (takeWhile (\\(x : [] Int) -> x < 3) (fromList #[1, 2, 3, 1]))")), "#[1, 2]");
+    assert_eq!(value(&format!("{v}toList (concat (fromList #[fromList #[1, 2], fromList #[3]]))")), "#[1, 2, 3]");
 }
 
 #[test]
@@ -667,17 +667,17 @@ fn a_vector_four_levels_deep() {
     assert_eq!(value_on_both(&format!("{v}V.toArray (V.map (\\(x : Int) -> x * 2) both) == V.toArray (V.fromArray (A.map (\\(x : Int) -> x * 2) (V.toArray both)))")), "True");
     assert_eq!(value_on_both(&format!("{v}V.equalBy (\\(x : Int) (y : Int) -> x == y) (V.range (0 - 20000) 40000) both")), "True");
     // drained from both ends to a single chunk, each element seen once
-    assert_eq!(value_on_both(&format!("{v}(drain both 29990 0, V.toList (V.popFront (V.popBack (V.range 0 3))))")), "(599770010, 1 :: Nil)");
+    assert_eq!(value_on_both(&format!("{v}(drain both 29990 0, V.toList (V.popFront (V.popBack (V.range 0 3))))")), "(599770010, #[1])");
 }
 
 #[test]
 fn either_sorting_and_comparing() {
     let e = "use Std.Either (Either, either, partitionEithers, lefts)\nuse Std.Either.Either.*\n\n";
     assert_eq!(value(&format!("{e}either (\\(n : Int) -> n + 1) (\\(m : Int) -> m * 2) (Left 41 : Either Int Int)")), "42");
-    assert_eq!(value(&format!("{e}lefts #[Left 1, Right \"a\", Left 2]")), "1 :: 2 :: Nil");
+    assert_eq!(value(&format!("{e}lefts #[Left 1, Right \"a\", Left 2]")), "#[1, 2]");
     let s = "use Std.Sort (sortBy, sort, sortDesc, isSorted, sortArray)\n\n";
-    assert_eq!(value(&format!("{s}sort #[5, 3, 9, 1, 3]")), "1 :: 3 :: 3 :: 5 :: 9 :: Nil");
-    assert_eq!(value(&format!("{s}sortDesc #[5, 3, 9]")), "9 :: 5 :: 3 :: Nil");
+    assert_eq!(value(&format!("{s}sort #[5, 3, 9, 1, 3]")), "#[1, 3, 3, 5, 9]");
+    assert_eq!(value(&format!("{s}sortDesc #[5, 3, 9]")), "#[9, 5, 3]");
     assert_eq!(value(&format!("{s}isSorted (sort #[4, 2, 8, 6])")), "True");
     assert_eq!(value(&format!("{s}sortArray #[3; 1; 2]")), "#[1; 2; 3]");
     assert_eq!(value("Std.Cmp.lexicographic Std.Num.Int.compare #[1, 2] #[1, 3]"), "Less");
@@ -686,7 +686,7 @@ fn either_sorting_and_comparing() {
 #[test]
 fn characters_are_their_own_type() {
     assert_eq!(value("'a'"), "'a'");
-    assert_eq!(value("#['\\'', '\"', '\\n', 'é']"), "'\\'' :: '\"' :: '\\n' :: 'é' :: Nil");
+    assert_eq!(value("#['\\'', '\"', '\\n', 'é']"), "#['\\'', '\"', '\\n', 'é']");
     assert_eq!(value("(charCode 'A', charFromCode 955)"), "(65, 'λ')");
     // matched as literals are, by their code points
     let kind = "kind : (c : Char) -> String\nkind 'a' = \"a\"\nkind '\\n' = \"newline\"\nkind c = \"other\"\n\n";
@@ -703,9 +703,9 @@ fn strings_are_taken_apart_by_bytes_and_characters() {
     assert_eq!(value(&format!("{s}(slice \"hello\" 1 3, slice \"héllo\" 0 2, byteAt \"é\" 1, byteAt \"a\" 3)")), "(\"el\", \"h\u{fffd}\", Just 169, Nothing)");
     assert_eq!(value(&format!("{s}(indexOf \"l\" \"hello\", indexOf \"z\" \"hello\", contains \"ell\" \"hello\")")), "(Just 2, Nothing, True)");
     assert_eq!(value(&format!("{s}(startsWith \"he\" \"hello\", endsWith \"lo\" \"hello\", startsWith \"hello!\" \"hello\")")), "(True, True, False)");
-    assert_eq!(value(&format!("{s}split \",\" \"a,b,,c\"")), "\"a\" :: \"b\" :: \"\" :: \"c\" :: Nil");
-    assert_eq!(value(&format!("{s}words \"  hello   world\\tagain \"")), "\"hello\" :: \"world\" :: \"again\" :: Nil");
-    assert_eq!(value(&format!("{s}lines \"one\\ntwo\\n\"")), "\"one\" :: \"two\" :: Nil");
+    assert_eq!(value(&format!("{s}split \",\" \"a,b,,c\"")), "#[\"a\", \"b\", \"\", \"c\"]");
+    assert_eq!(value(&format!("{s}words \"  hello   world\\tagain \"")), "#[\"hello\", \"world\", \"again\"]");
+    assert_eq!(value(&format!("{s}lines \"one\\ntwo\\n\"")), "#[\"one\", \"two\"]");
     assert_eq!(value(&format!("{s}(trim \"  x  \", toUpper \"Hello, é!\")")), "(\"x\", \"HELLO, é!\")");
     assert_eq!(value(&format!("{s}(toInt \"-42\", toInt \"4x\", toInt \"-\")")), "(Just -42, Nothing, Nothing)");
     // the greatest and least `Int`, and nothing past them: a number no `Int`
@@ -742,7 +742,7 @@ fn a_std_value_only_a_solved_argument_carries_still_links_std() {
     let src = "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\n\n\
                data Is : Nat -> Type where\n  It : Is (S Z)\n\n\
                pick : {n : [] Nat} -> Is n -> Nat\npick {n} _ = n\n\npick Is.It\n";
-    assert_eq!(value(src), "S Z");
+    assert_eq!(value(src), "1");
 }
 
 /// Maps and sets, and an order other than the usual one, for `Int`.
@@ -756,7 +756,7 @@ fn maps_keep_their_keys_in_order() {
     let m = "m : Map String Int\nm = Map.fromList ((\"b\", 2) :: (\"a\", 1) :: (\"c\", 3) :: Nil)\n\n";
     assert_eq!(
         value(&format!("{ORDERED}{m}(Map.toList m, Map.lookup \"b\" m, Map.lookup \"z\" m, Map.size m, Map.member \"c\" m)\n")),
-        "((\"a\", 1) :: (\"b\", 2) :: (\"c\", 3) :: Nil, Just 2, Nothing, 3, True)"
+        "(#[(\"a\", 1), (\"b\", 2), (\"c\", 3)], Just 2, Nothing, 3, True)"
     );
     // replaced, not duplicated; deleted; changed in place
     assert_eq!(
@@ -764,12 +764,12 @@ fn maps_keep_their_keys_in_order() {
             "{ORDERED}{m}(Map.toList (Map.insert \"a\" 9 m), Map.toList (Map.delete \"b\" m), \
              Map.toList (Map.adjust \"c\" (\\v -> v * 10) m), Map.toList (Map.insertWith (\\new old -> new + old) \"a\" 5 m))\n"
         )),
-        "((\"a\", 9) :: (\"b\", 2) :: (\"c\", 3) :: Nil, (\"a\", 1) :: (\"c\", 3) :: Nil, \
-         (\"a\", 1) :: (\"b\", 2) :: (\"c\", 30) :: Nil, (\"a\", 6) :: (\"b\", 2) :: (\"c\", 3) :: Nil)"
+        "(#[(\"a\", 9), (\"b\", 2), (\"c\", 3)], #[(\"a\", 1), (\"c\", 3)], \
+         #[(\"a\", 1), (\"b\", 2), (\"c\", 30)], #[(\"a\", 6), (\"b\", 2), (\"c\", 3)])"
     );
     assert_eq!(
         value(&format!("{ORDERED}{m}(V.toList (Map.keys m), V.toList (Map.values m), Map.minEntry m, Map.maxEntry m, Map.getOr 0 \"q\" m)\n")),
-        "(\"a\" :: \"b\" :: \"c\" :: Nil, 1 :: 2 :: 3 :: Nil, Just (\"a\", 1), Just (\"c\", 3), 0)"
+        "(#[\"a\", \"b\", \"c\"], #[1, 2, 3], Just (\"a\", 1), Just (\"c\", 3), 0)"
     );
 }
 
@@ -778,7 +778,7 @@ fn a_map_keeps_the_order_it_was_built_with_in_its_type() {
     let d = "d : MapBy Int down String\nd = Map.insert @{down} 1 \"a\" (Map.insert @{down} 2 \"b\" (Map.empty @{down}))\n\n";
     // its keys in its order, and its own order used to look in it: what it
     // is is said by its type, whether or not the key's type is known first
-    assert_eq!(value(&format!("{ORDERED}{d}(Map.toList d, Map.lookup 1 d, Map.lookup (1 : Int) d)\n")), "((2, \"b\") :: (1, \"a\") :: Nil, Just \"a\", Just \"a\")");
+    assert_eq!(value(&format!("{ORDERED}{d}(Map.toList d, Map.lookup 1 d, Map.lookup (1 : Int) d)\n")), "(#[(2, \"b\"), (1, \"a\")], Just \"a\", Just \"a\")");
     // and what wants a map in the usual order does not take it
     let usual = "count : Map Int String -> Int\ncount m = Map.size m\n\n";
     assert!(rejected(&format!("{ORDERED}{d}{usual}count d\n")).iter().any(|e| e == "type mismatch"));
@@ -792,9 +792,9 @@ fn sets_hold_each_value_once_in_order() {
             "{ORDERED}{s}(Set.toList a, Set.size a, Set.member 2 a, Set.toList (Set.union a b), Set.toList (Set.diff a b), \
              Set.toList (Set.intersect a b), Set.subset (Set.fromList (1 :: Nil)) a, Set.minElem a, Set.maxElem (Set.delete 3 a))\n"
         )),
-        "(1 :: 2 :: 3 :: Nil, 3, True, 1 :: 2 :: 3 :: 4 :: Nil, 1 :: 2 :: Nil, 3 :: Nil, True, Just 1, Just 2)"
+        "(#[1, 2, 3], 3, True, #[1, 2, 3, 4], #[1, 2], #[3], True, Just 1, Just 2)"
     );
-    assert_eq!(value(&format!("{ORDERED}Set.toList (Set.fromList @{{down}} (1 :: 3 :: 2 :: Nil))\n")), "3 :: 2 :: 1 :: Nil");
+    assert_eq!(value(&format!("{ORDERED}Set.toList (Set.fromList @{{down}} (1 :: 3 :: 2 :: Nil))\n")), "#[3, 2, 1]");
 }
 
 /// `LawfulOrd`: `Nat`'s order with its laws proved, used where only the
@@ -857,7 +857,7 @@ fn hash_maps_find_what_was_put_in() {
              sort (V.toList (HashMap.values sample)), HashMap.foldl (\\acc k v -> acc + v) 0 sample, HashMap.lookup \"two\" (HashMap.map (\\v -> v * 10) sample), \
              HashMap.size (HashMap.filter (\\k v -> v > 1) sample), V.len (HashMap.toVec sample))\n"
         )),
-        "(Just 2, Just 11, Just 9, False, 1 :: 2 :: 3 :: Nil, 6, Just 20, 2, 3)"
+        "(Just 2, Just 11, Just 9, False, #[1, 2, 3], 6, Just 20, 2, 3)"
     );
     let u = "u : HashMap String Int\nu = HashMap.union sample (HashMap.fromList ((\"two\", 22) :: (\"four\", 4) :: Nil))\n\n";
     assert_eq!(value(&format!("{HASHED}{u}(HashMap.size u, HashMap.lookup \"two\" u)\n")), "(4, Just 22)");
@@ -906,7 +906,7 @@ fn collections_hash_compare_and_show_where_their_elements_do() {
              same (T.fromList #[2, 1, 3]) (T.fromList #[1, 2, 3]), \
              same (Left 3 : Either Int String) (Left 3), same (Ok 1 : Result String Int) (Ok 1)]\n"
         )),
-        "(True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: Nil"
+        "#[(True, True), (True, True), (True, True), (True, True), (True, True), (True, True), (True, True)]"
     );
     // unequal ones are told apart, and a vector is a hash map's key
     assert_eq!(
@@ -921,7 +921,7 @@ fn collections_hash_compare_and_show_where_their_elements_do() {
         value(&format!(
             "{src}(debug (M.fromList #[(1, \"one\")]), debug (S.fromList #[2, 1]), debug (H.fromList #[(\"x\", 1)]), debug (Right True : Either Int Bool))\n"
         )),
-        "(\"Map.fromList #[(1, \\\"one\\\")]\", \"Set.fromList #[1, 2]\", \"HashMap.fromList #[(\\\"x\\\", 1)]\", \"Right(True)\")"
+        "(\"Map.fromList #[(1, \\\"one\\\")]\", \"Set.fromList #[1, 2]\", \"HashMap.fromList #[(\\\"x\\\", 1)]\", \"Right True\")"
     );
 }
 
@@ -936,7 +936,7 @@ fn keys_whose_hashes_collide_are_told_apart_and_the_hash_is_in_the_type() {
             "{HASHED}{m}(HashMap.size m, V.toList (V.map (\\i -> HashMap.lookup i m) (V.range 0 5)), HashMap.lookup 9 m, \
              HashMap.lookup 3 (HashMap.insert @{{same}} 3 99 m), HashMap.size (HashMap.insert @{{same}} 3 99 m), HashMap.size few, HashMap.toList few)\n"
         )),
-        "(5, (Just 0) :: (Just 10) :: (Just 20) :: (Just 30) :: (Just 40) :: Nil, Nothing, Just 99, 5, 1, (0, 0) :: Nil)"
+        "(5, #[Just 0, Just 10, Just 20, Just 30, Just 40], Nothing, Just 99, 5, 1, #[(0, 0)])"
     );
     // and what wants a map hashed the usual way does not take it
     let usual = "count : HashMap Int Int -> Int\ncount h = HashMap.size h\n\n";
@@ -955,7 +955,7 @@ fn a_seed_gives_the_same_numbers_on_every_engine() {
             "{RANDOM}(withSeed 42 (\\u -> between 1 7), step (seed 42), V.toList (withSeed 11 (\\u -> shuffle (V.range 1 6))), \
              withSeed 9 (\\u -> nextFloat ()))\n"
         )),
-        "(1, (-5014216602933006456, -7046029254386353088), 5 :: 1 :: 3 :: 2 :: 4 :: Nil, 0.6823627349789958)"
+        "(1, (-5014216602933006456, -7046029254386353088), #[5, 1, 3, 2, 4], 0.6823627349789958)"
     );
 }
 
@@ -1110,7 +1110,7 @@ fn lexemes_numbers_and_indentation() {
     );
     assert_eq!(
         value(&src),
-        "(Ok (1 :: 2 :: 3 :: Nil), Ok 255, Ok 493, Ok -7, Ok 0.25, \"unexpected end of input\\nexpecting a digit or '.'\", Ok ('A' :: 'é' :: Nil), \
+        "(Ok #[1, 2, 3], Ok 255, Ok 493, Ok -7, Ok 0.25, \"unexpected end of input\\nexpecting a digit or '.'\", Ok #['A', 'é'], \
          \"incorrect indentation (got 1, should be greater than 1)\", Ok \"lEt\")"
     );
 }
@@ -1127,8 +1127,8 @@ fn streams_are_yielded_and_consumed() {
                St.toList (\\u -> St.iterate 4 (\\x -> x * 2) 1))\n";
     assert_eq!(
         value(src),
-        "(3 :: 2 :: 1 :: Nil, 3 :: 2 :: 1 :: Nil, 10, 4, 7 :: 7 :: Nil, 5 :: 4 :: 3 :: 2 :: Nil, Nothing, Just 4, True, False, \
-         10 :: 30 :: 50 :: Nil, 1 :: 2 :: 4 :: 8 :: Nil)"
+        "(#[3, 2, 1], #[3, 2, 1], 10, 4, #[7, 7], #[5, 4, 3, 2], Nothing, Just 4, True, False, \
+         #[10, 30, 50], #[1, 2, 4, 8])"
     );
 }
 
@@ -1143,7 +1143,7 @@ fn assertions_fail_when_they_should_and_say_what_failed() {
     assert_eq!(
         value(src),
         "(False, True, True, True, False, True, True, True, False, (True, \"lists: expected #[1, 3], got #[1, 2]\"), \
-         True, \"maybes: expected Nothing, got Just(\\\"a\\\")\")"
+         True, \"maybes: expected Nothing, got Just \\\"a\\\"\")"
     );
 }
 
@@ -1376,8 +1376,8 @@ exact = ("5e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062328e-324", tim
     .concat();
     assert_eq!(
         value(&src),
-        "(True, True, \"1000000000000000000000.0\" :: \"99999999999999991611392.0\" :: \"-0.0\" :: \"9007199254740994.0\" :: \"100.0\" :: \
-         \"9223372036854775808.0\" :: \"12345678901234567168.0\" :: Nil)"
+        "(True, True, #[\"1000000000000000000000.0\", \"99999999999999991611392.0\", \"-0.0\", \"9007199254740994.0\", \"100.0\", \
+         \"9223372036854775808.0\", \"12345678901234567168.0\"])"
     );
 }
 
@@ -1402,7 +1402,7 @@ lost n s lo span bad =
 "#,
     ]
     .concat();
-    assert_eq!(value(&src), "(Nil, Nil, Nil, Nil)");
+    assert_eq!(value(&src), "(#[], #[], #[], #[])");
 }
 
 #[test]
@@ -1546,7 +1546,7 @@ fn st_cells_and_arrays_are_changed_in_place() {
     );
     assert_eq!(
         value(&src),
-        "(5050, 5 :: 4 :: 3 :: 2 :: 1 :: Nil, Nil, 0 :: 1 :: 1 :: 2 :: 3 :: 5 :: 8 :: 13 :: 21 :: 34 :: Nil, #[99; 2; 3], #[1; 2; 3], 5)"
+        "(5050, #[5, 4, 3, 2, 1], #[], #[0, 1, 1, 2, 3, 5, 8, 13, 21, 34], #[99; 2; 3], #[1; 2; 3], 5)"
     );
 }
 
@@ -1715,7 +1715,7 @@ fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
     // for it
     let t = "data T : Type where\n  A : (n : Int) -> T\n  B : (p : [0] Int) -> (n : Int) -> T\n  C : (p : [0] Int) -> T\n\n";
     assert_eq!(value_on_both(&format!("{t}T.A 3\n")), "A 3");
-    assert_eq!(value_on_both(&format!("{t}(T.B 4 5, T.C 6 :: T.A 7 :: Nil, (Nothing : Maybe T))\n")), "(B _ 5, (C _) :: (A 7) :: Nil, Nothing)");
+    assert_eq!(value_on_both(&format!("{t}(T.B 4 5, T.C 6 :: T.A 7 :: Nil, (Nothing : Maybe T))\n")), "(B _ 5, #[C _, A 7], Nothing)");
     // and what is given for an erased parameter is freed, once, by a closure
     // that takes it (Silo once kept each of these for good)
     let src = "zs : (x : [0] String) -> Int\nzs x = 1\n\n\
@@ -1745,7 +1745,7 @@ fn the_console_is_read_and_written_by_handlers() {
                withOutput (\\(u : ()) -> withInput (lines (\"no\" :: \"no\" :: Nil)) (\\(v : ()) -> promptUntil \"?\" \"again\" yes)))\n";
     assert_eq!(
         value(src),
-        "(((), \"ab\\n42\\n\"), (7, \"x\"), (Just \"ada\", \"name: \"), (Just \"one\", Just \"two\"), (Just \"only\", Nothing, Nothing), (\"here\", \"gone\"), Just \"rock\", (Just \"a\", \"b\" :: \"c\" :: Nil), (Just True, \"?again\\n?again\\n?\"), Nothing, \"?again\\n?again\\n?\")"
+        "(((), \"ab\\n42\\n\"), (7, \"x\"), (Just \"ada\", \"name: \"), (Just \"one\", Just \"two\"), (Just \"only\", Nothing, Nothing), (\"here\", \"gone\"), Just \"rock\", (Just \"a\", #[\"b\", \"c\"]), (Just True, \"?again\\n?again\\n?\"), Nothing, \"?again\\n?again\\n?\")"
     );
 }
 
@@ -1764,7 +1764,7 @@ fn paths() {
     assert_eq!(run("P.parent \"c.txt\""), "Nothing");
     assert_eq!(run("P.withExtension \"a/b/c.txt\" \"md\""), "\"a/b/c.md\"");
     assert_eq!(run("P.withFileName \"a/b/c.txt\" \"d.md\""), "\"a/b/d.md\"");
-    assert_eq!(run("P.components \"/a//b/\""), "\"a\" :: \"b\" :: Nil");
+    assert_eq!(run("P.components \"/a//b/\""), "#[\"a\", \"b\"]");
     assert_eq!(run("P.normalize \"a/./b/../c\""), "\"a/c\"");
     assert_eq!(run("P.normalize \"/../a\""), "\"/a\"", "the root has no parent");
     assert_eq!(run("P.normalize \"../a\""), "\"../a\"", "a leading .. stays");
@@ -1792,11 +1792,11 @@ fn logs() {
     let run = |e: &str| value(&format!("use Std.Log as Log\nuse Std.Log.Level.*\n\n{e}\n"));
     assert_eq!(
         run("Log.captured (\\u -> let a = Log.info \"one\" in let b = Log.warn \"two\" in let c = Log.log Error \"three\" in 7)"),
-        "(7, (Info, \"one\") :: (Warn, \"two\") :: (Error, \"three\") :: Nil)"
+        "(7, #[(Info, \"one\"), (Warn, \"two\"), (Error, \"three\")])"
     );
     assert_eq!(
         run("Log.captured (\\u -> Log.atLeast Warn (\\v -> let a = Log.debug \"d\" in let b = Log.info \"i\" in Log.error \"e\"))"),
-        "((), (Error, \"e\") :: Nil)",
+        "((), #[(Error, \"e\")])",
         "a level below the least is dropped"
     );
     assert_eq!(run("Log.silenced (\\u -> let a = Log.info \"x\" in 3)"), "3");
@@ -1842,10 +1842,10 @@ fn trees() {
     };
     assert_eq!(run("(T.member 5 sample, T.member 9 sample, T.member 1 T.empty)"), "(True, False, False)");
     assert_eq!(run("(T.size sample, T.size (T.insert 5 sample), T.depth sample)"), "(4, 4, 3)", "re-inserting is no duplicate");
-    assert_eq!(run("T.toList sample"), "1 :: 3 :: 5 :: 8 :: Nil");
+    assert_eq!(run("T.toList sample"), "#[1, 3, 5, 8]");
     assert_eq!(run("(T.minElem sample, T.maxElem sample)"), "(Just 1, Just 8)");
-    assert_eq!(run("T.toList (T.delete 5 sample)"), "1 :: 3 :: 8 :: Nil");
-    assert_eq!(run("T.toList (T.map (\\(x : Int) -> x * 10) sample)"), "10 :: 30 :: 50 :: 80 :: Nil");
+    assert_eq!(run("T.toList (T.delete 5 sample)"), "#[1, 3, 8]");
+    assert_eq!(run("T.toList (T.map (\\(x : Int) -> x * 10) sample)"), "#[10, 30, 50, 80]");
     assert_eq!(run("(sample == T.fromList (8 :: 1 :: 3 :: 5 :: Nil), sample < T.insert 9 sample)"), "(True, True)", "by elements, not shape");
 }
 
@@ -1874,7 +1874,7 @@ fn properties() {
         "(True, \"short: expected True, got False\\n  on draws #[1, 0, 1, 0, 1, 0, 0]\")",
         "a failure's draws replayed"
     );
-    assert_eq!(run("V.toList (P.generated (V.fromList (1 :: 7 :: 1 :: 9 :: Nil)) small)"), "7 :: 9 :: Nil", "draws past the end are 0, and end it");
+    assert_eq!(run("V.toList (P.generated (V.fromList (1 :: 7 :: 1 :: 9 :: Nil)) small)"), "#[7, 9]", "draws past the end are 0, and end it");
     assert_eq!(run("V.len (P.sample 7 (\\(u : ()) -> P.vector 3 (\\(w : ()) -> P.bool ()))) <= 3"), "True");
 }
 
@@ -1962,40 +1962,40 @@ const MUT_VECTOR: &str = "use Std.Collections.Mut.Vector as MV\nuse Std.Collecti
 #[test]
 fn mutable_vectors_push_pop_read_and_write() {
     let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
-    assert_eq!(got("listed (pushed 0 5 (MV.new ()))"), "0 :: 1 :: 4 :: 9 :: 16 :: Nil");
-    assert_eq!(got("listed (MV.new ())"), "Nil");
+    assert_eq!(got("listed (pushed 0 5 (MV.new ()))"), "#[0, 1, 4, 9, 16]");
+    assert_eq!(got("listed (MV.new ())"), "#[]");
     // reads give back the vector, and what they read boxed
     let read = |e: &str| got(&format!("case {e} of (b, v) -> let [x] = b in (x, listed v)"));
-    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 2"), "(Just 4, 0 :: 1 :: 4 :: Nil)");
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 2"), "(Just 4, #[0, 1, 4])");
     // an index past the elements is none, though there is a slot there
-    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 3"), "(Nothing, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) (0 - 1)"), "(Nothing, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 3"), "(7, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 1"), "(1, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.last (pushed 0 3 (MV.new ()))"), "(Just 4, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.last (MV.new ())"), "(Nothing, Nil)");
-    assert_eq!(read("MV.len (pushed 0 3 (MV.new ()))"), "(3, 0 :: 1 :: 4 :: Nil)");
-    assert_eq!(read("MV.isEmpty (MV.new ())"), "(True, Nil)");
-    assert_eq!(read("MV.popBack (pushed 0 3 (MV.new ()))"), "(Just 4, 0 :: 1 :: Nil)");
-    assert_eq!(read("MV.popBack (MV.new ())"), "(Nothing, Nil)");
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) 3"), "(Nothing, #[0, 1, 4])");
+    assert_eq!(read("MV.get (pushed 0 3 (MV.new ())) (0 - 1)"), "(Nothing, #[0, 1, 4])");
+    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 3"), "(7, #[0, 1, 4])");
+    assert_eq!(read("MV.getOr 7 (pushed 0 3 (MV.new ())) 1"), "(1, #[0, 1, 4])");
+    assert_eq!(read("MV.last (pushed 0 3 (MV.new ()))"), "(Just 4, #[0, 1, 4])");
+    assert_eq!(read("MV.last (MV.new ())"), "(Nothing, #[])");
+    assert_eq!(read("MV.len (pushed 0 3 (MV.new ()))"), "(3, #[0, 1, 4])");
+    assert_eq!(read("MV.isEmpty (MV.new ())"), "(True, #[])");
+    assert_eq!(read("MV.popBack (pushed 0 3 (MV.new ()))"), "(Just 4, #[0, 1])");
+    assert_eq!(read("MV.popBack (MV.new ())"), "(Nothing, #[])");
     // a write outside the elements changes nothing
-    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 1 9)"), "0 :: 9 :: 4 :: Nil");
-    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 3 9)"), "0 :: 1 :: 4 :: Nil");
-    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) (0 - 1) 9)"), "0 :: 1 :: 4 :: Nil");
-    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 2 (\\(x : Int) -> x + 1))"), "0 :: 1 :: 5 :: Nil");
-    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 3 (\\(x : Int) -> x + 1))"), "0 :: 1 :: 4 :: Nil");
-    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 2)"), "4 :: 1 :: 0 :: Nil");
-    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 3)"), "0 :: 1 :: 4 :: Nil");
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 1 9)"), "#[0, 9, 4]");
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) 3 9)"), "#[0, 1, 4]");
+    assert_eq!(got("listed (MV.set (pushed 0 3 (MV.new ())) (0 - 1) 9)"), "#[0, 1, 4]");
+    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 2 (\\(x : Int) -> x + 1))"), "#[0, 1, 5]");
+    assert_eq!(got("listed (MV.updateAt (pushed 0 3 (MV.new ())) 3 (\\(x : Int) -> x + 1))"), "#[0, 1, 4]");
+    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 2)"), "#[4, 1, 0]");
+    assert_eq!(got("listed (MV.swap (pushed 0 3 (MV.new ())) 0 3)"), "#[0, 1, 4]");
 }
 
 #[test]
 fn mutable_vectors_are_made_from_and_become_other_collections() {
     let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
-    assert_eq!(got("listed (MV.pushBack (MV.fromArray #[1; 2; 3]) 4)"), "1 :: 2 :: 3 :: 4 :: Nil");
-    assert_eq!(got("listed (MV.pushBack (MV.fromList (1 :: 2 :: Nil)) 3)"), "1 :: 2 :: 3 :: Nil");
-    assert_eq!(got("listed (MV.pushBack (MV.fromVec (V.range 0 3)) 3)"), "0 :: 1 :: 2 :: 3 :: Nil");
-    assert_eq!(got("listed (MV.pushBack (MV.replicate 2 7) 8)"), "7 :: 7 :: 8 :: Nil");
-    assert_eq!(got("listed (MV.replicate (0 - 1) 7)"), "Nil");
+    assert_eq!(got("listed (MV.pushBack (MV.fromArray #[1; 2; 3]) 4)"), "#[1, 2, 3, 4]");
+    assert_eq!(got("listed (MV.pushBack (MV.fromList (1 :: 2 :: Nil)) 3)"), "#[1, 2, 3]");
+    assert_eq!(got("listed (MV.pushBack (MV.fromVec (V.range 0 3)) 3)"), "#[0, 1, 2, 3]");
+    assert_eq!(got("listed (MV.pushBack (MV.replicate 2 7) 8)"), "#[7, 7, 8]");
+    assert_eq!(got("listed (MV.replicate (0 - 1) 7)"), "#[]");
     // frozen, it is as long as its elements, not as its room
     assert_eq!(got("MV.freeze (pushed 0 5 (MV.new ()))"), "#[0; 1; 4; 9; 16]");
     assert_eq!(got("MV.freeze (MV.fromArray #[1; 2])"), "#[1; 2]");
@@ -2008,18 +2008,18 @@ fn mutable_vectors_are_made_from_and_become_other_collections() {
 fn mutable_vectors_keep_the_room_they_are_given() {
     let got = |e: &str| value(&format!("{MUT_VECTOR}{e}\n"));
     let room = |e: &str| got(&format!("case MV.capacity ({e}) of (b, v) -> let [n] = b in (n, listed v)"));
-    assert_eq!(room("MV.new ()"), "(0, Nil)");
-    assert_eq!(room("MV.withCapacity 100"), "(100, Nil)");
-    assert_eq!(room("pushed 0 2 (MV.withCapacity 100)"), "(100, 0 :: 1 :: Nil)");
+    assert_eq!(room("MV.new ()"), "(0, #[])");
+    assert_eq!(room("MV.withCapacity 100"), "(100, #[])");
+    assert_eq!(room("pushed 0 2 (MV.withCapacity 100)"), "(100, #[0, 1])");
     // past it, it doubles
     assert_eq!(got("case MV.capacity (pushed 0 101 (MV.withCapacity 100)) of (b, v) -> let u = MV.done v in let [n] = b in n"), "200");
-    assert_eq!(room("MV.reserve (pushed 0 2 (MV.new ())) 50"), "(52, 0 :: 1 :: Nil)");
+    assert_eq!(room("MV.reserve (pushed 0 2 (MV.new ())) 50"), "(52, #[0, 1])");
     // emptied, the room is kept
-    assert_eq!(room("MV.clear (pushed 0 2 (MV.withCapacity 10))"), "(10, Nil)");
-    assert_eq!(room("pushed 3 5 (MV.clear (pushed 0 2 (MV.withCapacity 10)))"), "(10, 9 :: 16 :: Nil)");
-    assert_eq!(room("MV.truncate (pushed 0 4 (MV.withCapacity 10)) 1"), "(10, 0 :: Nil)");
-    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) 9"), "(10, 0 :: 1 :: Nil)");
-    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) (0 - 1)"), "(10, Nil)");
+    assert_eq!(room("MV.clear (pushed 0 2 (MV.withCapacity 10))"), "(10, #[])");
+    assert_eq!(room("pushed 3 5 (MV.clear (pushed 0 2 (MV.withCapacity 10)))"), "(10, #[9, 16])");
+    assert_eq!(room("MV.truncate (pushed 0 4 (MV.withCapacity 10)) 1"), "(10, #[0])");
+    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) 9"), "(10, #[0, 1])");
+    assert_eq!(room("MV.truncate (pushed 0 2 (MV.withCapacity 10)) (0 - 1)"), "(10, #[])");
 }
 
 /// The mutable `Vector` and the persistent one, given the same few
@@ -2068,8 +2068,8 @@ const MUT_UNION_FIND: &str = "use Std.Collections.Mut.UnionFind as MU\nuse Std.C
 #[test]
 fn a_mutable_union_find_joins_groups() {
     let read = |e: &str| value(&format!("{MUT_UNION_FIND}case {e} of (b, uf) -> let [x] = b in (x, grouped uf)\n"));
-    let apart = "(0 :: Nil) :: (1 :: Nil) :: (2 :: Nil) :: Nil";
-    let joined = "(0 :: 1 :: 2 :: 3 :: Nil) :: (4 :: Nil) :: (5 :: Nil) :: Nil";
+    let apart = "#[#[0], #[1], #[2]]";
+    let joined = "#[#[0, 1, 2, 3], #[4], #[5]]";
     assert_eq!(read("MU.size (three ())"), format!("(3, {apart})"));
     assert_eq!(read("MU.count (three ())"), format!("(3, {apart})"));
     assert_eq!(read("MU.find 2 (three ())"), format!("(2, {apart})"));
@@ -2082,11 +2082,11 @@ fn a_mutable_union_find_joins_groups() {
     assert_eq!(read("MU.count (MU.union 0 0 (MU.union 2 0 (six ())))"), format!("(3, {joined})"));
     // a group's value: joined by `unionWith`'s `f`, set through any element
     // of it, and `union` keeps the first group's
-    assert_eq!(read("MU.value 0 (plus ())"), "(Just 11, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
-    assert_eq!(read("MU.value 1 (plus ())"), "(Just 11, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
-    assert_eq!(read("MU.value 2 (plus ())"), "(Just 100, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
-    assert_eq!(read("MU.value 0 (MU.setValue 1 5 (plus ()))"), "(Just 5, (0 :: 1 :: Nil) :: (2 :: Nil) :: Nil)");
-    assert_eq!(read("MU.value 1 (MU.union 2 0 (plus ()))"), "(Just 100, (0 :: 1 :: 2 :: Nil) :: Nil)");
+    assert_eq!(read("MU.value 0 (plus ())"), "(Just 11, #[#[0, 1], #[2]])");
+    assert_eq!(read("MU.value 1 (plus ())"), "(Just 11, #[#[0, 1], #[2]])");
+    assert_eq!(read("MU.value 2 (plus ())"), "(Just 100, #[#[0, 1], #[2]])");
+    assert_eq!(read("MU.value 0 (MU.setValue 1 5 (plus ()))"), "(Just 5, #[#[0, 1], #[2]])");
+    assert_eq!(read("MU.value 1 (MU.union 2 0 (plus ()))"), "(Just 100, #[#[0, 1, 2]])");
 }
 
 #[test]
@@ -2168,7 +2168,7 @@ fn low_buffers_are_allocated_read_written_and_freed() {
          let s = withFrame (\\(u : ()) -> let t = alloca (9 : UInt8) 2 in let w = write t 0 1 in toList t) in\n  (x, n, s)\n\n\
          withDefault (0, 0, Nil) (runMem roundTrip)\n"
     );
-    assert_eq!(value(&src), "(47, 3, 1 :: 9 :: Nil)");
+    assert_eq!(value(&src), "(47, 3, #[1, 9])");
 }
 
 #[test]
@@ -2220,7 +2220,7 @@ fn low_memory_is_looked_into_after_a_run() {
          let v = write b 1 8 in\n  let w = free c in\n  b\n\n\
          case runMemFrom emptyHeap leaky of\n  (Ok b, h) -> (live h b, contents h b, leaked h)\n  (Err f, h) -> (False, Nil, Nil)\n"
     );
-    assert_eq!(value(&src), "(True, 3 :: 8 :: Nil, 0 :: Nil)");
+    assert_eq!(value(&src), "(True, #[3, 8], #[0])");
 }
 
 #[test]
@@ -2285,7 +2285,7 @@ fn c_is_called_through_std_ffi() {
                   tabled f = withBuffer 8 (\\t -> let u = writePtr t (addressOf f) in bind (readPtr t) (\\at -> callInt (functionAt at) (Arg.Int (0 - 9) :: Nil)))\n\n";
     assert_eq!(
         value_on_both(&format!("{ffi}{filled}(call \"memset\" filled, call \"strlen\" counted, call \"labs\" tabled)")),
-        "(Ok (\"hhh\", 104 :: 104 :: 104 :: 0 :: Nil), Ok (6, 6), Ok 9)"
+        "(Ok (\"hhh\", #[104, 104, 104, 0]), Ok (6, 6), Ok 9)"
     );
     let layout = "shape : List CType\nshape = CType.U8 :: CType.U32 :: CType.U8 :: CType.F64 :: CType.U16 :: Nil\n\n\
                   transform : CType\ntransform = CType.Aligned 16 (CType.StructOf (CType.ArrayOf CType.F32 3 :: CType.ArrayOf CType.F32 4 :: CType.ArrayOf CType.F32 3 :: Nil))\n\n\
@@ -2319,7 +2319,7 @@ fn threads_channels_and_transactions() {
     );
     assert_eq!(
         value_on_both(&format!("{uses}let tv = Stm.newTVarIO 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modifyTVar tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readTVarIO tv)")),
-        "(() :: () :: () :: () :: Nil, 10)"
+        "(#[(), (), (), ()], 10)"
     );
     assert_eq!(
         value_on_both(&format!("{uses}let tv = Stm.newTVarIO 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.readTVar tv > 5) in 1) (\\v -> let w = Stm.writeTVar tv 9 in 2)) + Stm.readTVarIO tv")),
@@ -2463,12 +2463,12 @@ fn a_guest_uses_its_hosts_handlers() {
     // the lines a guest says are the host's handler's to capture, in order
     assert_eq!(
         value_on_both(&format!("{uses}Log.captured (\\u -> hosted (\\p -> Log.forward p (\\v -> work 4)))")),
-        "(8, (Info, \"working on 4\") :: (Warn, \"done\") :: Nil)"
+        "(8, #[(Info, \"working on 4\"), (Warn, \"done\")])"
     );
     // and every guest's, each in its own order
     assert_eq!(
         value_on_both(&format!("{uses}case Log.captured (\\u -> Thread.parMapHosted (\\p n -> Log.forward p (\\v -> work n)) (1 :: 2 :: 3 :: Nil)) of {{ (xs, said) -> (xs, length said) }}")),
-        "(2 :: 4 :: 6 :: Nil, 6)"
+        "(#[2, 4, 6], 6)"
     );
     // one state, the host's: a guest's `put` is the host's to see
     assert_eq!(
@@ -2483,7 +2483,7 @@ fn a_guest_uses_its_hosts_handlers() {
     // what a guest yields, the host's `collect` gathers
     assert_eq!(
         value_on_both(&format!("{uses}Yield.collect (\\u -> hosted (\\p -> Yield.forward p (\\v -> Yield.each (1 :: 2 :: 3 :: Nil))))")),
-        "1 :: 2 :: 3 :: Nil"
+        "#[1, 2, 3]"
     );
     // an effect of the program's own
     assert_eq!(
@@ -2498,7 +2498,7 @@ fn a_guest_uses_its_hosts_handlers() {
              both : (p : [] Remote Shared) -> Int -> Int ! Runtime\nboth p n = Log.forward p (\\u -> State.forward p (\\v -> step n))\n\n\
              runState 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
         )),
-        "((15, (Info, \"adding 5\") :: Nil), 15)"
+        "((15, #[(Info, \"adding 5\")]), 15)"
     );
     // a guest that fails, here after asking, fails its host with its message
     for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
@@ -2965,9 +2965,9 @@ fn a_tls_session_carries_what_is_written_to_it() {
 #[test]
 fn http_is_served_and_asked() {
     let checks = include_str!("std/Http.idl");
-    assert_eq!(value(&format!("{checks}\nchecks ()\n")), "Nil");
+    assert_eq!(value(&format!("{checks}\nchecks ()\n")), "#[]");
     let some = "all (aRequestIsAnsweredOverAConnection () :: aChunkedBodyIsJoined () :: aUrlIsTakenApart () :: Nil)";
-    assert_eq!(value_on_silo(&format!("{checks}\n{some}\n")), "Nil");
+    assert_eq!(value_on_silo(&format!("{checks}\n{some}\n")), "#[]");
 }
 
 // A test authority, and a certificate it signed for `localhost` with its
@@ -3113,7 +3113,7 @@ fn compact_regions_hold_what_was_put_in() {
     // a compact may hold compacts; and an immediate needs no room
     assert_eq!(
         value_on_both(&format!("{uses}let inner = make (1 :: 2 :: Nil) in case get (make (inner, \"label\")) of\n  (i, s) -> (get i, s, size (make 42))")),
-        "(1 :: 2 :: Nil, \"label\", 0)"
+        "(#[1, 2], \"label\", 0)"
     );
 }
 
@@ -3197,9 +3197,9 @@ fn the_prelude_gives_these_names() {
 }
 
 const PRELUDE: &str = "
-    != % * + - / :: < <= <| == > >= Abort Add Array Channel Console Debug Display Divide Eff Element
+    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff Element
     Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
-    Log Maybe Mul Mut Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
+    Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
     Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
     appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
     arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode

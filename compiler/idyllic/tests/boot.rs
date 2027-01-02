@@ -1632,7 +1632,14 @@ const STD_VEC_CORNERS: &[&str] = &[
     // Std's `Nat` with numbers and `n + 1`, and one that does not hold
     "three : Vec 3 Int\nthree = Cons 1 (Cons 2 (Cons 3 Nil))\n\nhead : {n : Nat} -> Vec (n + 1) a -> a\nhead (Cons x xs) = x\n\nfirst : {n : Nat} -> Vec (S n) a -> a\nfirst v = head v\n\nsnoc : {n : Nat} -> Vec n a -> a -> Vec (1 + n) a\nsnoc Nil y = Cons y Nil\nsnoc (Cons x xs) y = Cons x (snoc xs y)\n\nbig : Eq (500 + 500) 1000\nbig = Refl\n\nzero : (n : Nat) -> Eq (n + 0) n\nzero n = Refl\n\n()\n",
     "bad : (n : Nat) -> Eq (n + 1) n\nbad n = Refl\n\n()\n",
-    "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",
+    "append : {n m : Nat} -> Vec n a -> Vec m a -> Vec (n + m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)\n\nlen : {n : Nat} -> Vec n a -> Nat\nlen Nil = 0\nlen (Cons x xs) = len xs + 1\n\n(len (append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))), 0)\n",    // large numbers in types, worked out in one step by the functions that
+    // need not count (`termination.rs`'s `unfold_counted`); one that does
+    // not hold, read back by halves; a hole solved to one; and Std's
+    // functions that need not count used while a group is judged
+    "use Std.Num.Nat as N\n\nbig : Eq (100000000 + 1 : Nat) 100000001\nbig = Refl\n\ntimes : Eq (N.times 1000 1000000) 1000000000\ntimes = Refl\n\nsmall : Eq (N.times 30 (N.plus 2 3)) 150\nsmall = Refl\n\n()\n",
+    "bad : Eq (100 : Nat) 101\nbad = Refl\n\n()\n",
+    "pick : (n : Nat) -> Eq n 100 -> Nat\npick n e = n\n\npick _ Refl\n",
+    "use Std.Num.Nat as N\n\ng : Nat -> Int\ng Z = 0\ng (S n) = N.toInt (N.times 30 30) + g n\n\nh : Nat -> Nat\nh Z = N.plus 40 2\nh (S n) = h n\n\n(g 2, h 3)\n",
 ];
 
 /// The holes in the checker `soundness_ends.rs` and `std.rs` close with
@@ -1692,9 +1699,9 @@ const AUDIT_CORNERS: &[&str] = &[
     // a handler answers no more than its row variables are known to lack (`effects.rs`); a linear value is not held where an operation may be resumed twice, an argument given before one that performs it among them (`std.rs`)
     "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\npoly : (f : () -> Int ! e) -> Int ! e\npoly f = handle f () with\n  get u k -> k 1\n  put n k -> k ()\n",
     "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\ncounting : (f : () -> Int ! e) -> Int ! e\ncounting f = handle get {Int} () + f () with\n  get u k -> k 1\n  put n k -> k ()\n",
-    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! {St String | r}) -> Int ! r\nuser g = runSt \"abc\" g\n\nrunSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))",
-    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n",
-    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\nthreadSt body = handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\ng : (h : () -> Int ! r) -> () -> Int ! {St String | r}\ng h u = stringByteLength (get ()) + h ()\n\nouter : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> (start : s) -> a ! e\nthreadSt body start = ((handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new) : (st : s) -> a ! e) start\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! {St String | r}) -> Int ! r\nuser g = runSt \"abc\" g\n\nrunSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> (start : s) -> a ! e\nthreadSt body start = ((handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new) : (st : s) -> a ! e) start\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\nuser : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n",
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nthreadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> (start : s) -> a ! e\nthreadSt body start = ((handle body () with\n  return x -> \\(st : s) -> x\n  get u k -> \\(st : s) -> k st st\n  put new k -> \\(st : s) -> k () new) : (st : s) -> a ! e) start\n\nrunSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\nrunSt init body = threadSt body init\n\ng : (h : () -> Int ! r) -> () -> Int ! {St String | r}\ng h u = stringByteLength (get ()) + h ()\n\nouter : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n",
     "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\nhandle 3 with\n  get u k -> k 1\n  put n k -> k ()",
     "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\nf : () -> Array Int ! Choose\nf u = let m = new 2 0 in if flip () then freeze (write m 0 1) else freeze m\n\nhandle f () with\n  return x -> Tree.Leaf x\n  flip _ k -> Tree.Node (k True) (k False)\n",
     "use Std.Collections.Mut.Array (MArray, new, write, freeze)\n\neffect Choose where\n  @many flip : () -> Bool\n\ndata Tree = Leaf (Array Int) | Node Tree Tree\n\ng : (m : MArray Int) -> Array Int ! Choose\ng m = if flip () then freeze (write m 0 1) else freeze m\n\n1\n",
@@ -2263,7 +2270,34 @@ const LOWER_CORNERS: &[&str] = &[
     // a local function's own variables, at the levels of the top-level
     // definitions after the one it is in, which are not used for them
     // (`prune.rs`)
-    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",
+    "f : Int -> Int -> Int\nf a b = let { g : Int -> Int; g 0 = b; g x = x } in g a\n\nk : Int\nk = 7\n\nm : String\nm = \"unused\"\n\nf 2 3\n",    // natural numbers held as numbers (`lower/nats.rs`): a function of
+    // each shape that need not count (`counting.rs`), taking one step beside
+    // its body as written, `#counted`: down one argument by successors
+    // (none, one, two), by another argument added (on either side), by an
+    // `Int` (either side, one and two), inside a box; down both at once
+    // (wrapping none and one); down the second argument
+    "data P = Z | S P\n\nuse P.*\n\ndrop : P -> P -> P\ndrop Z m = m\ndrop (S n) m = drop n m\n\nplus : P -> P -> P\nplus Z m = m\nplus (S n) m = S (plus n m)\n\ndouble : P -> P\ndouble Z = Z\ndouble (S n) = S (S (double n))\n\ntimesL : P -> P -> P\ntimesL Z m = Z\ntimesL (S n) m = plus m (timesL n m)\n\ntimesR : P -> P -> P\ntimesR Z m = Z\ntimesR (S n) m = plus (timesR n m) m\n\ncount : P -> Int\ncount Z = 0\ncount (S n) = 1 + count n\n\ncount2 : P -> Int\ncount2 Z = 5\ncount2 (S n) = count2 n + 2\n\nminus : P -> P -> P\nminus Z m = Z\nminus (S n) Z = S n\nminus (S n) (S m) = minus n m\n\nsame : P -> P -> Bool\nsame Z Z = True\nsame Z (S m) = False\nsame (S n) Z = False\nsame (S n) (S m) = same n m\n\nmax : P -> P -> P\nmax Z m = m\nmax (S n) Z = S n\nmax (S n) (S m) = S (max n m)\n\naddR : P -> P -> P\naddR n Z = n\naddR n (S m) = S (addR n m)\n\ncopied : (m : [1] P) -> P []\ncopied Z = [Z]\ncopied (S m) = let [k] = copied m in [S k]\n\nthree : P\nthree = S (S (S Z))\n\n(count (drop three three), count (double three), count (timesL three three), count (timesR three (S Z)), count2 three, count (minus three (S Z)), same three three, count (max three (S Z)), count (addR three three), let [c] = copied three in count c)\n",
+    // and functions of no shape: on an erased number, a local one, one
+    // that takes an `Int` too, one that adds the number it takes apart,
+    // one whose number is a type variable's; and one whose type is a
+    // synonym of a type of natural numbers, which is one
+    "data P = Z | S P\n\nuse P.*\n\nplus : P -> P -> P\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nkeep : (e : [0] P) -> P -> P\nkeep e Z = Z\nkeep e (S n) = S (keep e n)\n\nouter : P -> P\nouter x = go x\n  where\n    go : P -> P\n    go Z = Z\n    go (S n) = S (go n)\n\nmixed : Int -> P -> P\nmixed k Z = Z\nmixed k (S n) = S (mixed k n)\n\nself : P -> P\nself x = case x of\n  Z -> Z\n  S n -> plus x (self n)\n\nQ : Type\nQ = P\n\nviaQ : Q -> P\nviaQ Z = Z\nviaQ (S n) = S (viaQ n)\n\ngen : {a : Type} -> a -> P -> P\ngen x Z = Z\ngen x (S n) = S (gen x n)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\n(toI (keep Z (S Z)), toI (outer (S (S Z))), toI (mixed 3 (S Z)), toI (self (S (S Z))), toI (viaQ (S Z)), toI (gen 1 (S Z)))\n",
+    // a literal at a type of natural numbers worked out when compiled
+    // (`Typer::counted_literal`): `0`, `1024`, and `1025`, which is not; a
+    // function of an `Int` to a type of them; one that prints; one that may
+    // not end
+    "use Std.Num.Nat as N\n\ndata P = Z | S P\n\nuse P.*\n\ng : Int -> P\ng n = if n <= 0 then Z else S Z\n\nh : Int -> Nat ! Console\nh n =\n  let\n    u = putStrLn \"h\"\n  in 2\n\nd : Int -> Nat ! Div\nd n = if n <= 0 then 0 else d (n - 1)\n\ntoI : P -> Int\ntoI Z = 0\ntoI (S n) = 1 + toI n\n\nmain : () -> () ! {Console, Div}\nmain u =\n  let\n    a = (0 : Nat)\n    b = (1024 : Nat)\n    c = (1025 : Nat)\n  in putStrLn (showInt (toI (g 7)) ++ \" \" ++ showInt (N.toInt (N.plus (N.plus a b) (N.plus c (N.plus (h 3) (d 2))))))\n",
+    // a `case` on one with a wildcard, with the zero last, nested; a
+    // successor in a pair, a `let`, a handler's clause, what a function
+    // value is given and a `cocase`
+    "data P = Z | S P\n\nuse P.*\n\nisZ : P -> Bool\nisZ (S n) = False\nisZ _ = True\n\nlast : P -> Int\nlast (S n) = 1\nlast Z = 0\n\nhalf : P -> P\nhalf Z = Z\nhalf (S Z) = Z\nhalf (S (S n)) = S (half n)\n\neffect Ask where\n  ask : () -> P\n\nasked : () -> P ! Ask\nasked u = S (ask ())\n\nap : (P -> P) -> P -> P\nap f x = f (S x)\n\ncodata Box where\n  Get : Box -> P\n\nmk : P -> Box\nmk n = cocase\n  Get -> S n\n\n((S Z, S (S Z)), let x = S Z in S x, isZ Z, isZ (S Z), last (S Z), half (S (S (S Z))), handle asked () with\n  return x -> S x\n  ask u k -> k (S (S Z)), ap (\\y -> S y) Z, (mk Z).Get)\n",
+    // shown: inside `Just` and a list, and a program with nothing but a
+    // string to show
+    "(Just (3 : Nat), (1 :: 2 :: Nil : List Nat), \"hi\")\n",
+    "\"hi\"\n",
+    // a hole solved to a number above 64, read back by halves (`let h = ..
+    // in plus h h`), kept to run
+    "use Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\npick : (n : Nat) -> Eq n 100 -> Nat\npick n e = n\n\npick _ Refl\n",
 ];
 
 #[test]
@@ -2359,7 +2393,7 @@ const EVAL_CORNERS: &[&str] = &[
     "effect Choose where\n  @many flip : Unit -> Bool\n\npick : Unit -> Int ! Choose\npick u = if flip () then 1 else 10\n\nhandle pick () with\n  return x -> x * 2\n  flip _ k -> k True + k False\n",
     "effect Fail where\n  fail : Unit -> Int\n\nsafeDiv : (a : [] Int) -> (b : [] Int) -> Int ! Fail\nsafeDiv a b = if b == 0 then fail () else a / b\n\n(handle safeDiv 7 0 with\n  return x -> x + 1\n  fail _ k -> 0, handle safeDiv 7 2 with\n  return x -> x + 1\n  fail _ k -> 0)\n",
     // state threaded through a handler's answer, and nested handlers
-    "effect State (s : Type) where\n  get : Unit -> s\n  put : (x : [] s) -> Unit\n\ncounter : Unit -> Int ! State Int\ncounter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\nrun : (s : [] Int) -> Int\nrun = handle counter () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2\n\nrun 4\n",
+    "effect State (s : Type) where\n  get : Unit -> s\n  put : (x : [] s) -> Unit\n\ncounter : Unit -> Int ! State Int\ncounter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\nrun : (s : [] Int) -> Int\nrun s0 = ((handle counter () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0\n\nrun 4\n",
     // the world's: printing, errors, logging, random numbers, input
     "main : () -> () ! Eff\nmain u =\n  let _ = putStrLn \"out\"\n      _ = putErr \"err\\n\"\n      _ = Std.Log.info \"logged\"\n      _ = printInt (intBetween 10 20)\n      _ = printInt (nextInt ())\n      _ = printInt (nextSeed ())\n  in case readLine () of\n    Just l -> putStrLn l\n    Nothing -> putStrLn \"no input\"\n",
     // stopped: by `exit`, by a failed test, by giving up, by dividing by
@@ -2590,6 +2624,23 @@ def idyll:Main/"#entry" (; k_1: ptr) =
                       prim if(3; μ̃ u_5: unit.
                         <j_12 | k_1>, μ̃ u_13: unit.
                         <0 | k_1>)))))))))))
+"##,
+    // a natural number held as a big integer (`lower/nats.rs`): `toBig`
+    // given what is no `i64`, and an `i64` put first beside a `ptr`; a
+    // `ptr` put first beside an `i64`, which is how one is computed with
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  prim toBig(true; μ̃ a_2: ptr.
+    prim add(1, a_2; μ̃ b_3: i64.
+      prim add(a_2, 1; μ̃ c_4: ptr.
+        prim eq(c_4, 0; μ̃ d_5: bool.
+          prim sub(c_4, 1; μ̃ e_6: ptr.
+            prim mul(e_6, 2; μ̃ f_7: ptr.
+              prim lt(f_7, a_2; μ̃ g_8: bool.
+                <f_7 | k_1>)))))))
 "##,
     // a value at `'a` bound again, `any` taken out as what it is, a word
     // given at a representation variable a descriptor says
@@ -3226,7 +3277,14 @@ const RUN_CORNERS: &[&str] = &[
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T0 -> \\_ -> x; T1 -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = ((case t of { T1 -> x; T0 -> \\_ -> x }) : Int -> Int) 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
     "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let (a, _) = ((case t of { T0 -> (x, 1); T1 -> (x 0, 1) }) : (Int, Int)) in a\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
-    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",
+    "data Tag = T0 | T1\nuse Tag.*\n\nOf : Tag -> Type\nOf T0 = Int\nOf T1 = Int -> Int\n\nf : (t : Tag) -> Of t -> Int\nf t x = let { g : Int -> Int; g = case t of { T0 -> \\_ -> x; T1 -> x } } in g 0\n\n(f T1 (\\n -> n + 6), f T0 5)\n",    // natural numbers held as numbers (`lower/nats.rs`, `tests/counted.rs`):
+    // 2^100, the notebook's loop to fib 90 (matching the successor, where
+    // the notebook's tests it against zero, which IdyllBoot/ does not see
+    // ends yet: D-7.9), and a thousand million through Std's functions that
+    // need not count
+    "use Std.Num.Nat as N\n\npow : Nat -> Nat -> Nat\npow b Nat.Z = 1\npow b (Nat.S e) = N.times b (pow b e)\n\nbig : Nat\nbig = pow 2 100\n\n(big, N.minus big 1, N.compare big (N.plus big 1), N.equal big big, N.toInt big)\n",
+    "fib : Nat -> Nat\nfib = loop 0 1\n  where\n    loop : Nat -> Nat -> Nat -> Nat\n    loop a b Nat.Z = a\n    loop a b (Nat.S i) = loop b (a + b) i\n\nfib 90\n",
+    "use Std.Num.Nat as N\n\nn : Nat\nn = N.times 1000 1000000\n\n(N.plus n 1, N.minus n 1, N.lessThan n (N.plus n 1), N.compare (N.double n) n, N.max n 7, N.min n 7, N.toInt n)\n",
 ];
 
 /// The driver's cases and what the driver makes of each, written to
@@ -3258,3 +3316,106 @@ fn driver_cases_written() {
     eprintln!("the tree is at {}", dir.display());
 }
 
+// ---- the specification's conformance programs ----
+
+#[path = "support/conformance.rs"]
+#[allow(dead_code)]
+mod conformance;
+
+/// The specification's conformance programs (`spec/conformance/`, read by
+/// `support/conformance.rs`), named for their paths there, and whether each
+/// names a divergence (`-- divergence: D-N.k`); none if they are to be
+/// compared with nothing (`IDYLL_BOOT_SKIP`).
+fn spec_programs() -> (Vec<(String, String)>, Vec<bool>) {
+    if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
+        return (Vec::new(), Vec::new());
+    }
+    conformance::programs()
+        .into_iter()
+        .map(|p| {
+            let name = format!("spec-{}", p.name.trim_end_matches(".idl").replace(['/', '\\', '.'], "-"));
+            let diverges = p.header.as_ref().is_ok_and(|h| !h.divergences.is_empty());
+            ((name, p.source), diverges)
+        })
+        .unzip()
+}
+
+/// [`agree_on`], over the conformance programs: but one that names a
+/// divergence may differ, and is listed as an expected failure, not failed,
+/// since what it is known to differ by may be IdyllBoot/'s. (So a
+/// conformance program checks, is refused, and runs the same in both
+/// compilers, or says why not. One that names a divergence and agrees is
+/// not listed: its divergence may be the spec's with both.)
+fn spec_agree_on(args: &[&str], extra: &[(&str, &str)], ours: impl Fn(&str) -> String + Sync, canon: impl Fn(&str) -> String + Sync) {
+    let (programs, diverging) = spec_programs();
+    if programs.is_empty() {
+        eprintln!("{}: no conformance programs to compare", args[0]);
+        return;
+    }
+    // this compiler's dumps made while IdyllBoot/ makes its own, on a thread
+    // with the stack the compiler runs on
+    let (theirs, ours) = std::thread::scope(|s| {
+        let here = std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(s, || programs.iter().map(|(_, src)| canon(&ours(src))).collect::<Vec<String>>())
+            .expect("a thread starts");
+        (dumps_of(boot(), args, extra, &programs), here.join().expect("this compiler's dumps"))
+    });
+    let theirs = match theirs {
+        Ok(d) => d,
+        // as `agree_with`: on CI the runtimes are installed
+        Err(why) if why.starts_with("no runtime") && std::env::var_os("CI").is_none() => {
+            eprintln!("{why}: nothing was compared");
+            return;
+        }
+        Err(why) => panic!("{why}"),
+    };
+    let (mut differ, mut expected, mut unsupported) = (Vec::new(), Vec::new(), 0);
+    for ((((name, _), theirs), ours), diverges) in programs.iter().zip(&theirs).zip(&ours).zip(&diverging) {
+        if theirs.starts_with("(unsupported") {
+            unsupported += 1;
+            continue;
+        }
+        let theirs = canon(theirs);
+        match (*ours == theirs, *diverges) {
+            (false, false) => differ.push(format!("{name}: {}", first_difference(ours, &theirs))),
+            (false, true) => expected.push(name.as_str()),
+            (true, _) => {}
+        }
+    }
+    let listed = if expected.is_empty() { String::new() } else { format!(": {}", expected.join(" ")) };
+    eprintln!(
+        "{}: {} conformance programs, {unsupported} not handled by IdyllBoot/ yet, {} differ and name a divergence (expected failures){listed}",
+        args[0],
+        programs.len(),
+        expected.len(),
+    );
+    assert!(differ.is_empty(), "{} of {} conformance programs differ:\n{}", differ.len(), programs.len(), differ.join("\n"));
+}
+
+/// Their tokens, laid out and not, and what they parse to.
+#[test]
+fn boot_reads_the_spec_programs_as_this_compiler_does() {
+    for pass in LEXICAL_PASSES {
+        let ours = if *pass == "kinds" { kinds } else { tokens };
+        spec_agree_on(&[pass], &[], ours, |d| d.to_string());
+    }
+    spec_agree_on(&["parse", "--cfg", cfg_key()], &[], parsed, |d| d.to_string());
+}
+
+/// What they rename to, with Std, and what checking them with Std makes of
+/// them: their types, or what is wrong with them.
+#[test]
+fn boot_checks_the_spec_programs_as_this_compiler_does() {
+    let files = std_files();
+    spec_agree_on(&["rename", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| renamed(src), renumbered);
+    spec_agree_on(&["types", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| typed(src), |d| renumbered_by(d, '?'));
+}
+
+/// What they come to on each compiler's reference interpreter, as
+/// [`boot_evaluates_as_idyll_eval`] runs a program.
+#[test]
+fn boot_evaluates_the_spec_programs_as_idyll_eval() {
+    let files = std_files();
+    spec_agree_on(&["evaluate", "--cfg", cfg_key(), "--with", "_Std.txt"], &borrowed(&files), |src| evaluated(src), |d| d.to_string());
+}

@@ -1,0 +1,8 @@
+-- spec: §12.4.3 R-Prim-Stop; §12.5.4 outcomes (stop)
+-- expect: stop
+-- | before
+divide : Int -> Int -> Int
+divide a b = a / b
+
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in printInt (divide 7 0)

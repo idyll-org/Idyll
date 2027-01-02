@@ -1,0 +1,6 @@
+-- spec: §17.3.1 representations (var); §17.4 AX-Rep-Desc
+-- expect: value (3, 2.5, "c")
+lastOf : a -> a -> a -> a
+lastOf x y z = z
+
+(lastOf 1 2 3, lastOf 0.5 1.5 2.5, lastOf "a" "b" "c")

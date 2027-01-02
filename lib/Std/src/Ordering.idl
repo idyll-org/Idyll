@@ -1,6 +1,7 @@
 -- How two things compare.
 
 @pub
+@derive(Debug)
 data Ordering = Less | Equal | Greater
 
 use Ordering.*

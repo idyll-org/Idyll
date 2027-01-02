@@ -1,0 +1,9 @@
+-- spec: §11.5.2 El-ImpApp
+-- expect: value (1, 1, True) : (Int, Int, Bool)
+phantom : {a : Type} -> Int -> Int
+phantom n = n
+
+pair : {a b : Type} -> a -> b -> (a, b)
+pair x y = (x, y)
+
+(phantom {Bool} 1, pair {Int} 1 True)

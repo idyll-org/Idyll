@@ -1,0 +1,8 @@
+-- spec: §14.11.1, §14.12.1 Process.exit
+-- expect: exit 3
+-- | before
+main : () -> () ! Eff
+main () =
+  let u = putStrLn "before"
+      v = exit 3
+  in putStrLn "after"

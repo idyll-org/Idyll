@@ -1,0 +1,4 @@
+-- spec: §7.4.2, §7.14.1
+-- expect: reject type
+selfApp : Int
+selfApp = (\x -> x x) 1

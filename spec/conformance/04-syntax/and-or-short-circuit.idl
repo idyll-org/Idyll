@@ -1,0 +1,3 @@
+-- spec: §4.5.3
+-- expect: value (False, True)
+(False and 1 / 0 == 0, True or 1 / 0 == 0)

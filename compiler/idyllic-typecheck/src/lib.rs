@@ -107,6 +107,7 @@ mod auto;
 mod closing;
 mod compact;
 pub mod core;
+pub mod counting;
 pub mod grade;
 mod elab;
 mod eval;
@@ -436,6 +437,9 @@ pub enum TypeErrorKind {
     LinearUsage { name: String, ty: Rc<Core>, used: Rc<Core> },
     /// a value of a linear type boxed, to be used more than once
     LinearBox(Rc<Core>),
+    /// A function that holds what may be used at most once (`holds`, its
+    /// name if a variable), wanted where it may be called more than once.
+    CalledOnce { holds: Option<String> },
     /// a value of a linear type held where an operation may be resumed
     /// more than once, which would run what follows, and use it, again:
     /// `name` (or the argument it is, if `None`) and its type
@@ -782,8 +786,14 @@ impl TypeError {
     fn diagnostic(&self, spans: &SpanTable) -> Diagnostic {
         let here = spans.get(self.node).unwrap_or(Span::at(0));
         match &self.kind {
-            TypeErrorKind::Mismatch { expected, actual } => Diagnostic::error("type mismatch")
-                .label(here, format!("expected {expected}, but this has type {actual}")),
+            TypeErrorKind::Mismatch { expected, actual } => {
+                let d = Diagnostic::error("type mismatch").label(here, format!("expected {expected}, but this has type {actual}"));
+                // (a type no program writes: say what it is)
+                match actual.mentions_once() && !expected.mentions_once() {
+                    true => d.help("Once (..) is a function that holds what may be used only once, so it may be called only once: it fits no type that would let it be called again"),
+                    false => d,
+                }
+            }
             TypeErrorKind::NotAFunction(ty) => Diagnostic::error("this is not a function")
                 .label(here, format!("it has type {ty}, so it cannot be applied")),
             TypeErrorKind::BinderMismatch { expected, given } => {
@@ -924,6 +934,17 @@ impl TypeError {
             TypeErrorKind::LinearUsage { name, ty, used } => Diagnostic::error("a linear value used more than once")
                 .label(here, format!("{name} is of type {ty}, which is linear, but is used {}", times(used)))
                 .help(format!("a value of {ty} is changed in place, so it is never shared: each use must give it back for the next, as a write does")),
+            TypeErrorKind::CalledOnce { holds } => {
+                let d = Diagnostic::error("a function that may be called only once, where it may be called again");
+                match holds {
+                    Some(what) => d
+                        .label(here, format!("this holds {what}, which may be used only once, so the function may be called only once"))
+                        .help(format!("call it where it is made, give it to a parameter graded [1], or give {what} to it as an argument rather than have it hold it")),
+                    None => d
+                        .label(here, "this holds what may be used only once, so it may be called only once")
+                        .help("call it where it is made, or give it to a parameter graded [1]"),
+                }
+            }
             TypeErrorKind::LinearBox(ty) => Diagnostic::error("a linear value boxed")
                 .label(here, format!("this is of type {ty}, which is linear, so it may not be boxed to be used more than once")),
             TypeErrorKind::LinearAcrossMany { name, ty } => {
@@ -1132,6 +1153,9 @@ impl TypeError {
                     ),
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
+                    ),
+                    termination::Counted::NatDown => format!(
+                        "a Nat counted down is seen to end where it is taken apart, as `{name} (Nat.S k) = {name} k` does, or under a test that it is not zero, as `| n == 0 = .. | otherwise = {name} (n - 1)` does; with no test, n - 1 of zero is zero again. Or {div}"
                     ),
                     termination::Counted::Apart => format!(
                         "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
@@ -1749,6 +1773,26 @@ pub struct Checker {
     /// whether the term being inferred is the function of an application,
     /// which is no call of its own: only the whole application is
     in_head: bool,
+    /// Calling once (`linear.rs`, *Call-once functions*): the lambdas that
+    /// are a definition's own parameters, each with the level its first
+    /// parameter is bound at, so that what it uses of those is no capture;
+    /// the uniques of the continuations resumed at most once; whether the
+    /// lambda being checked may be called once only (it is wanted as one);
+    /// whether the application being elaborated was given what may be used
+    /// once; and whether the argument just checked was a function to be
+    /// called once.
+    spine_lams: HashMap<NodeId, Lvl>,
+    one_shot: std::collections::HashSet<usize>,
+    once_ok: bool,
+    accept_once: bool,
+    given_once: bool,
+    arg_once: bool,
+    /// Whether the ascription being inferred is given where a function to
+    /// be called once may go, as one applied where it is written is.
+    once_here: bool,
+    /// Local definitions to be called once that are charged a linear
+    /// variable they hold at each use (`linear.rs`).
+    once_charged: HashSet<usize>,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -1848,6 +1892,9 @@ pub struct Checker {
     /// each type of natural numbers' addition, by its unique and name, as
     /// they are found
     nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
+    /// which transparent definitions need not count, as worked out (see
+    /// [`counting`])
+    counted: std::cell::RefCell<HashMap<usize, Option<counting::Fast>>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -1894,6 +1941,17 @@ pub struct CtorInfo {
     /// superclasses
     #[serde(default)]
     pub opens: Vec<bool>,
+    /// whether it is the zero or the successor of a type of natural numbers
+    /// (one made like Std's `Nat`, see `nats`): a value made of these is
+    /// shown as the number it counts, `3` and not `S (S (S Z))`
+    #[serde(default)]
+    pub nat: bool,
+    /// whether it is the `Nil` or the `::` of a type of lists (one whose
+    /// constructors are those two, as Std's `List`): a value made of these
+    /// is shown as a list literal is written, `#[1, 2]`, and not as
+    /// `1 :: 2 :: Nil`
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// What is known about a destructor of a codata type: at run time a
@@ -2002,6 +2060,13 @@ pub struct TypeCheckResult {
     /// Whether the expression is `main ()`, the module having none of its
     /// own (see [`check_module`]).
     pub ran_main: bool,
+    /// Whether the expression was wrapped in its type's `Debug` instance,
+    /// `debug e`, to be shown: then what it computes is the text to show, as
+    /// it is, though `body_type` is still the type of `e`. A type with no
+    /// instance is shown by its constructors, as the runtime's printer
+    /// writes them; so are the primitive types and natural numbers, which
+    /// that printer writes as their literals are.
+    pub answer_debug: bool,
     /// The types of the top-level definitions, in source order.
     /// With the node each is declared at, which says where in the source.
     pub decl_types: Vec<(NodeId, String, Rc<Core>)>,
@@ -2232,6 +2297,14 @@ fn check_module_as(
         infer_spine: 0,
         places,
         in_head: false,
+        spine_lams: HashMap::new(),
+        one_shot: Default::default(),
+        once_ok: false,
+        accept_once: false,
+        given_once: false,
+        arg_once: false,
+        once_here: false,
+        once_charged: HashSet::new(),
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
@@ -2270,6 +2343,7 @@ fn check_module_as(
         large: HashMap::new(),
         nat_roles: Default::default(),
         nat_plus: Default::default(),
+        counted: Default::default(),
         auto_given: false,
         unwritten: judge.then(unwritten::Unwritten::default),
     };
@@ -2407,6 +2481,7 @@ fn check_module_as(
     // what the program uses of its top-level definitions: its expression's
     // uses, or `main`, used once
     let mut uses: Option<Usage> = main.map(|b| b.name.unique.map_or_else(Usage::none, Usage::var));
+    let mut answer_debug = false;
     let body = match (&m.body, main.zip(main_fits)) {
         (Some(body), _) => {
             // in the root module's mode
@@ -2418,6 +2493,20 @@ fn check_module_as(
                 checked
             });
             uses = Some(usage.clone());
+            // shown as its `Debug` instance writes it, where it has one
+            // (see [`TypeCheckResult::answer_debug`]): the entry's, and one
+            // shown though it is not the entry, as the REPL's and a
+            // notebook's entries are (`hir::Module::shown`)
+            let core = match (entry || m.shown) && !m.testing && shown_by_debug(&tc, &ty) {
+                true => match tc.debugged(&ctx, body.id, &core, &ty) {
+                    Some(called) => {
+                        answer_debug = true;
+                        called
+                    }
+                    None => core,
+                },
+                false => core,
+            };
             let core = tc.resolve(&core, ctx.lvl);
             tc.resolve_rec_defs(mark);
             let core = tc.specialize(&ctx, &core, ctx.lvl);
@@ -2595,6 +2684,7 @@ fn check_module_as(
     let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
+    compiled.answer_debug = answer_debug;
     compiled.testing = m.testing && entry;
     compiled.symbols = symbols
         .iter()
@@ -2636,6 +2726,7 @@ fn check_module_as(
         body_type,
         compiled,
         ran_main,
+        answer_debug,
         decl_types,
         program,
         rec_defs,
@@ -2963,5 +3054,17 @@ fn number_range(ty: &str) -> String {
     match idyllic_builtins::Width::ALL.into_iter().find(|w| w.name() == ty) {
         Some(w) => format!("{} to {}", w.value(if w.signed() { 1 << (w.bits() - 1) } else { 0 }), w.value(if w.signed() { (1u64 << (w.bits() - 1)) - 1 } else { u64::MAX })),
         None => "what it holds".to_string(),
+    }
+}
+
+/// Whether the program's answer, of type `ty`, is shown by its `Debug`
+/// instance where it has one (see [`TypeCheckResult::answer_debug`]): not a
+/// primitive's, which the runtime's printer writes as its literal is, and
+/// not a natural number's, which it writes as the number.
+fn shown_by_debug(tc: &Checker, ty: &VTy) -> bool {
+    match &*tc.force(ty.clone()) {
+        Value::LitTy(_) => false,
+        Value::Opaque(u, _, _) => !tc.datas.get(u).is_some_and(|cs| cs.iter().any(|c| tc.ctors.get(c).is_some_and(|i| i.nat))),
+        _ => true,
     }
 }

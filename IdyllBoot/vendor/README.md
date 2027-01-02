@@ -25,13 +25,13 @@ what the pins make.
 
 | Package | Repository | Commit | Licence | Left out besides the above |
 | --- | --- | --- | --- | --- |
-| `Lingua` | https://github.com/idyll-org/lingua | `4d445b1acf461133fbbe143fa9471c4caa960bc6` | BSD-3-Clause (`LICENSE`) | `examples/` (Calc, Session, Tool, Format, Build, MiniML) |
+| `Lingua` | https://github.com/idyll-org/lingua | `927420eef53499a875eb6c0c55a514ce41504157` | BSD-3-Clause (`LICENSE`) | `examples/` (Calc, Session, Tool, Format, Build, MiniML) |
 | `Scythe` | https://github.com/idyll-org/Scythe | `175d53967d67ea020cf9efa570aaff4d6edad8a1` | MIT or Apache-2.0, a port of logos (`COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`) | `Bench/`, `Example/` |
 | `Nettle` | https://github.com/idyll-org/Nettle | `272da4f307eb79c8d2bb234c7b4d06663850593d` | MIT, a port of ariadne, painting as yansi does (`COPYRIGHT`, `LICENSE`, `LICENSE-yansi`) | |
 | `Pretty` | https://github.com/idyll-org/Pretty | `465734a4e5686ec168944f36a40f077e914af177` | MIT, a port of pretty.rs (`COPYRIGHT`, `LICENSE`) | |
 | `Fuzzy` | https://github.com/idyll-org/Fuzzy | `23c348848f7965bf0a3e138661a18e01c58ec1e0` | BSD-3-Clause (`LICENSE`) | |
 | `Doodle` | https://github.com/idyll-org/Doodle | `657f50d2d78279c78daa341d03dc4ff35d18418e` | BSD-3-Clause (`LICENSE`) | |
-| `LineEditor` | https://github.com/idyll-org/LineEditor | `59d0d95c09a2f04ac2007ca5564ca8d143f4aafa` | BSD-3-Clause (`LICENSE`) | |
+| `LineEditor` | https://github.com/idyll-org/LineEditor | `f919a36ffcba6bfe576c14b2cf98884cd1d29fd7` | BSD-3-Clause (`LICENSE`) | |
 | `Bloom` | https://github.com/idyll-org/Bloom | `6fb82030359db0a0ff4ca07507cc33d4115b94e4` | MIT or Apache-2.0, a port of anstyle (`COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`) | |
 | `UnicodeWidth` | https://github.com/idyll-org/UnicodeWidth | `6b04372b1ef331d92f87798b806895e34245e950` | MIT or Apache-2.0, a port of unicode-width; its width data is Copyright Unicode, Inc., under the Unicode License (`COPYRIGHT`, `LICENSE-MIT`, `LICENSE-APACHE`) | |
 

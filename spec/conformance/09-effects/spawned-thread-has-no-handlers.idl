@@ -1,0 +1,11 @@
+-- spec: §9.14
+-- expect: reject effect
+effect Ask where
+  ask : () -> Int
+
+use Std.Thread as Thread
+
+f : () -> Int ! {Thread, Ask}
+f u = let t = Thread.spawn (\v -> ask ()) in Thread.await t
+
+0

@@ -75,6 +75,14 @@ pub enum Request {
     /// Go to definition (`g d`, `Space l d`): where the name at byte `at`
     /// of `text` is defined.
     Definition { ask: u64, path: PathBuf, text: String, at: usize },
+    /// Completion (typing in a cell, `Tab`): what may be written at byte
+    /// `at` of `text`, as the language server offers it: after `x |>`, what
+    /// takes the type of `x`; in a `use`, the modules; else what is in scope.
+    Complete { ask: u64, path: PathBuf, text: String, at: usize },
+    /// Go to the definition of a declaration the finder found (`Ctrl-g`
+    /// there), asked from the file at `path`, whose text is `text`: where
+    /// it is defined, as [`Request::Definition`] answers.
+    Locate { ask: u64, path: PathBuf, text: String, sought: crate::finder::Sought },
     /// Proof search (`Space g p`): every term the checker takes in the
     /// place of `goal` in `code`, tactic mode's `search` candidates first
     /// and then what proof search finds.
@@ -110,6 +118,15 @@ pub struct Place {
     pub line: usize,
     /// whether it is in the notebook asked about
     pub here: bool,
+}
+
+/// A name completion offers: what is written in its place, its type, and
+/// what is matched against what is typed (the last segment of `V.map`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub label: String,
+    pub detail: Option<String>,
+    pub filter: String,
 }
 
 /// A goal, `?name`, left in the code: where it is, the type it wants, and
@@ -208,6 +225,10 @@ pub enum Reply {
     Hover { ask: u64, said: Option<String> },
     /// Where go to definition found the name defined, or why it did not.
     Definition { ask: u64, place: Option<Place>, why: String },
+    /// What completion offers, best first, each to replace the file's text
+    /// from byte `start` to the cursor; nothing when the notebook could not
+    /// be read.
+    Completed { ask: u64, start: usize, items: Vec<Offer> },
     /// What proof search found for the goal `?goal`: the terms the checker
     /// takes in its place, or why there are none.
     Found { generation: u64, goal: String, terms: Vec<String>, why: String },
@@ -285,7 +306,8 @@ fn instead(request: &Request) -> Vec<Reply> {
         Request::Catalog { stamp } => Reply::Catalog { stamp: *stamp, catalog: Box::default() },
         Request::Ir { ask, .. } => Reply::Ir { ask: *ask, title: String::new(), tabs: Vec::new(), errors: Some(why.into()) },
         Request::Hover { ask, .. } => Reply::Hover { ask: *ask, said: None },
-        Request::Definition { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Definition { ask, .. } | Request::Locate { ask, .. } => Reply::Definition { ask: *ask, place: None, why: why.into() },
+        Request::Complete { ask, at, .. } => Reply::Completed { ask: *ask, start: *at, items: Vec::new() },
         Request::Search { generation, goal, .. } => Reply::Found { generation: *generation, goal: goal.name.clone(), terms: Vec::new(), why: why.into() },
         Request::Live { generation, input, .. } => Reply::Live { generation: *generation, input: input.clone(), verdict: Verdict::Unfinished(why.into()) },
         Request::Check { generation, .. } => Reply::Checked { generation: *generation, passed: false, said: vec![why.into()] },
@@ -306,7 +328,7 @@ impl State {
                 self.code = code;
                 self.file = file.clone();
                 self.package = package;
-                let (session, checked) = self.module();
+                let (session, checked, _) = self.usable();
                 self.prompt = session;
                 // what was kept at the prompt is entered again, where it
                 // still checks
@@ -330,12 +352,15 @@ impl State {
                 let _ = replies.send(Reply::Loaded { generation, problems, errors, tokens, goals, diagnostics });
             }
             Request::Run { generation, cells } => {
-                let (mut session, _) = self.module();
+                let (mut session, _, left_out) = self.usable();
                 for c in cells {
                     if c.run {
                         let _ = replies.send(Reply::Running { generation, cell: c.cell });
                         let entered = session.enter_in(&c.text, &self.opts, Mode::Run);
-                        let said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                        let mut said = entered.output.display("<interactive>", &entered.source, OutputStyle::PLAIN);
+                        if entered.output.has_errors() && !left_out.is_empty() {
+                            said.push_str(&left_out_note(&left_out));
+                        }
                         let _ = replies.send(Reply::Ran { generation, cell: c.cell, hash: c.hash, said });
                     } else {
                         session.enter_in(&c.text, &self.opts, Mode::Lower);
@@ -380,6 +405,11 @@ impl State {
                 });
                 let _ = replies.send(Reply::Hover { ask, said: said.flatten() });
             }
+            Request::Complete { ask, path, text, at } => {
+                let items = self.at(&path, text.clone(), at, |at| offers(&crate::lsp::features::completion(at))).unwrap_or_default();
+                let start = crate::lsp::features::completion_start(&text, at.min(text.len()));
+                let _ = replies.send(Reply::Completed { ask, start, items });
+            }
             Request::Definition { ask, path, text, at } => {
                 let found = self.at(&path, text, at, |at| {
                     use crate::lsp::features::Home;
@@ -393,6 +423,13 @@ impl State {
                     Some(Some(place)) => (Some(place), String::new()),
                     Some(None) => (None, "no definition is known for what is here: put the cursor on a name".to_string()),
                     None => (None, "the language server could not read the notebook".to_string()),
+                };
+                let _ = replies.send(Reply::Definition { ask, place, why });
+            }
+            Request::Locate { ask, path, text, sought } => {
+                let (place, why) = match self.locate(&path, text, &sought) {
+                    Ok(place) => (Some(place), String::new()),
+                    Err(why) => (None, why),
                 };
                 let _ = replies.send(Reply::Definition { ask, place, why });
             }
@@ -451,6 +488,60 @@ impl State {
         let code = idyllic::literate::code(&disk.to_string_lossy(), &pkg.read.modules[m].text).into_owned();
         let at = crate::lsp::features::At { pkg, facts: &facts, module: m, text: &code, offset: at.min(code.len()), encoding: crate::lsp::text::Encoding::Utf8 };
         Some(f(&at))
+    }
+
+    /// Where the declaration the finder found is defined, asked from the
+    /// file at `path` (`text`): the notebook's own at its line in it; Std's
+    /// in its module written out, where the finder says it is; and any
+    /// other found as the language server finds what a name means.
+    fn locate(&mut self, path: &std::path::Path, text: String, sought: &crate::finder::Sought) -> Result<Place, String> {
+        use crate::lsp::features::Home;
+        let short = sought.name.rsplit_once('.').map_or(sought.name.as_str(), |(_, last)| last).trim_start_matches('(').trim_end_matches(')');
+        // the byte where `short` is, on the line `line` (one-based) of
+        // `text` or one of the few after it (past an attribute, `@pub`, or
+        // a signature's first line), or where the line's text starts
+        let place = |path: &std::path::Path, text: &str, line: usize, here: bool| {
+            let start: usize = text.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum();
+            let start = start.min(text.len());
+            let mut at = start;
+            for (n, l) in text[start..].split_inclusive('\n').take(6).enumerate() {
+                if let Some(col) = word_in(l, short) {
+                    return Place { path: path.to_path_buf(), at: at + col, line: line + n, here };
+                }
+                at += l.len();
+            }
+            let first = text[start..].lines().next().unwrap_or("");
+            Place { path: path.to_path_buf(), at: start + first.len() - first.trim_start().len(), line, here }
+        };
+        if sought.module.is_empty() {
+            return match &sought.location {
+                Some((_, line)) if idyllic::literate::is_literate(path) => Ok(place(path, &text, *line, true)),
+                _ => Err(format!("{} was entered at the prompt, so it has no file to go to", sought.name)),
+            };
+        }
+        // Std's, where the finder has it: `lib/Std/src/Collections/List.idl`
+        if let Some((file, line)) = &sought.location
+            && let Some(module) = std_module(file)
+            && let Some((disk, std_text)) = crate::std_copy::file(&module)
+        {
+            return Ok(place(&disk, &std_text, *line, false));
+        }
+        let home = sought.home().map(|(home, _)| home.to_string());
+        let found = self.at(path, text, 0, |at| {
+            let here = at.module;
+            crate::lsp::features::named_home(at, home.as_deref(), short).map(|h| match h {
+                Home::Module(m, (s, _)) => {
+                    let t = &at.facts.analysis.sources.file(m).text;
+                    Place { path: at.pkg.read.modules[m].disk.clone(), at: s, line: t[..s.min(t.len())].matches('\n').count() + 1, here: m == here }
+                }
+                Home::File(file, t, (s, _)) => Place { path: file, at: s, line: t[..s.min(t.len())].matches('\n').count() + 1, here: false },
+            })
+        });
+        match found {
+            Some(Some(place)) => Ok(place),
+            Some(None) => Err(format!("no source is known for {}: it is built into the compiler", sought.name)),
+            None => Err("the language server could not read this file".to_string()),
+        }
     }
 
     /// Proof search for `goal` in `code`: every term the checker takes in
@@ -690,6 +781,46 @@ impl State {
         code[..decl_start].to_string()
     }
 
+    /// The module as far as it checks, for the prompt and the eval cells: the
+    /// code, and when it has errors, the code again with each top-level
+    /// declaration an error is in left out (as blanks, so that offsets stay),
+    /// until what is left checks. What checking the whole code said comes with
+    /// it, and the first line of each declaration left out.
+    fn usable(&self) -> (Session, Output, Vec<String>) {
+        let (mut session, checked) = self.module();
+        if !checked.has_errors() {
+            return (session, checked, Vec::new());
+        }
+        let declarations = declarations(&self.code);
+        let mut out = vec![false; declarations.len()];
+        let mut code = self.code.clone();
+        let mut more = errors_at(&checked);
+        // (each round leaves out a declaration at least, or stops)
+        loop {
+            let mut fewer = false;
+            for at in more {
+                if let Some(i) = declarations.iter().position(|(r, _)| r.contains(&at))
+                    && !out[i]
+                {
+                    out[i] = true;
+                    fewer = true;
+                    blank(&mut code, declarations[i].0.clone());
+                }
+            }
+            if !fewer {
+                break;
+            }
+            let again;
+            (session, again) = self.module_of(&code);
+            if !again.has_errors() {
+                break;
+            }
+            more = errors_at(&again);
+        }
+        let left_out = declarations.into_iter().zip(out).filter(|(_, o)| *o).map(|((_, first), _)| first).collect();
+        (session, checked, left_out)
+    }
+
     /// The same, of `code`.
     fn module_of(&self, code: &str) -> (Session, Output) {
         let mut session = match self.package.as_deref().map(|dir| live::load(dir, &self.opts)) {
@@ -702,6 +833,64 @@ impl State {
         let checked = if code.is_empty() { session.check(&self.opts) } else { session.enter_in(code, &self.opts, Mode::Lower).output };
         (session, checked)
     }
+}
+
+/// Where each error `checked` says is, in the module's own text (its first
+/// file): those it places there.
+fn errors_at(checked: &Output) -> Vec<usize> {
+    checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .filter_map(|d| match checked.sources.locate(d.labels.first()?.span.start) {
+            Some((0, at)) => Some(at),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The module's top-level declarations, by layout: each from a line at
+/// column 0 to the next one, with a function's signature and its equations
+/// (lines that start with the same name) as one; and each one's first line.
+fn declarations(code: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut starts: Vec<(usize, &str)> = Vec::new();
+    let mut at = 0;
+    for line in code.split_inclusive('\n') {
+        if line.starts_with(|c: char| !c.is_whitespace()) && !line.starts_with("--") {
+            starts.push((at, line));
+        }
+        at += line.len();
+    }
+    let name = |line: &str| -> Option<String> {
+        let word: String = line.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '\'').collect();
+        word.starts_with(|c: char| c.is_lowercase() || c == '_').then_some(word).filter(|w| !idyllic_lexer::keyword::words().any(|k| k == w))
+    };
+    let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut last: Option<String> = None;
+    for (n, &(start, line)) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).map_or(code.len(), |&(s, _)| s);
+        let this = name(line);
+        match out.last_mut() {
+            Some((range, _)) if this.is_some() && this == last => range.end = end,
+            _ => out.push((start..end, line.trim_end().to_string())),
+        }
+        last = this;
+    }
+    out
+}
+
+/// `range` of `code` made spaces, its line breaks kept.
+fn blank(code: &mut String, range: std::ops::Range<usize>) {
+    // (a character of more than one byte is made as many spaces)
+    let blanked: String = code[range.clone()].chars().map(|c| if c == '\n' || c == '\r' { c.to_string() } else { " ".repeat(c.len_utf8()) }).collect();
+    code.replace_range(range, &blanked);
+}
+
+/// What a run says after its error when declarations were left out of the
+/// code for theirs.
+fn left_out_note(left_out: &[String]) -> String {
+    let each: Vec<String> = left_out.iter().map(|l| format!("  {l}")).collect();
+    format!("\n(the code has errors, so these declarations were left out of this run:\n{}\nfix them, and run this again)", each.join("\n"))
 }
 
 /// What an answer, `answer`, is when checking it as a type said
@@ -872,10 +1061,13 @@ fn datas_of(session: &Session, opts: &Options) -> Vec<(String, Vec<(String, usiz
     let mut out: Vec<(String, Vec<(String, usize)>)> = Vec::new();
     for d in decls.iter().filter(|d| d.kind == find::Kind::Constructor) {
         let Some((ty, _)) = d.name.rsplit_once('.') else { continue };
+        // (one from elsewhere under where it is from: the prelude's `Nat`
+        // is another type than a `Nat` of the notebook's own)
+        let ty = if d.module.is_empty() { ty.to_string() } else { format!("{}.{ty}", d.module) };
         let arity = explicit_arrows(&d.detail);
-        match out.iter_mut().find(|(t, _)| t == ty) {
+        match out.iter_mut().find(|(t, _)| *t == ty) {
             Some((_, cs)) => cs.push((d.spelling.clone(), arity)),
-            None => out.push((ty.to_string(), vec![(d.spelling.clone(), arity)])),
+            None => out.push((ty, vec![(d.spelling.clone(), arity)])),
         }
     }
     out
@@ -913,6 +1105,47 @@ pub fn explicit_arrows(ty: &str) -> usize {
     count
 }
 
+/// The language server's completion items as offers, in the order of
+/// their `sortText` (best first).
+fn offers(v: &serde_json::Value) -> Vec<Offer> {
+    let mut items: Vec<&serde_json::Value> = v["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let key = |i: &serde_json::Value| i["sortText"].as_str().or(i["label"].as_str()).unwrap_or("").to_string();
+    items.sort_by_key(|i| key(i));
+    items
+        .into_iter()
+        .filter_map(|i| {
+            let label = i["label"].as_str()?.to_string();
+            let filter = i["filterText"].as_str().unwrap_or(&label).to_string();
+            Some(Offer { label, detail: i["detail"].as_str().map(str::to_string), filter })
+        })
+        .collect()
+}
+
+/// The module of Std whose file, in the repository, is `file`:
+/// `lib/Std/src/Collections/List.idl` is `Std.Collections.List`, and
+/// `lib/Std/src/Lib.idl` is `Std`.
+fn std_module(file: &str) -> Option<String> {
+    let path = file.strip_prefix("lib/Std/src/")?.strip_suffix(".idl")?;
+    let std = idyllic::stdlib::NAME;
+    Some(if path == "Lib" { std.to_string() } else { format!("{std}.{}", path.replace('/', ".")) })
+}
+
+/// Where `word` is in `line` as a whole word, as a byte.
+fn word_in(line: &str, word: &str) -> Option<usize> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let mut from = 0;
+    while let Some(i) = line[from..].find(word) {
+        let at = from + i;
+        let before = line[..at].chars().next_back().is_none_or(|c| !part(c));
+        let after = line[at + word.len()..].chars().next().is_none_or(|c| !part(c));
+        if word.is_empty() || (before && after) {
+            return Some(at);
+        }
+        from = at + word.len().max(1);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -929,6 +1162,22 @@ mod tests {
         assert!(matches!(&instead(&Request::Run { generation: 9, cells: Vec::new() })[..], [Reply::Answered { .. }, Reply::Done { generation: 9 }]));
         let goal = Goal { name: "g".into(), ty: "Nat".into(), context: Vec::new(), span: (0, 2) };
         assert!(matches!(&instead(&Request::Try { generation: 10, code: "?g".into(), goal, plan: Plan::Try { attempts: Vec::new(), search: false } })[..], [Reply::Tried { generation: 10, chosen: None, why }] if why.contains("compiler stopped")));
+    }
+
+    #[test]
+    fn a_declaration_is_its_signature_and_equations_and_what_is_indented_under_them() {
+        let code = "-- a note\nfib : Int -> Int\nfib n\n  | n < 2 = n\n  | otherwise = 1\n\ndata T = A\n       | B\ndata U = C\nx = 1\n";
+        let found: Vec<(&str, String)> = declarations(code).into_iter().map(|(r, first)| (&code[r], first)).collect();
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].0.starts_with("fib : Int") && found[0].0.ends_with("otherwise = 1\n\n"), "{:?}", found[0]);
+        assert_eq!(found[0].1, "fib : Int -> Int");
+        assert_eq!(found[1].0, "data T = A\n       | B\n", "two data types are two declarations");
+        assert_eq!(found[2].1, "data U = C");
+        assert_eq!(found[3].0, "x = 1\n");
+        let mut blanked = code.to_string();
+        blank(&mut blanked, declarations(code)[1].0.clone());
+        assert_eq!(blanked.len(), code.len());
+        assert!(blanked.contains("\n\n          \n          \ndata U"), "{blanked:?}");
     }
 
     #[test]

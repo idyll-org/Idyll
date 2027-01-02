@@ -1,0 +1,11 @@
+-- spec: §8.5.5 G-CaseErased
+-- expect: reject grade
+data Two = A | B
+
+use Two.*
+
+f : (t : [0] Two) -> Int
+f A = 1
+f B = 2
+
+f A

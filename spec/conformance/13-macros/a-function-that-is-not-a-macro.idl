@@ -1,0 +1,5 @@
+-- spec: §13.6.1 M-Find
+-- expect: reject macro
+use Std.Collections.List (map)
+
+map!(1)

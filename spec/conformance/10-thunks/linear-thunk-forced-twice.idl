@@ -1,0 +1,9 @@
+-- spec: §10.1.1; §8.10.2 G-LinUse
+-- expect: reject grade
+use Std.Thunk (Thunk, delay, force)
+use Std.Collections.Mut.Array (MArray, marrayFreeze)
+
+both : Thunk (MArray Int) -> (Array Int, Array Int)
+both t = (marrayFreeze (force t), marrayFreeze (force t))
+
+0

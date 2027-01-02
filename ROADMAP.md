@@ -1647,12 +1647,19 @@ to be checked first: that neither moves a read of a mutable array past the
 next write, once the read no longer hands the array on.
 
 1. [ ] **Close the ways round linear types.** Both let one array be changed
-   through two names today, and a borrow rests on that being impossible.
-   A function given some of its arguments can hold a linear value and be
-   called twice (README, *Known gaps*). And a `handle` can use an array from
-   outside it, in its body or its `return` clause, after an `@many`
-   operation that one of its own clauses resumes twice: only the effects
-   left over are looked at, and the handler has taken that one away.
+   through two names, and a borrow rests on that being impossible.
+   - [x] A function that holds a linear value could be called twice: a
+     function given some of its arguments, a lambda out of the scope of the
+     array it uses, a clause's lambda over a continuation resumed at most
+     once. Now such a function is to be called once, `Once (..)`, itself
+     linear (Chris, 2026-12-28; `linear.rs`, *Call-once functions*). It is
+     never written: a function applied where it is written is called that
+     once, so Std's state handlers say `((handle ..) : s -> (a, s) ! e)
+     first`. Rust compiler only; IdyllBoot/ to follow.
+   - [ ] A `handle` can use an array from outside it, in its body or its
+     `return` clause, after an `@many` operation that one of its own
+     clauses resumes twice: only the effects left over are looked at, and
+     the handler has taken that one away (README, *Known gaps*).
 2. [ ] **`&` on parameters**: the grammar, the scope rule, the order of
    uses. `Std.Collections.Mut.Array`, `Std.Collections.Mut.HashMap` and `Std.St`
    read through it, and their reads that hand the array back go. *Done

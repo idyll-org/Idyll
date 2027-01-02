@@ -1,0 +1,16 @@
+-- spec: §11.17 El-Overload; §11.6.6
+-- expect: reject type
+module A where
+  @pub
+  size : Int -> Int
+  size n = n
+
+module B where
+  @pub
+  size : String -> Int
+  size s = 7
+
+use A (size)
+use B (size)
+
+let f = size in 1
