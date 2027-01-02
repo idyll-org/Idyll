@@ -327,6 +327,9 @@ step : Int -> Int
 step n = if n < 0 then 0 else n
 ```
 
+A local definition, in a `where` or a `let`, takes one the same way, over
+its signature or its first equation.
+
 **For a module**, the same at the top of the file with a blank line after
 it, as `@linear` is written:
 

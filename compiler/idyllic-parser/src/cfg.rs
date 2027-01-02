@@ -4,7 +4,8 @@
 //! record, a trait or an instance, an effect, a `use`, a `@test`) or a
 //! `module M where` block with `@cfg(condition)` on it is compiled only
 //! where the condition holds. So is a record's field, a data type's
-//! constructor and an effect's operation. Where it does not hold, the
+//! constructor, an effect's operation, and a local definition in a `where`
+//! or a `let` (see `configured`). Where it does not hold, the
 //! parser drops it, and nothing after the parser ever sees it: it is not
 //! renamed, not checked, and nothing can name it. So two definitions of one
 //! name under opposite conditions are fine. Several `@cfg`s on one

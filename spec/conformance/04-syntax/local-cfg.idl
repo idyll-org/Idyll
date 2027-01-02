@@ -1,0 +1,14 @@
+-- spec: §4.3 §4.5.6 §13
+-- expect: value "on"
+-- divergence: D-4.7 (IdyllBoot)
+f : Int -> String
+f n = g n
+  where
+    @cfg(never_set)
+    g : Int -> Int
+    g k = k
+    @cfg(not(never_set))
+    g : Int -> String
+    g k = "on"
+
+f 1
