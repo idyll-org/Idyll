@@ -26,26 +26,26 @@ data Expr
   | If Expr Expr Expr
   | Bin String Expr Expr
 
--- A type. `Ty.Var` is a type variable: an element of the union-find that
--- inference keeps (`Std.Collections.UnionFind`), named by its number.
--- Unifying two variables joins their groups, so a variable stands for
--- whatever its group has been solved to, and two are the same variable
--- exactly when the union-find puts them in one group.
+-- A type. `Ty.Var` is a type variable: its number, which names it, and the
+-- cell that says what it stands for now (`Tv`). Unifying writes in the
+-- cell, so everyone holding the variable sees the answer at once, and two
+-- variables are the same exactly when following their cells' links ends at
+-- one variable.
 @pub
-data Ty = Int | Bool | Fun Ty Ty | Var Int
+data Ty = Int | Bool | Fun Ty Ty | Var Int (Ref Tv)
 
--- What a group of type variables knows of itself now, the value the
--- union-find keeps for each group.
+-- What a type variable's cell holds.
 --
 -- `Unbound level`: not solved yet. The level is how deep in `let`s it was
 -- made, and is how generalizing stays cheap: a variable may be quantified
 -- exactly when its level is deeper than the binding being generalized,
 -- which needs no look at the environment.
 --
--- `Solved t`: solved, to `t`, which is never a variable itself, since two
--- variables are joined rather than one solved to the other.
+-- `Link t`: unified with `t`, which may be another variable. The links
+-- make a union-find, whose representatives are the unbound variables at
+-- the ends of them.
 @pub
-data Tv = Unbound Int | Solved Ty
+data Tv = Unbound Int | Link Ty
 
 -- A type scheme: `forall ids. ty`. The ids are the unbound variables that
 -- were generalized; `instantiate` swaps each for a fresh variable.
