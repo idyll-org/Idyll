@@ -4451,6 +4451,11 @@ of which has changed lowers and compiles nothing, and starts at once.
 `IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
 something looks wrong, and `idyll clean` removes `target/`.
 
+A build writes only in a `target/` that is a directory of the package's own.
+Where `target` is a link, or a directory in it is, nothing is kept through
+it (and a build says so), and no executable is built there: a package from
+someone else could otherwise have files written wherever its link leads.
+
 Packages that do not depend on each other compile at the same time, one per
 core: a package is handed to a thread as soon as everything it depends on
 is compiled. Inside a package, its parts (the modules that import each

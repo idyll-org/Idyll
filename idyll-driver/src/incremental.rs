@@ -69,19 +69,26 @@ pub type Warnings = (Vec<idyllic_diagnostics::Diagnostic>, idyllic_span::SourceM
 /// Where the compiled packages of one build configuration live:
 /// `target/<profile>/incremental`.
 pub struct Cache {
+    /// whose `target` it is in
+    root: PathBuf,
     dir: PathBuf,
 }
 
 impl Cache {
     /// The cache for builds in `profile` whose `target` is under `root`;
-    /// none with `IDYLL_INCREMENTAL=0`.
+    /// none with `IDYLL_INCREMENTAL=0`, nor where a link on the way to it
+    /// (`target` itself, say) leads somewhere else, which is not written in
+    /// or cleared out (see [`crate::artifacts`]).
     pub fn new(root: &Path, profile: Profile) -> Option<Cache> {
         if !enabled() {
             return None;
         }
         let dir = crate::artifacts::incremental_dir(root, profile);
+        if crate::artifacts::linked(root, &dir).is_some() {
+            return None;
+        }
         prune(&dir);
-        Some(Cache { dir })
+        Some(Cache { root: root.to_path_buf(), dir })
     }
 
     /// The package known as `ident` saved with `fingerprint`, if there is
@@ -105,7 +112,15 @@ impl Cache {
         let Ok(payload) = postcard::to_stdvec(&(package, &warnings.0, sources)) else {
             return;
         };
-        write(&self.dir.join(format!("{}.ipk", file_stem(ident))), MAGIC, &payload, fingerprint);
+        self.write(&self.dir.join(format!("{}.ipk", file_stem(ident))), MAGIC, &payload, fingerprint);
+    }
+
+    /// Save `payload` at `path`, a file of this cache, as [`read`] reads it.
+    /// It is renamed into place whole, so that two builds at once never read
+    /// half a file.
+    fn write(&self, path: &Path, magic: &[u8; 8], payload: &[u8], fingerprint: u64) {
+        let bytes = [magic.as_slice(), &fingerprint.to_le_bytes(), payload].concat();
+        let _ = crate::artifacts::write(&self.root, path, bytes);
     }
 }
 
@@ -132,7 +147,7 @@ impl idyllic::pipeline::PartStore for Parts<'_> {
 
     fn store(&self, id: &str, key: u64, part: &CompiledPackage) {
         if let Ok(payload) = postcard::to_stdvec(part) {
-            write(&self.part_file(id), PART_MAGIC, &payload, key);
+            self.cache.write(&self.part_file(id), PART_MAGIC, &payload, key);
         }
     }
 }
@@ -177,7 +192,8 @@ pub fn parts_salt(package: &Package, deps: &[u64], floor: usize) -> u64 {
 /// from before this binary existed was written by another one, and is never
 /// read again -- its fingerprint names that compiler (see [`compiler`]).
 /// Without this, the file of a package no build has any more would stay for
-/// good. Once per directory per process.
+/// good. Only files of their own are removed, and `dir` is no link (see
+/// [`Cache::new`]). Once per directory per process.
 fn prune(dir: &Path) {
     static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     {
@@ -199,9 +215,7 @@ fn prune(dir: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let ours = path
-            .extension()
-            .is_some_and(|e| e == "ipk");
+        let ours = path.extension().is_some_and(|e| e == "ipk") && entry.file_type().is_ok_and(|t| t.is_file());
         let older = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -231,24 +245,6 @@ fn read(path: &Path, magic: &[u8; 8], fingerprint: u64) -> Option<Vec<u8>> {
         return None;
     }
     Some(payload.to_vec())
-}
-
-fn write(path: &Path, magic: &[u8; 8], payload: &[u8], fingerprint: u64) {
-    let mut bytes = Vec::with_capacity(magic.len() + 8 + payload.len());
-    bytes.extend_from_slice(magic);
-    bytes.extend_from_slice(&fingerprint.to_le_bytes());
-    bytes.extend_from_slice(payload);
-    if let Some(dir) = path.parent()
-        && std::fs::create_dir_all(dir).is_err()
-    {
-        return;
-    }
-    // Written aside and renamed into place, so that two builds at once never
-    // read half a file.
-    let partial = path.with_extension(format!("ipk.{}", std::process::id()));
-    if std::fs::write(&partial, &bytes).is_err() || std::fs::rename(&partial, path).is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
 }
 
 /// Everything compiling `package` depends on -- see the module docs.

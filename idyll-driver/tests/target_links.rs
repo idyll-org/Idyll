@@ -118,9 +118,87 @@ fn nothing_is_written_under_a_target_that_is_a_link() {
         let lowered = Lowered { cut: "cut 0\n".to_string(), ran_main: true, body_type: None };
         let kept = CutCache::new(&repo, Profile::Debug, "App", 7, Variant::Plain).is_some_and(|cache| cache.store(&lowered));
         assert!(!kept, "{link}: no Cut is kept");
-        let emitted = idyll::artifacts::write_text(&idyll::artifacts::cut_path(&repo, Profile::Debug, "App"), "cut 0\n");
+        let emitted = idyll::artifacts::write(&repo, &idyll::artifacts::cut_path(&repo, Profile::Debug, "App"), "cut 0\n");
         assert!(emitted.is_err_and(|e| e.contains("link")), "{link}: not emitted");
         assert!(names(&dir.join("victim")).is_empty(), "{link}: nothing was written through the link");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pruning takes files of its own, and leaves a link alone with what it
+/// leads to.
+#[test]
+fn pruning_removes_old_files_and_no_link() {
+    let dir = scratch("prune");
+    let repo = dir.join("App");
+    let kept = repo.join("target/debug/incremental");
+    write(&dir.join("victim.ipk"), "victim\n");
+    write(&kept.join("Old@0.1.0.ipk"), "old\n");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800);
+    for file in [dir.join("victim.ipk"), kept.join("Old@0.1.0.ipk")] {
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(old).unwrap();
+    }
+    symlink("../../../../victim.ipk", kept.join("Link@0.1.0.ipk")).unwrap();
+    idyll::incremental::Cache::new(&repo, Profile::Debug).expect("a cache");
+    assert_eq!(names(&kept), ["Link@0.1.0.ipk"]);
+    assert_eq!(std::fs::read_to_string(dir.join("victim.ipk")).unwrap(), "victim\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// No Cut is kept where Glade would be led out of `target` by a link where
+/// it keeps what it compiles one to.
+#[test]
+fn a_cut_is_not_kept_beside_a_link_glade_would_follow() {
+    let dir = scratch("glades");
+    let repo = dir.join("App");
+    std::fs::create_dir_all(dir.join("victim")).unwrap();
+    std::fs::create_dir_all(repo.join("target/debug/cut/target")).unwrap();
+    symlink("../../../../../victim", repo.join("target/debug/cut/target/cut")).unwrap();
+    assert!(CutCache::new(&repo, Profile::Debug, "App", 7, Variant::Run).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An executable is put in place of a link at its path, as is what says what
+/// it was made from, and can be run.
+#[test]
+fn an_executable_is_copied_over_a_link_and_not_through_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("copy");
+    let repo = dir.join("App");
+    write(&dir.join("victim.txt"), "victim\n");
+    write(&dir.join("made"), "made\n");
+    std::fs::set_permissions(dir.join("made"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let exe = idyll::artifacts::exe_path(&repo, Profile::Release, "App");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    symlink(dir.join("victim.txt"), &exe).unwrap();
+    idyll::artifacts::copy(&repo, &dir.join("made"), &exe).expect("copied");
+    assert_eq!(std::fs::read_to_string(dir.join("victim.txt")).unwrap(), "victim\n");
+    assert_eq!(std::fs::read_to_string(&exe).unwrap(), "made\n");
+    let meta = std::fs::symlink_metadata(&exe).unwrap();
+    assert!(meta.is_file() && meta.permissions().mode() & 0o111 != 0, "a file that can be run");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nothing is built by Silo in a directory with a link in it, and nothing is
+/// removed there first.
+#[test]
+fn nothing_is_built_natively_where_a_link_leads_out() {
+    let dir = scratch("native");
+    let repo = dir.join("App");
+    let exe = idyll::artifacts::exe_path(&repo, Profile::Release, "App");
+    std::fs::create_dir_all(dir.join("victim")).unwrap();
+    std::fs::create_dir_all(repo.join("target/release")).unwrap();
+    // the executables' directory, and Silo's own in it
+    symlink("../../../victim", repo.join("target/release/native")).unwrap();
+    write(&dir.join("victim/App.fingerprint"), "victim\n");
+    for _ in 0..2 {
+        let refused = idyll::native::compile("cut 0\n", &repo, &exe, Some(7)).expect_err("refused");
+        assert!(refused.to_string().contains("is a link"), "{refused}");
+        assert_eq!(names(&dir.join("victim")), ["App.fingerprint"]);
+        let native = repo.join("target/release/native");
+        let _ = std::fs::remove_file(&native);
+        let _ = std::fs::create_dir_all(&native);
+        let _ = symlink("../../../../victim", native.join("silo"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

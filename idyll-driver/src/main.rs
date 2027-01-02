@@ -869,6 +869,17 @@ fn report(problem: &Option<idyll::package::Diagnostic>, reported: &[pipeline::Re
     }
 }
 
+/// Say that a build under `root` keeps nothing for the next one, where
+/// `target` is a link, or what it keeps them in is (see [`artifacts`]).
+fn report_linked(package: &Option<(PathBuf, String)>, profile: Profile) {
+    if let Some(link) = package.as_ref().and_then(|(root, _)| artifacts::linked(root, &artifacts::incremental_dir(root, profile))) {
+        status::warning(format!(
+            "{} is a link: what is built is not kept there, so the next build starts from nothing (remove the link)",
+            idyll::workspace::shown(&link)
+        ));
+    }
+}
+
 /// The package a build was of, by name.
 fn name_of(out: &BuildOutput, path: &Path) -> String {
     out.package.as_ref().map_or_else(|| idyll::workspace::shown(path), |(_, n)| n.clone())
@@ -898,6 +909,7 @@ fn build(path: &Path, emit: &[String], config: &pipeline::BuildConfig, opts: &Op
         false => pipeline::build(path, config.clone(), opts),
     };
     report(&out.problem, &out.reported);
+    report_linked(&out.package, profile.profile);
     let name = name_of(&out, path);
     if out.errors() > 0 {
         return could_not_compile(&name, out.errors());
@@ -922,6 +934,9 @@ fn build_many(paths: &[PathBuf], emit: &[String], config: &pipeline::BuildConfig
     let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let out = pipeline::build_each(&paths, config.clone(), opts);
     report(&out.problem, &out.reported);
+    if let Some(first) = out.each.first() {
+        report_linked(&first.package, profile.profile);
+    }
     if out.errors() > 0 {
         return could_not_compile("the workspace", out.errors());
     }
@@ -980,7 +995,7 @@ fn write_artifacts(
         let file = artifacts::cut_path(root, profile.profile, name);
         // (what is kept is that very file)
         if !lowering.kept() {
-            artifacts::write_text(&file, &program.cut)?;
+            artifacts::write(root, &file, &program.cut)?;
         }
         status::status("Emitted", idyll::workspace::shown(&file));
     }
@@ -1027,11 +1042,10 @@ fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, start
         }
     };
     let exe = artifacts::exe_path(root, profile.profile, name);
-    let work = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf).join("silo");
     let to = native::guide_path(root, profile.profile);
     finished(&profile, started);
     status::status("Training", format!("`{name}`, into {}", idyll::workspace::shown(&to)));
-    match idyllic::runtime::train(cut, &work, name, &to, args) {
+    match native::train(cut, root, &exe, name, &to, args) {
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
             status::error(e);
@@ -1145,7 +1159,7 @@ fn executable_for(
     if let Some(g) = &guide {
         status::status("Guided", format!("by {}", idyll::workspace::shown(g)));
     }
-    native::compile_guided(cut, &exe, name, fingerprint, target, guide.as_deref())?;
+    native::compile_guided(cut, root, &exe, name, fingerprint, target, guide.as_deref())?;
     Ok(exe)
 }
 
@@ -1190,6 +1204,7 @@ fn test_one(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selecti
     let started = std::time::Instant::now();
     let out = pipeline::build_tests(path, config.clone(), opts, selection);
     report(&out.problem, &out.reported);
+    report_linked(&out.package, profile.profile);
     let name = name_of(&out, path);
     if out.errors() > 0 {
         let _ = could_not_compile(&name, out.errors());
@@ -1247,7 +1262,7 @@ fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved)
     if idyllic::runtime::is_library(cut) {
         return Err(native::Failure::Failed(format!("`{name}`'s tests export functions to C, so Silo builds them into a library, not a program to run ({shown})")));
     }
-    idyll::testing::executable(cut, &exe, || status::status("Building", format!("{name}'s tests with Silo ({shown})")))?;
+    idyll::testing::executable(cut, root, &exe, || status::status("Building", format!("{name}'s tests with Silo ({shown})")))?;
     Ok(exe)
 }
 
@@ -1258,6 +1273,7 @@ fn run(path: &Path, config: &pipeline::BuildConfig, opts: &Options, cut: bool, h
     let started = std::time::Instant::now();
     let out = pipeline::build(path, config.clone(), opts);
     report(&out.problem, &out.reported);
+    report_linked(&out.package, profile.profile);
     let name = name_of(&out, path);
     if out.errors() > 0 {
         return could_not_compile(&name, out.errors());
@@ -1292,10 +1308,14 @@ fn run(path: &Path, config: &pipeline::BuildConfig, opts: &Options, cut: bool, h
                 status::note("Profiling", format!("`{name}` on Glade, which samples it: Silo's executable has no sampler"));
                 profile = Resolved { backend: Backend::Glade, ..profile };
             }
-            if let Some(dir) = to.parent().filter(|d| !d.as_os_str().is_empty())
-                && let Err(e) = std::fs::create_dir_all(dir)
-            {
-                status::error(format!("could not create {}: {e}", dir.display()));
+            let made = match (&root, &how.sampling.profile_to, to.parent()) {
+                // (in `target`, as a build's files are written)
+                (Some(root), None, _) => artifacts::clear(root, to),
+                (_, _, Some(dir)) if !dir.as_os_str().is_empty() => std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display())),
+                _ => Ok(()),
+            };
+            if let Err(e) = made {
+                status::error(e);
                 return ExitCode::FAILURE;
             }
             let to = std::path::absolute(to).unwrap_or_else(|_| to.clone());
