@@ -114,7 +114,7 @@ fn value(src: &str) -> String {
 #[ignore = "known bug: Std.String.Parse's sepEndBy refuses a separator at the end"]
 fn known_bug_sep_end_by_refuses_one_at_the_end() {
     let src = "use Std.String.Parse as P\nuse Std.String.Parse.Char as C\n\n\
-               P.runParser (P.sepEndBy (C.char 'a') (C.char ',')) \"a,a,\" |> Std.Result.toMaybe |> Std.Maybe.map (\\v -> Std.Collections.Vector.len v)\n";
+               P.run (P.sepEndBy (C.char 'a') (C.char ',')) \"a,a,\" |> Std.Result.toMaybe |> Std.Maybe.map (\\v -> Std.Collections.Vector.len v)\n";
     assert_eq!(value(src), "Just 2");
 }
 
