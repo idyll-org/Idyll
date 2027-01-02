@@ -57,7 +57,11 @@ data Term
   | Inf
   | Range Term Term
   | LetBox String Term Term
-  | Let (List Decl) Term
+  -- `let` and a block of declarations, or what a `where` defines, around
+  -- what is in their scope; and the names of those `@terminating` is on,
+  -- which end, though the checker cannot see it (as a program's
+  -- `terminating` says of the top level)
+  | Let (List Decl) (List String) Term
   | Case Term (List Alt)
   | Eff Term Term
   | Row (List Term) (Maybe Term)

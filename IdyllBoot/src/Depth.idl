@@ -250,7 +250,7 @@ termChildren t depth todo =
     Term.Seq items -> (seqTerms items depth todo, lengthOf items 0)
     Term.Array items -> (seqTerms items depth todo, lengthOf items 0)
     Term.Equations eqs -> (equations eqs depth todo, 0)
-    Term.Let decls body -> (declsAt decls depth ((Node.Term body, depth) :: todo), 0)
+    Term.Let decls vouched body -> (declsAt decls depth ((Node.Term body, depth) :: todo), 0)
     Term.Case scrutinee alts -> (altsOf alts depth ((Node.Term scrutinee, depth) :: todo), 0)
     Term.Handle e clauses -> (clausesOf clauses depth ((Node.Term e, depth) :: todo), 0)
     Term.Cocase alts -> (coAltsOf alts depth todo, 0)

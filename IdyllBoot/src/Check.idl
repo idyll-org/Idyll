@@ -143,6 +143,18 @@ noteFlags t judged ((b, vouched, hinted) :: rest) =
       _ = (if hinted and u >= 0 then Ref.set t.hints (M.insert u True (Ref.get t.hints)) else ())
   in noteFlags t judged rest
 
+-- What `@terminating` vouches for, a local definition's too (a
+-- top-level one's is noted with its bind, above), but not an instance
+-- nothing vouches for.
+noteVouched : Tc -> List Int -> List Int -> () ! Checks
+noteVouched t judged Nil = ()
+noteVouched t judged (u :: rest) =
+  let _ =
+        (if T.member u judged
+          then ()
+          else Ref.set t.terminating (M.insert u True (Ref.get t.terminating)))
+  in noteVouched t judged rest
+
 noteMethods : Tc -> Map Int String -> List (Id, List Int, List (Int, Int, Int)) -> () ! Checks
 noteMethods t names Nil = ()
 noteMethods t names ((x, supers, methods) :: rest) =
@@ -390,6 +402,7 @@ declarations t ctx0 o trusted =
   let m = o.oModule
       names = namesOf (allBinds o.oGroups) M.empty
       _ = noteFlags t m.mjudged (allBinds o.oGroups)
+      _ = noteVouched t m.mjudged m.mterminating
       _ = noteMethods t names m.mtraits
       _ = noteMethodTables t m.mtraits
       _ = noteHintNames t m.mqualifiers (allBinds o.oGroups)
