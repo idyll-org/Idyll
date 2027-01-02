@@ -64,6 +64,11 @@ name in module form (`# Collatz steps` is `CollatzSteps.lidl`) the next
 time it is saved. `:w PATH` at the notebook's prompt moves it, and
 `Space n` starts another.
 
+A notebook is opened, made and saved only as a file of its own: one that is
+a link is refused, and so is one in a package that is only reached through
+a folder linked out of it, as a package from someone else could use either
+to have a file written somewhere else.
+
 `keys = "vim"` (the default) or `keys = "helix"` in the same `config.toml`
 says whose keys the editor has (see Editing). `:config` at the notebook's
 prompt opens `config.toml` in `$VISUAL` or `$EDITOR` (`vi` without

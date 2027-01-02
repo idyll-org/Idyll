@@ -30,6 +30,7 @@
 //! (a notebook of its own, in `Solutions/`) that links to the short lessons
 //! on the ideas it uses. Which course a lesson is in is a [`Which`].
 
+use super::doc;
 use super::worker::{CheckStep, Verdict};
 use crate::user_dirs;
 use serde_json::Value;
@@ -268,11 +269,11 @@ impl Course {
     /// if it is not there yet.
     fn write_in(&self, folder: &Path, file: &str) -> std::io::Result<PathBuf> {
         let path = folder.join(file);
-        if !path.exists() {
+        if !doc::taken(&path) {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(&path, self.text_of(file).unwrap_or(""))?;
+            doc::make(&path, self.text_of(file).unwrap_or(""))?;
         }
         Ok(path)
     }

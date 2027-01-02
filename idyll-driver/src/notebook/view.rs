@@ -31,7 +31,7 @@
 //! the IR viewer ([`crate::viewer`], `Space i` and `:ir`), or floats over
 //! the notebook when the screen has no room for it beside.
 
-use super::doc::{Notebook, Piece};
+use super::doc::{self, Notebook, Piece};
 use super::editor::{CellEditor, Edit, Keys, Mode};
 use super::learn::{self, Answer, Which};
 use super::paint::{self, coloured};
@@ -1043,10 +1043,10 @@ impl View {
         if !idyllic::literate::is_literate(&to) {
             return Err(format!("{} is not a notebook's name: a notebook is a `.lidl` file", to.display()));
         }
-        if to.exists() {
+        if doc::taken(&to) {
             return Err(format!("{} is there already", to.display()));
         }
-        std::fs::write(&to, &self.notebook.text).map_err(|e| format!("could not write {}: {e}", to.display()))?;
+        doc::make(&to, &self.notebook.text).map_err(|e| format!("could not write {}: {e}", to.display()))?;
         let from = std::mem::replace(&mut self.notebook.path, to);
         let _ = std::fs::remove_file(&from);
         self.dirty = None;
@@ -1716,12 +1716,12 @@ impl View {
             self.message = format!("{target} is not a notebook: a link opens a `.lidl` file");
             return;
         }
-        if !path.exists() {
+        if !doc::taken(&path) {
             let Some((_, text)) = learn::shipped(&path) else {
                 self.message = format!("there is no notebook at {}", path.display());
                 return;
             };
-            let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text));
+            let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| doc::make(&path, text));
             if let Err(e) = written {
                 self.message = format!("{} could not be written: {e}", path.display());
                 return;
@@ -7547,6 +7547,20 @@ mod tests {
         };
         assert_eq!(step.open, None);
         assert!(v.message.starts_with("there is no notebook at"), "{}", v.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `:w` onto a link to a file that is not there writes nothing through
+    /// the link: the name is taken, and the notebook stays where it was.
+    #[cfg(unix)]
+    #[test]
+    fn moving_a_notebook_onto_a_link_to_nothing_writes_nothing_through_it() {
+        let (dir, mut v) = project_view("move-link");
+        std::os::unix::fs::symlink(dir.join("more/victim.txt"), dir.join("Moved.lidl")).expect("linked");
+        assert!(v.move_to(dir.join("Moved.lidl")).is_err(), "the name is taken");
+        assert!(!dir.join("more/victim.txt").exists(), "nothing was written through the link");
+        assert_eq!(v.notebook.path, dir.join("Collatz.lidl"));
+        assert!(dir.join("Collatz.lidl").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
