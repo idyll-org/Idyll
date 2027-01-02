@@ -174,17 +174,14 @@ withInput lines body = fed lines body 0
 
 -- (each clause a function of the next line's place, as `State`'s are of
 -- the state)
-fed
-   : {a : Type}
-  -> Vector String
-  -> (() -> a ! {Console | e})
-  -> (Int -> a ! {Console | e}) ! {Console | e}
-fed lines body =
-  handle body () with
+fed : {a : Type} -> Vector String -> (() -> a ! {Console | e}) -> Int -> a ! {Console | e}
+fed lines body start =
+  ((handle body () with
     return x -> \(next : Int) -> x
     putStr s k -> \(next : Int) -> let u = putStr s in k () next
     putErr s k -> \(next : Int) -> let u = putErr s in k () next
-    readLine u k -> \(next : Int) -> k (V.get lines next) (next + 1)
+    readLine u k -> \(next : Int) -> k (V.get lines next) (next + 1)) : Int -> a ! {Console | e})
+    start
 
 -- `body` run with what it writes kept rather than written: what it gives,
 -- and the text. What it reads it reads from the console there is, so this
@@ -196,13 +193,17 @@ withOutput body = collected body ""
 collected
    : {a : Type}
   -> (() -> a ! {Console | e})
-  -> ((written : [1] String) -> (a, String) ! {Console | e}) ! {Console | e}
-collected body =
-  handle body () with
+  -> (start : [1] String)
+  -> (a, String) ! {Console | e}
+collected body start =
+  ((handle body () with
     return x -> \(written : String) -> (x, written)
     putStr s k -> \(written : String) -> k () (written ++ s)
     putErr s k -> \(written : String) -> let u = putErr s in k () written
-    readLine u k -> \(written : String) -> k (readLine ()) written
+    readLine u k -> \(written : String) -> k (readLine ()) written)
+     : (written : [1] String)
+    -> (a, String) ! {Console | e})
+    start
 
 -- `body` run with the bytes of `input` as what `readExact` reads, so that it
 -- reads no real input: each read takes the next so many, and once fewer than
@@ -212,13 +213,14 @@ withStdin : {a : Type} -> String -> (() -> a ! {Stdin | e}) -> a ! e
 withStdin input body = bytesFed input body 0
 
 -- (each clause a function of where the next read starts)
-bytesFed : {a : Type} -> String -> (() -> a ! {Stdin | e}) -> (Int -> a ! e) ! e
-bytesFed input body =
-  handle body () with
+bytesFed : {a : Type} -> String -> (() -> a ! {Stdin | e}) -> Int -> a ! e
+bytesFed input body start =
+  ((handle body () with
     return x -> \(at : Int) -> x
     readExact n k ->
       \(at : Int) ->
         let end = S.byteLength input
         in if n >= 0 and at + n <= end
           then k (Just (S.slice input at (at + n))) (at + n)
-          else k Nothing end
+          else k Nothing end) : Int -> a ! e)
+    start

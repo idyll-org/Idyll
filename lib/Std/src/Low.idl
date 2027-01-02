@@ -382,9 +382,9 @@ runMemFrom h body = threaded body h
 -- `body`, as a function of the memory it starts with, as `Std.State`'s
 -- handler is of the state: each clause is one, passing on the memory that
 -- follows it, or stopping with a fault and the memory as it was.
-threaded : {a : Type} -> (() -> a ! {Mem | e}) -> (Heap -> (Result Fault a, Heap) ! e) ! e
-threaded body =
-  handle body () with
+threaded : {a : Type} -> (() -> a ! {Mem | e}) -> Heap -> (Result Fault a, Heap) ! e
+threaded body start =
+  ((handle body () with
     return x -> \(h : Heap) -> (Ok x, h)
     pushFrame u k -> \(h : Heap) -> k () (pushFrameIn h)
     popFrame u k ->
@@ -416,4 +416,5 @@ threaded body =
       \(h : Heap) ->
         case writeIn p i x h of
           Err f -> (Err f, h)
-          Ok h2 -> k () h2
+          Ok h2 -> k () h2) : Heap -> (Result Fault a, Heap) ! e)
+    start

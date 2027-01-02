@@ -199,15 +199,9 @@ spoken : Vector (String, String, String, () -> String -> Reply ! Here)
 spoken =
   vec #[("type", "EXPR", "what an expression is", typeOf), ("quit", "", "leave, saying so", bye)]
 
--- `[]` stays on these handlers: a command list wants `String -> Reply`,
--- and left out, `rest` is graded by its use, `[0..1]` or `[1]`, which the
--- list refuses (the lint misses that the type has to match the list)
-@allow("default-grade")
 typeOf : () -> (rest : [] String) -> Reply ! Here
 typeOf db rest = Reply.Said (rest ++ " : Int")
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 bye : () -> (rest : [] String) -> Reply ! Here
 bye db rest = Reply.Leave "bye"
 
@@ -220,8 +214,6 @@ noneFound : (t : [] String) -> (q : [] String) -> Vector Hit ! Here
 noneFound t q = V.empty
 
 -- A command's line, entered as the entry.
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 entryOf : (l : [] String) -> Reply ! Here
 entryOf l = Reply.Entry l
 
@@ -411,8 +403,6 @@ aPaneACommandOpensPutsItsTextOnTheNextLine u =
     vec #[T.key Code.Enter]
   ])))) True "opened by its command; what it puts begins the next entry, and is gone on with there"
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 again : () -> (rest : [] String) -> Reply ! Here
 again db rest = Reply.Edit "1 + 2"
 
@@ -444,18 +434,12 @@ counted arg =
     saying (\(x : String) -> countedOne n x) t) () commands noPanes noModes (\(u : ()) ->
     "goal: " ++ arg ++ ", " ++ showInt (getRef n) ++ " so far") plainManner
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 handBack : Ref Int -> () -> (rest : [] String) -> Reply ! Here
 handBack n db rest = Reply.Back (showInt (getRef n))
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 leaveMode : () -> (rest : [] String) -> Reply ! Here
 leaveMode db rest = Reply.Leave ""
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 countMode : () -> (rest : [] String) -> Reply ! Here
 countMode db rest = Reply.Mode "count" rest
 
@@ -611,8 +595,6 @@ withoutTerminal ls body =
       readKey v k -> k (TerminalEvent.TerminalEvent 0 "" 0)
       terminalSize v k -> k (0, 0))
 
--- `[]` stays, as on `typeOf`
-@allow("default-grade")
 irStages : () -> (rest : [] String) -> Reply ! Here
 irStages db rest = Reply.Pages (":ir " ++ rest) stages
 
@@ -726,11 +708,11 @@ aLineNoCommandTakesIsTheLanguagesWhereItSaysSo u =
 keptIn
    : {a : Type}
   -> (() -> a ! {Fs | e})
-  -> ((saved : [1] List String)
+  -> (saved : [1] List String)
   -> (seen : [1] List String)
-  -> (a, List String, List String) ! e) ! e
-keptIn body =
-  handle body () with
+  -> (a, List String, List String) ! e
+keptIn body saved seen =
+  ((handle body () with
     return x -> \(saved : List String) (seen : List String) -> (x, saved, seen)
     readToString p k ->
       \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
@@ -752,7 +734,11 @@ keptIn body =
     exists p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
     isFile p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
     isDir p k -> \(saved : List String) (seen : List String) -> k False saved (p :: seen)
-    metadata p k -> \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen)
+    metadata p k -> \(saved : List String) (seen : List String) -> k (Err "none") saved (p :: seen))
+     : (saved : [1] List String)
+    -> (seen : [1] List String)
+    -> (a, List String, List String) ! e)
+    saved seen
 
 -- Bytes written, kept among the paths as that they were.
 bytesSeen : (bs : [1] Array UInt8) -> String

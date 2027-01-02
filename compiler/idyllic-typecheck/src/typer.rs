@@ -540,6 +540,8 @@ impl Typer {
     fn known(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
         let v = self.chk.force(self.chk.split_comp(ty.clone()).0);
         match &*v {
+            // (at run time a function to be called once is the function)
+            Value::Once(f) => self.known(s, f),
             Value::Pi { .. } | Value::BoxTy(..) | Value::LitTy(_) | Value::Type(_) => v,
             _ if s.matched.is_empty() => v,
             _ => self.chk.force(self.matched_in(s, &v)),
@@ -611,7 +613,7 @@ impl Typer {
             Value::LitTy(Builtin::Float32) => Rep::F32,
             Value::LitTy(b) if b.width().is_some() => Rep::Word(b.width().expect("guarded")),
             Value::LitTy(_) | Value::Type(_) | Value::Row(_) => Rep::Erased,
-            Value::Pi { .. } | Value::BoxTy(..) => Rep::Ptr,
+            Value::Pi { .. } | Value::BoxTy(..) | Value::Once(_) => Rep::Ptr,
             Value::Comp(a, _) => self.rep_as(s, a),
             Value::Opaque(ANY | HEAP, _, _) => Rep::Any,
             // a data type is on the heap; an effect is no value at all
@@ -2369,7 +2371,7 @@ impl Typer {
             },
             Core::Type(n) => return erased(Rc::new(Value::Type(n + 1))),
             Core::LitTy(Builtin::Div) => return erased(Rc::new(Value::LitTy(Builtin::Effect))),
-            Core::LitTy(_) | Core::Pi { .. } | Core::BoxTy(..) | Core::Comp(..) => Rc::new(Value::Type(0)),
+            Core::LitTy(_) | Core::Pi { .. } | Core::BoxTy(..) | Core::Once(_) | Core::Comp(..) => Rc::new(Value::Type(0)),
             Core::GradeLit(_) | Core::GradeAdd(..) | Core::GradeMul(..) | Core::GradeRange(..) => {
                 Rc::new(Value::LitTy(Builtin::Grade))
             }

@@ -747,7 +747,7 @@ fn a_value_at_an_operations_any_is_boxed() {
     // the perform is given back (`docs/CUT.md`, open question 2)
     let src = "effect Cell (s : Type) where\n  get : () -> s\n  put : (x : [] s) -> ()\n\n\
                bump : () -> Int ! Cell Int\nbump u = let v = put (get () + 1) in get ()\n\n\
-               run : (s : [] Int) -> Int\nrun = handle bump () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2\n\n\
+               run : (s : [] Int) -> Int\nrun s0 = ((handle bump () with\n  return x -> \\(s : [] Int) -> x\n  get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0\n\n\
                run 41\n";
     let text = lowered(src);
     has(&text, "data idyll:Prelude/\"#Box\" <'a0> { Box('a0) }");

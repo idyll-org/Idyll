@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 10 soundness hole (D-12.2 is D-8.3 seen at run time), 9 IdyllBoot gap, 1 decided (D-14.3); 87 need a decision.
+**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 9 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -33,12 +33,9 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | --- | --- | --- | --- |
 | [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
 | [D-7.3](divergences/07.md#d-73-terminating-is-an-unchecked-promise-that-breaks-totality) | `@terminating` is an unchecked promise that breaks totality | soundness hole | yes |
-| [D-7.5](divergences/07.md#d-75-a-linear-value-captured-by-a-closure-is-used-more-than-once-cross-reference) | A linear value captured by a closure is used more than once (cross-reference) | soundness hole | yes |
-| [D-8.3](divergences/08.md#d-83-a-linear-value-captured-by-a-closure-or-a-partial-application) | A linear value captured by a closure or a partial application | soundness hole | yes |
 | [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable (latent: safe only while grade variables do not erase) | soundness hole | yes |
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
 | [D-9.1](divergences/09.md#d-91-what-a-handled-computation-and-its-return-clause-use-is-counted-once-even-when-an-operation-clause-does-not-resume) | What a handled computation and its return clause use is counted once, even when an operation clause does not resume | soundness hole | yes |
-| [D-9.2](divergences/09.md#d-92-a-one-shot-resumption-captured-by-a-closure-can-be-resumed-twice) | A one-shot resumption captured by a closure can be resumed twice | soundness hole | yes |
 | [D-13.18](divergences/13.md#d-1318-instances-a-derive-writes-are-not-judged-by-the-termination-checker) | Instances a derive writes are not judged by the termination checker | soundness hole | yes |
 
 ## All divergences, by chapter
@@ -104,7 +101,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-7.2](divergences/07.md#d-72-a-recursive-definition-with-no-parameters-cannot-declare-div) | A recursive definition with no parameters cannot declare `Div` | undecided design | yes |
 | [D-7.3](divergences/07.md#d-73-terminating-is-an-unchecked-promise-that-breaks-totality) | `@terminating` is an unchecked promise that breaks totality | soundness hole | yes |
 | [D-7.4](divergences/07.md#d-74-division-by-zero-and-arrayset-out-of-bounds-are-pure-failures) | Division by zero and `arraySet` out of bounds are pure failures | undecided design | yes |
-| [D-7.5](divergences/07.md#d-75-a-linear-value-captured-by-a-closure-is-used-more-than-once-cross-reference) | A linear value captured by a closure is used more than once (cross-reference) | soundness hole | yes |
+| [D-7.5](divergences/07.md#d-75-a-linear-value-captured-by-a-closure-is-used-more-than-once-cross-reference) | A linear value captured by a closure is used more than once (cross-reference) | decided: call-once functions (Chris, 2026-12-28); IdyllBoot gap | no |
 | [D-7.6](divergences/07.md#d-76-comments-in-the-rust-compiler-describe-an-older-termination-rule) | Comments in the Rust compiler describe an older termination rule | docs out of date | no |
 | [D-7.7](divergences/07.md#d-77-which-recursive-definitions-that-terminate-compute-in-types) | Which recursive definitions that terminate compute in types | undecided design | yes |
 | [D-7.8](divergences/07.md#d-78-the-right-hand-side-of-an-unreachable-equation-is-not-checked) | The right-hand side of an unreachable equation is not checked | undecided design | yes |
@@ -116,7 +113,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | --- | --- | --- | --- |
 | [D-8.1](divergences/08.md#d-81-where-counts-saturate-and-how-large-a-grade-literal-may-be) | Where counts saturate, and how large a grade literal may be | undecided design | yes |
 | [D-8.2](divergences/08.md#d-82-a-range-whose-ends-are-not-both-constants) | A range whose ends are not both constants | undecided design | yes |
-| [D-8.3](divergences/08.md#d-83-a-linear-value-captured-by-a-closure-or-a-partial-application) | A linear value captured by a closure or a partial application | soundness hole | yes |
+| [D-8.3](divergences/08.md#d-83-a-linear-value-captured-by-a-closure-or-a-partial-application) | A linear value captured by a closure or a partial application | decided: call-once functions (Chris, 2026-12-28); IdyllBoot gap | no |
 | [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable (latent: safe only while grade variables do not erase) | soundness hole | yes |
 | [D-8.5](divergences/08.md#d-85-no-approximation-between-box-grades) | No approximation between box grades | undecided design | yes |
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
@@ -128,7 +125,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | Id | Title | Kind | Needs Chris's decision |
 | --- | --- | --- | --- |
 | [D-9.1](divergences/09.md#d-91-what-a-handled-computation-and-its-return-clause-use-is-counted-once-even-when-an-operation-clause-does-not-resume) | What a handled computation and its return clause use is counted once, even when an operation clause does not resume | soundness hole | yes |
-| [D-9.2](divergences/09.md#d-92-a-one-shot-resumption-captured-by-a-closure-can-be-resumed-twice) | A one-shot resumption captured by a closure can be resumed twice | soundness hole | yes |
+| [D-9.2](divergences/09.md#d-92-a-one-shot-resumption-captured-by-a-closure-can-be-resumed-twice) | A one-shot resumption captured by a closure can be resumed twice | decided: call-once functions (Chris, 2026-12-28); IdyllBoot gap | no |
 | [D-9.3](divergences/09.md#d-93-process-includes-raw-memory-access-through-the-ffi) | `Process` includes raw memory access through the FFI | undecided design | yes |
 
 ### §10 Thunks ([divergences/10.md](divergences/10.md))
@@ -157,7 +154,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | Id | Title | Kind | Needs Chris's decision |
 | --- | --- | --- | --- |
 | [D-12.1](divergences/12.md#d-121-a-one-shot-resumption-resumed-a-second-time) | A one-shot resumption resumed a second time | runtime disagreement | yes |
-| [D-12.2](divergences/12.md#d-122-an-in-place-update-can-be-observed-through-a-linear-value-captured-by-a-closure) | An in-place update can be observed through a linear value captured by a closure | soundness hole (with D-8.3) | no |
+| [D-12.2](divergences/12.md#d-122-an-in-place-update-can-be-observed-through-a-linear-value-captured-by-a-closure) | An in-place update can be observed through a linear value captured by a closure | decided: call-once functions (Chris, 2026-12-28); IdyllBoot gap | no |
 | [D-12.3](divergences/12.md#d-123-reaching-a-goal) | Reaching a goal | runtime disagreement | yes |
 | [D-12.4](divergences/12.md#d-124-a-box-of-grade-0-is-not-lowered) | A box of grade `0` is not lowered | runtime disagreement | yes |
 

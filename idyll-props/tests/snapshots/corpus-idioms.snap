@@ -1665,12 +1665,12 @@ ev : {a : Type} -> {r : Type} -> Ex a -> (k : a -> r) -> r
 | ev (Ex.Pair x y) = let a = ev x in (a, ev y)
 | ev (Ex.Map f x) = f (ev x)
 | st : {a : Type} -> (() -> a ! S) -> Int -> (a, Int)
-| st f = handle f () with
+| st f n0 = ((handle f () with
 |   return r -> \n -> (r, n)
-|   get u k -> \n -> dup k n
-|   set m k -> \n -> k () m
-| dup : {a : Type} -> (Int -> Int -> a) -> (n : [] Int) -> a
-| dup k n = k n n
+|   get u k -> \n -> dup k n n
+|   set m k -> \n -> k () m) : Int -> (a, Int)) n0
+| dup : {b : Type} -> (Int -> b) -> (n : [] Int) -> b
+| dup k n = k n
 | st (\u -> ev (Ex.Pair (Ex.Map (\n -> n * 2) Ex.Get) (Ex.Pair (Ex.Set 9) (Ex.Try (Ex.Map (\n -> "${n}") Ex.Get))))) 5
 Ex : Type -> Type 1
 Ex.Get : Ex Int
@@ -1683,7 +1683,7 @@ get : () -> Int ! S
 set : Int -> () ! S
 ev : {a : Type} -> Ex a -> a ! S
 st : {a : Type} -> (_ : [1] () -> a ! S) -> Int -> (a, Int)
-dup : {a : Type} -> (_ : [1] Int -> Int -> a) -> (n : Int) -> a
+dup : {b : Type} -> (_ : [1] Int -> b) -> (n : Int) -> b
 : ((Int, (), Maybe String), Int)
 
 | -- partial-and-map

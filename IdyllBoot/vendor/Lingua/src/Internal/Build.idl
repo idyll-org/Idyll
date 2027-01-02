@@ -82,11 +82,14 @@ effect Lexes (k : Type) where
 lexingWith : {k a : Type} -> Lexing k -> (() -> a ! {Lexes k | e}) -> (a, Lexing k) ! e
 lexingWith l body = lexesThreaded body l
 
-lexesThreaded : {k a : Type} -> (() -> a ! {Lexes k | e}) -> (Lexing k -> (a, Lexing k) ! e) ! e
-lexesThreaded body =
-  handle body () with
+lexesThreaded : {k a : Type} -> (() -> a ! {Lexes k | e}) -> Lexing k -> (a, Lexing k) ! e
+lexesThreaded body start =
+  ((handle body () with
     return x -> \(st : Lexing k) -> (x, st)
-    lexes kd stop trivia r -> \(st : Lexing k) -> r () (lexed st kd stop trivia)
+    lexes kd stop trivia r -> \(st : Lexing k) -> r () (lexed st kd stop trivia))
+     : Lexing k
+    -> (a, Lexing k) ! e)
+    start
 
 @pub
 lexed : {k : Type} -> Lexing k -> k -> Int -> Bool -> Lexing k
