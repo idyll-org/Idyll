@@ -2161,6 +2161,8 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
     let dir = embedded_files("package");
     let src = dir.join("src");
     std::fs::create_dir_all(src.join("Deep")).unwrap();
+    // (the package's files are those of the folder its manifest is in)
+    std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"Main\"\n").unwrap();
     // (each file only where its module is, so that one read from anywhere
     // else is an error)
     std::fs::write(src.join("root.txt"), "the root's").unwrap();

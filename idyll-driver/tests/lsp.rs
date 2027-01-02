@@ -71,18 +71,18 @@ impl Server {
     /// The same, with more files in `src/`, each opened too: a name and
     /// what it says.
     fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
-        Server::start_in(who, env, more, true)
+        Server::start_in(scratch(who), env, more, true)
     }
 
     /// [`Server::start_files`], but on the stacks an editor starts it with:
     /// not the one `cargo test` asks every thread for (`RUST_MIN_STACK` in
     /// .cargo/config.toml), which hides a thread that is given too little.
     fn start_plain(who: &str, more: &[(&str, &str)]) -> Server {
-        Server::start_in(who, &[], more, false)
+        Server::start_in(scratch(who), &[], more, false)
     }
 
-    fn start_in(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)], test_stack: bool) -> Server {
-        let dir = scratch(who);
+    /// The same, with the package in `dir`, which has a `src/`.
+    fn start_in(dir: PathBuf, env: &[(&str, &Path)], more: &[(&str, &str)], test_stack: bool) -> Server {
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
@@ -348,6 +348,26 @@ fn embedding_what_is_not_the_packages_is_said_and_answered() {
         assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("area : Int -> Int")), "{path}: {h}");
     }
     s.stop();
+}
+
+/// A git repository around the package is not the package's: what it holds
+/// outside the package is not embedded, and the server says so (ED-04).
+#[test]
+fn a_repository_around_the_package_is_not_embedded_from() {
+    let outer = scratch("embed-repository");
+    std::fs::create_dir_all(outer.join(".git")).unwrap();
+    std::fs::write(outer.join("victim.txt"), "not the package's").unwrap();
+    let pkg = outer.join("Pkg");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(pkg.join("note.txt"), "the package's").unwrap();
+    let mut s = Server::start_in(pkg, &[], &[], true);
+    s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"../../victim.txt\"\n"));
+    let g = s.diagnostics("Geometry", |d| !d.is_empty());
+    assert!(g.iter().any(|d| d["message"].as_str().is_some_and(|m| m.starts_with("cannot embed") && m.contains("is outside"))), "{g:?}");
+    s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"../note.txt\"\n"));
+    assert_eq!(s.diagnostics("Geometry", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+    let _ = std::fs::remove_dir_all(&outer);
 }
 
 #[test]

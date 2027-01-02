@@ -425,23 +425,29 @@ path.
 The path must name a file of the module's **include root** R(D), if the
 module has a directory:
 
-* the nearest directory at or above D containing an entry named `.git`;
-* failing that, the nearest at or above D containing a file `Idyll.toml` or
-  `Idyll.pkg`;
-* failing that, the parent of the nearest directory at or above D named
-  `src`;
-* failing all three, D itself.
+* the module's package: the nearest directory at or above D containing a
+  file `Idyll.toml` or `Idyll.pkg`;
+* failing that (a file of no package), D itself.
+
+A repository around the package does not widen it: a `.git` above the
+package plays no part. **[D-13.23]** IdyllBoot's include root is still the
+nearest directory with a `.git`.
 
 D is first made canonical (symbolic links and `..` resolved through the
 file system). The path is made canonical in the same way, and it must lie
 under R(D). **[D-13.4]** IdyllBoot resolves `..` as written and takes a
 link as it is, where the Rust renamer asks the file system.
 
+There is one exception: a canonical path under the `src` directory of a
+directory whose `Idyll.toml` names its package `Std` may be embedded by any
+module. Those are the standard library's sources, which every build has
+anyway; IdyllBoot embeds them from beside itself.
+
 A module with no directory has no include root and may name any file.
 
-**Note.** A dependency's files are a repository of their own, so its
-`includeStr` can read only that repository's files, never the depending
-package's.
+**Note.** So neither a package being built nor a dependency can embed a file
+of the packages that use it, of another member of its workspace, or of the
+folders it was copied into.
 
 ### 13.3.3 Reading
 

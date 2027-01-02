@@ -186,6 +186,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-13.20](divergences/13.md#d-1320-a-pattern-macro-declaration-needs-a-laid-out-block-which-only-code-can-write) | A pattern-macro declaration needs a laid-out block, which only `Code` can write | undecided design | yes |
 | [D-13.21](divergences/13.md#d-1321-layout-keywords-in-a-pattern-open-a-block) | Layout keywords in a pattern open a block | undecided design | yes |
 | [D-13.22](divergences/13.md#d-1322-the-editors-tree-does-not-read-pattern-macros-or-a-call-that-starts-an-item) | The editor's tree does not read pattern macros or a call that starts an item | compiler bug | no |
+| [D-13.23](divergences/13.md#d-1323-idyllboots-include-root-is-the-repository-not-the-package) | IdyllBoot's include root is the repository, not the package | IdyllBoot gap | no |
 
 ### §14 Cut ([divergences/14.md](divergences/14.md))
 
