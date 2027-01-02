@@ -420,6 +420,33 @@ terminate and only when it makes progress; and nothing else unfolds.
 This is the reason a recursive definition that is not seen to terminate is
 not unfolded at all.
 
+**7.5.8 Limits.** That conversion ends says nothing of when: `fib 90`, with
+`fib` calling itself twice, ends after some 2⁶² calls, and a type may
+mention it. An implementation therefore limits what checking works out, so
+that checking any program ends in a verdict, and neither a proof nor an
+error is made of what was not worked out:
+
+- *A value is worked out when a type asks for it.* A definition's value is
+  not part of checking it: `d = fib 90` is accepted however long `fib 90`
+  takes, and runs as long as it takes (§12).
+- *Strings.* `M ++ N` of two literals longer together than **1 MiB**
+  (1 048 576 bytes of UTF-8) does not reduce (§7.5.3): it is neutral, equal
+  to itself and to no literal.
+- *Steps.* Checking one declaration (a top-level definition or group of
+  mutually recursive ones, a data type, an effect, a native, or the
+  program's expression) may take fifty million steps of evaluation,
+  reading back and comparison, and 192 MiB of stack. One that takes more is
+  refused, `checking p takes too much work`, at its name; whatever was found
+  wrong with it after that is not said, and the rest of the module is
+  checked. What a step is, is the implementation's: a program is not to
+  depend on where the limit lies, only on there being one. (The largest
+  declaration in Std, the examples, the benchmarks and the published
+  packages takes 3.3 million steps, and the largest in `IdyllBoot/` eight
+  million; none takes more than 5 MiB of stack.)
+
+(`compiler/idyllic-typecheck/src/work.rs`.) IdyllBoot has none of these
+[D-7.10].
+
 ## 7.6 Subtyping and cumulativity
 
 `Γ ⊢ A ≤ B` reads "a term of type `A` may be used where a `B` is wanted".
@@ -1097,7 +1124,7 @@ IdyllBoot was not re-checked.
   `reduce_prim`, read-back, rows), `unify.rs` (conversion, subtyping,
   pattern unification, universe checks), `value.rs`, `matching.rs` (match
   compiler, `split`, `instantiate`, `unify_indices`, `empty_split`),
-  `termination.rs` (size-change test, `Int` measures, productivity,
+  `work.rs` (limits), `termination.rs` (size-change test, `Int` measures, productivity,
   unfolding), `judging.rs`, `follow.rs`, `closing.rs`, `nats.rs`,
   `positivity.rs`, `typer.rs`.
 - `IdyllBoot/src/Unify.idl` (`subtype`, `unify`), `Eval.idl`,

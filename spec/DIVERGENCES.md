@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 113 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 9 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 114 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 10 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -106,6 +106,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-7.7](divergences/07.md#d-77-which-recursive-definitions-that-terminate-compute-in-types) | Which recursive definitions that terminate compute in types | undecided design | yes |
 | [D-7.8](divergences/07.md#d-78-the-right-hand-side-of-an-unreachable-equation-is-not-checked) | The right-hand side of an unreachable equation is not checked | undecided design | yes |
 | [D-7.9](divergences/07.md#d-79-idyllboot-does-not-see-a-nat-counted-down-past-a-test-as-smaller) | IdyllBoot does not see a `Nat` counted down past a test as smaller | IdyllBoot gap | no |
+| [D-7.10](divergences/07.md#d-710-idyllboot-works-out-every-value-however-long-it-takes) | IdyllBoot works out every value, however long it takes | IdyllBoot gap | no |
 
 ### §8 Grades ([divergences/08.md](divergences/08.md))
 
