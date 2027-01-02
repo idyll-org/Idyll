@@ -1047,18 +1047,18 @@ fn a_handler_of_entropy_answers_instead_of_the_system() {
 const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, ParseError)\nuse Std.String.Parse.Char as C\n\
                      use Std.String.Parse.Lexer as L\nuse Std.Char (isDigit)\nuse Std.Collections.Vector as V\nuse Std.String as S\n\n\
                      errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String\n\
-                     errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)\n\n";
+                     errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.errorText e)\n\n";
 
 #[test]
 fn parsers_say_what_they_found_and_wanted() {
     let src = format!(
         "{PARSE}digit : Parser String Char\ndigit = P.label \"a digit\" (P.satisfy isDigit)\n\n\
-         (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.runParser (P.chunk \"ab\") \"abc\", P.runParser (P.takeWhile1P \"a digit\" isDigit) \"123x\", \
-         errorOf (P.runParser (P.single 'a') \"b\"), errorOf (P.runParser (P.chunk \"let\") \"lex\"), \
-         errorOf (P.runParser (P.alt (P.single 'a') (P.single 'b')) \"c\"), errorOf (P.runParser (P.single 'a') \"\\n\"), \
-         errorOf (P.runParser (P.thenSkip (P.many digit) P.eof) \"12x\"), errorOf (P.runParser (P.skipThen (P.optional (P.single '-')) digit) \"x\"), \
+         (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.run (P.chunk \"ab\") \"abc\", P.run (P.takeWhile1 \"a digit\" isDigit) \"123x\", \
+         errorOf (P.run (P.single 'a') \"b\"), errorOf (P.run (P.chunk \"let\") \"lex\"), \
+         errorOf (P.run (P.alt (P.single 'a') (P.single 'b')) \"c\"), errorOf (P.run (P.single 'a') \"\\n\"), \
+         errorOf (P.run (P.thenSkip (P.many digit) P.eof) \"12x\"), errorOf (P.run (P.skipThen (P.optional (P.single '-')) digit) \"x\"), \
          P.parse (P.skipThen (P.chunk \"let x = \") (P.chunk \"1\")) \"let x = y\", \
-         P.runParser (P.alt (P.try (P.skipThen (P.single 'l') (P.single 'z'))) (P.single 'l')) \"let\")\n"
+         P.run (P.alt (P.try (P.skipThen (P.single 'l') (P.single 'z'))) (P.single 'l')) \"let\")\n"
     );
     assert_eq!(
         value(&src),
@@ -1073,14 +1073,14 @@ fn lexemes_numbers_and_indentation() {
     let src = format!(
         "{PARSE}use Std.Ordering.Ordering.*\n\n\
          sc : Parser String ()\nsc = L.space C.space1 (L.skipLineComment \"--\") (L.skipBlockCommentNested \"{{-\" \"-}}\")\n\n\
-         ok : {{a : Type}} -> (p : Parser String a) -> (text : String) -> Result (ParseError String) a\nok p text = P.runParser (P.thenSkip p P.eof) text\n\n"
+         ok : {{a : Type}} -> (p : Parser String a) -> (text : String) -> Result (ParseError String) a\nok p text = P.run (P.thenSkip p P.eof) text\n\n"
     );
     let src = format!(
         "{src}(ok (P.map V.toList (P.skipThen sc (P.many (L.lexeme sc L.decimal)))) \" 1 -- one\\n 2 {{- two {{- nested -}} -}} 3\", \
          ok L.hexadecimal \"fF\", ok L.octal \"755\", ok (L.signed sc L.decimal) \"- 7\", ok L.float \"2.5e-1\", errorOf (ok L.float \"3\"), \
          ok (P.map V.toList (P.skipThen (C.char '\"') (P.manyTill L.charLiteral (C.char '\"')))) \"\\\"\\\\x41\\\\u{{e9}}\\\"\", \
-         errorOf (P.runParser (P.skipThen (C.string \"x:\\n\") (L.indentGuard C.space Greater 1)) \"x:\\ny\"), \
-         P.runParser (C.stringCI \"LeT\") \"lEt\")\n"
+         errorOf (P.run (P.skipThen (C.string \"x:\\n\") (L.indentGuard C.space Greater 1)) \"x:\\ny\"), \
+         P.run (C.stringIgnoreCase \"LeT\") \"lEt\")\n"
     );
     assert_eq!(
         value(&src),

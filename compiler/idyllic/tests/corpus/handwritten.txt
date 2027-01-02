@@ -905,7 +905,7 @@ use Std.String as S
 
 errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String
 errorOf (Ok x) = "no error"
-errorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)
+errorOf (Err e) = S.trimEnd (P.errorText e)
 
 sc : Parser String ()
 sc = L.space C.space1 (L.skipLineComment "--") (P.empty : Parser String ())
@@ -920,9 +920,9 @@ times : Parser String (Int -> Int -> Int)
 times = P.mapTo (\(a : Int) (b : Int) -> a * b) (L.symbol sc "*")
 
 expr : Parser String Int
-expr = P.chainl1 (P.chainl1 number times) minus
+expr = P.chainLeft (P.chainLeft number times) minus
 
-(P.runParser (P.thenSkip (P.skipThen sc expr) P.eof) " 10 - 2 * 3 -- a comment\n - 1", errorOf (P.runParser (P.alt (P.single 'a') (P.single 'b')) "c"), errorOf (P.runParser (P.thenSkip (P.many (P.label "a digit" (P.satisfy isDigit))) P.eof) "12x"), P.parse (P.skipThen (P.chunk "let x = ") (P.chunk "1")) "let x = y", P.runParser L.hexadecimal "fF", P.runParser L.float "2.5e-1")
+(P.run (P.thenSkip (P.skipThen sc expr) P.eof) " 10 - 2 * 3 -- a comment\n - 1", errorOf (P.run (P.alt (P.single 'a') (P.single 'b')) "c"), errorOf (P.run (P.thenSkip (P.many (P.label "a digit" (P.satisfy isDigit))) P.eof) "12x"), P.parse (P.skipThen (P.chunk "let x = ") (P.chunk "1")) "let x = y", P.run L.hexadecimal "fF", P.run L.float "2.5e-1")
 %%%
 -- JSON: read (by the scanner, or by the grammar where the scanner gives up), looked into, and written out
 use Std.Json as J
