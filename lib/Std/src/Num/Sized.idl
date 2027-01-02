@@ -7,7 +7,9 @@
 
 -- The other comparisons of each ordered type, named, so that a known
 -- instance's is called as itself and not through its dictionary (`(>)` at
--- `Float` is `floatGt`), as `Int`'s always were.
+-- `Float` is `floatGt`), as `Int`'s always were. (An instance that leaves a
+-- method to its default calls itself, and does not unfold in a type: with
+-- `!=` named too, `3 == 3` at `UInt32` is `True` there.)
 
 @pub
 int8Gt : (x : [] Int8) -> (y : [] Int8) -> Bool
@@ -94,6 +96,34 @@ uint64Ge : (x : [] UInt64) -> (y : [] UInt64) -> Bool
 uint64Ge x y = if uint64Lt x y then False else True
 
 @pub
+int8Ne : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Ne x y = if int8Eq x y then False else True
+
+@pub
+int16Ne : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Ne x y = if int16Eq x y then False else True
+
+@pub
+int32Ne : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Ne x y = if int32Eq x y then False else True
+
+@pub
+uint8Ne : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Ne x y = if uint8Eq x y then False else True
+
+@pub
+uint16Ne : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Ne x y = if uint16Eq x y then False else True
+
+@pub
+uint32Ne : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Ne x y = if uint32Eq x y then False else True
+
+@pub
+uint64Ne : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Ne x y = if uint64Eq x y then False else True
+
+@pub
 float32Gt : (x : [] Float32) -> (y : [] Float32) -> Bool
 float32Gt x y = float32Lt y x
 
@@ -166,6 +196,7 @@ instance Rem Int8 where
 
 instance PartialEq Int8 where
   (==) = int8Eq
+  (!=) = int8Ne
 
 instance PartialOrd Int8 where
   (<) = int8Lt
@@ -251,6 +282,7 @@ instance Rem Int16 where
 
 instance PartialEq Int16 where
   (==) = int16Eq
+  (!=) = int16Ne
 
 instance PartialOrd Int16 where
   (<) = int16Lt
@@ -336,6 +368,7 @@ instance Rem Int32 where
 
 instance PartialEq Int32 where
   (==) = int32Eq
+  (!=) = int32Ne
 
 instance PartialOrd Int32 where
   (<) = int32Lt
@@ -421,6 +454,7 @@ instance Rem UInt8 where
 
 instance PartialEq UInt8 where
   (==) = uint8Eq
+  (!=) = uint8Ne
 
 instance PartialOrd UInt8 where
   (<) = uint8Lt
@@ -506,6 +540,7 @@ instance Rem UInt16 where
 
 instance PartialEq UInt16 where
   (==) = uint16Eq
+  (!=) = uint16Ne
 
 instance PartialOrd UInt16 where
   (<) = uint16Lt
@@ -591,6 +626,7 @@ instance Rem UInt32 where
 
 instance PartialEq UInt32 where
   (==) = uint32Eq
+  (!=) = uint32Ne
 
 instance PartialOrd UInt32 where
   (<) = uint32Lt
@@ -676,6 +712,7 @@ instance Rem UInt64 where
 
 instance PartialEq UInt64 where
   (==) = uint64Eq
+  (!=) = uint64Ne
 
 instance PartialOrd UInt64 where
   (<) = uint64Lt

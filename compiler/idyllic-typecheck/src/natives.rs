@@ -5,6 +5,8 @@
 //!
 //! To the type theory a native is a constant, `Core::Opaque`, that never
 //! computes: `arrayLen #[1; 2]` is `arrayLen #[1; 2]` in a type, not `2`.
+//! The one exception is an integer native given integer literals, which
+//! computes as it runs (`uint32Lt 3 64` is `True`; `Checker::reduce_native`).
 //! What it is at run time is the back ends' business, which they look up in
 //! [`NativeInfo`] by the constant's unique.
 //!

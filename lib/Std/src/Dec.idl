@@ -13,6 +13,12 @@ use Std.Void (Void)
 data So : (b : [1] Bool) -> Type where
   Oh : So True
 
+-- `So True`, for the search: a test that the checker works out, such as
+-- `3 < 64` at `UInt32`, is `True` there, and needs no test when it runs.
+@hint
+oh : So True
+oh = So.Oh
+
 -- `So b`, if `b` is `True`.
 @pub
 holds : (b : [1] Bool) -> Maybe (So b)

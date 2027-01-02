@@ -2,9 +2,9 @@
 
 *Partly built (ROADMAP.md, Phase 7, "Low-level code"). What there is today:
 `Std.Low`, C's memory as an effect with a model that runs it ([Step 1, as
-built](#step-1-as-built)); bounds proofs, as far as tests give them ([Step 2,
-as built](#step-2-as-built)); and C made of functions marked `@extract` ([Step
-4, as built](#step-4-as-built)). Not built: specifications, the solver, and so
+built](#step-1-as-built)); bounds proofs, from tests and from indices known
+when compiled ([Step 2, as built](#step-2-as-built)); and C made of functions
+marked `@extract` ([Step 4, as built](#step-4-as-built)). Not built: specifications, the solver, and so
 any proof of liveness (step 3). The sections before "Step 1, as built" are the
 design of 2026-10-18, and the names and syntax in them are sketches; the open
 questions are at the end.*
@@ -497,8 +497,8 @@ every width agrees with the model's; and each refusal above says why.
 
 ## Step 2, as built
 
-The proofs, in the form the prelude's arrays have them (below), as far as
-tests give them:
+The proofs, in the form the prelude's arrays have them (below), from tests
+and from indices known when compiled:
 
 - **A buffer's length cannot be claimed.** `Buffer a len` holds an
   `Address a len`, a type private to `Std.Low` whose constructor only
@@ -516,17 +516,24 @@ tests give them:
   as `len - 1 - i`, is read so, or tested with `holds` (a test the C makes,
   where it would have checked anyway).
 
-Not yet: an index known when compiled (`index w 3` of a `Buffer UInt32 64`)
-still needs a test. On `Int`, whose tests are primitives, normal forms decide
-it: `InBounds.InBounds So.Oh So.Oh` is an `InBounds 1 3`, and half of one
-where half is known. But natives never compute in the checker (neither
-`arrayLen #[1; 2]` nor `uint32Lt 3 64` reduces), so `So (uint32Lt 3 64)` is
-not `So True`, and a proof about an array's length or a `UInt32` always comes
-from a test. The rest of step 2 is to let the sized integers' natives compute
-on literals in types, in both compilers' checkers, and check that `i < len`
-unfolds through `PartialOrd UInt32` to `uint32Lt i len` there. Then a hint,
-`@hint oh : So True`, can let auto search supply the proofs that normal forms
-decide.
+An index known when compiled needs no test. The sized integers' natives,
+and `Int`'s that are natives (its bits: `intBitAnd`, `intPopCount`, ..),
+compute in the checker on literals, as they run (`idyllic_builtins::num`):
+`uint32Lt 3 64` is `True` in a type, and `int8Add 127 1` is `-128`. `i < len`
+at `UInt32` unfolds through `PartialOrd UInt32` to `uint32Lt i len`, and `==`
+and `!=` through `PartialEq UInt32` to `uint32Eq` and `uint32Ne`, so `index w
+3 So.Oh` of a `Buffer UInt32 64` is checked, and `index w 64 So.Oh` is a type
+error. Std.Dec has the hint `oh : So True`, so that a proof taken as `{auto ok
+: [0] So (i < len)}` is found by the search where the normal form decides it.
+On `Int`, whose tests are primitives, normal forms decided it already:
+`InBounds.InBounds So.Oh So.Oh` is an `InBounds 1 3`, and half of one where
+half is known. What is on or gives a float, or text, or a hash, is never
+computed in a type, and a division by zero is stuck, as `1 / 0` is.
+
+Not yet: an array's length. An array literal is `arrayFromList` of a list, no
+literal in the checker, and `arrayLen #[1; 2]` does not reduce; a proof about
+an array's length still comes from a test. IdyllBoot's checker does not
+compute natives yet either.
 
 ## Bounds proofs, as arrays have them
 

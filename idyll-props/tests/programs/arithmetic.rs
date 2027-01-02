@@ -313,6 +313,80 @@ fn arithmetic_in_a_type_is_the_same() {
     assert!(compiled(&proofs(&tables[..1], &one)).is_err(), "it proves anything");
 }
 
+/// The integer natives too, on literals, which the checker computes as they
+/// run (`Eval::reduce_native`): each table's answers, as a list of lists,
+/// are proved by `Refl`. What is on or gives a float, or text, or a hash, is
+/// not computed there, and what stops a program is not in a table.
+#[test]
+fn integer_natives_in_a_type_are_the_same() {
+    let computed = |does: &Does| match *does {
+        Does::Num(NumOp::Show | NumOp::Hash | NumOp::ToFloat | NumOp::ToFloat32 | NumOp::Floor, _) => false,
+        Does::Num(op, ty) => !ty.is_float() && op.gives(ty) != Gives::Text,
+        Does::Int(_) => false,
+    };
+    let tables: Vec<Table> = operations().into_iter().filter(computed).map(Table::at_edges).collect();
+    let runs: usize = tables.iter().map(|t| t.runs().len()).sum();
+    assert!(tables.len() > 100 && runs > 10_000, "only {runs} runs of {} operations", tables.len());
+    // its answer, as Idyll writes one of its type
+    let answer = |does: Does, args: &[Number]| match does {
+        Does::Num(op, ty) => match num::apply(op, ty, args).expect("it runs") {
+            Answer::Num(n) => written(n),
+            Answer::Bool(b) => if b { "True" } else { "False" }.to_string(),
+            Answer::Text(_) => unreachable!("not computed"),
+        },
+        Does::Int(_) => unreachable!("not a native"),
+    };
+    let gives = |does: Does| match does {
+        Does::Num(op, ty) => match op.gives(ty) {
+            Gives::Num(t) => t.name().to_string(),
+            _ => "Bool".to_string(),
+        },
+        Does::Int(_) => unreachable!("not a native"),
+    };
+    let list = |xs: Vec<String>| xs.into_iter().rev().fold("Nil".to_string(), |rest, x| format!("{x} :: {rest}"));
+    let proofs = |tables: &[Table], off: bool| {
+        let mut out = format!(
+            "{TABLES}data Eq (a : Type) (x : a) : a -> Type where\n  Refl : Eq a x x\n\n\
+             eachL : {{a b : Type}} -> (a -> b) -> List a -> List b\neachL f Nil = Nil\neachL f (x :: xs) = f x :: eachL f xs\n\n\
+             pairsL : {{a b c : Type}} -> (a -> b -> c) -> List a -> List b -> List (List c)\npairsL f Nil ys = Nil\npairsL f (x :: xs) ys = eachL (f x) ys :: pairsL f xs ys\n\n"
+        );
+        for (i, t) in tables.iter().enumerate() {
+            let of: Vec<&str> = t.does.takes().into_iter().map(NumTy::name).collect();
+            let items = |xs: &[Number]| list(xs.iter().map(|x| written(*x)).collect());
+            let answers = |x: Option<Number>, ys: &[Number]| -> Vec<String> {
+                ys.iter().map(|y| answer(t.does, &x.into_iter().chain([*y]).collect::<Vec<_>>())).collect()
+            };
+            // (one answer too many, which is not proved)
+            let off = |mut xs: Vec<String>| {
+                if off {
+                    xs.insert(0, xs[0].clone());
+                }
+                xs
+            };
+            let (ty, done, wanted) = match &t.on[..] {
+                [xs] => (
+                    format!("List {}", gives(t.does)),
+                    format!("eachL (\\(x : {}) -> {} x) ({})", of[0], t.does.called(), items(xs)),
+                    list(off(answers(None, xs))),
+                ),
+                [xs, ys] => (
+                    format!("List (List {})", gives(t.does)),
+                    format!("pairsL (\\(x : {}) (y : {}) -> {} x y) ({}) ({})", of[0], of[1], t.does.called(), items(xs), items(ys)),
+                    list(off(xs.iter().map(|x| format!("({})", list(answers(Some(*x), ys)))).collect())),
+                ),
+                _ => unreachable!("one or two"),
+            };
+            out += &format!("is{i} : Eq ({ty}) ({done}) ({wanted})\nis{i} = Eq.Refl\n\n");
+        }
+        out + "0\n"
+    };
+    if let Err(why) = compiled(&proofs(&tables, false)) {
+        panic!("{why}");
+    }
+    // (and what is not so is not proved)
+    assert!(compiled(&proofs(&tables[..1], true)).is_err(), "it proves anything");
+}
+
 /// Dividing by zero, and rounding down what has no floor, stop a program
 /// there, on every machine: what came before is printed, and nothing after.
 #[test]
