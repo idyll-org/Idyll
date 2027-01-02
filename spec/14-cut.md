@@ -1298,6 +1298,15 @@ implements. This section says what each native operation is in Cut.
 
 ### 14.10.1 Named natives
 
+The natives are one flat table, named as below, and none is in the
+prelude. A program reaches them through their modules, where each is
+wrapped in a function named without the prefix (`Array.length` for
+`arrayLen`, `String.byteOrStop` for `stringByteAt`, `Char.fromCode` for
+`charFromCode`, `Bytes.toHex` for `bytesToHex`; `Std.Ref`'s natives are
+named `new`, `get` and `set` already). The wrappers are ordinary
+definitions and lower as any other; the table says what each native itself
+becomes.
+
 | native | Idyll type | Cut |
 | --- | --- | --- |
 | `arrayLen` | `{a} -> [0..1] Array a -> Int` | `arrayLen` |

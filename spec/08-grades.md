@@ -538,7 +538,9 @@ constructor **must** be refused ("x has grade 0, but is used once").
 be matchable only where its grade cannot be `0`, or (G-CaseErased) there is
 nothing to look at. With `s` the constant `0` the rules above refuse it;
 with `s` a grade variable `r`, the match is accepted, and at `r = 0` it
-would look at a value that is not there. Nothing checks this **[D-8.4]**.
+looks at a value that may not be there: one erased by a caller, as a
+parameter of the constant grade `0`, may be handed on at `{0}`. Nothing
+checks this **[D-8.4]**.
 
 Guards, `if`, equations and `with` are `case`s (§11.3, §11.12) and join the same way.
 
@@ -800,7 +802,9 @@ In every module, linear or not:
    of a linear type is not bound around such an operation, no argument of
    one is given before another that performs one, and neither a function
    that performs one nor a `handle` whose clause resumes its operation more
-   than once uses a variable of a linear type from around it.
+   than once uses a variable of a linear type from around it. A call-once
+   function (§8.10.3) is of a linear type, and the Rust compiler does not yet
+   hold one to this **[D-8.10]**.
 
 Copying out of a linear value is restricted only for its fields of linear
 types: an `Int` beside an array may be used as often as wanted.

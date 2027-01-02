@@ -254,8 +254,8 @@ seen only where it is bound` (with the attribute's own name), and an
 `other_attr` with `@x is not an attribute Idyll knows`. An attribute in
 front of a pattern binding is refused, `an attribute goes on a
 declaration; (a, b) = e binds a pattern`. `@terminating` may be given at
-most once on a local declaration. IdyllBoot does not yet read them
-**[D-4.7]**.
+most once on a local declaration. IdyllBoot reads them as the Rust
+compiler does (D-4.7, closed).
 
 ## 4.4 Declarations
 
