@@ -273,19 +273,26 @@ pub fn launch(req: &Json) -> Result<Launched, Refused> {
     // made for it alone (and named by the file's stem, not its path, so
     // nothing is written beside the source).
     let (file, scratch) = match &out.package {
-        Some((dir, _)) => (crate::artifacts::cut_path(dir, resolved.profile, &name), None),
+        Some((root, _)) => {
+            let file = crate::artifacts::cut_path(root, resolved.profile, &name);
+            crate::artifacts::write(root, &file, cut)?;
+            // (Glade keeps what it compiles it to beside it)
+            if let Some(link) = crate::artifacts::linked_within(root, &file.with_file_name(crate::artifacts::TARGET)) {
+                return Err(crate::artifacts::refused(&link).into());
+            }
+            (file, None)
+        }
         None => {
             let dir = idyllic::runtime::private_dir("idyll-dap").map_err(|e| format!("could not make a directory for the Cut: {e}"))?;
             let stem = one.file_stem().map_or_else(|| "program".to_string(), |s| s.to_string_lossy().into_owned());
-            (dir.join(format!("{stem}.cut")), Some(dir))
+            let file = dir.join(format!("{stem}.cut"));
+            if let Err(e) = crate::lock::write_replacing(&file, cut) {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!("could not write {}: {e}", file.display()).into());
+            }
+            (file, Some(dir))
         }
     };
-    if let Err(e) = crate::artifacts::write_text(&file, cut) {
-        if let Some(dir) = &scratch {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-        return Err(e.into());
-    }
     let file = file.canonicalize().unwrap_or(file);
 
     let mut launch = req.clone();
