@@ -83,7 +83,7 @@ was built and tested with, which idyllup installs beside it:
   day or later (`glade nightly 2026-12-21`). They are built against Glade's
   and Silo's nightly builds (edge against their edge builds).
 - stable builds: `release/requires.stable`, a version of each
-  (`glade 0.1.0`), and they are built and tested against exactly those
+  (`glade 0.1.1`), and they are built and tested against exactly those
   releases.
 
 So a stable Idyll never depends on a moving nightly.
