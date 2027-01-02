@@ -27,10 +27,10 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Maybe as M
 use Std.Num.Nat as N
-use Std.Sort (sortDesc)
+use Std.Sort as Sort
 
 greedyCoins : List Int -> Int -> Maybe Int
-greedyCoins coins amount = go (sortDesc coins) amount 0
+greedyCoins coins amount = go (Sort.descending coins) amount 0
   where
     go : List Int -> Int -> Int -> Maybe Int
     go cs left n
