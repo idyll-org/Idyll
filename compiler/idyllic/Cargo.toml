@@ -19,6 +19,7 @@ idyllic-hir.workspace = true
 idyllic-builtins.workspace = true
 idyllic-cut.workspace = true
 idyllic-extract.workspace = true
+idyllic-verify.workspace = true
 idyllic-diagnostics.workspace = true
 idyllic-layout.workspace = true
 idyllic-lexer.workspace = true

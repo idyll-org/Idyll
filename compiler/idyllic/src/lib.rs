@@ -25,3 +25,4 @@ pub mod runtime;
 pub mod parts;
 pub mod pipeline;
 pub mod stdlib;
+pub mod verify;
