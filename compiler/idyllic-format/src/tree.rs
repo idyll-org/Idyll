@@ -335,8 +335,18 @@ fn lexemes(src: &str, trivia: Vec<Leaf>, laid: &LayoutOutput) -> Vec<Lexeme> {
 // Reading
 // ---------------------------------------------------------------------------
 
-/// Reading stopped, at this byte: something the grammar has no rule for.
+/// Reading stopped, at this byte: something the grammar has no rule for, or
+/// one nested deeper than [`DEEPEST`].
 pub type Read = Result<(), usize>;
+
+/// How many nodes a token may be inside: what [`Reader`] recurses by, and
+/// everything that walks the tree after it. [`read_lossy`] reads what the
+/// parser has refused, or has not looked at, so the parser's limit on how
+/// deep a program nests does not bound it. This is more than any program the
+/// parser accepts has (a level of its [`LIMIT`](idyllic_parser::depth::LIMIT)
+/// is about five nodes here, a hole's in a string), and less than half of what
+/// overflows the 256 MB stack the compiler's threads have.
+const DEEPEST: usize = 10 * idyllic_parser::depth::LIMIT;
 
 struct Reader {
     lexemes: Vec<Lexeme>,
@@ -373,6 +383,9 @@ pub fn read(src: &str, lexed: &LexOutput, laid: &LayoutOutput) -> Result<Syntax,
 /// what comes after it is read on; so every byte of the source is still in
 /// the tree, in order, however broken the program is. A program the parser
 /// accepts is read as [`read`] reads it.
+///
+/// An item nested deeper than anything the parser accepts ([`DEEPEST`]) is an
+/// error node too.
 ///
 /// The layout leaves out a `}` that closes nothing, which is put back here as
 /// an error token. And an item is also ended by a line that starts at the
@@ -582,6 +595,9 @@ impl Reader {
     }
 
     fn node(&mut self, kind: Kind, body: impl FnOnce(&mut Self) -> Read) -> Read {
+        if self.open.len() >= DEEPEST {
+            return Err(self.stuck());
+        }
         if !self.open.is_empty() {
             self.trivia();
         }
@@ -1380,7 +1396,10 @@ impl Reader {
     }
 
     /// Whether an atom begins `n` tokens ahead.
-    fn atom_at(&self, n: usize) -> bool {
+    fn atom_at(&self, mut n: usize) -> bool {
+        while self.nth_is(n, Token::Period) {
+            n += 1;
+        }
         match self.nth(n) {
             Some(
                 Token::LowerIdent(_)
@@ -1401,7 +1420,6 @@ impl Reader {
             ) => true,
             Some(Token::Hash) => self.nth_is(n + 1, Token::LBracket),
             Some(Token::LBrace) => !self.nth_is(n + 1, Token::RBrace),
-            Some(Token::Period) => self.atom_at(n + 1),
             Some(Token::At) => self.nth_is(n + 1, Token::LBrace),
             _ => false,
         }

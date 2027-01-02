@@ -71,6 +71,17 @@ impl Server {
     /// The same, with more files in `src/`, each opened too: a name and
     /// what it says.
     fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
+        Server::start_in(who, env, more, true)
+    }
+
+    /// [`Server::start_files`], but on the stacks an editor starts it with:
+    /// not the one `cargo test` asks every thread for (`RUST_MIN_STACK` in
+    /// .cargo/config.toml), which hides a thread that is given too little.
+    fn start_plain(who: &str, more: &[(&str, &str)]) -> Server {
+        Server::start_in(who, &[], more, false)
+    }
+
+    fn start_in(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)], test_stack: bool) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
@@ -80,16 +91,12 @@ impl Server {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
-            .args(["lsp", "--stdio"])
-            .current_dir(&dir)
-            .env("IDYLL_HOME", dir.join("home"))
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("idyll lsp starts");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_idyll"));
+        command.args(["lsp", "--stdio"]).current_dir(&dir).env("IDYLL_HOME", dir.join("home")).envs(env.iter().copied());
+        if !test_stack {
+            command.env_remove("RUST_MIN_STACK");
+        }
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("idyll lsp starts");
         let stdin = child.stdin.take().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let (to, from) = channel();
@@ -903,6 +910,24 @@ fn a_grade_that_says_nothing_is_a_lint() {
     assert_eq!(found.len(), 1, "{found:?}");
     let line = MAIN.matches('\n').count() as u32 + 1;
     assert_eq!(found[0]["range"], range(line, 14, 16));
+    s.stop();
+}
+
+/// Files that nest as deep as the command reads them are read by the server
+/// too, and are not the end of it: the threads that read a package's modules
+/// had Rust's default stack of 2 MB, which a file of 8 KB, nested 4,000 deep,
+/// overflowed (FZ2-01). One deeper than the compiler goes is said to be.
+#[test]
+fn a_deeply_nested_file_does_not_end_the_server() {
+    let nested = |n: usize| format!("x : Int\nx = {}1{}\n", "(".repeat(n), ")".repeat(n));
+    let mut s = Server::start_plain("deep", &[("Deep.idl", &nested(4_000)), ("TooDeep.idl", &nested(300_000))]);
+    for file in ["Deep", "TooDeep"] {
+        let uri = s.uri(file);
+        let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+        assert!(symbols.as_array().is_some_and(|s| s.iter().any(|s| s["name"] == "x")), "{file}: {symbols}");
+    }
+    let said = s.diagnostics("TooDeep", |d| !d.is_empty());
+    assert!(said.iter().any(|d| d["message"].as_str().is_some_and(|m| m.contains("nests more than 24000 deep"))), "{said:?}");
     s.stop();
 }
 
