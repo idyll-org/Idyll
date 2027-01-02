@@ -160,6 +160,9 @@ impl Checker {
         // (a metavariable is solved with the other side as it was given, a
         // definition by its name, which `solve` reads it off)
         let (given_t, given_u) = (t.clone(), u.clone());
+        if !self.step() {
+            return true;
+        }
         let t = self.force(t);
         let u = self.force(u);
         let fresh = || vvar(l, "_");
@@ -781,6 +784,9 @@ impl Checker {
     /// Quote a value into the meta's context, renaming variables through
     /// `pren`.  `None` if the occurs check or the scope check fails.
     fn rename(&self, m: MetaVar, pren: &PartialRenaming, v: Rc<Value>) -> Option<Rc<Core>> {
+        if !self.step() {
+            return Some(Rc::new(Core::Error));
+        }
         let v = if self.naming.get() { self.force_named(v) } else { self.force(v) };
         Some(Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),

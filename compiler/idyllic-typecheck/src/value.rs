@@ -88,7 +88,15 @@ impl Slot {
     fn value(&self, chk: &super::Checker) -> Rc<Value> {
         match self {
             Slot::Now(v) => v.clone(),
-            Slot::Later { env, body, value } => value.get_or_init(|| chk.eval(env, body)).clone(),
+            Slot::Later { env, body, value } => value.get().cloned().unwrap_or_else(|| {
+                let v = chk.later_value(env, body);
+                // (what is made do with once the work is spent is not kept,
+                // as it is for good: see `work`)
+                match chk.spent() {
+                    true => v,
+                    false => value.get_or_init(|| v).clone(),
+                }
+            }),
             Slot::Delayed { id, env, body } => chk.delayed_value(*id, env, body),
         }
     }
@@ -433,6 +441,11 @@ impl NatSum {
             [(_, a, 1)] if self.constant == 0 => Some(a),
             _ => None,
         }
+    }
+
+    /// How many atoms [`NatSum::spelled`] gives.
+    pub fn spells(&self) -> u128 {
+        self.atoms.iter().fold(0, |sum: u128, (.., n)| sum.saturating_add(*n).min(1 << 64))
     }
 
     /// The atoms, each as many times as it is added, in order.

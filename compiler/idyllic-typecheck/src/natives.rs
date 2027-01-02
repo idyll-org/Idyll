@@ -58,6 +58,7 @@ impl Checker {
             if native.is_type() != types {
                 continue;
             }
+            self.work_on(n.id, &n.name.text);
             let (sig, value) = self.check_type(&ctx, &n.ty);
             self.judge_declared(n.linear);
             self.close_type(&ctx, true);
