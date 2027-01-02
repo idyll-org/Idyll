@@ -1688,6 +1688,17 @@ besideDir (Just d) path
   | otherwise = d ++ "/" ++ path
 besideDir Nothing path = path
 
+-- The local definitions `@terminating` is on, vouched for as a top-level
+-- one is: their uniques, with the program's.
+vouchLocal : Rn -> List String -> List HBind -> () ! Renames
+vouchLocal r vouched Nil = ()
+vouchLocal r vouched (HBind (Id x u) ty rhs linear :: rest) =
+  let _ =
+        (if u >= 0 and elemS x vouched
+          then setRef r.rVouched (M.insert u True (getRef r.rVouched))
+          else ())
+  in vouchLocal r vouched rest
+
 renameTerms : Rn -> List Term -> List HTerm ! Renames
 renameTerms r Nil = Nil
 renameTerms r (t :: rest) = let h = renameTerm r t in h :: renameTerms r rest
@@ -1776,9 +1787,11 @@ renameTerm r (LetBox x e body) =
       b = renameTerm r body
       _ = pop r
   in HTerm.LetBox x2 e2 b
-renameTerm r (Let ds body) =
+renameTerm r (Let ds vouched body) =
   let _ = push r
       bs = renameDecls r ds
+      -- (what `@terminating` is on: see a program's `terminating`)
+      _ = vouchLocal r vouched bs
       b = renameTerm r body
       _ = pop r
   in HTerm.Let bs b
@@ -2099,7 +2112,7 @@ freeVars r (Update e values) bound out = freeValues r values bound (freeVars r e
 freeVars r (LetBox x e body) bound out = freeVars r body (x :: bound) (freeVars r e bound out)
 -- not what signatures are made of: only the body, with the names the
 -- block defines bound
-freeVars r (Let ds body) bound out = freeVars r body (appendL (definedNames ds) bound) out
+freeVars r (Let ds vouched body) bound out = freeVars r body (appendL (definedNames ds) bound) out
 freeVars r (Case s alts) bound out = freeVars r s bound out
 freeVars r (Handle s cs) bound out = freeVars r s bound out
 freeVars r t bound out = out
@@ -2541,13 +2554,14 @@ knownIds (Id x u :: rest)
   | u >= 0 = (x, u) :: knownIds rest
   | otherwise = knownIds rest
 
--- The definitions `@terminating` vouches for, `@hint` offers and
--- `@match_pattern` lets a pattern name.
-noteMarks : Rn -> Program -> List Def -> () ! Renames
-noteMarks r p Nil = ()
-noteMarks r p (Def eqs (Id x u) sig :: rest) =
+-- The definitions `@terminating` vouches for (the program's, and
+-- `vouched`, a root `let`'s), `@hint` offers and `@match_pattern` lets a
+-- pattern name.
+noteMarks : Rn -> Program -> List String -> List Def -> () ! Renames
+noteMarks r p vouched Nil = ()
+noteMarks r p vouched (Def eqs (Id x u) sig :: rest) =
   let _ =
-        (if elemS x p.terminating
+        (if elemS x p.terminating or elemS x vouched
           then setRef r.rVouched (M.insert u True (getRef r.rVouched))
           else ())
       _ = (if elemS x p.judged then setRef r.rJudged (M.insert u True (getRef r.rJudged)) else ())
@@ -2563,7 +2577,7 @@ noteMarks r p (Def eqs (Id x u) sig :: rest) =
               setRef r.rExports (snoc (getRef r.rExports) (u, c))
             | otherwise -> ()
           Nothing -> ())
-  in noteMarks r p rest
+  in noteMarks r p vouched rest
 
 cNameOf : String -> List (String, String) -> Maybe String
 cNameOf x Nil = Nothing
@@ -2578,16 +2592,17 @@ exported u ((v, c) :: rest)
   | otherwise = exported u rest
 
 -- The names of a program's data types, constructors, effects, operations
--- and definitions (`decls`, which may be a `let`'s), all in the innermost
--- scope: `bind_program`.
-bindProgram : Rn -> Program -> List Decl -> Bound ! Renames
-bindProgram r p decls =
+-- and definitions (`decls`, which may be a `let`'s, and `vouched`, those
+-- of them its `@terminating` is on), all in the innermost scope:
+-- `bind_program`.
+bindProgram : Rn -> Program -> List Decl -> List String -> Bound ! Renames
+bindProgram r p decls vouched =
   let effectNames = bindEffects r p.effects
       dataNames = bindDatas r p.datas
       natives = bindNatives r decls
       defs = bindDecls r decls
       _ = noteRecords r p.datas dataNames
-      _ = noteMarks r p defs
+      _ = noteMarks r p vouched defs
       _ = bindDerives r p.deriveMacros
   in Bound {
     bDatas = p.datas,
@@ -2810,15 +2825,24 @@ pairsOf ((path, p, dir) :: rest) = (path, p) :: pairsOf rest
 
 -- Phase 1: every module's names, so that any module can mention any
 -- other's.
-bindModules : Rn -> List (List String, Program) -> Int -> List Decl -> List Bound ! Renames
-bindModules r Nil i rootDecls = Nil
-bindModules r ((path, p) :: rest) i rootDecls =
+bindModules
+   : Rn
+  -> List (List String, Program)
+  -> Int
+  -> List Decl
+  -> List String
+  -> List Bound ! Renames
+bindModules r Nil i rootDecls rootVouched = Nil
+bindModules r ((path, p) :: rest) i rootDecls rootVouched =
   let _ = enter r i
       _ = setRef r.rLinear p.linear
-      b = bindProgram r p (if i == 0 then rootDecls else p.decls)
+      b =
+        bindProgram r p (if i == 0 then rootDecls else p.decls) (if i == 0
+          then rootVouched
+          else Nil)
       _ = exportModule r i p b
       _ = leave r
-  in b :: bindModules r rest (i + 1) rootDecls
+  in b :: bindModules r rest (i + 1) rootDecls rootVouched
 
 -- Phase 2: what their `use`s bring.
 useModules : Rn -> List (List String, Program) -> Int -> () ! Renames
@@ -2987,16 +3011,21 @@ renameIn r name modules deps first root visMentioned siblings =
       _ = setRef r.rOwnFrom own
       p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram })
       -- for the sake of one-liners, a root that is nothing but `let ... in
-      -- body` is taken as those declarations and that body
+      -- body` is taken as those declarations and that body, and those
+      -- `@terminating` is on are vouched for as a top-level one is
       rootDecls =
         (if root
-          then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> ds; (ds, e) -> ds })
+          then (case (p.decls, p.body) of { (Nil, Just (Let ds vs e)) -> ds; (ds, e) -> ds })
           else p.decls)
+      rootVouched =
+        (if root
+          then (case (p.decls, p.body) of { (Nil, Just (Let ds vs e)) -> vs; (ds, e) -> Nil })
+          else Nil)
       rootBody =
         (if root
-          then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> Just e; (ds, e) -> e })
+          then (case (p.decls, p.body) of { (Nil, Just (Let ds vs e)) -> Just e; (ds, e) -> e })
           else Nothing)
-      bound = bindModules r ms 0 rootDecls
+      bound = bindModules r ms 0 rootDecls rootVouched
       -- what their `use`s bring: the prelude's own first, if it is among
       -- them, since what it gives is in scope in the rest. Then all of them
       -- twice, since a `@pub use` may give on what another module's `use`
@@ -3056,6 +3085,7 @@ renameIn r name modules deps first root visMentioned siblings =
       membedded = getRef r.rEmbedded,
       mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)),
       mjudged = ownKeys 0 (M.toList (getRef r.rJudged)),
+      mterminating = ownKeys 0 (M.toList (getRef r.rVouched)),
       mshown = False
     }), firstSaid)
 

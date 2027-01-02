@@ -170,7 +170,10 @@ term (Box e) = sx ("box" :: term e :: Nil)
 term Inf = "inf"
 term (Range a b) = sx ("range" :: term a :: term b :: Nil)
 term (LetBox x e body) = sx ("letbox" :: x :: term e :: term body :: Nil)
-term (Let ds body) = sx ("let" :: sx (decls ds) :: term body :: Nil)
+-- (with the names `@terminating` is on only where there are any)
+term (Let ds Nil body) = sx ("let" :: sx (decls ds) :: term body :: Nil)
+term (Let ds vouched body) =
+  sx ("let" :: sx (decls ds) :: sx ("terminating" :: vouched) :: term body :: Nil)
 term (Case e alts) = sx ("case" :: term e :: altsOf alts)
 term (Term.Eff b e) = sx ("eff" :: term b :: term e :: Nil)
 term (Row ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)

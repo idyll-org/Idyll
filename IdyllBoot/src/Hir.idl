@@ -147,8 +147,10 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with the name C calls it by; and the files `includeStr` embedded, each
 -- path as read, with its text. And the instances of those `@terminating`
 -- (`terminating` in `mbinds`) that nothing vouches for, which are judged as
--- any definition is (`hir::Module::judged`), which the dump does not write.
--- And whether its expression's value is shown though it is not a build's
+-- any definition is (`hir::Module::judged`), which the dump does not write;
+-- nor does it write everything `@terminating` vouches for, a local
+-- definition's too (`hir::Module::terminating`), which `mbinds` says only
+-- of the top level. And whether its expression's value is shown though it is not a build's
 -- entry (`hir::Module::shown`), as a package a build checks is, but not
 -- what a derive's or a macro's run checks, whose value is read: then it is
 -- shown by its type's `Debug`, as an entry's is (`Check.answerShown`). Set
@@ -174,6 +176,7 @@ record HModule = {
   membedded : List (String, String),
   mmatchPatterns : List Int,
   mjudged : List Int,
+  mterminating : List Int,
   mshown : Bool
 }
 

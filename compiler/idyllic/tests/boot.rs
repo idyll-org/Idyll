@@ -500,6 +500,46 @@ const PARSE_CORNERS: &[&str] = &[
     "x = handle e with\n  op () k -> k ()",
     "x = handle e with\n  op (x : ) k -> k ()",
     "x = handle e with\n  op (x : [0]) k -> k ()",
+    // attributes on a `where`'s and a `let`'s definitions (#349):
+    // `@terminating` on a signature, in a `where`, in a `let` laid out, on
+    // one line and in braces, a block split by a pattern bound (a `Let` each
+    // side, each with its own), guards (the `where` in each), and a program
+    // that is a `let` alone
+    "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10",
+    "f : Int -> Int\nf n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n",
+    "f n = let @terminating down : Int -> Int; down k = if k == 0 then 0 else down (k - 1) in down n",
+    "f n = g n where { @terminating; g : Int -> Int; g k = k }",
+    "f n =\n  let @terminating\n      a : Int -> Int\n      a k = k\n      (p, q) = (n, n)\n      @terminating\n      b : Int -> Int\n      b k = k\n      c : Int\n      c = 1\n  in a p + b q",
+    "f n\n  | n > 0 = go n\n  | n < 0 = go 0\n  where\n    @terminating\n    go : Int -> Int\n    go k = k",
+    "let @terminating\n    down : Int -> Int\n    down k = if k == 0 then 0 else down (k - 1)\nin down 3",
+    // with `@cfg`s, and `@allow`, which leaves nothing in the tree
+    "f n = g n\n  where\n    @cfg(unix)\n    @terminating\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @cfg(unix) @cfg(not(windows))\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @allow(\"guards\")\n    g : Int -> Int\n    g k = k",
+    // and those it may not have: `@terminating` on an equation, twice; one
+    // of a top-level declaration's, one Idyll does not know, `@allow` with
+    // no strings; any on a pattern bound; and one on nothing
+    "f n = g n\n  where\n    @terminating\n    g k = k",
+    "f n = g n\n  where\n    @terminating\n    @terminating\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @pub\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @pub(pkg)\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @seq(nil = N, cons = C)\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @linear\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @derive(Debug)\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @native\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @test\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @export(c_g)\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @match_pattern\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @derive_macro(Lexer)\n    g : Int -> Int\n    g k = k",
+    "f n = let @hint g : Int -> Int; g k = k in g n",
+    "f n = let @extract g : Int -> Int; g k = k in g n",
+    "f n = g n\n  where\n    @frobnicate\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @allow\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @allow(1)\n    g : Int -> Int\n    g k = k",
+    "f n = g n\n  where\n    @allow(guards)\n    g : Int -> Int\n    g k = k",
+    "f n = let @cfg(never_set) (a, b) = (n, n) in n",
+    "f n = let @terminating (a, b) = (n, n) in a",
+    "f n = g n\n  where\n    g : Int -> Int\n    g k = k\n    @terminating",
 ];
 
 #[test]
@@ -708,6 +748,11 @@ const RENAME_CORNERS: &[&str] = &[
     "effect E where\n  op : (n : Int) -> Int\ng : {a : Type} -> (() -> a ! E) -> a\ng act = handle act () with\n  return (r : a) -> r\n  op (n : Int) (k : (y : [1] Int) -> a) -> k n",
     "x = 1\ny = handle e with\n  return (x : x) -> x\n  op (a : x) (b : [] a) (k : T) -> k b",
     "y = handle e with\n  op (a : Nope) (b : [g] Int) k -> k a",
+    // what `@terminating` on a local definition vouches for: in a program
+    // that is a `let` alone, the top-level definition; elsewhere nothing the
+    // dump writes, of two locals of one name
+    "let @terminating\n    down : Int -> Int\n    down k = if k == 0 then 0 else down (k - 1)\nin down 3",
+    "f : Int -> Int\nf n = go n\n  where\n    @terminating\n    go : Int -> Int\n    go k = go k\ng : Int -> Int\ng n = go n\n  where\n    go : Int -> Int\n    go k = go k",
 ];
 
 #[test]
@@ -1079,6 +1124,23 @@ const TYPE_CORNERS: &[&str] = &[
     // given up (`T` as `Vec2 (S2 Z2) Int`, `q`'s length taken to be one) is
     // given up with it (`q` a lambda's, its type's unknown not `T`'s own)
     "use Nat2.*\nuse Vec2.*\nuse Proxy.*\nuse A.*\nuse B.*\ndata Nat2 = Z2 | S2 Nat2\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\ndata Proxy : Nat2 -> Type where\n  P : Proxy k\ndata A = Pick (Proxy (S2 Z2)) (Vec2 (S2 (S2 Z2)) Int)\ndata B = Pick (Proxy (S2 (S2 Z2))) (Vec2 (S2 (S2 Z2)) Int)\nVecOf : {k : [] Nat2} -> Proxy k -> Type\nVecOf {k} _ = Vec2 k Int\ng = (\\q -> let T = VecOf q in Pick q (VCons 1 (VCons 2 VNil) : T)) P\n1",
+    // `@terminating` on a local definition (#349, `tests/decls.rs`): a
+    // loop the checker cannot see end, vouched for, and refused without it;
+    // in a `let`, on one line, in a program that is a `let` alone, and in an
+    // instance method's `where`
+    "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10",
+    "fib : Int -> Int\nfib = loop 0 1\n  where\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10",
+    "f : Int -> Int\nf n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n\n\nf 3",
+    "f : Int -> Int\nf n = let @terminating down : Int -> Int; down k = if k == 0 then 0 else down (k - 1) in down n\n\nf 3",
+    "let @terminating\n    down : Int -> Int\n    down k = if k == 0 then 0 else down (k - 1)\nin down 3",
+    "trait Count (a : Type) where\n  count : a -> Int\n\ninstance Count Int where\n  count n = go n\n    where\n      @terminating\n      go : Int -> Int\n      go k = if k == 0 then 0 else 1 + go (k - 1)\n\ncount 4",
+    // only for its own definition: not one beside it, not one of the same
+    // name elsewhere, not one it goes round with; and one used in a type,
+    // which is not unfolded
+    "g : Int -> Int\ng n = h n\n  where\n    @terminating\n    h : Int -> Int\n    h k = k\n    loop : Int -> Int\n    loop k = loop (k - 1)\n\ng 1",
+    "f : Int -> Int\nf n = go n\n  where\n    @terminating\n    go : Int -> Int\n    go k = if k == 0 then 0 else go (k - 1)\n\ng : Int -> Int\ng n = go n\n  where\n    go : Int -> Int\n    go k = go (k - 1)\n\ng 1",
+    "f : Int -> Int\nf n = a n\n  where\n    @terminating\n    a : Int -> Int\n    a k = b (k - 1)\n    b : Int -> Int\n    b k = a (k + 1)\n\nf 1",
+    "f : Int -> Int\nf n = x\n  where\n    @terminating\n    ty : Int -> Type\n    ty k = if k == 0 then Int else ty (k - 1)\n    x : ty 0\n    x = n\n\nf 1",
 ];
 
 /// A type of natural numbers of a program's own (`tests/nats.rs`'s `OWN`):
@@ -1877,6 +1939,19 @@ const CFG_CORNERS: &[&str] = &[
     "@derive(Show)\n@skip\ntrait C a where\n  m : a -> Int\nx = 1",
     "@skip\nmodule M where\n  f = 1\nx = 1",
     "data T = @token(x) A\nx = 1",
+    // local definitions (#349): two of one name under opposite conditions;
+    // one with no signature, whose equations after the first go with it; a
+    // signature of the name of one left out, kept; a pattern bound between,
+    // which ends what goes with one left out; `@terminating` with it; in an
+    // instance method's `where`; and conditions that cannot be read
+    "f : Int -> String\nf n = g n\n  where\n    @cfg(windows)\n    g : Int -> String\n    g k = \"on\"\n    @cfg(not(windows))\n    g : Int -> String\n    g k = \"off\"\n\nf 1",
+    "f : Int -> Int\nf n = let @cfg(fast) g k = k; g k = k + 1; @cfg(not(fast)) g k = k + 2 in g n\n\nf 1",
+    "f : Int -> Int\nf n = g n\n  where\n    @cfg(windows)\n    g : Int -> Int\n    g : Int -> Int\n    g k = k\n\nf 1",
+    "f : Int -> Int\nf n = let @cfg(windows) g k = k; (a, b) = (n, n); g k = a in g b\n\nf 1",
+    "f : Int -> Int\nf n = g n\n  where\n    @cfg(windows)\n    @terminating\n    g : Int -> Int\n    g k = g k\n    @cfg(not(windows))\n    g : Int -> Int\n    g k = k\n\nf 1",
+    "trait Count (a : Type) where\n  count : a -> Int\n\ninstance Count Int where\n  count n = go n\n    where\n      @cfg(windows)\n      go : Int -> Int\n      go k = 0\n      @cfg(not(windows))\n      go : Int -> Int\n      go k = k\n\ncount 4",
+    "f : Int -> Int\nf n = g n\n  where\n    @cfg(unix, windows)\n    g : Int -> Int\n    g k = k\n\nf 1",
+    "f : Int -> Int\nf n = g n\n  where\n    @cfg(os)\n    g : Int -> Int\n    g k = k\n\nf 1",
 ];
 
 /// What [`CFG_CORNERS`] are read under: the harness's configuration, and
@@ -2298,6 +2373,11 @@ const LOWER_CORNERS: &[&str] = &[
     // a hole solved to a number above 64, read back by halves (`let h = ..
     // in plus h h`), kept to run
     "use Std.Eq (Eq)\nuse Std.Eq.Eq.*\n\npick : (n : Nat) -> Eq n 100 -> Nat\npick n e = n\n\npick _ Refl\n",
+    // loops in a `where`, a `let` and an instance method's `where` that
+    // `@terminating` vouches for (#349)
+    "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10\n",
+    "f : Int -> Int\nf n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n\n\nf 3\n",
+    "trait Count (a : Type) where\n  count : a -> Int\n\ninstance Count Int where\n  count n = go n\n    where\n      @terminating\n      go : Int -> Int\n      go k = if k == 0 then 0 else 1 + go (k - 1)\n\ncount 4\n",
 ];
 
 #[test]
@@ -2434,6 +2514,11 @@ const EVAL_CORNERS: &[&str] = &[
     // `where` binds, are what the last guard tests
     "pick : Bool -> Int -> Int\npick otherwise n\n  | n < 0 = m\n  | otherwise = n\n  where m = 0\npick _ n = 7\n\npick True 3 + pick False 3 * 10\n",
     "pick : Int -> Int\npick n\n  | n < 0 = 0\n  | otherwise = n\n  where otherwise = n > 5\npick n = 7\n\npick 9 + pick 3 * 10\n",
+    // loops in a `where`, a `let` and an instance method's `where` that
+    // `@terminating` vouches for (#349)
+    "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n\nfib 10\n",
+    "f : Int -> Int\nf n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n\n\nf 3\n",
+    "trait Count (a : Type) where\n  count : a -> Int\n\ninstance Count Int where\n  count n = go n\n    where\n      @terminating\n      go : Int -> Int\n      go k = if k == 0 then 0 else 1 + go (k - 1)\n\ncount 4\n",
 ];
 
 /// What the checks of Cut find of what each program is lowered to

@@ -19,7 +19,7 @@
 
 use Token (Kind, Tok)
 use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, Cocase, TypeKeyword, Let, In, Where, And, Or, Of, If, Then, Else)
-use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, SAttr, tuple)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, CoAlt, Clause, Decl, SAttr, tuple)
 use Syntax.Lit (Str)
 use Syntax.Icit.*
 use Syntax.Grade.*
@@ -33,7 +33,7 @@ use Syntax.CoAlt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Literal as L
-use Cfg (Cfg, Cond, CfgAttr)
+use Cfg (Cfg, Cond, CfgAttr, enabled)
 use Cfg.Cond.*
 use Cfg.CfgAttr.*
 use Std.Collections.Vector as V
@@ -816,6 +816,95 @@ keptOnes (Cond c :: rest) = keptOnes rest
 keptOnes (Kept a :: rest) = a :: keptOnes rest
 
 -- ---------------------------------------------------------------------------
+-- Attributes
+-- ---------------------------------------------------------------------------
+
+-- What can be written before an item, or before a local definition (see
+-- `localAttributed`).
+@pub
+data Attr
+  = Seq String String
+  | Vis Visibility
+  | Native
+  | Terminating
+  | Test
+  | Export (Maybe String) Bool
+  | Hint
+  | MatchPattern
+  | Linear
+  -- each derive named, and where
+  | Derive (List (String, Int, Int))
+  -- `@derive_macro(Lexer)`: the function is the derive `Lexer`
+  | DeriveMacro String
+  | Cfg CfgAttr
+  -- `@allow("guards")`, `idyll lint`'s, which the compiler has nothing to
+  -- do with (docs/LINT.md): whether it is well formed, one or more strings
+  | Allow Bool
+  | Other SAttr
+
+-- `@seq(nil = Nil, cons = (::))`.
+seqAttr : P Attr
+seqAttr =
+  let name = orElse upper (parens constructor)
+      nil = right (word Lower "nil") (right (just Eq) name)
+      cons = right (word Lower "cons") (right (just Eq) name)
+  in via (right (just At) (right (word Lower "seq") (parens (both (left nil (just Comma)) cons)))) (\p ->
+    case p of { (a, b) -> Attr.Seq a b })
+
+-- `@pub`, `@pub(pkg)`, `@pub(super)`.
+visAttr : P Attr
+visAttr =
+  let narrowed =
+        parens (orElse (via (word Lower "pkg") (\x ->
+          Visibility.Package)) (via (word Lower "super") (\x -> Visibility.Super)))
+  in via (right (just At) (right (word Lower "pub") (optional narrowed))) (\v ->
+    case v of { Just x -> Attr.Vis x; Nothing -> Attr.Vis Visibility.Public })
+
+-- `@word`.
+atWord : String -> Attr -> P Attr
+atWord w a = via (right (just At) (word Lower w)) (\x -> a)
+
+-- `@export`, `@export(name)`, and `@extract` likewise.
+exportAttr : String -> P Attr
+exportAttr w =
+  via (right (just At) (right (word Lower w) (optional (parens lower)))) (\x ->
+    Attr.Export x (w == "extract"))
+
+deriveAttr : P Attr
+deriveAttr =
+  -- a derive's name, or its path, `Scythe.Lexer`
+  let derive = spanned (orElse upper (named QualUpper))
+  in via (right (just At) (right (word Lower "derive") (parens (sepBy True False derive (just Comma))))) Attr.Derive
+
+-- `@derive_macro(Lexer)`
+macroAttr : P Attr
+macroAttr =
+  via (right (just At) (right (word Lower "derive_macro") (parens upper))) Attr.DeriveMacro
+
+-- An attribute, and the `;` after it if it is on a line of its own: on a
+-- top-level item, or on a local definition (see `localAttributed`).
+@pub
+attribute : P Attr
+attribute =
+  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Attr.Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Attr.Hint :: atWord "match_pattern" Attr.MatchPattern :: atWord "linear" Attr.Linear :: deriveAttr :: macroAttr :: via keptAttr otherOf :: Nil)) (optional semi)
+
+-- An attribute Idyll does not read: `@allow`, the linter's, which takes
+-- one or more strings, or another, for a derive to read.
+otherOf : SAttr -> Attr
+otherOf a
+  | a.saName == "allow" = Attr.Allow (isCons a.saArgs and allStrings a.saArgs)
+  | otherwise = Attr.Other a
+
+allStrings : List Lit -> Bool
+allStrings Nil = True
+allStrings (Str _ :: rest) = allStrings rest
+allStrings (_ :: _) = False
+
+isCons : {a : Type} -> List a -> Bool
+isCons Nil = False
+isCons (x :: rest) = True
+
+-- ---------------------------------------------------------------------------
 -- Negative numbers
 -- ---------------------------------------------------------------------------
 
@@ -1189,7 +1278,7 @@ foldApps f (a :: rest) = foldApps (app f a) rest
 -- An equation's right-hand side, with what its `where` defines in scope.
 withWhere : Rhs -> Maybe (List Line) -> Rhs
 withWhere r Nothing = r
-withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
+withWhere (Plain e) (Just ls) = Plain (letLines Nil Nil ls e)
 withWhere (Guarded gs) (Just ls) = guardedWhere (anyList (lineBinds "otherwise") ls) gs ls
 withWhere Impossible (Just ls) = Impossible
 -- (a `with`'s equations have `where`s of their own)
@@ -1210,7 +1299,7 @@ guardedWhere own gs ls
     -- can't tell that it is the prelude's, and where it is a parameter (or
     -- any other local) that is false, the next equation is tried. The
     -- prelude's is seen to hold, and costs nothing at run time.
-    let body = letLines Nil ls (guardChain gs)
+    let body = letLines Nil Nil ls (guardChain gs)
     in case lastGuard gs of
       Just (Var x) -> Guarded ((Var x, body) :: Nil)
       _ -> Plain body
@@ -1219,7 +1308,9 @@ guardedWhere own gs ls
     in Guarded (mapList (\(g : (Term, Term)) ->
       case g of {
         (c, b) ->
-          (if binds and alwaysHolds own c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
+          (if binds and alwaysHolds own c
+            then c
+            else letLines Nil Nil ls c, letLines Nil Nil ls b) }) gs)
 
 isBindLine : Line -> Bool
 isBindLine (Line.Bind q v) = True
@@ -1227,9 +1318,9 @@ isBindLine _ = False
 
 -- Whether a line of a `let` block or a `where` clause binds `x`.
 lineBinds : String -> Line -> Bool
-lineBinds x (Line.Decl (Def f ps ty r)) = f == x
-lineBinds x (Line.Decl (Sig f t)) = False
-lineBinds x (Line.Decl (Native f t)) = False
+lineBinds x (Line.Decl (Def f ps ty r) vouched cfgs) = f == x
+lineBinds x (Line.Decl (Sig f t) vouched cfgs) = False
+lineBinds x (Line.Decl (Native f t) vouched cfgs) = False
 lineBinds x (Line.Bind q v) = patBinds x q
 
 -- Whether a pattern binds `x`.
@@ -1281,14 +1372,17 @@ alwaysHolds own (Term.Lit (Lit.Bool True)) = True
 alwaysHolds own (Var x) = x == "otherwise" and not own
 alwaysHolds own _ = False
 
--- `= e`, or guards, then perhaps `where` and a block.
+-- `= e`, or guards, then perhaps `where` and a block, without the lines
+-- a `@cfg` leaves out.
 plainRhs : P Rhs
 plainRhs e i n =
   let guard = both (right (just Bar) (left term (just Eq))) term
       local = sepBy True True letLine semi
       whereClause = right (just Where) (orElse (laidOut local) (braces local))
-  in (via (both (orElse (mapP Plain (right (just Eq) term)) (mapP Guarded (many1 guard))) (optional whereClause)) (\p ->
-    case p of { (r, w) -> withWhere r w })) e i n
+  in (bind (both (orElse (mapP Plain (right (just Eq) term)) (mapP Guarded (many1 guard))) (optional whereClause)) (\p ->
+    case p of
+      (r, Just ls) -> via (configured ls) (\kept -> withWhere r (Just kept))
+      (r, Nothing) -> pure (withWhere r Nothing))) e i n
 
 -- A definition's name: lower-case, or an operator in parentheses.
 defName : P String
@@ -1717,9 +1811,10 @@ lams ((at, other) :: rest) body =
   let x = "#match@" ++ at
   in Lam (Param x False Nothing Nothing) (Case (var x) (Alt other (Plain (lams rest body)) :: Nil))
 
--- A line of a `let` block or a `where` clause: a declaration, or a pattern
--- bound to what a term is.
-data Line = Decl Decl | Bind Pat Term
+-- A line of a `let` block or a `where` clause: a declaration, whether
+-- `@terminating` is on it, and the `@cfg`s on it; or a pattern bound to
+-- what a term is.
+data Line = Decl Decl Bool (List CfgAttr) | Bind Pat Term
 
 -- `(a, b) = e`, or with a type, `(a, b) : t = e`.
 boundLine : P Line
@@ -1727,28 +1822,135 @@ boundLine e i n =
   (via (both (both boundPattern (optional (right (just Colon) term))) (right (just Eq) term)) (\p ->
     case p of ((q, ty), v) -> Line.Bind q (case ty of { Just t -> Ann v t; Nothing -> v }))) e i n
 
+-- A line of a `let` block or a `where` clause, with the attributes written
+-- in front of it, each on a line of its own or before it on its line: the
+-- `attribute`s a top-level item may have, of which a local definition may
+-- have `@terminating`, `@cfg` and `@allow` (see `localAttributed`).
 letLine : P Line
-letLine e i n = (orElse boundLine (mapP Line.Decl decl)) e i n
+letLine e i n =
+  (bind (both (many attribute) (orElse boundLine (via decl (\d -> Line.Decl d False Nil)))) (\p ->
+    case p of
+      (attrs, line) ->
+        case localAttributed attrs line of
+          (l, True) -> complain l
+          (l, False) -> pure l)) e i n
+
+-- A local definition with the attributes on it: `@terminating` on its
+-- signature, which vouches for it as it does for a top-level one; `@cfg`
+-- on its signature or its first equation, which leaves the definition out
+-- where it does not hold (see `configured`); and `@allow`, which is
+-- `idyll lint`'s. Any other is an error, with the line as it is, to go on
+-- with; so is any attribute on a pattern bound.
+localAttributed : List Attr -> Line -> (Line, Bool)
+localAttributed Nil line = (line, False)
+localAttributed (a :: rest) (Line.Bind q v) = (Line.Bind q v, True)
+localAttributed (a :: rest) (Line.Decl d vouched cfgs) = localAttrs (a :: rest) d False cfgs False
+
+-- The attributes on a local definition, one by one: whether `@terminating`
+-- has been, the `@cfg`s so far, and whether one was wrong.
+localAttrs : List Attr -> Decl -> Bool -> List CfgAttr -> Bool -> (Line, Bool)
+localAttrs Nil d vouched cfgs wrong =
+  (Line.Decl d vouched cfgs, wrong or (vouched and not (isSignature d)))
+localAttrs (Attr.Cfg c :: rest) d vouched cfgs wrong =
+  localAttrs rest d vouched (appendList cfgs (c :: Nil)) wrong
+-- (given twice is wrong)
+localAttrs (Attr.Terminating :: rest) d vouched cfgs wrong =
+  localAttrs rest d True cfgs (wrong or vouched)
+localAttrs (Attr.Allow ok :: rest) d vouched cfgs wrong =
+  localAttrs rest d vouched cfgs (wrong or not ok)
+-- (not an attribute Idyll knows)
+localAttrs (Attr.Other a :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+-- (these go on a top-level declaration: a local definition is seen only
+-- where it is bound)
+localAttrs (Attr.Seq nil cons :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Vis v :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Native :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Test :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Export x extract :: rest) d vouched cfgs wrong =
+  localAttrs rest d vouched cfgs True
+localAttrs (Attr.Hint :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.MatchPattern :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Linear :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.Derive ts :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+localAttrs (Attr.DeriveMacro x :: rest) d vouched cfgs wrong = localAttrs rest d vouched cfgs True
+
+isSignature : Decl -> Bool
+isSignature (Sig f ty) = True
+isSignature (Def f ps ty r) = False
+isSignature (Native f ty) = False
+
+isEquation : Decl -> Bool
+isEquation (Sig f ty) = False
+isEquation (Def f ps ty r) = True
+isEquation (Native f ty) = False
+
+declName : Decl -> String
+declName (Sig f ty) = f
+declName (Def f ps ty r) = f
+declName (Native f ty) = f
+
+-- A block's lines without those a `@cfg` leaves out, as `Items.buildFrom`
+-- leaves out top-level ones: a `@cfg` is written on a definition's
+-- signature, or its first equation, and is the whole definition's, so the
+-- equations after one left out, with no `@cfg` of their own, go with it
+-- (until a line is kept, or a pattern bound). A `@cfg` that cannot be read
+-- is an error, and taken to hold (as `kept`'s).
+configured : List Line -> P (List Line)
+configured ls =
+  \e i n -> case configuredFrom e.cfg Nothing ls of (kept, wrong) -> Yes kept i (n + wrong)
+
+configuredFrom : Cfg -> Maybe String -> List Line -> (List Line, Int)
+configuredFrom cfg leftOut Nil = (Nil, 0)
+configuredFrom cfg leftOut (Line.Bind q v :: rest) =
+  withLine (Line.Bind q v) 0 (configuredFrom cfg Nothing rest)
+configuredFrom cfg leftOut (Line.Decl d vouched cfgs :: rest)
+  | isNone cfgs and isEquation d and leftOutIs (declName d) leftOut =
+    configuredFrom cfg leftOut rest
+  | otherwise =
+    case enabled cfg cfgs of
+      Just True -> withLine (Line.Decl d vouched Nil) 0 (configuredFrom cfg Nothing rest)
+      Just False -> configuredFrom cfg (Just (declName d)) rest
+      Nothing -> withLine (Line.Decl d vouched Nil) 1 (configuredFrom cfg Nothing rest)
+
+withLine : Line -> Int -> (List Line, Int) -> (List Line, Int)
+withLine l k (ls, wrong) = (l :: ls, wrong + k)
+
+isNone : {a : Type} -> List a -> Bool
+isNone Nil = True
+isNone (x :: rest) = False
+
+leftOutIs : String -> Maybe String -> Bool
+leftOutIs x (Just y) = x == y
+leftOutIs x Nothing = False
 
 -- A block's lines around `body`: its declarations one group, and a pattern
--- bound a `case` on what it is bound to, splitting the block.
-letLines : List Decl -> List Line -> Term -> Term
-letLines pending Nil body = letOf pending body
-letLines pending (Line.Decl d :: rest) body = letLines (appendList pending (d :: Nil)) rest body
-letLines pending (Line.Bind q v :: rest) body =
-  letOf pending (Case v (Alt q (Plain (letLines Nil rest body)) :: Nil))
+-- bound a `case` on what it is bound to, splitting the block; and the
+-- names `@terminating` is on in each group, in order.
+letLines : List Decl -> List String -> List Line -> Term -> Term
+letLines pending vouched Nil body = letOf pending vouched body
+letLines pending vouched (Line.Decl d t cfgs :: rest) body =
+  letLines (appendList pending (d :: Nil)) (vouchedBy t d vouched) rest body
+letLines pending vouched (Line.Bind q v :: rest) body =
+  letOf pending vouched (Case v (Alt q (Plain (letLines Nil Nil rest body)) :: Nil))
 
-letOf : List Decl -> Term -> Term
-letOf Nil body = body
-letOf ds body = Term.Let ds body
+-- The names vouched for, with a signature's `@terminating` is on.
+vouchedBy : Bool -> Decl -> List String -> List String
+vouchedBy True (Sig f ty) vouched = appendList vouched (f :: Nil)
+vouchedBy True (Def f ps ty r) vouched = vouched
+vouchedBy True (Native f ty) vouched = vouched
+vouchedBy False d vouched = vouched
+
+letOf : List Decl -> List String -> Term -> Term
+letOf Nil vouched body = body
+letOf ds vouched body = Term.Let ds vouched body
 
 -- `let` and its lines, written out, laid out, or neither.
 letExpr : P Term
 letExpr e i n =
   let semiSep = sepBy True True letLine semi
       lines = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil)
-  in (via (both (right (just Let) (left lines (just In))) term) (\p ->
-    case p of { (ls, body) -> letLines Nil ls body })) e i n
+  in (bind (both (right (just Let) (left lines (just In))) term) (\p ->
+    case p of { (ls, body) -> via (configured ls) (\kept -> letLines Nil Nil kept body) })) e i n
 
 -- `let [x] = e in body`.
 letBox : P Term
