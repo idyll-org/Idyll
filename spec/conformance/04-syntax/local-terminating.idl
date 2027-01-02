@@ -1,6 +1,5 @@
 -- spec: §4.3 §4.5.6 §7.10.7
 -- expect: value 55
--- divergence: D-4.7 (IdyllBoot)
 fib : Int -> Int
 fib = loop 0 1
   where

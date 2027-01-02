@@ -21,7 +21,7 @@ use Syntax.Decl.*
 use Syntax.Ctor (Fields)
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Parse (P, Res, Env, cfgAttr, cfgAttrs, keptAttr, ctorAttrs, spanned, hereNamed, hereWithin, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf, tupleTerm)
+use Parse (P, Res, Env, Attr, attribute, cfgAttr, cfgAttrs, keptAttr, ctorAttrs, spanned, hereNamed, hereWithin, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf, tupleTerm)
 use Parse.Res.*
 use Literal as L
 use Dump as D
@@ -57,27 +57,6 @@ data Item
   | Derived Data (List Item)
   | Fixity
 
--- What can be written before an item.
-data Attr
-  = Seq String String
-  | Vis Visibility
-  | Native
-  | Terminating
-  | Test
-  | Export (Maybe String) Bool
-  | Hint
-  | MatchPattern
-  | Linear
-  -- each derive named, and where
-  | Derive (List (String, Int, Int))
-  -- `@derive_macro(Lexer)`: the function is the derive `Lexer`
-  | DeriveMacro String
-  | Cfg CfgAttr
-  -- `@allow("guards")`, `idyll lint`'s, which the compiler has nothing to
-  -- do with (docs/LINT.md): whether it is well formed, one or more strings
-  | Allow Bool
-  | Other SAttr
-
 -- An item with what its attributes say: how visible it is, and whether it
 -- is `@terminating`, `@linear` came before it, `@hint`, `@match_pattern`,
 -- `@test`, `@export`, `@derive_macro` (the derive its function is),
@@ -96,7 +75,7 @@ record At = {
 }
 
 use Item (Record, Expr, Module, Instance, Derived, Fixity)
-use Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Allow, Other)
+use Parse.Attr (Seq, Vis, Terminating, Export, Hint, MatchPattern, Linear, Derive, DeriveMacro, Allow, Other)
 
 isSig : Item -> Bool
 isSig (Item.Decl (Sig f ty)) = True
@@ -1235,61 +1214,6 @@ satisfy3 ok =
         | Tok.kind t == Lower and ok (textOf e t) -> Yes () (i + 1) n
         | otherwise -> No
       Nothing -> No
-
--- `@seq(nil = Nil, cons = (::))`.
-seqAttr : P Attr
-seqAttr =
-  let name = orElse upper (parens constructor)
-      nil = right (word Lower "nil") (right (just Eq) name)
-      cons = right (word Lower "cons") (right (just Eq) name)
-  in via (right (just Kind.At) (right (word Lower "seq") (parens (both (left nil (just Comma)) cons)))) (\p ->
-    case p of { (a, b) -> Seq a b })
-
--- `@pub`, `@pub(pkg)`, `@pub(super)`.
-visAttr : P Attr
-visAttr =
-  let narrowed =
-        parens (orElse (via (word Lower "pkg") (\x -> Package)) (via (word Lower "super") (\x ->
-          Super)))
-  in via (right (just Kind.At) (right (word Lower "pub") (optional narrowed))) (\v ->
-    case v of { Just x -> Vis x; Nothing -> Vis Public })
-
--- `@word`.
-atWord : String -> Attr -> P Attr
-atWord w a = via (right (just Kind.At) (word Lower w)) (\x -> a)
-
--- `@export`, `@export(name)`, and `@extract` likewise.
-exportAttr : String -> P Attr
-exportAttr w =
-  via (right (just Kind.At) (right (word Lower w) (optional (parens lower)))) (\x ->
-    Export x (w == "extract"))
-
-deriveAttr : P Attr
-deriveAttr =
-  -- a derive's name, or its path, `Scythe.Lexer`
-  let derive = spanned (orElse upper (named QualUpper))
-  in via (right (just Kind.At) (right (word Lower "derive") (parens (sepBy True False derive (just Comma))))) Derive
-
--- `@derive_macro(Lexer)`
-macroAttr : P Attr
-macroAttr =
-  via (right (just Kind.At) (right (word Lower "derive_macro") (parens upper))) DeriveMacro
-
-attribute : P Attr
-attribute =
-  left (choice (seqAttr :: visAttr :: via cfgAttr Attr.Cfg :: atWord "native" Attr.Native :: atWord "terminating" Terminating :: atWord "test" Attr.Test :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" Hint :: atWord "match_pattern" MatchPattern :: atWord "linear" Linear :: deriveAttr :: macroAttr :: via keptAttr otherOf :: Nil)) (optional semi)
-
--- An attribute Idyll does not read: `@allow`, the linter's, which takes
--- one or more strings, or another, for a derive to read.
-otherOf : SAttr -> Attr
-otherOf a
-  | a.saName == "allow" = Allow (not (isNil a.saArgs) and allStrings a.saArgs)
-  | otherwise = Other a
-
-allStrings : List Lit -> Bool
-allStrings Nil = True
-allStrings (Str _ :: rest) = allStrings rest
-allStrings (_ :: _) = False
 
 -- An item, with the attributes before it.
 item : P At
