@@ -270,7 +270,7 @@ fn manifest(name: &str) -> String {
 
 const MAIN: &str = "\
 main : () -> () ! Eff
-main () = writeLine \"Hello, world!\"
+main () = println \"Hello, world!\"
 ";
 
 /// The name a directory implies: what it is called, as a package name.

@@ -49,9 +49,6 @@ arrayPush : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
 arraySet : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
 arraySlice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
 arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
-channelNew : {a : Type} -> (u : [1] ()) -> Channel a ! Thread
-channelReceive : {a : Type} -> (channel : [1] Channel a) -> a ! Thread
-channelSend : {a : Type} -> (channel : [1] Channel a) -> a -> () ! Thread
 charCode : (c : [1] Char) -> Int
 charFromCode : (code : [1] Int) -> Char
 charGe : (x : Char) -> (y : Char) -> Bool
@@ -105,6 +102,7 @@ effect Test : Effect
 effect Thread : Effect
 effect Time : Effect
 envVar : (name : [1] String) -> (value : [1] String) -> EnvVar
+eprintln : {a : Type} -> Display a => a -> () ! Console
 ffiAnswerFloat : (answer : [1] FfiAnswer) -> Float
 ffiAnswerInt : (answer : [1] FfiAnswer) -> Int
 ffiAnswerText : (answer : [1] FfiAnswer) -> String
@@ -137,7 +135,6 @@ floor : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Int
 fromFloat : {a : Type} -> {auto self : Floating a} -> (_ : [1] Float) -> a
 fromInt : {a : Type} -> {auto self : Integer a} -> (n : Int) -> a
 fromList : {t : Type} -> {auto self : Sequence t} -> List (Element t self) -> t
-getRef : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 holds : (b : [1] Bool) -> Maybe (So b)
 int16Add : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
 int16Div : (_ : [1] Int16) -> (_ : [1] Int16) -> Int16
@@ -186,7 +183,6 @@ intGt : (x : Int) -> (y : Int) -> Bool
 intLe : (x : Int) -> (y : Int) -> Bool
 intNe : (x : Int) -> (y : Int) -> Bool
 intToFloat : (n : [1] Int) -> Float
-newRef : {a : Type} -> a -> Ref a ! Mut
 operation abort : {a : Type} -> (message : [1] String) -> a ! Abort
 operation appendString : String -> String -> Result String () ! Fs
 operation argv : (u : [1] ()) -> Array String ! Process
@@ -224,8 +220,6 @@ operation netResolve : (host : [1] String) -> Result String (Array String) ! Net
 operation nextInt : (u : [1] ()) -> Int ! Random
 operation nextSeed : (u : [1] ()) -> Int ! Random
 operation now : (u : [1] ()) -> Int ! Time
-operation putErr : (text : [1] String) -> () ! Console
-operation putStr : (text : [1] String) -> () ! Console
 operation rawMode : Bool -> Bool ! Terminal
 operation readBytes : String -> Result String (Array UInt8) ! Fs
 operation readExact : Int -> Maybe String ! Stdin
@@ -255,15 +249,16 @@ operation terminalSize : (u : [1] ()) -> (Int, Int) ! Terminal
 operation tlsAccept : (socket : [1] Int) -> (certificate : [1] String) -> (key : [1] String) -> Result String Int ! Net
 operation tlsConnect : (socket : [1] Int) -> (server : [1] String) -> (authority : [1] String) -> Result String Int ! Net
 operation writeBytes : String -> Array UInt8 -> Result String () ! Fs
+operation writeError : (text : [1] String) -> () ! Console
+operation writeOutput : (text : [1] String) -> () ! Console
 operation writeString : String -> String -> Result String () ! Fs
 otherwise : Bool
-printInt : Int -> () ! Console
+print : {a : Type} -> Display a => a -> () ! Console
+println : {a : Type} -> Display a => a -> () ! Console
 processStatus : (output : [1] ProcessOutput) -> Int
 processStderr : (output : [1] ProcessOutput) -> String
 processStdout : (output : [1] ProcessOutput) -> String
-putStrLn : (_ : [1] String) -> () ! Console
 readDir : String -> Result String (List String) ! Fs
-setRef : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
 showInt : Int -> String
 stringByteAt : (s : [0..1] String) -> (i : [1] Int) -> Int
 stringByteLength : (s : [0..1] String) -> Int
@@ -275,14 +270,6 @@ stringLe : (x : String) -> (y : String) -> Bool
 stringLt : (x : String) -> (y : String) -> Bool
 stringSlice : (s : [0..1] String) -> (from : [1] Int) -> (to : [1] Int) -> String
 stringToChars : (s : [0..1] String) -> Array Char
-threadAwait : {a : Type} -> (task : [1] Task a) -> a ! Thread
-threadCancel : {a : Type} -> (task : [1] Task a) -> () ! Thread
-threadCancelled : (u : [1] ()) -> Bool ! Thread
-threadDefer : (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! Thread
-threadFail : {a : Type} -> (message : [1] String) -> a ! Thread
-threadSpawn : {a : Type} -> (() -> a ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Task a ! Thread
-threadTake : (key : [1] Int) -> (ran : [1] Bool) -> Maybe (() -> () ! {Div, Console, Stdin, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) ! Thread
-threadYield : (u : [1] ()) -> () ! Thread
 toFloat : {a : Type} -> {auto self : Integer a} -> (_ : [1] a) -> Float
 toFloat32 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float32
 toFloat64 : {a : Type} -> {auto self : Floating a} -> (_ : [1] a) -> Float
@@ -373,6 +360,7 @@ uint8Show : (x : UInt8) -> String
 uint8Sub : (_ : [1] UInt8) -> (_ : [1] UInt8) -> UInt8
 uint8ToFloat : (_ : [1] UInt8) -> Float
 uint8ToInt : (_ : [1] UInt8) -> Int
+writeLine : (_ : [1] String) -> () ! Console
 |> : {e : Effect} -> {a : Type} -> {b : Type} -> {r : Grade} -> (x : [r] a) -> (f : [1] (y : [r] a) -> b ! e) -> b ! e
 
 # Std.Bench
@@ -416,31 +404,31 @@ show : (_ : [1] Bool) -> String
 xor : (_ : [1] Bool) -> (_ : [1] Bool) -> Bool
 
 # Std.Bytes
-bytesConcat : {a : Type} -> (_ : [1] Array a) -> (_ : [1] Array a) -> Array a
-bytesEmpty : Array UInt8
+append : {a : Type} -> (_ : [1] Array a) -> (_ : [1] Array a) -> Array a
 bytesFromHex : (s : [0..1] String) -> Maybe (Array UInt8)
-bytesGet : {a : Type} -> Array a -> Int -> Maybe a
-bytesGetOr : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] Array a) -> (_ : [1] Int) -> a
-bytesGetU16BE : Array UInt8 -> Int -> UInt16
-bytesGetU16LE : Array UInt8 -> Int -> UInt16
-bytesGetU32BE : Array UInt8 -> Int -> UInt32
-bytesGetU32LE : Array UInt8 -> Int -> UInt32
-bytesGetU64BE : Array UInt8 -> Int -> UInt64
-bytesGetU64LE : Array UInt8 -> Int -> UInt64
-bytesIsEmpty : {a : Type} -> Array a -> Bool
-bytesLength : {a : Type} -> (_ : [0..1] Array a) -> Int
-bytesPop : {a : Type} -> (_ : [0..1] Array a) -> Array a
-bytesPush : {n : Type} -> {auto k : Integer n} -> (_ : [1] Array UInt8) -> (_ : [1] n) -> Array UInt8
-bytesSet : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> (_ : [1] Int) -> (_ : [1] n) -> Array UInt8
-bytesSetU16BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSetU16LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSetU32BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSetU32LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSetU64BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSetU64LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
-bytesSlice : {a : Type} -> (_ : [0..1] Array a) -> (_ : [1] Int) -> (_ : [1] Int) -> Array a
 bytesToHex : (b : [0..1] Array UInt8) -> String
 bytesToString : (b : [0..1] Array UInt8) -> String
+empty : Array UInt8
+get : {a : Type} -> Array a -> Int -> Maybe a
+getOr : {a : Type} -> (_ : [0..1] a) -> (_ : [0..1] Array a) -> (_ : [1] Int) -> a
+getU16BE : Array UInt8 -> Int -> UInt16
+getU16LE : Array UInt8 -> Int -> UInt16
+getU32BE : Array UInt8 -> Int -> UInt32
+getU32LE : Array UInt8 -> Int -> UInt32
+getU64BE : Array UInt8 -> Int -> UInt64
+getU64LE : Array UInt8 -> Int -> UInt64
+isEmpty : {a : Type} -> Array a -> Bool
+length : {a : Type} -> (_ : [0..1] Array a) -> Int
+pop : {a : Type} -> (_ : [0..1] Array a) -> Array a
+push : {n : Type} -> {auto k : Integer n} -> (_ : [1] Array UInt8) -> (_ : [1] n) -> Array UInt8
+set : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> (_ : [1] Int) -> (_ : [1] n) -> Array UInt8
+setU16BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+setU16LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+setU32BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+setU32LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+setU64BE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+setU64LE : {n : Type} -> {auto k : Integer n} -> (_ : [0..1] Array UInt8) -> Int -> n -> Array UInt8
+slice : {a : Type} -> (_ : [0..1] Array a) -> (_ : [1] Int) -> (_ : [1] Int) -> Array a
 stringToBytes : (s : [0..1] String) -> Array UInt8
 
 # Std.Char
@@ -992,12 +980,8 @@ make : {a : Type} -> a -> Compact a
 size : {a : Type} -> Compact a -> Int
 
 # Std.Console
-eprintln : {a : Type} -> Display a => a -> () ! Console
-print : {a : Type} -> Display a => a -> () ! Console
-printBool : (_ : [1] Bool) -> () ! Console
 printLines : (_ : [1] List String) -> () ! Console
 printList : {a : Type} -> (a -> String) -> List a -> () ! Console
-println : {a : Type} -> Display a => a -> () ! Console
 prompt : {a : Type} -> Display a => a -> Maybe String ! Console
 promptUntil : {a : Type} -> {b : Type} -> {c : Type} -> (Display a, Display b) => a -> b -> (String -> Maybe c ! Console) -> Maybe c ! {Div, Console}
 readAll : () -> Vector String ! {Div, Console}
@@ -2047,10 +2031,13 @@ withSeedFrom : {e : Effect} -> {a : Type} -> Int -> (_ : [1] () -> a ! {Random |
 
 # Std.Ref
 bump : {a : Type} -> Add a => Ref a -> a -> a ! Mut
+get : {a : Type} -> (r : [1] Ref a) -> a ! Mut
 getAndModify : {e : Effect} -> {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
 modify : {e : Effect} -> {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> () ! {Mut | e}
 modifyAndGet : {e : Effect} -> {a : Type} -> Ref a -> (a -> a ! {Mut | e}) -> a ! {Mut | e}
+new : {a : Type} -> a -> Ref a ! Mut
 repeatN : {e : Effect} -> {a : Type} -> Int -> (() -> a ! e) -> () ! e
+set : {a : Type} -> (r : [1] Ref a) -> a -> () ! Mut
 swap : {a : Type} -> Ref a -> a -> a ! Mut
 
 # Std.Result
@@ -2074,16 +2061,16 @@ second : {a : Type} -> {b : a -> Type} -> (p : [0..1] Sigma a b) -> b (first a b
 type Sigma : (a : Type) -> (a -> Type) -> Type
 
 # Std.Sort
+array : Array Int -> Array Int
+arrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
+by : {a : Type} -> (a -> a -> Ordering) -> List a -> List a
+byKey : {a : Type} -> {b : Type} -> (a -> b) -> (b -> b -> Ordering) -> List a -> List a
+descending : List Int -> List Int
 isSorted : List Int -> Bool
 isSortedBy : {a : Type} -> (a -> a -> Ordering) -> List a -> Bool
 sort : List Int -> List Int
-sortArray : Array Int -> Array Int
-sortArrayBy : {a : Type} -> (a -> a -> Ordering) -> Array a -> Array a
-sortBy : {a : Type} -> (a -> a -> Ordering) -> List a -> List a
-sortDesc : List Int -> List Int
-sortOn : {a : Type} -> {b : Type} -> (a -> b) -> (b -> b -> Ordering) -> List a -> List a
-sortVector : Vector Int -> Vector Int
-sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
+vector : Vector Int -> Vector Int
+vectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
 
 # Std.St
 StArray : (_ : [1] Type) -> Type
@@ -2111,14 +2098,14 @@ while : {s : Type} -> (cond : (_ : [1] s) -> (Bool [], s)) -> (step : (_ : [1] s
 
 # Std.State
 effect State : (s : Type) -> Effect
-evalState : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [0..1] () -> a ! {State s | e}) -> a ! e
-execState : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [0..1] () -> a ! {State s | e}) -> s ! e
+eval : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [0..1] () -> a ! {State s | e}) -> a ! e
+final : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [0..1] () -> a ! {State s | e}) -> s ! e
 forward : {e : Effect} -> {r : Effect} -> {s : Type} -> {a : Type} -> Remote {State s | e} -> (_ : [1] () -> a ! {State s | r}) -> a ! {Thread | r}
-gets : {s : Type} -> {b : Type} -> (_ : [1] s -> b) -> b ! State s
+getWith : {s : Type} -> {b : Type} -> (_ : [1] s -> b) -> b ! State s
 modify : {s : Type} -> (s -> s) -> () ! State s
 operation get : {s : Type} -> () -> s ! State s
 operation put : {s : Type} -> s -> () ! State s
-runState : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [1] () -> a ! {State s | e}) -> (a, s) ! e
+run : {e : Effect} -> {s : Type} -> {a : Type} -> s -> (_ : [1] () -> a ! {State s | e}) -> (a, s) ! e
 swap : {s : Type} -> s -> s ! State s
 
 # Std.Stm
@@ -2211,8 +2198,8 @@ Stream.showToken : {s : Type} -> (self : [0..1] Stream s) -> s -> Token s self -
 Stream.showTokens : {s : Type} -> (self : [0..1] Stream s) -> s -> Vector (Token s self) -> String
 Stream.sourceSpan : {s : Type} -> (self : [0..1] Stream s) -> s -> Int -> Int -> (Int, Int)
 Stream.take1 : {s : Type} -> (self : [0..1] Stream s) -> s -> Int -> Maybe (Token s self, Int)
+Stream.takeMatching : {s : Type} -> (self : [0..1] Stream s) -> s -> (Token s self -> Bool) -> Int -> (s, Int)
 Stream.takeN : {s : Type} -> (self : [0..1] Stream s) -> s -> Int -> Int -> Maybe (s, Int)
-Stream.takeWhile : {s : Type} -> (self : [0..1] Stream s) -> s -> (Token s self -> Bool) -> Int -> (s, Int)
 Stream.tokenToChunk : {s : Type} -> (self : [0..1] Stream s) -> Token s self -> s
 Stream.tokensToChunk : {s : Type} -> (self : [0..1] Stream s) -> Vector (Token s self) -> s
 Token : (s : [0] Type) -> {auto self : Stream s} -> Type
@@ -2222,8 +2209,8 @@ anySingleBut : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq (Token 
 apply : {s : Type} -> {a : Type} -> {b : Type} -> Parser s (a -> b) -> Parser s a -> Parser s b
 between : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> Parser s a -> Parser s b -> Parser s c -> Parser s c
 bind : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> (a -> Parser s b) -> Parser s b
-chainl1 : {s : Type} -> {a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
-chainr1 : {s : Type} -> {a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
+chainLeft : {s : Type} -> {a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
+chainRight : {s : Type} -> {a : Type} -> Parser s a -> Parser s (a -> a -> a) -> Parser s a
 choice : {s : Type} -> {a : Type} -> Vector (Parser s a) -> Parser s a
 chunk : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq s} -> s -> Parser s s
 chunkEmpty : {s : Type} -> {auto self : Stream s} -> s -> Bool
@@ -2237,7 +2224,7 @@ constructor ParseError.Trivial : {s : Type} -> (_ : [1] Int) -> (_ : [1] Maybe (
 constructor Parser.Parser : {s : Type} -> {a : Type} -> (_ : [1] s -> Int -> Reply s a) -> Parser s a
 constructor Reply.Done : {s : Type} -> {a : Type} -> (_ : [1] Bool) -> (_ : [1] a) -> (_ : [1] Int) -> (_ : [1] Vector (ErrorItem s)) -> Reply s a
 constructor Reply.Failed : {s : Type} -> {a : Type} -> (_ : [1] Bool) -> (_ : [1] ParseError s) -> Reply s a
-constructor Stream.Stream : {s : Type} -> (Token : [1] Type) -> (take1 : [1] s -> Int -> Maybe (Token, Int)) -> (takeN : [1] s -> Int -> Int -> Maybe (s, Int)) -> (takeWhile : [1] s -> (Token -> Bool) -> Int -> (s, Int)) -> (tokenToChunk : [1] Token -> s) -> (tokensToChunk : [1] Vector Token -> s) -> (chunkToTokens : [1] s -> Vector Token) -> (chunkLength : [1] s -> Int) -> (chunkEmpty : [1] s -> Bool) -> (showToken : [1] s -> Token -> String) -> (showTokens : [1] s -> Vector Token -> String) -> (sourceSpan : [1] s -> Int -> Int -> (Int, Int)) -> Stream s
+constructor Stream.Stream : {s : Type} -> (Token : [1] Type) -> (take1 : [1] s -> Int -> Maybe (Token, Int)) -> (takeN : [1] s -> Int -> Int -> Maybe (s, Int)) -> (takeMatching : [1] s -> (Token -> Bool) -> Int -> (s, Int)) -> (tokenToChunk : [1] Token -> s) -> (tokensToChunk : [1] Vector Token -> s) -> (chunkToTokens : [1] s -> Vector Token) -> (chunkLength : [1] s -> Int) -> (chunkEmpty : [1] s -> Bool) -> (showToken : [1] s -> Token -> String) -> (showTokens : [1] s -> Vector Token -> String) -> (sourceSpan : [1] s -> Int -> Int -> (Int, Int)) -> Stream s
 count : {s : Type} -> {a : Type} -> Int -> Parser s a -> Parser s (Vector a)
 defer : {s : Type} -> {a : Type} -> (_ : [1] () -> Parser s a) -> Parser s a
 empty : {s : Type} -> {a : Type} -> Parser s a
@@ -2246,6 +2233,7 @@ endBy1 : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> P
 eof : {s : Type} -> {auto st : Stream s} -> Parser s ()
 errorOffset : {s : Type} -> (_ : [0..1] ParseError s) -> Int
 errorSpan : {s : Type} -> {auto st : Stream s} -> s -> ParseError s -> (Int, Int)
+errorText : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
 fail : {s : Type} -> {a : Type} -> (_ : [1] String) -> Parser s a
 getInput : {s : Type} -> Parser s s
 getOffset : {s : Type} -> Parser s Int
@@ -2258,12 +2246,12 @@ instance {s : Type} -> PartialEq s => PartialEq (ParseError s)
 instance {t : Type} -> Display t => Stream (Vector t)
 keep : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s (a -> b) -> Parser s b
 label : {s : Type} -> {a : Type} -> (_ : [0..1] String) -> Parser s a -> Parser s a
-lift2 : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c) -> Parser s a -> Parser s b -> Parser s c
-lift3 : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> {d : Type} -> (a -> b -> c -> d) -> Parser s a -> Parser s b -> Parser s c -> Parser s d
 lookAhead : {s : Type} -> {a : Type} -> Parser s a -> Parser s a
 many : {s : Type} -> {a : Type} -> Parser s a -> Parser s (Vector a)
 manyTill : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 map : {s : Type} -> {a : Type} -> {b : Type} -> (_ : [0..1] a -> b) -> Parser s a -> Parser s b
+map2 : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c) -> Parser s a -> Parser s b -> Parser s c
+map3 : {s : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> {d : Type} -> (a -> b -> c -> d) -> Parser s a -> Parser s b -> Parser s c -> Parser s d
 mapTo : {s : Type} -> {a : Type} -> {b : Type} -> (_ : [0..1] a) -> Parser s b -> Parser s a
 mergeError : {s : Type} -> ParseError s -> ParseError s -> ParseError s
 noneOf : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq (Token s st)} -> Vector (Token s st) -> Parser s (Token s st)
@@ -2273,11 +2261,10 @@ oneOf : {s : Type} -> {auto st : Stream s} -> {auto e : PartialEq (Token s st)} 
 option : {s : Type} -> {a : Type} -> a -> Parser s a -> Parser s a
 optional : {s : Type} -> {a : Type} -> Parser s a -> Parser s (Maybe a)
 parse : {s : Type} -> {a : Type} -> {auto st : Stream s} -> Parser s a -> s -> Result ((Int, Int), String) a
-parseErrorTextPretty : {s : Type} -> {auto st : Stream s} -> ParseError s -> String
 pure : {s : Type} -> {a : Type} -> (_ : [1] a) -> Parser s a
-runP : {s : Type} -> {a : Type} -> (_ : [1] Parser s a) -> s -> Int -> Reply s a
-runParser : {s : Type} -> {a : Type} -> (_ : [0..1] Parser s a) -> s -> Result (ParseError s) a
-runParserPartial : {s : Type} -> {a : Type} -> (_ : [0..1] Parser s a) -> s -> Result (ParseError s) (a, Int)
+run : {s : Type} -> {a : Type} -> (_ : [0..1] Parser s a) -> s -> Result (ParseError s) a
+runAt : {s : Type} -> {a : Type} -> (_ : [1] Parser s a) -> s -> Int -> Reply s a
+runPartial : {s : Type} -> {a : Type} -> (_ : [0..1] Parser s a) -> s -> Result (ParseError s) (a, Int)
 satisfy : {s : Type} -> {auto st : Stream s} -> (_ : [0..1] Token s st -> Bool) -> Parser s (Token s st)
 sepBy : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
 sepBy1 : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> Parser s (Vector a)
@@ -2293,12 +2280,12 @@ skipSome : {s : Type} -> {a : Type} -> Parser s a -> Parser s ()
 skipThen : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> Parser s b
 some : {s : Type} -> {a : Type} -> Parser s a -> Parser s (Vector a)
 sourceSpan : {s : Type} -> {auto self : Stream s} -> s -> Int -> Int -> (Int, Int)
+take : {s : Type} -> {auto st : Stream s} -> (_ : [0..1] String) -> Int -> Parser s s
 take1 : {s : Type} -> {auto self : Stream s} -> s -> Int -> Maybe (Token s self, Int)
+takeMatching : {s : Type} -> {auto self : Stream s} -> s -> (Token s self -> Bool) -> Int -> (s, Int)
 takeN : {s : Type} -> {auto self : Stream s} -> s -> Int -> Int -> Maybe (s, Int)
-takeP : {s : Type} -> {auto st : Stream s} -> (_ : [0..1] String) -> Int -> Parser s s
-takeWhile : {s : Type} -> {auto self : Stream s} -> s -> (Token s self -> Bool) -> Int -> (s, Int)
-takeWhile1P : {s : Type} -> {auto st : Stream s} -> (_ : [1] String) -> (Token s st -> Bool) -> Parser s s
-takeWhileP : {s : Type} -> {auto st : Stream s} -> (Token s st -> Bool) -> Parser s s
+takeWhile : {s : Type} -> {auto st : Stream s} -> (Token s st -> Bool) -> Parser s s
+takeWhile1 : {s : Type} -> {auto st : Stream s} -> (_ : [1] String) -> (Token s st -> Bool) -> Parser s s
 thenSkip : {s : Type} -> {a : Type} -> {b : Type} -> Parser s a -> Parser s b -> Parser s a
 token : {s : Type} -> {a : Type} -> {auto st : Stream s} -> (_ : [0..1] Token s st -> Maybe a) -> (_ : [0..1] Vector (ErrorItem s)) -> Parser s a
 tokenToChunk : {s : Type} -> {auto self : Stream s} -> Token s self -> s
@@ -2314,30 +2301,30 @@ withOffsets : {s : Type} -> {a : Type} -> Parser s a -> Parser s (a, Int, Int)
 withSpan : {s : Type} -> {a : Type} -> {auto st : Stream s} -> Parser s a -> Parser s (a, Int, Int)
 
 # Std.String.Parse.Char
-alphaNumChar : Parser String Char
-anyChar : Parser String Char
-asciiChar : Parser String Char
-binDigitChar : Parser String Char
+alphaNum : Parser String Char
+any : Parser String Char
+ascii : Parser String Char
+binDigit : Parser String Char
 char : Char -> Parser String Char
-charCI : Char -> Parser String Char
+charIgnoreCase : Char -> Parser String Char
 crlf : Parser String String
-digitChar : Parser String Char
+digit : Parser String Char
 eol : Parser String String
-hexDigitChar : Parser String Char
+hexDigit : Parser String Char
 hspace : Parser String ()
 hspace1 : Parser String ()
-letterChar : Parser String Char
-lowerChar : Parser String Char
+letter : Parser String Char
+lower : Parser String Char
 newline : Parser String Char
-octDigitChar : Parser String Char
-printChar : Parser String Char
+octDigit : Parser String Char
+printable : Parser String Char
 space : Parser String ()
 space1 : Parser String ()
-spaceChar : Parser String Char
 string : String -> Parser String String
-stringCI : String -> Parser String String
+stringIgnoreCase : String -> Parser String String
 tab : Parser String Char
-upperChar : Parser String Char
+upper : Parser String Char
+whitespace : Parser String Char
 
 # Std.String.Parse.Lexer
 binary : Parser String Int
@@ -2363,7 +2350,7 @@ skipBlockCommentNested : String -> String -> Parser String ()
 skipLineComment : String -> Parser String ()
 space : {a : Type} -> {b : Type} -> {c : Type} -> Parser String a -> Parser String b -> Parser String c -> Parser String ()
 symbol : {a : Type} -> Parser String a -> String -> Parser String String
-symbolCI : {a : Type} -> Parser String a -> String -> Parser String String
+symbolIgnoreCase : {a : Type} -> Parser String a -> String -> Parser String String
 type IndentOpt : (a : Type) -> (b : Type) -> Type
 
 # Std.Terminal
@@ -2417,28 +2404,28 @@ withEvents : {e : Effect} -> {a : Type} -> Vector Event -> (_ : [1] () -> a ! {T
 withRawMode : {e : Effect} -> {a : Type} -> (_ : [1] () -> a ! {Terminal | e}) -> a ! {Terminal | e}
 
 # Std.Test
+announce : Int -> () ! Console
 assert : (_ : [1] Bool) -> (_ : [0..1] String) -> () ! Test
 assertEq : {a : Type} -> {auto e : PartialEq a} -> {auto d : Debug a} -> a -> a -> (_ : [0..1] String) -> () ! Test
 assertFails : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Test | e}) -> (_ : [0..1] String) -> () ! {Test | e}
 assertFalse : Bool -> (_ : [0..1] String) -> () ! Test
 assertNeq : {a : Type} -> {auto e : PartialEq a} -> {auto d : Debug a} -> a -> a -> (_ : [0..1] String) -> () ! Test
 assertTrue : Bool -> (_ : [0..1] String) -> () ! Test
+at : Int -> Int -> String -> (_ : [0..1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+begin : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 didFail : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Test | e}) -> Bool ! e
+end : Int -> Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 failWith : (_ : [1] String) -> () ! Test
 failure : {e : Effect} -> {a : Type} -> (_ : [0..1] () -> a ! {Test | e}) -> (Bool, String) ! e
-refuteThat : (_ : [1] Bool) -> (_ : [0..1] String) -> () ! Test
-testAt : Int -> Int -> String -> (_ : [0..1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testCase : String -> (_ : [1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testWanted : () -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testsBegin : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testsDone : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testsEnd : Int -> Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
-testsStart : Int -> () ! Console
+refute : (_ : [1] Bool) -> (_ : [0..1] String) -> () ! Test
+report : Int -> Int -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+run : String -> (_ : [1] () -> () ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}) -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
+wanted : () -> Int ! {Div, Console, Stdin, Abort, Fs, Log, Net, Process, Random, Entropy, Mut, Test, Terminal, Thread, Time}
 
 # Std.Test.Fuzz
 changed : Vector String -> Vector String -> Vector Char -> Vector Char ! Gen
-fuzz : {e : Effect} -> Vector String -> Vector String -> (String -> () ! {Test, Gen | e}) -> () ! {Test | e}
-fuzzWith : {e : Effect} -> Config -> Vector String -> Vector String -> (String -> () ! {Test, Gen | e}) -> () ! {Test | e}
+check : {e : Effect} -> Vector String -> Vector String -> (String -> () ! {Test, Gen | e}) -> () ! {Test | e}
+checkWith : {e : Effect} -> Config -> Vector String -> Vector String -> (String -> () ! {Test, Gen | e}) -> () ! {Test | e}
 mutated : Vector String -> Vector String -> String ! Gen
 noise : Int -> String ! Gen
 thorough : Config
