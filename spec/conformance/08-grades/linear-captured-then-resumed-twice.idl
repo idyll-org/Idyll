@@ -1,5 +1,6 @@
 -- spec: §8.10.2 G-LinMany; §8.10.3 G-LinClosure; §9.12 E-LinMany
 -- expect: reject
+-- divergence: D-8.10
 use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 effect Choose where

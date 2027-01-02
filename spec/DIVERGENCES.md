@@ -23,7 +23,7 @@ or chooses between options; *no* where the way to settle it is already
 clear (a port, a correction of the docs or of comments, or a design Chris
 has decided that is not yet built).
 
-**Counts**: 118 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 6 soundness hole, 14 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
+**Counts**: 119 divergences: 54 undecided design, 13 compiler bug, 13 runtime disagreement, 13 docs out of date, 7 soundness hole, 14 IdyllBoot gap, 5 decided (D-14.3; D-7.5, D-8.3, D-9.2 and D-12.2, call-once functions, which IdyllBoot does not have yet); 84 need a decision.
 
 ## Soundness holes
 
@@ -33,8 +33,9 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | --- | --- | --- | --- |
 | [D-6.4](divergences/06.md#d-64-a-natural-number-in-a-type-saturates-at-2128) | A natural number in a type saturates at 2¹²⁸ | soundness hole | no |
 | [D-7.3](divergences/07.md#d-73-terminating-is-an-unchecked-promise-that-breaks-totality) | `@terminating` is an unchecked promise that breaks totality | soundness hole | yes |
-| [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable (latent: safe only while grade variables do not erase) | soundness hole | yes |
+| [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable | soundness hole | yes |
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
+| [D-8.10](divergences/08.md#d-810-a-call-once-function-held-across-a-many-shot-operation) | A call-once function held across a many-shot operation | soundness hole | no |
 | [D-9.1](divergences/09.md#d-91-what-a-handled-computation-and-its-return-clause-use-is-counted-once-even-when-an-operation-clause-does-not-resume) | What a handled computation and its return clause use is counted once, even when an operation clause does not resume | soundness hole | yes |
 | [D-13.18](divergences/13.md#d-1318-instances-a-derive-writes-are-not-judged-by-the-termination-checker) | Instances a derive writes are not judged by the termination checker | soundness hole | yes |
 
@@ -116,12 +117,13 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-8.1](divergences/08.md#d-81-where-counts-saturate-and-how-large-a-grade-literal-may-be) | Where counts saturate, and how large a grade literal may be | undecided design | yes |
 | [D-8.2](divergences/08.md#d-82-a-range-whose-ends-are-not-both-constants) | A range whose ends are not both constants | undecided design | yes |
 | [D-8.3](divergences/08.md#d-83-a-linear-value-captured-by-a-closure-or-a-partial-application) | A linear value captured by a closure or a partial application | decided: call-once functions (Chris, 2026-12-28); IdyllBoot gap | no |
-| [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable (latent: safe only while grade variables do not erase) | soundness hole | yes |
+| [D-8.4](divergences/08.md#d-84-matching-a-value-whose-grade-is-a-variable) | Matching a value whose grade is a variable | soundness hole | yes |
 | [D-8.5](divergences/08.md#d-85-no-approximation-between-box-grades) | No approximation between box grades | undecided design | yes |
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
 | [D-8.7](divergences/08.md#d-87-a-right-hand-side-that-calls-used-a-symbolic-number-of-times) | A right-hand side that calls, used a symbolic number of times | undecided design | yes |
 | [D-8.8](divergences/08.md#d-88-is-every-constructor-field-linear) | Is every constructor field linear? | docs out of date | yes |
 | [D-8.9](divergences/08.md#d-89-a-linear-value-bound-by-a-pattern) | A linear value bound by a pattern | IdyllBoot gap | no |
+| [D-8.10](divergences/08.md#d-810-a-call-once-function-held-across-a-many-shot-operation) | A call-once function held across a many-shot operation | soundness hole | no |
 
 ### §9 Effects ([divergences/09.md](divergences/09.md))
 
