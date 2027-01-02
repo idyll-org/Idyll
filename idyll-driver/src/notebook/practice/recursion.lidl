@@ -1,0 +1,70 @@
++++
+title = "Recursion"
++++
+# Recursion
+
+A recursive function answers a big case with the answer to a smaller one.
+It has two parts: the case small enough to answer at once (the *base
+case*), and the step that answers a case from a smaller one.
+
+```idyll
+use Nat.*
+
+sumTo : Nat -> Int
+sumTo Z = 0
+sumTo (S n) = toInt (S n) + sumTo n
+```
+
+```idyll eval
+sumTo 10
+```
+
+## Recursion that is sure to end
+
+Idyll checks that a function ends. When each call takes its argument apart,
+a list into its first element and `rest`, or a `Nat` `S n` into `n`, the
+argument gets smaller every time and the checker can see that it ends. So a
+walk over a list is written as a match on `Nil` and `x :: rest`:
+
+```idyll
+longest : List String -> Int
+longest Nil = 0
+longest (w :: rest) = max (Std.String.byteLength w) (longest rest)
+  where
+    max : Int -> Int -> Int
+    max a b
+      | a > b = a
+      | otherwise = b
+```
+
+A loop over numbers, `i` from `lo` to `hi`, gets smaller only in a way the
+checker does not see (`hi - i`). Either walk a list instead (`range lo n`
+gives the numbers), or say in the function's type that it may not end,
+`! Div`, as a binary search does (see the lesson on binary search).
+
+## Carrying what you have so far
+
+A walk often carries something along: a total, the best so far, a map of
+what it has seen. Give the helper an argument for it:
+
+```idyll
+total : List Int -> Int
+total xs = go 0 xs
+  where
+    go : Int -> List Int -> Int
+    go acc Nil = acc
+    go acc (x :: rest) = go (acc + x) rest
+```
+
+This is a fold: `Std.Collections.List.foldl (\acc x -> acc + x) 0 xs` says
+the same.
+
+## Your turn
+
+Define `countDown`: the numbers from `n` down to 1, as a list. So
+`countDown 3` is `#[3, 2, 1]`, and `countDown 0` is `#[]`. Match on the `Nat`.
+
+```idyll id=exercise
+countDown : Nat -> List Int
+countDown n = ?solve
+```

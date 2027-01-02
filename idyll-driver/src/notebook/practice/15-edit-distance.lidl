@@ -1,0 +1,35 @@
++++
+title = "Edit Distance"
++++
+# Edit Distance
+
+*Hard.* Find the fewest one-character changes that turn one string into
+another.
+
+A change is one of three things: insert a character anywhere, delete a
+character, or replace a character with a different one.
+`editDistance a b` is the smallest number of changes that turn `a` into `b`.
+It is `0` when the two are the same, and the length of the other string when
+one of them is empty. Characters are compared exactly: `'a'` and `'A'` are
+different.
+
+## Examples
+
+- `editDistance "horse" "ros"` is `3`: replace `h` with `r` (`rorse`),
+  delete the first `r` (`rose`), delete `e` (`ros`).
+- `editDistance "intention" "execution"` is `5`.
+- `editDistance "kitten" "sitting"` is `3`.
+- `editDistance "" "abc"` is `3`: three inserts.
+
+The tests also try two strings of 600 characters each.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+editDistance : String -> String -> Int
+editDistance a b = ?solve
+```
