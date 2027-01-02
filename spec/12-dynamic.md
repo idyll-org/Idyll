@@ -831,7 +831,7 @@ the bytes it wrote to standard error, and its **ending**:
 | --- | --- | --- |
 | ends in `⟨v, σ⟩` | **returned** `v`; its answer is `v` as the REPL shows it (§14.8.5): where the type of `M₀` has a `Debug` instance and is neither a primitive type nor a type of natural numbers, `M₀` is checked as `debug M₀` and the answer is the string `v`, as it is (`TypeCheckResult::answer_debug`); otherwise `show(v)` (`lib.rs:1223–1325`): a primitive or a natural number as its literal, a list as `#[1, 2]`, a constructor applied to its fields, or nothing for a function, a type, a cell, a thunk or a `cocase` | `value V`, `output` |
 | ends in `exit n` | **exited** with status `n` | `exit N` |
-| ends in `stop m` | **stopped** by an error of its own (division or remainder by zero, an index out of bounds, `arrayPop` of an empty array, `charFromCode` of a non-scalar, `Test.fail`, a refused operation, a second one-shot resumption [D-12.1], the stops of §14.11.2) | `stop` |
+| ends in `stop m` | **stopped** by an error of its own (division or remainder by zero, an index out of bounds, `arrayPop` of an empty array, `charFromCode` (`Char.fromCode`) of a non-scalar, `Test.fail`, a refused operation, a second one-shot resumption [D-12.1], the stops of §14.11.2) | `stop` |
 | is infinite | **does not end** (divergence) | none: not testable |
 | ends stuck | none: a well-typed program never does (Theorem 12.10.2) | |
 
