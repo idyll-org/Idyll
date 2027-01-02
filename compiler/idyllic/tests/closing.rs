@@ -294,7 +294,7 @@ fn main_takes_unit_where_nothing_says() {
     for src in ["main _ = println 3\n", "main x = println 3\n", "main x = case x of\n  () -> println 3\n", "main = \\_ -> println 3\n"] {
         says(src, &[]);
     }
-    assert!(errors("main x = println x\n")[0].starts_with("main has the wrong type"));
+    assert!(errors("main x = writeLine x\n")[0].starts_with("main has the wrong type"));
     says("other _ = println 3\n\nmain () = other ()\n", &["unsolved metavariable: could not infer the type of the binder _"]);
 }
 
