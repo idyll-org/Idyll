@@ -21,6 +21,7 @@ tallest, and through the bars from it on for the tallest.
 
 ```idyll
 use Std.Cmp (max, min)
+use Std.Collections.Array as Array
 use Std.Collections.List (drop, foldl, length, map, maximum, range, reverse, sum, take, zip, zipWith)
 use Std.Maybe (withDefault)
 use Std.Num.Nat as N
@@ -94,13 +95,13 @@ trapped : List Int -> Int
 trapped heights = range 0 (N.fromInt (n - 1)) |> foldl step (0, n - 1, 0, 0, 0) |> water
   where
     bars : Array Int
-    bars = arrayFromList heights
+    bars = Array.fromList heights
 
     n : Int
-    n = arrayLen bars
+    n = Array.length bars
 
     at : Int -> Int
-    at = arrayGetOr 0 bars
+    at = Array.getOr 0 bars
 
     water : (Int, Int, Int, Int, Int) -> Int
     water (lo, hi, leftMax, rightMax, w) = w

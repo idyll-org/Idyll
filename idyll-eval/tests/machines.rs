@@ -85,6 +85,10 @@ const MACHINE_KNOWN_FAILURES: &[(&str, Known)] = &[
     ("-- wh", UNIT_AS_ANY),
     ("-- schema-rows", UNIT_AS_ANY),
     ("-- generic-optional-callback: a call that never happens", FLOOR_AS_FLOAT),
+    ("use Std.Char (isDigit, isSpace, digitToInt, code, fromCode)", INDEX_OF_AS_REF),
+    (r#"(kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z', Std.Char.code 'é', Std.String.fromCharArray (Std.String.toCharArray "héllo, wörld"), Std.Collections.Array.length (Std.String.toCharArray "héllo"), Std.String.byteLength "héllo", Std.String.byteOrStop "abc" 2, Std.String.slice "hello" 1 4, Std.String.slice "héllo" 0 2, Std.String.compareBytes "apple" "apricot", Std.String.search "a,b,c" "," 2, Std.String.fromCharArray #[Std.Char.fromCode 955; 'x'], 'q', '\'', '"', '\n')"#, INDEX_OF_AS_REF),
+    ("-- JSON: read (by the scanner, or by the grammar where the scanner gives up), looked into, and written out", INDEX_OF_AS_REF),
+    ("-- spec: §14.9.7 stringIndexOf", INDEX_OF_AS_REF),
 ];
 
 /// One thing the machine is known to stop at.
@@ -115,6 +119,16 @@ const UNIT_AS_ANY: Known = Known {
 const FLOOR_AS_FLOAT: Known = Known {
     why: "what `floor` gives a continuation that is a name is declared a float, and is an integer",
     says: &["is declared Float but holds Int"],
+};
+
+/// `search s t i = stringIndexOf s t i`, `Std.String.search`, is the
+/// smallest: the primitive gives its answer to a continuation that is a
+/// name, and Glade's `answer_of`, in its `crates/cut/src/lower.rs`, has no
+/// line for `stringIndexOf`, so the integer is declared a reference. Glade
+/// holds a tagged value there, so the runtimes answer rightly.
+const INDEX_OF_AS_REF: Known = Known {
+    why: "what `stringIndexOf` gives a continuation that is a name is declared a reference, and is an integer",
+    says: &["is declared Ref but holds Int"],
 };
 
 /// Whether `src` has `line` as one of its lines.

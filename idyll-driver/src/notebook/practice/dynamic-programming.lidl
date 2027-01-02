@@ -28,6 +28,7 @@ That recurrence, as it stands, is a recursion:
 
 ```idyll
 use Std.Cmp (min)
+use Std.Collections.Array as Array
 use Std.Collections.List (filter, foldl, map, range)
 
 coins : List Int
@@ -73,12 +74,12 @@ Here the table is an array: entry `a` holds the fewest coins for `a`.
 -- The fewest coins for `a`, from a table of the fewest for every amount below it.
 fewestFor : Array Int -> Int -> Int
 fewestFor table a =
-  coins |> filter (\c -> c <= a) |> map (\c -> arrayGetOr 0 table (a - c) + 1) |> foldl min a
+  coins |> filter (\c -> c <= a) |> map (\c -> Array.getOr 0 table (a - c) + 1) |> foldl min a
 
 fewest : Nat -> Int
 fewest n =
-  let table = range 1 n |> foldl (\t a -> arrayPush t (fewestFor t a)) #[0;]
-  in arrayGetOr 0 table (toInt n)
+  let table = range 1 n |> foldl (\t a -> Array.push t (fewestFor t a)) #[0;]
+  in Array.getOr 0 table (toInt n)
 ```
 
 ```idyll eval

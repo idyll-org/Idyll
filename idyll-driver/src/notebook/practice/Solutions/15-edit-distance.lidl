@@ -35,9 +35,11 @@ Lists are taken apart from the front, so the code reverses the strings
 first: then the last character is the head.
 
 ```idyll
+use Std.Collections.Array as Array
 use Std.Collections.List (foldl, last, length, range, reverse, size)
 use Std.Cmp (min)
 use Std.Maybe (withDefault)
+use Std.String as String
 use Nat.*
 
 slowEditDistance : String -> String -> Int
@@ -50,7 +52,7 @@ slowEditDistance a b = go (backwards a) (backwards b)
       min (min (1 + go xs (y :: ys)) (1 + go (x :: xs) ys)) (cost x y + go xs ys)
 
 backwards : String -> List Char
-backwards = stringToChars >> arrayToList >> reverse
+backwards = String.toCharArray >> Array.toList >> reverse
 
 cost : Char -> Char -> Int
 cost x y
@@ -117,7 +119,7 @@ editDistance a b =
     bs = charsOf b
 
 charsOf : String -> List Char
-charsOf = stringToChars >> arrayToList
+charsOf = String.toCharArray >> Array.toList
 
 nextRow : List Char -> List Int -> Char -> List Int
 nextRow bs Nil c = Nil
