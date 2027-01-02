@@ -1,0 +1,14 @@
+-- spec: §8.5.5 G-CaseErased; §8.2.5
+-- expect: accept
+data Two = A | B
+
+use Two.*
+
+g : {r : Grade} -> (b : [r] Two) -> Int
+g A = 1
+g B = 2
+
+h : (t : [0] Two) -> Int
+h t = g {0} t
+
+h B

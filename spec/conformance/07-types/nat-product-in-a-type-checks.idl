@@ -1,0 +1,9 @@
+-- spec: §6.4; §7.5.8
+-- expect: accept
+data Same : Nat -> Nat -> Type where
+  Refl : {n : Nat} -> Same n n
+
+p : Same (3 * 1000000) (3 * 1000000)
+p = Refl
+
+0

@@ -1,0 +1,25 @@
+-- spec: §8.10.2 G-LinMany; §8.10.3 G-LinClosure; §9.12 E-LinMany
+-- expect: reject
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+effect Choose where
+  @many flip : () -> Bool
+
+hold : (x : [1] MArray Int) -> () -> MArray Int
+hold x u = x
+
+f : () -> Array Int ! Choose
+f u =
+  let g = hold (new 2 0)
+  in if flip () then freeze (write (g ()) 0 1) else freeze (write (g ()) 1 2)
+
+both : () -> (Array Int, Array Int)
+both u =
+  handle f () with
+    return a -> (a, freeze (new 2 0))
+    flip _ k -> (first (k True), first (k False))
+
+first : (Array Int, Array Int) -> Array Int
+first (a, _) = a
+
+both ()
