@@ -13,7 +13,10 @@
 -- `UInt8`, `UInt16`, `UInt32` and `UInt64`; `Grade`, `Effect` and the effect
 -- `Div`; `True`, `False`, `and` and `or`; and what the instances of the
 -- operators on `Int` are made of, `intAdd`, `intSub`, `intMul`, `intDiv`,
--- `intMod`, `intLt` and `intEq`, with `++` (`stringAppend`).
+-- `intMod`, `intLt` and `intEq`, with `++` (`stringAppend`). The other names
+-- of number types are `Std.Num`'s, given on below: `Int64` (`Int`),
+-- `Float64` (`Float`), `Nat8` to `Nat64` (`UInt8` to `UInt64`) and `Byte`
+-- (`Nat8`).
 
 -- --- data --------------------------------------------------------------------
 
@@ -42,6 +45,7 @@
 @pub use Std.Num (Integer, toInt, toFloat, fromInt)
 @pub use Std.Num (Floating, toFloat64, toFloat32, floor, fromFloat)
 @pub use Std.Num (Int64, toInt64, Float64)
+@pub use Std.Num (Nat8, Nat16, Nat32, Nat64, Byte, toNat8, toNat16, toNat32, toNat64)
 -- The type alone: its constructors are `Nat.Z` and `Nat.S`, or bare after
 -- `use Nat.*`.
 @pub use Std.Num.Nat (Nat)

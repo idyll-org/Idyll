@@ -405,15 +405,16 @@ The choices it made:
   grade `0`, a type, a proof, a trait's dictionary and a `()` are not. So
   `{len : [] UInt32}` is an argument, as in `sum`, and `{len : UInt32}` is
   not. A `Buffer a len` is an `a *`; its length is
-  wherever the program keeps one. `UInt8` .. `UInt64` and `Int8` .. `Int`
-  are `uint8_t` .. `int64_t`, `Bool` is `bool`, `()` is `void`.
+  wherever the program keeps one. `UInt8` .. `UInt64` (`Nat8` .. `Nat64`,
+  `Byte`) and `Int8` .. `Int` are `uint8_t` .. `int64_t`, `Bool` is `bool`,
+  `()` is `void`.
 - **Arithmetic is Idyll's.** It wraps at each width: it is done in
   `uint32_t` or `uint64_t` and cast back, so that neither a signed overflow
   nor a small unsigned type promoted to `int` is undefined. A shift is
   taken modulo the width, a signed division of the least by `-1` wraps, and
   a division by zero stops the program. A trait's method at a machine
   integer type (`<`, `>`, `!=`, `+`, `toInt`, `bitXor`, `shl`, ...), and a
-  conversion (`toUInt8`, ...), is its C operator; any other function it
+  conversion (`toUInt8`, `toNat8`, ...), is its C operator; any other function it
   calls, the prelude's and Std's included, is extracted with it if it is in
   the fragment, and refused if not.
 - **Calls and loops.** Each function is a C function, `static` unless marked.

@@ -18,6 +18,7 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 >= : {a : Type} -> {auto self : PartialOrd a} -> a -> a -> Bool
 >> : {e : Effect} -> {a : Type} -> {b : Type} -> {c : Type} -> (a -> b ! e) -> (_ : [1] b -> c ! e) -> a -> c ! e
 Array : (a : [1] Type) -> Type
+Byte : Type
 Channel : (a : [1] Type) -> Type
 Eff : Effect
 Element : (t : [0] Type) -> {auto self : Sequence t} -> Type
@@ -31,6 +32,10 @@ FileMeta.modified : (self : [0..1] FileMeta) -> Int
 FileMeta.readonly : (self : [0..1] FileMeta) -> Bool
 Float64 : Type
 Int64 : Type
+Nat16 : Type
+Nat32 : Type
+Nat64 : Type
+Nat8 : Type
 ProcessOutput : Type
 Ref : (a : [1] Type) -> Type
 Runtime : Effect
@@ -240,6 +245,10 @@ toInt16 : {a : Type} -> Integer a => (_ : [1] a) -> Int16
 toInt32 : {a : Type} -> Integer a => (_ : [1] a) -> Int32
 toInt64 : {a : Type} -> Integer a => (_ : [1] a) -> Int
 toInt8 : {a : Type} -> Integer a => (_ : [1] a) -> Int8
+toNat16 : {a : Type} -> Integer a => (_ : [1] a) -> UInt16
+toNat32 : {a : Type} -> Integer a => (_ : [1] a) -> UInt32
+toNat64 : {a : Type} -> Integer a => (_ : [1] a) -> UInt64
+toNat8 : {a : Type} -> Integer a => (_ : [1] a) -> UInt8
 toUInt16 : {a : Type} -> Integer a => (_ : [1] a) -> UInt16
 toUInt32 : {a : Type} -> Integer a => (_ : [1] a) -> UInt32
 toUInt64 : {a : Type} -> Integer a => (_ : [1] a) -> UInt64

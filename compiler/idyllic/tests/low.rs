@@ -223,6 +223,33 @@ fn what_the_fragment_cannot_have_is_refused() {
     assert!(refused("f : (x : UInt32) -> UInt32\nf x = x\n").contains("nothing is marked @extract"));
 }
 
+/// `Byte` and `Nat8` to `Nat64` are the unsigned integers by other names, and
+/// `toNat8` to `toNat64` their conversions: C's `uint8_t` to `uint64_t`, as
+/// on the model.
+#[test]
+fn the_nat_names_are_the_unsigned_types() {
+    if !have_cc() {
+        return;
+    }
+    let src = "@extract\nsums : (a : Byte) -> (b : Nat16) -> (c : Nat32) -> (d : Nat64) -> Nat64\n\
+               sums a b c d = toNat64 (a + toNat8 250) + toNat64 (b * toNat16 b) + toNat64 (c - toNat32 1) + d\n";
+    let dir = scratch("nats");
+    extracted(&single("Nats", src), &dir);
+    let mut calls = String::new();
+    let mut model = Vec::new();
+    for (a, b, c, d) in [(10u8, 300u16, 0u32, 5u64), (255, 65535, 7, 0)] {
+        calls.push_str(&format!("  printf(\"%llu\\n\", (unsigned long long)sums({a}, {b}, {c}, UINT64_C({d})));\n"));
+        let run = pipeline::run_package(&single("Nats", &format!("{src}\nsums {a} {b} {c} {d}\n")), &OPTS, Vec::new());
+        match run.evaluation {
+            Some(Evaluation::Value(v)) => model.push(v),
+            other => panic!("{other:?} {:#?}", run.diagnostics),
+        }
+    }
+    let (status, out, err) = run_c(&dir, "nats.c", &calls, &["-O2", "-std=c11"]);
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(out.lines().collect::<Vec<_>>(), model);
+}
+
 /// Machine arithmetic in C is Idyll's: it wraps at each width, a shift is
 /// taken modulo the width, and a signed division of the least by -1 wraps
 /// rather than trap, on the model and as C alike.

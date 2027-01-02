@@ -1,4 +1,4 @@
-//! Sized integers and floats: `Int8` to `UInt64`,
+//! Sized integers and floats: `Int8` to `UInt64` (and `Nat8` to `Nat64`),
 //! `Float` and `Float32`. A number literal is read at the type wanted, with
 //! an `Int` or a `Float` the default; each type's arithmetic, comparisons
 //! and text are the prelude's instances, made of natives; mixing two types
@@ -64,6 +64,19 @@ fn conversions_say_which_type_is_meant() {
     assert_eq!(value(src).0, "(44, 255, -56, 3.0, -3, 7.0, 1.5, 5)");
     // `Int64` is `Int`, as `Float64` is `Float`
     assert_eq!(value("(5 : Int64) + toInt (3 : UInt8)\n"), ("8".into(), "Int".into()));
+}
+
+/// `Nat8` to `Nat64` are `UInt8` to `UInt64`, and `Byte` is `Nat8`: each is
+/// taken where the other is wanted, and wraps as it does.
+#[test]
+fn the_nat_types_are_the_unsigned_ones() {
+    assert_eq!(value("(200 : Byte) + 100 == (44 : Nat8)\n").0, "True");
+    let src = "wants : UInt32 -> UInt32\nwants n = n * 2\n\n\
+               gives : Nat16 -> UInt16\ngives n = n\n\n\
+               (wants (7 : Nat32), gives 9, toNat8 300, toNat16 (0 - 1), toNat32 (0 - 1), toNat64 (0 - 1), toInt (toNat8 (0 - 1) : Byte), (1 : Nat64) == toUInt64 1)\n";
+    assert_eq!(value(src).0, "(14, 9, 44, 65535, 4294967295, 18446744073709551615, 255, True)");
+    // the Peano `Nat` is another type, with no width
+    assert!(rejected("x : Nat\nx = (3 : Nat8)\n").iter().any(|r| r.contains("Nat")), "a Nat8 taken as a Nat");
 }
 
 #[test]
