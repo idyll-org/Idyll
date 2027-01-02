@@ -48,10 +48,23 @@ struct Cli {
 
     /// Make C of the package's `@extract` functions (`Std.Low`'s fragment,
     /// docs/LOW.md), and write it into this directory: `<name>.c`, `<name>.h`,
-    /// `lib<name>.so` (built with `cc`, or `$CC`) and the Idyll binding of
-    /// it, `<Name>C.idl`.
+    /// `lib<name>.so` (built with `cc`, or `$CC`; see `--library`) and the
+    /// Idyll binding of it, `<Name>C.idl`.
     #[arg(long, value_name = "DIR")]
     extract: Option<PathBuf>,
+
+    /// With `--extract`, the libraries to build the C into, in place of the
+    /// shared one: any of `shared`, `static` (`lib<name>.a`, to be linked
+    /// into another program, whose only global names are the marked
+    /// functions') and `lto` (`lib<name>-lto.a`, LLVM bitcode built by
+    /// clang with `-flto=thin`, for a link with `-flto`), by commas.
+    #[arg(long, value_name = "KIND", value_enum, value_delimiter = ',', requires = "extract")]
+    library: Vec<LibraryKind>,
+
+    /// With `--extract`, what every marked function's C name begins with,
+    /// so that the C links into a program with names of its own like them.
+    #[arg(long, value_name = "PREFIX", requires = "extract")]
+    symbol_prefix: Option<String>,
 
     /// Make every unannotated binder linear, `[1]`, as if each module said
     /// `@linear`; otherwise it is unrestricted, `[]`.
@@ -61,6 +74,24 @@ struct Cli {
     /// Arguments for the program, after `--`: what its `args ()` gives it.
     #[arg(last = true)]
     args: Vec<String>,
+}
+
+/// A library `--extract` builds the C into: [`idyllic::extract::Library`].
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum LibraryKind {
+    Shared,
+    Static,
+    Lto,
+}
+
+impl LibraryKind {
+    fn library(self) -> idyllic::extract::Library {
+        match self {
+            LibraryKind::Shared => idyllic::extract::Library::Shared,
+            LibraryKind::Static => idyllic::extract::Library::Static,
+            LibraryKind::Lto => idyllic::extract::Library::Lto,
+        }
+    }
 }
 
 /// The stack the whole command runs on, as the `idyll` command's: the
@@ -131,8 +162,10 @@ fn extract_file(path: &Path, dir: &Path, opts: &Options, cli: &Cli) -> ExitCode 
             return ExitCode::FAILURE;
         }
     };
-    let made = idyllic::pipeline::extract_package(&package, opts)
-        .and_then(|x| idyllic::extract::write(&package.name, &x, dir).map_err(|why| format!("error: {why}\n")));
+    let config = idyllic_extract::Config { prefix: cli.symbol_prefix.clone().unwrap_or_default() };
+    let libraries: Vec<_> = if cli.library.is_empty() { vec![idyllic::extract::Library::Shared] } else { cli.library.iter().map(|l| l.library()).collect() };
+    let made = idyllic::pipeline::extract_package_with(&package, opts, &config)
+        .and_then(|x| idyllic::extract::write_as(&package.name, &x, dir, &libraries).map_err(|why| format!("error: {why}\n")));
     match made {
         Ok(files) => {
             for f in files {
