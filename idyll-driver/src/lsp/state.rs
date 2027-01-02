@@ -287,7 +287,9 @@ impl State {
 /// again: after an edit, that is all but the module edited. The rest (all
 /// of them, the first time) are read on as many threads as there are
 /// cores, since Std alone is 76 modules and reading them one by one took
-/// most of a second.
+/// most of a second. Each thread has the stack the compiler's threads have
+/// (`jobs::WORKER_STACK`): reading a module walks it recursively, as deep as
+/// it nests, and the parser's limit on that is set for such a stack.
 fn parsing(pkg: &Package) -> Vec<usize> {
     let modules = &pkg.read.modules;
     let unchanged = |m: usize| pkg.parsed.get(&m).is_some_and(|then| then.analysis.sources.file(m).text == modules[m].text);
@@ -297,11 +299,16 @@ fn parsing(pkg: &Package) -> Vec<usize> {
     std::thread::scope(|scope| {
         let reading: Vec<_> = chunks
             .iter()
-            .map(|chunk| scope.spawn(move || chunk.iter().copied().filter(|&m| parses(&modules[m].code())).collect::<Vec<usize>>()))
+            .map(|chunk| {
+                std::thread::Builder::new()
+                    .stack_size(crate::jobs::WORKER_STACK)
+                    .spawn_scoped(scope, move || chunk.iter().copied().filter(|&m| parses(&modules[m].code())).collect::<Vec<usize>>())
+            })
             .collect();
         for r in reading {
-            // (a module the parser panics on is one that does not parse)
-            known.extend(r.join().unwrap_or_default());
+            // (a module the parser panics on is one that does not parse, as
+            // is one no thread could be started to read)
+            known.extend(r.ok().and_then(|r| r.join().ok()).unwrap_or_default());
         }
     });
     known
