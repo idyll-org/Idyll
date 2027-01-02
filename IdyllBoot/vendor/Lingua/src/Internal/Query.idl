@@ -177,15 +177,15 @@ use Db.*
 newDb : {k v : Type} -> {auto hk : Hash k} -> (k -> Maybe v ! Fetch k v) -> Db k v ! Thread
 newDb compute =
   Incremental (Live {
-    lRevision = T.newTVarIO 0,
-    lInputs = T.newTVarIO kmEmpty,
-    lSlots = T.newTVarIO kmEmpty,
-    lWaits = T.newTVarIO HashMap.empty,
-    lChains = T.newTVarIO 0,
-    lLog = T.newTVarIO V.empty,
+    lRevision = T.newNow 0,
+    lInputs = T.newNow kmEmpty,
+    lSlots = T.newNow kmEmpty,
+    lWaits = T.newNow HashMap.empty,
+    lChains = T.newNow 0,
+    lLog = T.newNow V.empty,
     lCompute = compute,
     lParallel = False,
-    lHalted = T.newTVarIO False
+    lHalted = T.newNow False
   })
 
 -- A batch whose queries are `compute`: each key worked out once, and nothing
@@ -218,24 +218,24 @@ shared db = parallel db
 -- What is in `key`'s slot, if it has one yet.
 slot : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Maybe (Entry k v) ! Stm
 slot db key =
-  case kmLookup key (T.readTVar db.lSlots) of
-    Just tv -> Just (T.readTVar tv)
+  case kmLookup key (T.read db.lSlots) of
+    Just tv -> Just (T.read tv)
     Nothing -> Nothing
 
 -- Put `entry` in `key`'s slot, making the slot the first time.
 put : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Entry k v -> () ! Stm
 put db key entry =
-  case kmLookup key (T.readTVar db.lSlots) of
-    Just tv -> T.writeTVar tv entry
+  case kmLookup key (T.read db.lSlots) of
+    Just tv -> T.write tv entry
     Nothing ->
-      let tv = T.newTVar entry
-      in T.modifyTVar db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmInsert key tv m)
+      let tv = T.new entry
+      in T.modify db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmInsert key tv m)
 
 -- The current revision: how many times an input has changed. A batch has
 -- none: 0.
 @pub
 revision : {k v : Type} -> Db k v -> Int ! {Thread, Div}
-revision (Incremental live) = T.readTVarIO live.lRevision
+revision (Incremental live) = T.readNow live.lRevision
 revision (Batch _) = 0
 
 -- Set input `key` to `value`. Setting it to what it already holds changes
@@ -269,14 +269,14 @@ setLive
   -> () ! {Thread, Div}
 setLive db key value =
   T.atomically (\(u : ()) ->
-    let held = kmLookup key (T.readTVar db.lInputs)
+    let held = kmLookup key (T.read db.lInputs)
     in if (case held of
       Just h -> fst h == value
       Nothing -> False)
       then ()
-      else let now = T.readTVar db.lRevision + 1
-               _ = T.writeTVar db.lRevision now
-           in T.modifyTVar db.lInputs (\(m : KeyMap k (v, Int)) -> kmInsert key (value, now) m))
+      else let now = T.read db.lRevision + 1
+               _ = T.write db.lRevision now
+           in T.modify db.lInputs (\(m : KeyMap k (v, Int)) -> kmInsert key (value, now) m))
 
 -- What `key` answers now: an input as it was set, a derived query brought up
 -- to date. For asking from outside a query; a query asks with `fetch`.
@@ -327,8 +327,8 @@ takeLog (Batch o) =
   in ran
 takeLog (Incremental live) =
   T.atomically (\(u : ()) ->
-    let ran = T.readTVar live.lLog
-        _ = T.writeTVar live.lLog V.empty
+    let ran = T.read live.lLog
+        _ = T.write live.lLog V.empty
     in ran)
 
 -- Let go of everything `db` holds: its inputs, its answers. The database is
@@ -338,21 +338,21 @@ close : {k v : Type} -> {auto hk : Hash k} -> Db k v -> () ! {Thread, Mut, Div}
 close (Batch o) = emptied o
 close (Incremental live) =
   T.atomically (\(u : ()) ->
-    let _ = T.writeTVar live.lInputs kmEmpty
-        _ = T.writeTVar live.lSlots kmEmpty
-        _ = T.writeTVar live.lWaits HashMap.empty
-    in T.writeTVar live.lLog V.empty)
+    let _ = T.write live.lInputs kmEmpty
+        _ = T.write live.lSlots kmEmpty
+        _ = T.write live.lWaits HashMap.empty
+    in T.write live.lLog V.empty)
 
 -- Tell `db` to stop what it is working out. A batch is not interrupted.
 @pub
 interrupt : {k v : Type} -> Db k v -> () ! {Thread, Div}
-interrupt (Incremental live) = T.atomically (\(u : ()) -> T.writeTVar live.lHalted True)
+interrupt (Incremental live) = T.atomically (\(u : ()) -> T.write live.lHalted True)
 interrupt (Batch _) = ()
 
 -- Let `db` be asked again, after `interrupt db`.
 @pub
 allow : {k v : Type} -> Db k v -> () ! {Thread, Div}
-allow (Incremental live) = T.atomically (\(u : ()) -> T.writeTVar live.lHalted False)
+allow (Incremental live) = T.atomically (\(u : ()) -> T.write live.lHalted False)
 allow (Batch _) = ()
 
 -- --- a batch -----------------------------------------------------------------
@@ -523,8 +523,8 @@ newChain : {k v : Type} -> Live k v -> Vector k -> Chain k ! {Thread, Div}
 newChain db stack =
   Chain
     (T.atomically (\(u : ()) ->
-      let n = T.readTVar db.lChains + 1
-          _ = T.writeTVar db.lChains n
+      let n = T.read db.lChains + 1
+          _ = T.write db.lChains n
       in n))
     stack
 
@@ -548,9 +548,9 @@ use Look.*
 
 look : {k v : Type} -> {auto hk : Hash k} -> Live k v -> k -> Look k v ! Stm
 look db key
-  | T.readTVar db.lHalted = Halted
+  | T.read db.lHalted = Halted
   | otherwise =
-    case kmLookup key (T.readTVar db.lInputs) of
+    case kmLookup key (T.read db.lInputs) of
       Just held -> Input held
       Nothing -> lookDerived db key
 
@@ -561,7 +561,7 @@ lookDerived db key =
     Just (Running owner _) -> Busy owner
     Just (Stored x ins) -> Unchecked x ins
     Just (Computed (Memo x changed checked deps)) ->
-      if checked == T.readTVar db.lRevision
+      if checked == T.read db.lRevision
         then Fresh x changed
         else Stale (Memo x changed checked deps)
 
@@ -589,7 +589,7 @@ refresh db ch key =
         Ok True ->
           let _ =
                 T.atomically (\(u : ()) ->
-                  put db key (Computed (Memo x changed (T.readTVar db.lRevision) deps)))
+                  put db key (Computed (Memo x changed (T.read db.lRevision) deps)))
           in Ok (x, changed)
         Ok False -> claim db ch key (Just (x, changed))
     Unchecked x ins -> fromSnapshot db ch key x ins
@@ -609,13 +609,13 @@ fromSnapshot
   -> Vector (k, Int)
   -> Result (QueryError k) (v, Int) ! {Thread, Mut, Div}
 fromSnapshot db ch key x ins =
-  let now = T.atomically (\(u : ()) -> T.readTVar db.lInputs)
+  let now = T.atomically (\(u : ()) -> T.read db.lInputs)
       found = V.map (\(i : (k, Int)) -> (snd i, kmLookup (fst i) now)) ins
   in if V.all (\(f : (Int, Maybe (v, Int))) -> fingerprintHolds f) found
     then let changed = V.foldl (\(acc : Int) (f : (Int, Maybe (v, Int))) -> latest acc f) 0 found
              _ =
                T.atomically (\(u : ()) ->
-                 put db key (Computed (Memo x changed (T.readTVar db.lRevision) (V.map (\(i
+                 put db key (Computed (Memo x changed (T.read db.lRevision) (V.map (\(i
                     : (k, Int)) ->
                    fst i) ins))))
          in Ok (x, changed)
@@ -688,7 +688,7 @@ taking db ch key old =
   case slot db key of
     Just (Running owner _) -> Waits owner
     Just (Computed (Memo _ _ checked _)) ->
-      if checked == T.readTVar db.lRevision
+      if checked == T.read db.lRevision
         then Settled
         else (let _ = put db key (Running (chainId ch) old) in Took)
     _ -> let _ = put db key (Running (chainId ch) old) in Took
@@ -710,10 +710,10 @@ waitFor db ch key owner =
   let me = chainId ch
       loops =
         T.atomically (\(u : ()) ->
-          if reaches (T.readTVar db.lWaits) owner me
+          if reaches (T.read db.lWaits) owner me
             then True
             else let _ =
-                       T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+                       T.modify db.lWaits (\(w : HashMap Int (Vector Int)) ->
                          HashMap.insert me (V.pushBack (HashMap.getOr V.empty me w) owner) w)
                  in False)
   in if loops
@@ -731,7 +731,7 @@ stillRunning db key =
 unwait : {k v : Type} -> Live k v -> Int -> Int -> () ! {Thread, Div}
 unwait db me other =
   T.atomically (\(u : ()) ->
-    T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+    T.modify db.lWaits (\(w : HashMap Int (Vector Int)) ->
       HashMap.insert me (dropOne other (HashMap.getOr V.empty me w)) w))
 
 dropOne : Int -> Vector Int -> Vector Int
@@ -818,7 +818,7 @@ failedRun
 failedRun db key e =
   let _ =
         T.atomically (\(u : ()) ->
-          T.modifyTVar db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmDelete key m))
+          T.modify db.lSlots (\(m : KeyMap k (TVar (Entry k v))) -> kmDelete key m))
   in Err e
 
 finishRun
@@ -832,13 +832,13 @@ finishRun
   -> Vector k
   -> (v, Int) ! Stm
 finishRun db key old x deps =
-  let now = T.readTVar db.lRevision
+  let now = T.read db.lRevision
       changed =
         case old of
           Just (y, c) -> if y == x then c else now
           Nothing -> now
       _ = put db key (Computed (Memo x changed now deps))
-      _ = T.modifyTVar db.lLog (\(l : Vector k) -> V.pushBack l key)
+      _ = T.modify db.lLog (\(l : Vector k) -> V.pushBack l key)
   in (x, changed)
 
 noting : {k : Type} -> {auto e : PartialEq k} -> Vector k -> Vector k -> Vector k
@@ -899,7 +899,7 @@ inParallel db ch keys =
       me = chainId ch
       _ =
         T.atomically (\(u : ()) ->
-          T.modifyTVar db.lWaits (\(w : HashMap Int (Vector Int)) ->
+          T.modify db.lWaits (\(w : HashMap Int (Vector Int)) ->
             HashMap.insert me (V.append (HashMap.getOr V.empty me w) (V.map (\(p : (k, Chain k)) ->
               chainId (snd p)) kids)) w))
       tasks =
@@ -975,9 +975,9 @@ stateOf
   -> Live k v
   -> (Int, (KeyMap k (v, Int), KeyMap k (Entry k v))) ! Stm
 stateOf db =
-  (T.readTVar db.lRevision, (T.readTVar db.lInputs, kmFold (\(m : KeyMap k (Entry k v)) (kk : k) (tv
+  (T.read db.lRevision, (T.read db.lInputs, kmFold (\(m : KeyMap k (Entry k v)) (kk : k) (tv
      : TVar (Entry k v)) ->
-    kmInsert kk (T.readTVar tv) m) kmEmpty (T.readTVar db.lSlots)))
+    kmInsert kk (T.read tv) m) kmEmpty (T.read db.lSlots)))
 
 slotEntry
    : {k v : Type}
@@ -1107,7 +1107,7 @@ restoreLive (Codec ek ev decodeKey decodeValue) db text =
 
 storeOne : {k v : Type} -> {auto hk : Hash k} -> Live k v -> (k, v, Vector (k, Int)) -> () ! Stm
 storeOne db (kk, x, ins)
-  | kmMember kk (T.readTVar db.lSlots) = ()
+  | kmMember kk (T.read db.lSlots) = ()
   | otherwise = put db kk (Stored x ins)
 
 storedOf

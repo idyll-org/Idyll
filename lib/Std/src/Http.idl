@@ -1193,7 +1193,7 @@ serveOnWith lim l handler = acceptEach lim l (\(s : Stream) -> serveStream lim s
 -- 10 ms the first time and twice as long each time after, up to a second,
 -- rather than at once and over and over.
 acceptEach : Limits -> Listener -> (Stream -> () ! Eff) -> () ! Eff
-acceptEach lim l serve = acceptFrom lim l serve (Stm.newTVarIO 0) 0
+acceptEach lim l serve = acceptFrom lim l serve (Stm.newNow 0) 0
 
 -- The same, with `live` the connections being served, and `pause` how long
 -- the last pause was, after an `accept` that failed, or 0.
@@ -1202,7 +1202,7 @@ acceptFrom : Limits -> Listener -> (Stream -> () ! Eff) -> TVar Int -> Int -> ()
 acceptFrom lim l serve live pause =
   let room =
         if lim.maxConnections > 0
-          then Stm.atomically (\(u : ()) -> Stm.check (Stm.readTVar live < lim.maxConnections))
+          then Stm.atomically (\(u : ()) -> Stm.check (Stm.read live < lim.maxConnections))
           else ()
   in case Net.accept l of
     Err why ->
@@ -1213,7 +1213,7 @@ acceptFrom lim l serve live pause =
                  w = sleep next
              in acceptFrom lim l serve live next
     Ok (s, peer) ->
-      let more = Stm.atomically (\(u : ()) -> Stm.modifyTVar live (\(n : Int) -> n + 1))
+      let more = Stm.atomically (\(u : ()) -> Stm.modify live (\(n : Int) -> n + 1))
           t = Thread.spawn (\(u : ()) -> servedOf serve s live)
       in acceptFrom lim l serve live 0
 
@@ -1221,7 +1221,7 @@ acceptFrom lim l serve live pause =
 servedOf : (Stream -> () ! Eff) -> Stream -> TVar Int -> () ! Eff
 servedOf serve s live =
   let v = onItsOwn (\(w : ()) -> serve s)
-  in Stm.atomically (\(x : ()) -> Stm.modifyTVar live (\(n : Int) -> n - 1))
+  in Stm.atomically (\(x : ()) -> Stm.modify live (\(n : Int) -> n - 1))
 
 -- The next connection `l` takes, answered here, on this thread: what a
 -- test or a server of one client at a time wants.

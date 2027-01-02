@@ -4101,10 +4101,10 @@ main : () -> () ! Eff
 main () =
   let ch = Thread.newChannel ()
       _ = Thread.spawn (\u -> produce ch 0 10)
-      total = Stm.newTVarIO 0
-      add i = Stm.atomically (\u -> Stm.modifyTVar total (\x -> x + i))
+      total = Stm.newNow 0
+      add i = Stm.atomically (\u -> Stm.modify total (\x -> x + i))
       _ = Thread.parMap add #[1, 2, 3]
-  in printInt (Thread.receive ch + Stm.readTVarIO total)
+  in printInt (Thread.receive ch + Stm.readNow total)
 ```
 
 Threads share nothing mutable: what reaches another thread (the function
@@ -5054,7 +5054,7 @@ what works on it.
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
 | `Std.Thread` | the runtimes' green threads: `spawn`, `await`, `cancel`, `both`, `awaitAll`, `parMap`, `race`, `timeout`; channels, `newChannel`, `send`, `receive`; `bracket`, `finally`, `defer`; and guests that use this thread's handlers, `spawnHosted`, `remote` (see [Threads](#threads)) |
-| `Std.Stm` | transactions: `TVar a`, `newTVar`, `readTVar`, `writeTVar`, `modifyTVar`, run by `atomically`; `retry`, `check`, `orElse` |
+| `Std.Stm` | transactions: `TVar a`, `new`, `read`, `write`, `modify` (and `newNow`, `readNow` outside a transaction), run by `atomically`; `retry`, `check`, `orElse` |
 | `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |

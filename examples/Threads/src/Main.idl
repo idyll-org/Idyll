@@ -25,10 +25,10 @@ drain ch n acc = if n <= 0 then acc else drain ch (n - 1) (acc + Thread.receive 
 transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
 transfer from to amount =
   Stm.atomically (\u ->
-    let balance = Stm.readTVar from
+    let balance = Stm.read from
         c = Stm.check (balance >= amount)
-        w = Stm.writeTVar from (balance - amount)
-    in Stm.modifyTVar to (\b -> b + amount))
+        w = Stm.write from (balance - amount)
+    in Stm.modify to (\b -> b + amount))
 
 -- `k` transfers of 1, each way round.
 shuffle : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
@@ -47,16 +47,16 @@ main () =
       p = Thread.spawn (\v -> produce ch 1 500)
       q = Thread.spawn (\v -> produce ch 501 500)
       w = putStrLn ("1 to 1000, from two threads: " ++ showInt (drain ch 1000 0))
-      a = Stm.newTVarIO 100
-      b = Stm.newTVarIO 100
+      a = Stm.newNow 100
+      b = Stm.newNow 100
       ts = Thread.parMap (\i -> shuffle a b 1000) (1 :: 2 :: 3 :: 4 :: Nil)
-      total = Stm.atomically (\v -> Stm.readTVar a + Stm.readTVar b)
+      total = Stm.atomically (\v -> Stm.read a + Stm.read b)
       x =
-        putStrLn ("after 8000 transfers: " ++ showInt (Stm.readTVarIO a) ++ " and " ++ showInt (Stm.readTVarIO b) ++ ", " ++ showInt total ++ " in all")
+        putStrLn ("after 8000 transfers: " ++ showInt (Stm.readNow a) ++ " and " ++ showInt (Stm.readNow b) ++ ", " ++ showInt total ++ " in all")
       -- `orElse`: the first would wait for an account to hold 1000
       which =
         Stm.atomically (\v ->
-          Stm.orElse (\y -> let c = Stm.check (Stm.readTVar a >= 1000) in "the first") (\y ->
+          Stm.orElse (\y -> let c = Stm.check (Stm.read a >= 1000) in "the first") (\y ->
             "the second"))
   in let y = putStrLn ("orElse took " ++ which)
          -- releases: told on a channel as each thread ends

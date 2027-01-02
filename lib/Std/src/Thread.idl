@@ -43,6 +43,7 @@
 use Std.Either (Either)
 use Std.Either.Either.*
 use Std.Stm as Stm
+use Std.Stm (stmBegin, stmCommit, stmRead)
 
 -- What starting a thread, waiting for one and a channel's sending and
 -- receiving are: the effect `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
@@ -400,7 +401,7 @@ host u = Host (channelNew ())
 @pub
 spawnHosted : {a : Type} -> {e : Effect} -> Host e -> (Remote e -> a ! Eff) -> Guest e a ! Thread
 spawnHosted (Host ch) body =
-  let done = stmNewIO False
+  let done = Stm.newNow False
       t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch))
   in Guest t done ch
 
@@ -408,7 +409,7 @@ spawnHosted (Host ch) body =
 -- thread's, which runs last of all): says so, first where its host looks,
 -- then on the channel its host may be waiting on.
 ended : {e : Effect} -> (ch : [] Channel (Request e)) -> TVar Bool -> () ! {Thread, Div}
-ended ch done = let w = Stm.atomically (\u -> Stm.writeTVar done True) in channelSend ch Ended
+ended ch done = let w = Stm.atomically (\u -> Stm.write done True) in channelSend ch Ended
 
 -- Whether the guest has ended, looked at once. A look that collides with
 -- the guest's own write says not yet, which is safe: the `Ended` that

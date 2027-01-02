@@ -4851,7 +4851,7 @@ nativeProofs nn
 primName : String -> String
 primName nn
   | nn == "arrayAt" = "arrayGet"
-  | nn == "stmNewIO" = "stmNew"
+  | nn == "stmNewNow" = "stmNew"
   | nn == "threadFail" = "abort"
   | otherwise = nn
 
@@ -4888,7 +4888,7 @@ nativeReps nn
   | nn == "threadYield" or nn == "threadCancelled" or nn == "channelNew" or nn == "stmBegin" or nn == "stmCommit" or nn == "stmWait" or nn == "stmNest" or nn == "stmMerge" or nn == "stmRollback" =
     Rep.Unit :: Nil
   | nn == "channelSend" or nn == "stmWrite" = Ptr :: Any :: Nil
-  | nn == "stmNew" or nn == "stmNewIO" = Any :: Nil
+  | nn == "stmNew" or nn == "stmNewNow" = Any :: Nil
   -- (a compact region's, from master's #141)
   | nn == "compact" = Any :: Nil
   | nn == "getCompact" or nn == "compactSize" = Ptr :: Nil

@@ -7,11 +7,11 @@ use Std.Stm as Stm
 bump : Stm.TVar Int -> Int -> () ! {Thread, Div}
 bump tv n
   | n == 0 = ()
-  | otherwise = let u = Stm.atomically (\v -> Stm.modifyTVar tv (\x -> x + 1)) in bump tv (n - 1)
+  | otherwise = let u = Stm.atomically (\v -> Stm.modify tv (\x -> x + 1)) in bump tv (n - 1)
 
 main : () -> () ! Eff
 main () =
-  let total = Stm.newTVarIO 0
+  let total = Stm.newNow 0
       a = Thread.spawn (\u -> bump total 100)
       b = Thread.spawn (\u -> bump total 100)
       c = Thread.spawn (\u -> bump total 100)
@@ -19,4 +19,4 @@ main () =
       x = Thread.await a
       y = Thread.await b
       z = Thread.await c
-  in printInt (Stm.readTVarIO total)
+  in printInt (Stm.readNow total)

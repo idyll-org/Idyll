@@ -996,7 +996,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::ChannelSend
         | Native::ChannelReceive
         | Native::StmNew
-        | Native::StmNewIO
+        | Native::StmNewNow
         | Native::StmRead
         | Native::StmWrite
         | Native::StmBegin

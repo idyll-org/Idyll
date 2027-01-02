@@ -827,7 +827,7 @@ byteArray p bs =
 
 threads : List String
 threads =
-  "threadSpawn" :: "threadAwait" :: "threadYield" :: "threadCancel" :: "threadCancelled" :: "threadDefer" :: "threadTake" :: "threadFail" :: "channelNew" :: "channelSend" :: "channelReceive" :: "stmNew" :: "stmNewIO" :: "stmRead" :: "stmWrite" :: "stmBegin" :: "stmCommit" :: "stmWait" :: "stmNest" :: "stmMerge" :: "stmRollback" :: Nil
+  "threadSpawn" :: "threadAwait" :: "threadYield" :: "threadCancel" :: "threadCancelled" :: "threadDefer" :: "threadTake" :: "threadFail" :: "channelNew" :: "channelSend" :: "channelReceive" :: "stmNew" :: "stmNewNow" :: "stmRead" :: "stmWrite" :: "stmBegin" :: "stmCommit" :: "stmWait" :: "stmNest" :: "stmMerge" :: "stmRollback" :: Nil
 
 -- The natives that are not numbers' or types'.
 otherNative : Prog -> String -> List Val -> Result EvalError Val ! {Mut, Div}

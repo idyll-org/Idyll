@@ -3947,7 +3947,7 @@ impl Lower<'_> {
             | Native::StmMerge
             | Native::StmRollback => &[Rep::Unit],
             Native::ChannelSend | Native::StmWrite => &[Rep::Ptr, Rep::Any],
-            Native::StmNew | Native::StmNewIO => &[Rep::Any],
+            Native::StmNew | Native::StmNewNow => &[Rep::Any],
             _ => &[],
         }
     }

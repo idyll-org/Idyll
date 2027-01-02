@@ -123,7 +123,4 @@
   Thread, Task, Channel, threadSpawn, threadAwait, threadYield, threadCancel, threadCancelled,
   threadDefer, threadTake, threadFail, channelNew, channelSend, channelReceive
   )
-@pub use Std.Stm (
-  Stm, TVar, stmNew, stmNewIO, stmRead, stmWrite, stmBegin, stmCommit, stmWait, stmNest, stmMerge,
-  stmRollback
-  )
+@pub use Std.Stm (Stm, TVar)

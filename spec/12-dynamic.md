@@ -1255,7 +1255,7 @@ channel waits.
 
 ### 12.9.5 Transactions
 
-`Std.Stm`'s `atomically`, `retry`, `orElse`, `readTVar`, `writeTVar` are
+`Std.Stm`'s `atomically`, `retry`, `orElse`, `read`, `write` are
 Idyll code (`lib/Std/src/Stm.idl`): a transaction is a function of effect
 `Stm` alone, run by `atomically` under a handler of `Stm`'s operations
 `retrySignal`, `conflictSignal`, which are never resumed. The runtime

@@ -1314,7 +1314,7 @@ implements. This section says what each native operation is in Cut.
 | `threadSpawn` | `{a} -> (() -> a ! Runtime) -> Task a ! Thread` | a `def` over `threadSpawn` with `a`'s descriptor |
 | `threadAwait` `threadYield` `threadCancel` `threadCancelled` `threadDefer` `threadTake` `channelNew` `channelSend` `channelReceive` | `! Thread` | the primitive of the same name |
 | `threadFail` | `{a} -> String -> a ! Thread` | `abort` |
-| `stmNew` `stmNewIO` | `a -> TVar a ! Stm`, `.. ! Thread` | `stmNew` |
+| `stmNew` `stmNewNow` | `a -> TVar a ! Stm`, `.. ! Thread` | `stmNew` |
 | `stmRead` `stmWrite` `stmBegin` `stmCommit` `stmWait` `stmNest` `stmMerge` `stmRollback` | | the primitive of the same name |
 | `compact` `getCompact` `compactAdd` `compactSize` | `Std.Compact` | the primitive of the same name |
 | `delay` `force` `fix` | `Std.Thunk` (§10) | `def`s of the program's |

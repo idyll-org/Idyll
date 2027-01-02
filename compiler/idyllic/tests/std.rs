@@ -2292,11 +2292,11 @@ fn threads_channels_and_transactions() {
         "499500"
     );
     assert_eq!(
-        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modifyTVar tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readTVarIO tv)")),
+        value_on_both(&format!("{uses}let tv = Stm.newNow 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modify tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readNow tv)")),
         "(#[(), (), (), ()], 10)"
     );
     assert_eq!(
-        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.readTVar tv > 5) in 1) (\\v -> let w = Stm.writeTVar tv 9 in 2)) + Stm.readTVarIO tv")),
+        value_on_both(&format!("{uses}let tv = Stm.newNow 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.read tv > 5) in 1) (\\v -> let w = Stm.write tv 9 in 2)) + Stm.readNow tv")),
         "11"
     );
 }
@@ -3192,7 +3192,7 @@ const PRELUDE: &str = "
     newRef nextInt nextSeed now otherwise printInt processStatus processStderr processStdout putErr
     putStr putStrLn rawMode readBytes readDir readExact readKey readLine readToString removeDir
     removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv setRef showInt sleep
-    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewIO stmRead stmRollback
+    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewNow stmRead stmRollback
     stmWait stmWrite stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf
     stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
     tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel threadCancelled threadDefer
