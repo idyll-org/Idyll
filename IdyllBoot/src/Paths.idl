@@ -11,6 +11,7 @@
 
 use Std.String as S
 use Std.Collections.List as L
+use Std.Char as C
 
 -- ---------------------------------------------------------------------------
 -- Strings
@@ -20,7 +21,7 @@ use Std.Collections.List as L
 byteOr : String -> Int -> Int
 byteOr s i
   | i < 0 = -1
-  | i < S.byteLength s = stringByteAt s i
+  | i < S.byteLength s = S.byteOrStop s i
   | otherwise = -1
 
 -- How many bytes of white space (`char::is_whitespace`) start at byte `i`:
@@ -94,12 +95,12 @@ trimQuotes s =
 
 skipQuote : String -> Int -> Int -> Int ! Div
 skipQuote s i n
-  | i < n and stringByteAt s i == 34 = skipQuote s (i + 1) n
+  | i < n and S.byteOrStop s i == 34 = skipQuote s (i + 1) n
   | otherwise = i
 
 backQuote : String -> Int -> Int -> Int ! Div
 backQuote s j lo
-  | j > lo and stringByteAt s (j - 1) == 34 = backQuote s (j - 1) lo
+  | j > lo and S.byteOrStop s (j - 1) == 34 = backQuote s (j - 1) lo
   | otherwise = j
 
 -- `str::lines`: cut at each `\n`, a `\r` before it taken off too, with no
@@ -111,8 +112,8 @@ lines s = linesFrom s 0 0 (S.byteLength s) Nil
 linesFrom : String -> Int -> Int -> Int -> List String -> List String ! Div
 linesFrom s start i n acc
   | i >= n = L.reverse (if start < n then S.slice s start n :: acc else acc)
-  | stringByteAt s i == 10 =
-    let stop = (if i > start and stringByteAt s (i - 1) == 13 then i - 1 else i)
+  | S.byteOrStop s i == 10 =
+    let stop = (if i > start and S.byteOrStop s (i - 1) == 13 then i - 1 else i)
     in linesFrom s (i + 1) (i + 1) n (S.slice s start stop :: acc)
   | otherwise = linesFrom s start (i + 1) n acc
 
@@ -121,7 +122,7 @@ linesFrom s start i n acc
 indexByte : Int -> String -> Int -> Int ! Div
 indexByte b s i
   | i >= S.byteLength s = -1
-  | stringByteAt s i == b = i
+  | S.byteOrStop s i == b = i
   | otherwise = indexByte b s (i + 1)
 
 -- `split_once` at the first byte `b`.
@@ -138,7 +139,7 @@ splitAt b s = splitFrom b s 0 0 (S.byteLength s) Nil
 splitFrom : Int -> String -> Int -> Int -> Int -> List String -> List String ! Div
 splitFrom b s start i n acc
   | i >= n = L.reverse (S.slice s start n :: acc)
-  | stringByteAt s i == b = splitFrom b s (i + 1) (i + 1) n (S.slice s start i :: acc)
+  | S.byteOrStop s i == b = splitFrom b s (i + 1) (i + 1) n (S.slice s start i :: acc)
   | otherwise = splitFrom b s start (i + 1) n acc
 
 -- `strip_prefix`.
@@ -168,7 +169,7 @@ allBytes ok s = allFrom ok s 0
 allFrom : (Int -> Bool) -> String -> Int -> Bool ! Div
 allFrom ok s i
   | i >= S.byteLength s = True
-  | ok (stringByteAt s i) = allFrom ok s (i + 1)
+  | ok (S.byteOrStop s i) = allFrom ok s (i + 1)
   | otherwise = False
 
 @pub
@@ -204,13 +205,13 @@ sameIgnoringCase a b = S.byteLength a == S.byteLength b and sameCaseFrom a b 0
 sameCaseFrom : String -> String -> Int -> Bool ! Div
 sameCaseFrom a b i
   | i >= S.byteLength a = True
-  | lowerByte (stringByteAt a i) == lowerByte (stringByteAt b i) = sameCaseFrom a b (i + 1)
+  | lowerByte (S.byteOrStop a i) == lowerByte (S.byteOrStop b i) = sameCaseFrom a b (i + 1)
   | otherwise = False
 
 -- A string of one byte.
 @pub
 byteString : Int -> String
-byteString b = charString (charFromCode b)
+byteString b = C.toString (C.fromCode b)
 
 -- -1, 0 or 1, as `a` is before, the same as or after `b`, byte by byte.
 @pub
@@ -222,8 +223,8 @@ cmpFrom a b i na nb
   | i >= na = if i >= nb then 0 else -1
   | i >= nb = 1
   | otherwise =
-    let x = stringByteAt a i
-        y = stringByteAt b i
+    let x = S.byteOrStop a i
+        y = S.byteOrStop b i
     in if x < y then -1 else if x > y then 1 else cmpFrom a b (i + 1) na nb
 
 -- `xs` sorted by `cmp`, keeping the order of what it says is the same:
@@ -312,7 +313,7 @@ stemAndExt name
 lastDot : String -> Int -> Int ! Div
 lastDot s i
   | i < 0 = -1
-  | stringByteAt s i == 46 = i
+  | S.byteOrStop s i == 46 = i
   | otherwise = lastDot s (i - 1)
 
 -- `Path::file_stem`.

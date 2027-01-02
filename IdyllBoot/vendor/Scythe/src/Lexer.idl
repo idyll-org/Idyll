@@ -187,7 +187,7 @@ escapeAll (c :: rest) = escaped c :: escapeAll rest
 
 escaped : Char -> String
 escaped c
-  | V.elem (charCode c) metaBytes = "\\" ++ S.fromChars (c :: Nil)
+  | V.elem (Std.Char.code c) metaBytes = "\\" ++ S.fromChars (c :: Nil)
   | otherwise = S.fromChars (c :: Nil)
 
 metaBytes : Vector Int
@@ -205,7 +205,7 @@ made : {t : Type} -> Lexer t -> Int -> String -> Int -> Int -> t
 made (Lexer _ makes _ _) id input at upto =
   case V.get makes id of
     Just (Fixed x) -> x
-    Just (Text f) -> f (stringSlice input at upto)
+    Just (Text f) -> f (S.slice input at upto)
     Nothing -> makeNothing input
 
 -- The tokens of `input` as a stream (`Std.Stream`): each is yielded as it is
@@ -214,7 +214,7 @@ made (Lexer _ makes _ _) id input at upto =
 -- stops the lexing: `Stream.take 3 (lex lx input)` reads three tokens.
 @pub
 lex : {t : Type} -> Lexer t -> String -> () -> () ! Yield (Result Error (Lexed t))
-lex lx input u = streamFrom lx input (stringByteLength input) 0
+lex lx input u = streamFrom lx input (S.byteLength input) 0
 
 @terminating
 streamFrom : {t : Type} -> Lexer t -> String -> Int -> Int -> () ! Yield (Result Error (Lexed t))
@@ -234,7 +234,7 @@ streamFrom lx input n at
 -- Every token in `input` at once, or where it stopped making sense.
 @pub
 lexAll : {t : Type} -> Lexer t -> String -> Result Error (Vector (Lexed t))
-lexAll lx input = goFrom lx input (stringByteLength input) 0 V.empty
+lexAll lx input = goFrom lx input (S.byteLength input) 0 V.empty
 
 @terminating
 goFrom
@@ -267,7 +267,7 @@ fold
   -> b
   -> String
   -> Result Error b ! e
-fold lx f acc input = foldLexFrom lx f input (stringByteLength input) 0 acc
+fold lx f acc input = foldLexFrom lx f input (S.byteLength input) 0 acc
 
 @terminating
 foldLexFrom
@@ -297,7 +297,7 @@ foldLexFrom lx f input n at acc
 -- and `morph`. `Ok Nothing` at the end of the input.
 @pub
 nextAt : {t : Type} -> Lexer t -> String -> Int -> Result Error (Maybe (Lexed t))
-nextAt lx input at = nextFrom lx input (stringByteLength input) at
+nextAt lx input at = nextFrom lx input (S.byteLength input) at
 
 -- The same, as if the input stopped at byte `end`: nothing at `end` or after
 -- it is read, so a part of a text -- a hole in a string literal, say -- is

@@ -137,7 +137,7 @@ trimStop cs n
 
 -- The characters of `s`, without the whitespace at its end.
 trimmedChars : String -> Array Char
-trimmedChars s = let cs = stringToChars s in arraySlice cs 0 (trimStop cs (arrayLen cs))
+trimmedChars s = let cs = S.toCharArray s in arraySlice cs 0 (trimStop cs (arrayLen cs))
 
 stripCr : Int -> (Int, String) -> String
 stripCr n ip =
@@ -168,7 +168,7 @@ charsBeforeFrom cs n k i at
 
 -- The number of characters that start before byte `k` of `s`.
 charsBefore : String -> Int -> Int
-charsBefore s k = let cs = stringToChars s in charsBeforeFrom cs (arrayLen cs) k 0 0
+charsBefore s k = let cs = S.toCharArray s in charsBeforeFrom cs (arrayLen cs) k 0 0
 
 -- The character to draw for `c` at column `col`, and how many times: a tab
 -- is spaces to the next tab stop, other whitespace is one space, and other

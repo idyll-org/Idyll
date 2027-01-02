@@ -72,6 +72,7 @@ use OrdMap (Map)
 use Std.String as S
 use Literal as L
 use Std.Ref as Ref
+use Std.Char as Ch
 
 -- ---------------------------------------------------------------------------
 -- Usage
@@ -396,8 +397,7 @@ valueNames t shown (m :: rest) names =
   let own =
         (case T.metaInfo t m of
           MetaInfo (Inferred desc) ty sp
-            | S.startsWith implicitPrefix desc ->
-              Just (S.drop desc (stringByteLength implicitPrefix))
+            | S.startsWith implicitPrefix desc -> Just (S.drop desc (S.byteLength implicitPrefix))
             | otherwise -> Nothing
           _ -> Nothing)
   in valueNames t shown rest (V.snoc names (nextName shown own names))
@@ -818,7 +818,7 @@ namesFrom taken i n acc
 
 letterName : Int -> String
 letterName i =
-  let letter = charString (charFromCode (97 + i % 26))
+  let letter = Ch.toString (Ch.fromCode (97 + i % 26))
   in if i < 26 then letter else letter ++ showInt (i / 26)
 
 namesIn : Core -> Map String Bool ! Div

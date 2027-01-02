@@ -3,6 +3,9 @@
 -- with, what `@derive(Debug)` makes, and what the REPL shows an answer
 -- with. (`Std.Display` writes one to be read.)
 
+use Std.Char as C
+use Std.String as S
+
 @linear
 
 @pub
@@ -55,8 +58,8 @@ spaced : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> Bool
 spaced Nil depth quote = False
 spaced (c :: rest) depth quote
   | quote != 0 = inQuotes (c :: rest) depth quote
-  | charCode c == 32 = depth == 0 or spaced rest depth quote
-  | charCode c == 34 or charCode c == 39 = spaced rest depth (charCode c)
+  | C.code c == 32 = depth == 0 or spaced rest depth quote
+  | C.code c == 34 or C.code c == 39 = spaced rest depth (C.code c)
   | opens c = spaced rest (depth + 1) quote
   | closes c = spaced rest (depth - 1) quote
   | otherwise = spaced rest depth quote
@@ -65,21 +68,21 @@ inQuotes : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> Bool
 inQuotes Nil depth quote = False
 inQuotes (c :: Nil) depth quote = False
 inQuotes (c :: rest@(d :: more)) depth quote
-  | charCode c == 92 = spaced more depth quote
-  | charCode c == quote = spaced rest depth 0
+  | C.code c == 92 = spaced more depth quote
+  | C.code c == quote = spaced rest depth 0
   | otherwise = spaced rest depth quote
 
 opens : (c : [] Char) -> Bool
-opens c = charCode c == 40 or charCode c == 91 or charCode c == 123
+opens c = C.code c == 40 or C.code c == 91 or C.code c == 123
 
 closes : (c : [] Char) -> Bool
-closes c = charCode c == 41 or charCode c == 93 or charCode c == 125
+closes c = C.code c == 41 or C.code c == 93 or C.code c == 125
 
 -- The second of a pair's items, written: a tuple's items without its
 -- parentheses, `2, 3` of `(2, 3)`, and anything else as it is
 tupleItems : (s : [] String) -> String
 tupleItems s
-  | isTuple (charList s) = stringSlice s 1 (stringByteLength s - 1)
+  | isTuple (charList s) = S.slice s 1 (S.byteLength s - 1)
   | otherwise = s
 
 -- Whether text is a tuple's: in parentheses that close only at its end,
@@ -87,7 +90,7 @@ tupleItems s
 isTuple : (cs : [] List Char) -> Bool
 isTuple Nil = False
 isTuple (c :: rest)
-  | charCode c == 40 = tupleRest rest 1 0 False
+  | C.code c == 40 = tupleRest rest 1 0 False
   | otherwise = False
 
 -- the rest of what may be a tuple: at a depth of brackets `depth`, in the
@@ -96,8 +99,8 @@ tupleRest : (cs : [] List Char) -> (depth : [] Int) -> (quote : [] Int) -> (comm
 tupleRest Nil depth quote comma = False
 tupleRest (c :: rest) depth quote comma
   | quote != 0 = tupleQuoted (c :: rest) depth quote comma
-  | charCode c == 34 or charCode c == 39 = tupleRest rest depth (charCode c) comma
-  | charCode c == 44 = tupleRest rest depth quote (comma or depth == 1)
+  | C.code c == 34 or C.code c == 39 = tupleRest rest depth (C.code c) comma
+  | C.code c == 44 = tupleRest rest depth quote (comma or depth == 1)
   | opens c = tupleRest rest (depth + 1) quote comma
   | closes c and depth == 1 = comma and isEmpty rest
   | closes c = tupleRest rest (depth - 1) quote comma
@@ -112,8 +115,8 @@ tupleQuoted
 tupleQuoted Nil depth quote comma = False
 tupleQuoted (c :: Nil) depth quote comma = False
 tupleQuoted (c :: rest@(d :: more)) depth quote comma
-  | charCode c == 92 = tupleRest more depth quote comma
-  | charCode c == quote = tupleRest rest depth 0 comma
+  | C.code c == 92 = tupleRest more depth quote comma
+  | C.code c == quote = tupleRest rest depth 0 comma
   | otherwise = tupleRest rest depth quote comma
 
 isEmpty : (cs : [] List Char) -> Bool
@@ -138,7 +141,7 @@ debugItems (x :: rest@(y :: more)) = debug x ++ ", " ++ debugItems rest
 -- the characters of a string, as a list (`Std.String.chars`, which this
 -- module cannot use: `Std.String` uses what derives `Debug`)
 charList : (s : [] String) -> List Char
-charList s = arrayToList (stringToChars s)
+charList s = arrayToList (S.toCharArray s)
 
 -- the characters of a string quoted with `q` (34 or 39), each escaped
 escapedChars : (q : [] Int) -> (cs : [] List Char) -> String
@@ -150,17 +153,17 @@ escapedChars q (c :: rest) = escaped q c ++ escapedChars q rest
 -- `\\`, `\n`, `\t`, `\r`, `\0`, and any other control as `\u{1b}`
 escaped : (q : [] Int) -> (c : [] Char) -> String
 escaped q c
-  | charCode c == q = backslashed q
-  | charCode c == 92 = backslashed 92
-  | charCode c == 10 = backslashed 110
-  | charCode c == 9 = backslashed 116
-  | charCode c == 13 = backslashed 114
-  | charCode c == 0 = backslashed 48
-  | charCode c < 32 or charCode c == 127 = "\\u{" ++ hex (charCode c) ++ "}"
-  | otherwise = charString c
+  | C.code c == q = backslashed q
+  | C.code c == 92 = backslashed 92
+  | C.code c == 10 = backslashed 110
+  | C.code c == 9 = backslashed 116
+  | C.code c == 13 = backslashed 114
+  | C.code c == 0 = backslashed 48
+  | C.code c < 32 or C.code c == 127 = "\\u{" ++ hex (C.code c) ++ "}"
+  | otherwise = C.toString c
 
 backslashed : (k : [] Int) -> String
-backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k :: Nil))
+backslashed k = S.fromCharArray (arrayFromList (C.fromCode 92 :: C.fromCode k :: Nil))
 
 -- a code below 256 in lower-case hexadecimal, without a leading zero
 hex : (n : [] Int) -> String
@@ -169,4 +172,4 @@ hex n
   | otherwise = digit (n / 16) ++ digit (n % 16)
 
 digit : (n : [] Int) -> String
-digit n = stringSlice "0123456789abcdef" n (n + 1)
+digit n = S.slice "0123456789abcdef" n (n + 1)

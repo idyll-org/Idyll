@@ -1,5 +1,6 @@
 -- spec: §14.9.8 bytesToString
 -- expect: value "�A" : String
-use Std.Bytes (bytesToString)
 
-bytesToString (arrayFromList (toUInt8 255 :: toUInt8 65 :: Nil))
+use Std.Bytes as B
+
+B.toString (arrayFromList (toUInt8 255 :: toUInt8 65 :: Nil))

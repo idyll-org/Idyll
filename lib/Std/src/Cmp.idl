@@ -9,6 +9,8 @@
 use Std.Ordering (Ordering, isEqual, isLess, invert)
 use Std.Ordering.Ordering.*
 use Std.Eq (Eq)
+use Std.Char as C
+use Std.String as S
 
 @pub
 trait PartialEq (a : Type) where
@@ -45,22 +47,22 @@ instance PartialEq Bool where
     | otherwise = True
 
 instance PartialEq Char where
-  x == y = intEq (charCode x) (charCode y)
+  x == y = intEq (C.code x) (C.code y)
 
 instance PartialOrd Char where
-  (<) = charLt
-  (>) = charGt
-  (<=) = charLe
-  (>=) = charGe
+  (<) = C.lessThan
+  (>) = C.greaterThan
+  (<=) = C.lessOrEqual
+  (>=) = C.greaterOrEqual
 
 instance PartialEq String where
-  x == y = intEq (stringCompare x y) 0
+  x == y = intEq (S.compareBytes x y) 0
 
 instance PartialOrd String where
-  (<) = stringLt
-  (>) = stringGt
-  (<=) = stringLe
-  (>=) = stringGe
+  (<) = S.lessThan
+  (>) = S.greaterThan
+  (<=) = S.lessOrEqual
+  (>=) = S.greaterOrEqual
 
 instance PartialEq () where
   x == y = True

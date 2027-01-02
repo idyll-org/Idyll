@@ -1,6 +1,10 @@
 -- spec: §14.9.7 stringToChars charCode
 -- expect: value (3, 7, 128512, 169) : (Int, Int, Int, Int)
+
+use Std.String as S
+use Std.Char as C
+
 s : String
 s = "aé😀"
 
-(arrayLen (stringToChars s), stringByteLength s, charCode (charFromCode 128512), stringByteAt "é" 1)
+(arrayLen (S.toCharArray s), S.byteLength s, C.code (C.fromCode 128512), S.byteOrStop "é" 1)

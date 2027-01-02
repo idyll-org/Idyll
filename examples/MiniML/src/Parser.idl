@@ -19,7 +19,7 @@ use Std.Collections.Vector (Vector)
 -- --- tokens ----------------------------------------------------------------
 
 isIdentStart : Char -> Bool
-isIdentStart c = if Ch.isAlpha c then True else charCode c == 95
+isIdentStart c = if Ch.isAlpha c then True else Ch.code c == 95
 
 isIdentChar : Char -> Bool
 isIdentChar c = if isIdentStart c then True else Ch.isDigit c

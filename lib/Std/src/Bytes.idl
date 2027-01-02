@@ -1,7 +1,7 @@
 -- Byte arrays: an `Array UInt8`. The runtimes
--- bridge one to a `String` (`stringToBytes`, and `bytesToString`, which
--- reads UTF-8 and puts the replacement character for what is none) and to
--- hex (`bytesToHex`, `bytesFromHex`); this module adds building one,
+-- bridge one to a `String` (`fromString`, and `toString`, which reads UTF-8
+-- and puts the replacement character for what is none) and to hex (`toHex`,
+-- `fromHex`); this module adds building one,
 -- setters that take any integer and keep its low 8 bits, and little- and
 -- big-endian reads and writes of the wider unsigned types. Its own names
 -- are meant to be used through the module, as `Bytes.get` and
@@ -9,26 +9,44 @@
 
 use Std.Num.Bits (Bits, bitAnd, bitOr, shl, shr)
 
-@pub
 @native
 stringToBytes : (s : [0..1] String) -> Array UInt8
 
-@pub
 @native
 bytesToString : (b : [0..1] Array UInt8) -> String
 
-@pub
 @native
 bytesToHex : (b : [0..1] Array UInt8) -> String
 
-@pub
 @native
 bytesFromHex : (s : [0..1] String) -> Maybe (Array UInt8)
+
+-- The UTF-8 of `s`.
+@pub
+fromString : (s : [0..1] String) -> Array UInt8
+fromString s = stringToBytes s
+
+-- The bytes read as UTF-8, with the replacement character, U+FFFD, for
+-- what is none.
+@pub
+toString : (b : [0..1] Array UInt8) -> String
+toString b = bytesToString b
+
+-- Two lower-case hex digits a byte.
+@pub
+toHex : (b : [0..1] Array UInt8) -> String
+toHex b = bytesToHex b
+
+-- The bytes hex digits spell, two a byte, either case; `Nothing` for an odd
+-- count or anything that is no digit.
+@pub
+fromHex : (s : [0..1] String) -> Maybe (Array UInt8)
+fromHex s = bytesFromHex s
 
 -- The empty byte array.
 @pub
 empty : Array UInt8
-empty = stringToBytes ""
+empty = fromString ""
 
 @pub
 length : {a : Type} -> Array a -> Int

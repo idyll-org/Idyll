@@ -254,7 +254,7 @@ keysNameVertices u =
           s == "hat") dressing) (Just 5, Nothing) "a key's vertex"
       c =
         assertEq (G.values (G.map (\(s : String) ->
-          stringByteLength s) dressing)) (5 :: 8 :: 4 :: 6 :: 5 :: 3 :: Nil) "map"
+          Std.String.byteLength s) dressing)) (5 :: 8 :: 4 :: 6 :: 5 :: 3 :: Nil) "map"
   in assertEq (G.toList (G.fromKeyed ((1, 2 :: 1 :: Nil) :: (2, Nil) :: (1, Nil) :: Nil))) ((1, 1 :: 2 :: Nil) :: (2, Nil) :: (1, Nil) :: Nil) "a key's last vertex is the one it names"
 
 graphsCompareAndShow : () -> () ! Test

@@ -21,7 +21,6 @@
 --     let key = secureBytes 16 in      -- a salt, a nonce, a WebSocket key
 --     writeLine (secureToken 32)        -- a session id: 64 hex digits
 
-use Std.Bytes (bytesToHex)
 use Std.Bytes as Bytes
 use Std.Num.Bits (Bits, bitXor, bitOr, ushr)
 use Std.Collections.Vector (Vector)
@@ -239,7 +238,7 @@ swapAt v i j =
 -- bytes (128 bits) or more for a session id or a CSRF token.
 @pub
 secureToken : Int -> String ! Entropy
-secureToken n = bytesToHex (secureBytes n)
+secureToken n = Bytes.toHex (secureBytes n)
 
 -- A secure `Int`, uniformly distributed across the whole 64-bit range.
 @pub

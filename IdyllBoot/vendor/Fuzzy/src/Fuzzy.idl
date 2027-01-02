@@ -90,7 +90,7 @@ never = 0 - 1000000
 found : String -> String -> Maybe Found
 found query text =
   let words = L.filter (\w -> not (S.isEmpty w)) (S.split " " query)
-      cs = stringToChars text
+      cs = S.toCharArray text
   in L.foldl (\acc w -> addWord cs acc w) (Just (Found 0 V.empty)) words
 
 -- One more word of a query, found in the text's characters `cs`, added to
@@ -100,7 +100,7 @@ addWord cs acc w =
   case acc of
     Nothing -> Nothing
     Just (Found total ps) ->
-      case foundWord (stringToChars w) cs of
+      case foundWord (S.toCharArray w) cs of
         Just (Found s qs) -> Just (Found (total + s) (merged ps qs))
         Nothing -> Nothing
 

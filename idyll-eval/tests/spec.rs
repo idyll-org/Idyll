@@ -270,7 +270,7 @@ fn programs_that_stop_or_exit_do_so_on_both_runtimes() {
         ("a sized number, by zero", "(1 : UInt8) / 0\n"),
         ("having printed", "let u = writeOutput \"before\" in 1 / 0\n"),
         ("an index past the end", "main () = let a = arrayGet (arrayFromList #[1, 2]) 2 in writeLine (showInt a)\n"),
-        ("a code point that is no character", "charFromCode 55296\n"),
+        ("a code point that is no character", "Std.Char.fromCode 55296\n"),
         ("the floor of no number", "floor (0.0 / 0.0)\n"),
         ("fail", "main () = let u = writeLine \"before\" in fail \"two is not three\"\n"),
         ("an empty array popped", "arrayLen (arrayPop (arrayFromList (Nil : List Int)))\n"),
@@ -298,14 +298,14 @@ fn programs_that_stop_or_exit_do_so_on_both_runtimes() {
 /// agrees with the interpreter on what it answers.
 #[test]
 fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
-    let src = "use Std.Random (secureToken)\n\n(arrayLen (secureBytes 16), stringByteLength (secureToken 8), secureToken 8 == secureToken 8)\n";
+    let src = "use Std.Random (secureToken)\n\n(arrayLen (secureBytes 16), Std.String.byteLength (secureToken 8), secureToken 8 == secureToken 8)\n";
     let out = pipeline::run(src, &OPTIONS);
     assert_eq!(reference(&out), Ok(Some(Answer::Shown("(16, 16, False)".into()))));
     let mut failures = Vec::new();
     check("secure", src, &out, &mut failures);
     assert!(failures.is_empty(), "{failures:#?}");
-    let handled = "use Std.Random (secureToken)\nuse Std.Bytes (stringToBytes)\n\n\
-                   handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (stringToBytes \"AB\")\n";
+    let handled = "use Std.Random (secureToken)\n\n\
+                   handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (Std.Bytes.fromString \"AB\")\n";
     let out = pipeline::run(handled, &OPTIONS);
     assert_eq!(reference(&out), Ok(Some(Answer::Shown("\"4142\"".into()))));
     check("handled", handled, &out, &mut failures);
@@ -428,8 +428,8 @@ fn programs_that_run_programs() {
         "use Std.Console (withStdin)\n\nwithStdin \"abcdef\" (\\(u : ()) -> (readExact 2, readExact 3, readExact 2))\n",
         "readExact 4\n",
         // a file's bytes, and what is known of it
-        "let w = writeBytes \"/tmp/idyll-eval-bytes.bin\" (Std.Bytes.stringToBytes \"\\0hi\") in case (readBytes \"/tmp/idyll-eval-bytes.bin\", metadata \"/tmp/idyll-eval-bytes.bin\") of\n  \
-           (Ok b, Ok m) -> (w, Std.Bytes.bytesToHex b, m.isFile, m.isDir, m.len)\n  \
+        "let w = writeBytes \"/tmp/idyll-eval-bytes.bin\" (Std.Bytes.fromString \"\\0hi\") in case (readBytes \"/tmp/idyll-eval-bytes.bin\", metadata \"/tmp/idyll-eval-bytes.bin\") of\n  \
+           (Ok b, Ok m) -> (w, Std.Bytes.toHex b, m.isFile, m.isDir, m.len)\n  \
            _ -> (w, \"\", False, False, 0)\n",
         "(currentDir () == \"\", currentExe () == \"\")\n",
     ];

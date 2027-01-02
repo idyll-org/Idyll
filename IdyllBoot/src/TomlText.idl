@@ -27,7 +27,7 @@ isScalarValue c = c >= 0 and c <= 1114111 and (c < 55296 or c > 57343)
 byteOr : String -> Int -> Int
 byteOr s i
   | i < 0 = -1
-  | i < S.byteLength s = stringByteAt s i
+  | i < S.byteLength s = S.byteOrStop s i
   | otherwise = -1
 
 hexDigit : Int -> Int
@@ -78,7 +78,7 @@ quotedFrom : String -> Int -> Int -> List String -> Maybe String ! Div
 quotedFrom s run i acc
   | i >= S.byteLength s = Nothing
   | otherwise =
-    let b = stringByteAt s i
+    let b = S.byteOrStop s i
         taken = S.slice s run i :: acc
     in if b == 34
       then (if P.trim (S.drop s (i + 1)) == ""
@@ -105,13 +105,13 @@ quotedFrom s run i acc
 -- (`toml_text::string_end`).
 @pub
 stringEnd : String -> Int -> Int ! Div
-stringEnd text start = endFrom text (stringByteAt text start) (start + 1)
+stringEnd text start = endFrom text (S.byteOrStop text start) (start + 1)
 
 endFrom : String -> Int -> Int -> Int ! Div
 endFrom text q i
   | i >= S.byteLength text = S.byteLength text
   | otherwise =
-    let b = stringByteAt text i
+    let b = S.byteOrStop text i
     in if b == 92 and q == 34
       then endFrom text q (i + 2)
       else if b == q then i + 1 else endFrom text q (i + 1)
@@ -137,7 +137,7 @@ quoteFrom : String -> Int -> Int -> List String -> List String ! Div
 quoteFrom s run i acc
   | i >= S.byteLength s = S.slice s run i :: acc
   | otherwise =
-    let b = stringByteAt s i
+    let b = S.byteOrStop s i
         taken = S.slice s run i :: acc
     in if b == 34
       then quoteFrom s (i + 1) (i + 1) ("\\\"" :: taken)
@@ -194,7 +194,7 @@ escapeFrom : String -> Int -> Int -> List String -> List String ! Div
 escapeFrom s run i acc
   | i >= S.byteLength s = S.slice s run i :: acc
   | otherwise =
-    let w = widthOf (stringByteAt s i)
+    let w = widthOf (S.byteOrStop s i)
         c = codeAt s i
         taken = S.slice s run i :: acc
     in if c == 0

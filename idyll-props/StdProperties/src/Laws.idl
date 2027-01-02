@@ -111,7 +111,7 @@ little u = between 0 4
 smallTypesAreOrdered : () -> () ! {Test, Process}
 smallTypesAreOrdered u =
   three little (\a b c ->
-    let char = \n -> charFromCode (n * 40 + 60)
+    let char = \n -> Std.Char.fromCode (n * 40 + 60)
         text = \n -> S.slice "abab" (n / 2) n
         nat = \n -> fromInt n
         _ = all "Char" (char a) (char b) (char c)

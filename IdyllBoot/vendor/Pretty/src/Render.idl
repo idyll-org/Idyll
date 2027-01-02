@@ -120,7 +120,7 @@ fitDoc d pending rest mode pos ind width =
         Mode.Break -> True
         Mode.Flat -> False
     RenderLen len _ -> fitText len pending rest mode pos ind width
-    Text t -> fitText (stringByteLength t) pending rest mode pos ind width
+    Text t -> fitText (S.byteLength t) pending rest mode pos ind width
     FlatAlt broken flat ->
       case mode of
         Mode.Break -> fitDoc broken pending rest mode pos ind width
@@ -207,7 +207,7 @@ runCommand cmd fits s =
                 (newline nextInd { s | sStack = rest, sSize = s.sSize - 1 })
             Nil -> (Just fits, newline ind s)
         RenderLen len t -> wrote len t fits s
-        Text t -> wrote (stringByteLength t) t fits s
+        Text t -> wrote (S.byteLength t) t fits s
         Annotated ann inner ->
           let s1 =
                 emit

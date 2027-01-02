@@ -616,26 +616,27 @@ quote.
 ```idris
 > 'a'
 'a' : Char
-> charCode 'A'
+> Std.Char.code 'A'
 65 : Int
-> charFromCode 955
+> Std.Char.fromCode 955
 'λ' : Char
 ```
 
-A string is UTF-8, and the prelude takes it apart two ways. By its *bytes*:
-`stringByteLength` and `stringByteAt` (a byte, as an `Int`), in constant
-time, `stringSlice` (the bytes from one index up to another),
-`stringIndexOf` (where one string is found in another, from a byte on, or
-`-1`) and `stringCompare` (`-1`, `0` or `1`). And by its *characters*:
-`stringToChars` gives them as an array, and `charsToString` makes a string
-of some.
+A string is UTF-8, and `Std.String` takes it apart two ways. By its
+*bytes*: `byteLength` and `byteOrStop` (a byte, as an `Int`), in constant
+time, `slice` (the bytes from one index up to another), `search` (where
+one string is found in another, from a byte on, or `-1`) and
+`compareBytes` (`-1`, `0` or `1`). And by its *characters*: `chars` gives
+them as a list, `toCharArray` as an array, and `fromChars` and
+`fromCharArray` make a string of some.
 
 ```idris
-> stringByteLength "héllo"
+> use Std.String as S
+> S.byteLength "héllo"
 6 : Int
-> stringToChars "héllo"
+> S.toCharArray "héllo"
 #['h'; 'é'; 'l'; 'l'; 'o'] : Array Char
-> stringSlice "hello" 1 3
+> S.slice "hello" 1 3
 "el" : String
 ```
 
@@ -4075,11 +4076,11 @@ outside a test.
 
 ```idris
 use Std.Random (secureToken)
-use Std.Bytes (stringToBytes)
+use Std.Bytes as Bytes
 
 -- "4142", every time
 fixed : () -> String
-fixed () = handle secureToken 2 with secureBytes n k -> k (stringToBytes "AB")
+fixed () = handle secureToken 2 with secureBytes n k -> k (Bytes.fromString "AB")
 ```
 
 ### Threads
@@ -5035,12 +5036,12 @@ what works on it.
 | `Std.Collections.Mut.Vector` | `Vector a`, contiguous and growing by doubling, as Rust's `Vec`; linear, as all of `Std.Collections.Mut` is: `new`, `withCapacity`, `reserve`, `capacity`, `replicate`, `pushBack`, `popBack`, `truncate`, `clear`, `len`, `get`, `getOr`, `last`, `set`, `updateAt`, `swap`, `foldl`, `fromArray`, `fromList`, `fromVec`, `toVec`, `freeze`, `done` |
 | `Std.Collections.Mut.HashMap` | `HashMap k v`, a hash table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
 | `Std.Collections.Mut.UnionFind` | `UnionFind a`, disjoint sets whose `find` compresses the path it takes: the persistent one's `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue` and `groups`, each giving the union-find back; and `new`, `done` |
-| `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
-| `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`; and, used through the module (`use Std.Bytes as Bytes`), `Bytes.empty`, `Bytes.length`, `Bytes.get`, `Bytes.getOr`, `Bytes.set`, `Bytes.push`, `Bytes.slice`, `Bytes.append`, and the wider unsigned integers by their bytes, `Bytes.getU16LE` ... `Bytes.setU64BE` |
+| `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `byteOrStop`, `indexOf`, `search`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`, `compareBytes`, `lessThan`, ...; by characters: `chars`, `fromChars`, `toCharArray`, `fromCharArray`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
+| `Std.Bytes` | byte arrays, `Array UInt8`, used through the module (`use Std.Bytes as Bytes`): `Bytes.fromString`, `Bytes.toString`, `Bytes.toHex`, `Bytes.fromHex`, `Bytes.empty`, `Bytes.length`, `Bytes.get`, `Bytes.getOr`, `Bytes.set`, `Bytes.push`, `Bytes.slice`, `Bytes.append`, and the wider unsigned integers by their bytes, `Bytes.getU16LE` ... `Bytes.setU64BE` |
 | `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
 | `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `run`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainLeft`, `satisfy`, `single`, `chunk`, `takeWhile`, `eof`, ...; and errors that say what was found and wanted |
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digit`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
-| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
+| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare`, `lessThan`, ... (the classes ASCII only) |
 | `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
 | `Std.Eff` | `Eff` and `Runtime`, the effects the runtime does itself, named together |
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |

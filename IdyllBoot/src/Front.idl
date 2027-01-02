@@ -28,17 +28,17 @@ use Parsed.*
 @pub
 literalOk : String -> Tok -> Bool ! Div
 literalOk src t =
-  let text = stringSlice src t.start t.stop
+  let text = S.slice src t.start t.stop
   in if t.kind == Str
     then isJustL (L.string text)
     else if t.kind == Kind.Char
       then isJustL (L.character text)
       else if t.kind == InterpStart or t.kind == InterpMid
-        then isJustL (L.unescape (stringSlice text 1 (stringByteLength text - 2)))
+        then isJustL (L.unescape (S.slice text 1 (S.byteLength text - 2)))
         else if t.kind == InterpEnd
-          then isJustL (L.unescape (stringSlice text 1 (if S.endsWith "\"" text
-            then stringByteLength text - 1
-            else stringByteLength text)))
+          then isJustL (L.unescape (S.slice text 1 (if S.endsWith "\"" text
+            then S.byteLength text - 1
+            else S.byteLength text)))
           else True
 
 isJustL : {a : Type} -> Maybe a -> Bool

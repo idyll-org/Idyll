@@ -10,4 +10,4 @@ squares x y = x * x + y * y
 
 @export
 beforeBracket : Char -> Bool
-beforeBracket c = charCode c < 91
+beforeBracket c = Std.Char.code c < 91

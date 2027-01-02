@@ -149,7 +149,7 @@ splitFrom cs n i charOffset byteOffset lineChars lineBytes acc
 @pub
 source : String -> Source
 source text =
-  let cs = stringToChars text
+  let cs = S.toCharArray text
       n = arrayLen cs
   in if n == 0
     then Source {

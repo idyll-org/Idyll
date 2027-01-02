@@ -700,7 +700,7 @@ failed ts = Fail "a failed token" Nowhere :: Nil
 -- `literals!()`: a token of every kind, made up
 @pub
 literals : List TokenTree -> List TokenTree ! Expand
-literals ts = Group M.Delim.Paren (Real 1.5 Nowhere :: Punct "+" Nowhere :: Real 2.0 Nowhere :: Punct "<" Nowhere :: Real 4.0 Nowhere :: Punct "," Nowhere :: Word "charCode" Nowhere :: Chr 'a' Nowhere :: Punct "," Nowhere :: Str "q\"u\\o\$te\n" Nowhere :: Punct "," Nowhere :: Num 42 Nowhere :: Nil) Nowhere :: Nil
+literals ts = Group M.Delim.Paren (Real 1.5 Nowhere :: Punct "+" Nowhere :: Real 2.0 Nowhere :: Punct "<" Nowhere :: Real 4.0 Nowhere :: Punct "," Nowhere :: Word "Std.Char.code" Nowhere :: Chr 'a' Nowhere :: Punct "," Nowhere :: Str "q\"u\\o\$te\n" Nowhere :: Punct "," Nowhere :: Num 42 Nowhere :: Nil) Nowhere :: Nil
 
 -- `block!(..)`: a block laid out by indentation, written back as braces
 @pub
@@ -751,7 +751,7 @@ const MACRO_PROGRAMS: &[(&str, &str)] = &[
     ("typed", "use Macros (typed)\n\ntyped! { k = 7 }\n\nk\n"),
     ("dollar", "use Macros (dollar)\n\nStd.String.byteLength dollar!()\n"),
     ("same-laid", "use Macros (same)\n\nsame!(\n  case 1 of\n    1 -> 2\n    _ -> 3\n  )\n"),
-    ("same-strings", "use Macros (same)\n\nsame!(\"a ${showInt 1} b\" ++ \"c\\td\" ++ charsToString #['x', '\\n'])\n"),
+    ("same-strings", "use Macros (same)\n\nsame!(\"a ${showInt 1} b\" ++ \"c\\td\" ++ Std.String.fromCharArray #['x', '\\n'])\n"),
     ("same-numbers", "use Macros (same)\n\nsame!(0x1F + 0b11 + 0o7 + 1_000 + floor 2.5e1)\n"),
     ("same-nested", "use Macros (same, vec)\n\nsame!(vec![1, 2])\n"),
     ("again", "use Macros (again, vec)\n\nagain!(vec![3] ++ vec![4])\n"),

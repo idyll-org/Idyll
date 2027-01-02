@@ -57,11 +57,11 @@ space = Doc.Text " "
 asciiFrom : String -> Int -> Int -> Bool
 asciiFrom s n i
   | i >= n = True
-  | stringByteAt s i < 128 = asciiFrom s n (i + 1)
+  | S.byteOrStop s i < 128 = asciiFrom s n (i + 1)
   | otherwise = False
 
 isAscii : String -> Bool
-isAscii s = asciiFrom s (stringByteLength s) 0
+isAscii s = asciiFrom s (S.byteLength s) 0
 
 -- `s` as a document: empty text is `nil`, and text that is not all ASCII is
 -- measured in the columns it takes.
@@ -167,7 +167,7 @@ intersperse docs sep =
 -- Unicode's `White_Space` property, as Rust's `char::is_whitespace` has it.
 isWhitespace : Char -> Bool
 isWhitespace c =
-  let n = charCode c
+  let n = Std.Char.code c
   in (n >= 9 and n <= 13)
     or n == 32
     or n == 133
@@ -183,15 +183,15 @@ isWhitespace c =
 @terminating
 splitFrom : Array Char -> Int -> Int -> Int -> Vector String -> Vector String
 splitFrom cs n i start acc
-  | i >= n = V.pushBack acc (charsToString (arraySlice cs start n))
+  | i >= n = V.pushBack acc (S.fromCharArray (arraySlice cs start n))
   | isWhitespace (arrayGetOr ' ' cs i) =
-    splitFrom cs n (i + 1) (i + 1) (V.pushBack acc (charsToString (arraySlice cs start i)))
+    splitFrom cs n (i + 1) (i + 1) (V.pushBack acc (S.fromCharArray (arraySlice cs start i)))
   | otherwise = splitFrom cs n (i + 1) start acc
 
 -- `s` split at each whitespace character, as Rust's
 -- `str::split(char::is_whitespace)`: runs of whitespace leave empty pieces.
 splitWhitespace : String -> Vector String
-splitWhitespace s = let cs = stringToChars s in splitFrom cs (arrayLen cs) 0 0 V.empty
+splitWhitespace s = let cs = S.toCharArray s in splitFrom cs (arrayLen cs) 0 0 V.empty
 
 -- The words of `s`, with a `softline` between each two, so that they fill
 -- lines.

@@ -466,16 +466,16 @@ kind c = "other"
 main : () -> () ! Eff
 main () =
   let u1 = writeLine (kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z') in
-  let u2 = println (charCode 'é') in
-  let u3 = writeLine (charsToString (stringToChars "héllo, wörld")) in
-  let u4 = println (arrayLen (stringToChars "héllo")) in
-  let u5 = println (stringByteLength "héllo") in
-  let u6 = println (stringByteAt "abc" 2) in
-  let u7 = writeLine (stringSlice "hello" 1 4) in
-  let u8 = writeLine (stringSlice "héllo" 0 2) in
-  let u9 = println (stringCompare "apple" "apricot") in
-  let u10 = println (stringIndexOf "a,b,c" "," 2) in
-  writeLine (charsToString #[charFromCode 955; 'x'])
+  let u2 = println (Std.Char.code 'é') in
+  let u3 = writeLine (Std.String.fromCharArray (Std.String.toCharArray "héllo, wörld")) in
+  let u4 = println (arrayLen (Std.String.toCharArray "héllo")) in
+  let u5 = println (Std.String.byteLength "héllo") in
+  let u6 = println (Std.String.byteOrStop "abc" 2) in
+  let u7 = writeLine (Std.String.slice "hello" 1 4) in
+  let u8 = writeLine (Std.String.slice "héllo" 0 2) in
+  let u9 = println (Std.String.compareBytes "apple" "apricot") in
+  let u10 = println (Std.String.search "a,b,c" "," 2) in
+  writeLine (Std.String.fromCharArray #[Std.Char.fromCode 955; 'x'])
 %%%
 use Std.String (split, words, lines, trim, toInt, toUpper, startsWith, endsWith, contains, indexOf, chars, fromChars, charLength, charAt, equal, compare, join, repeat, byteAt)
 use Std.Char (isDigit, isSpace, digitToInt, code, fromCode)
@@ -488,7 +488,7 @@ kind '\n' = "newline"
 kind '\'' = "quote"
 kind c = "other"
 
-(kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z', charCode 'é', charsToString (stringToChars "héllo, wörld"), arrayLen (stringToChars "héllo"), stringByteLength "héllo", stringByteAt "abc" 2, stringSlice "hello" 1 4, stringSlice "héllo" 0 2, stringCompare "apple" "apricot", stringIndexOf "a,b,c" "," 2, charsToString #[charFromCode 955; 'x'], 'q', '\'', '"', '\n')
+(kind 'a' ++ " " ++ kind '\n' ++ " " ++ kind '\'' ++ " " ++ kind 'z', Std.Char.code 'é', Std.String.fromCharArray (Std.String.toCharArray "héllo, wörld"), arrayLen (Std.String.toCharArray "héllo"), Std.String.byteLength "héllo", Std.String.byteOrStop "abc" 2, Std.String.slice "hello" 1 4, Std.String.slice "héllo" 0 2, Std.String.compareBytes "apple" "apricot", Std.String.search "a,b,c" "," 2, Std.String.fromCharArray #[Std.Char.fromCode 955; 'x'], 'q', '\'', '"', '\n')
 
 %%%
 -- one name, two meanings: the prelude's `Just`, brought in, and the module's own, chosen by type
@@ -893,7 +893,7 @@ use Std.Bytes
 b : Array UInt8
 b = #[0x34; 0x12; 0xff]
 
-(bytesToHex (stringToBytes "hé!"), bytesToString (stringToBytes "hé"), bytesFromHex "0aFf", bytesFromHex "abc", getU16LE b 0, getU16BE b 0, bytesToHex (setU32BE (stringToBytes "abcd") 0 305419896), getU64LE (setU64LE (stringToBytes "12345678") 0 (toUInt64 (0 - 1))) 0)
+(Std.Bytes.toHex (Std.Bytes.fromString "hé!"), Std.Bytes.toString (Std.Bytes.fromString "hé"), Std.Bytes.fromHex "0aFf", Std.Bytes.fromHex "abc", getU16LE b 0, getU16BE b 0, Std.Bytes.toHex (setU32BE (Std.Bytes.fromString "abcd") 0 305419896), getU64LE (setU64LE (Std.Bytes.fromString "12345678") 0 (toUInt64 (0 - 1))) 0)
 %%%
 -- parser combinators: what they found and wanted, and a small expression language with its lexemes
 use Std.String.Parse as P

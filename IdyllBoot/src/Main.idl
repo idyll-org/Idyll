@@ -144,7 +144,7 @@ shown src t
   | t.kind == VLBrace = "«{»"
   | t.kind == VSemi = "«;»"
   | t.kind == VRBrace = "«}»"
-  | otherwise = stringSlice src t.start t.stop
+  | otherwise = S.slice src t.start t.stop
 
 -- The tokens of `src`, laid out, a space between each two.
 @pub
@@ -708,15 +708,15 @@ modulesOf cfg (line :: rest)
 -- The directory part of a file's path, `Path::parent`'s; none if empty.
 dirOf : String -> Maybe String ! Div
 dirOf file =
-  case lastSlash file (stringByteLength file - 1) of
+  case lastSlash file (S.byteLength file - 1) of
     Just 0 -> Just "/"
-    Just at -> Just (stringSlice file 0 at)
+    Just at -> Just (S.slice file 0 at)
     Nothing -> Nothing
 
 lastSlash : String -> Int -> Maybe Int ! Div
 lastSlash s i
   | i < 0 = Nothing
-  | stringByteAt s i == 47 = Just i
+  | S.byteOrStop s i == 47 = Just i
   | otherwise = lastSlash s (i - 1)
 
 pathOf : String -> List String

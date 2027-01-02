@@ -12,7 +12,7 @@ single lookup c
   | cp >= 160 = Just (fst (lookup cp))
   | otherwise = Nothing
   where
-    cp = charCode c
+    cp = Std.Char.code c
 
 -- The columns `c` takes on its own, or `Nothing` for a control character.
 -- Characters of ambiguous width are narrow.

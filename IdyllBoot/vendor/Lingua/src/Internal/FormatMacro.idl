@@ -329,7 +329,7 @@ escapeByte c
   | c == '"' = "\\\""
   | c == '\\' = "\\\\"
   | c == '$' = "\\$"
-  | otherwise = charString c
+  | otherwise = Std.Char.toString c
 
 -- A kind as its `Display` writes it: `syntax!` keeps a token's kind as its
 -- constructor (`TokenWhitespace`) and displays it by the token's name.

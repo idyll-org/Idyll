@@ -29,6 +29,7 @@ use Std.Ordering.Ordering.*
 use Std.Cmp (Ord)
 use Std.Hash (Hash, combine)
 use Std.Num.BigInt.BigInt.*
+use Std.String as S
 
 -- A sign and a magnitude. Make one with `fromInt`, `fromString` or a
 -- literal, not with `Big`, whose limbs the functions here expect to be in
@@ -330,7 +331,7 @@ toStringRadix radix (Big s mag)
     let r = if radix < 2 or 36 < radix then 10 else radix
         k = chunkDigits r
         digits = chunksOf r k (power r k) mag Nil
-    in charsToString (arrayFromList (if s < 0 then '-' :: digits else digits))
+    in S.fromCharArray (arrayFromList (if s < 0 then '-' :: digits else digits))
 
 -- How many digits of base `r` a chunk is: the most whose largest value is
 -- a limb.
@@ -370,7 +371,7 @@ leading r chunk acc
   | otherwise = leading r (chunk / r) (digitChar (chunk % r) :: acc)
 
 digitChar : Int -> Char
-digitChar d = charFromCode (if d < 10 then 48 + d else 87 + d)
+digitChar d = Std.Char.fromCode (if d < 10 then 48 + d else 87 + d)
 
 -- `s` read as a decimal integer, with an optional leading `-`: `Nothing`
 -- unless the rest is digits, at least one.
@@ -390,8 +391,8 @@ fromHex s = fromStringRadix 16 s
 @pub
 fromStringRadix : Int -> String -> Maybe BigInt
 fromStringRadix radix s =
-  let n = stringByteLength s
-      negative = if 0 < n then stringByteAt s 0 == 45 else False
+  let n = S.byteLength s
+      negative = if 0 < n then S.byteOrStop s 0 == 45 else False
       from = if negative then 1 else 0
   in if radix < 2 or 36 < radix or n <= from
     then Nothing
@@ -408,7 +409,7 @@ readFrom : Int -> Int -> Int -> String -> Int -> Int -> Int -> Int -> Array Int 
 readFrom r k big s i n chunk count mag
   | n <= i = Just (magMulSmall mag (power r count) chunk)
   | otherwise =
-    let d = digitValue (stringByteAt s i)
+    let d = digitValue (S.byteOrStop s i)
     in if d < 0 or r <= d
       then Nothing
       else if count + 1 == k
