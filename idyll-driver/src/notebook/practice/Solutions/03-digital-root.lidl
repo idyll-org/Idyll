@@ -1,0 +1,116 @@
++++
+title = "Digital Root: a worked solution"
++++
+# Digital Root: a worked solution
+
+[Back to the problem](../03-digital-root.lidl) · Uses:
+[recursion](../recursion.lidl)
+
+## 1. What is asked
+
+Replace `n` by the sum of its digits until one digit is left, and give that
+digit. A number below 10 is left as it is, `0` included.
+
+## 2. The first idea that works
+
+Do what it says. A digit sum takes the last digit off with `% 10` and the
+rest with `/ 10`; the digital root takes digit sums until the number is
+below 10.
+
+```idyll
+use Std.Collections.List (map, range, sum)
+
+digitSum : Int -> Int ! Div
+digitSum n
+  | n < 10 = n
+  | otherwise = n % 10 + digitSum (n / 10)
+
+slowDigitalRoot : Int -> Int ! Div
+slowDigitalRoot n
+  | n < 10 = n
+  | otherwise = slowDigitalRoot (digitSum n)
+```
+
+Neither function takes its argument apart: `n / 10` and `digitSum n` are
+smaller, but the checker can't see that. So their types say `! Div`, as
+the problem's type allows (see the lesson on recursion).
+
+This is already quick. A digit sum takes a step a digit, and an `Int` has
+at most 19 digits. Then the numbers fall fast: the largest `Int` has digit
+sum 88, then 16, then 7. So there are at most a handful of rounds, each of
+at most 19 steps.
+
+## 3. Where the time goes
+
+The rounds are few, but each one throws the number's digits away and keeps
+only their sum. Is there something about `n` that every round keeps, and
+that already says where the rounds will end? If there is, the rounds are
+not needed at all.
+
+## 4. The better idea
+
+*Casting out nines.* Take a three-digit number with digits `a`, `b` and
+`c`: it is `100 * a + 10 * b + c`, and its digit sum is `a + b + c`. The
+two differ by `99 * a + 9 * b`, a multiple of 9, and the same goes for any
+number of digits, since every power of 10 is one more than a multiple of 9
+(9, 99, 999, ...). So a number and its digit sum leave the same remainder
+when divided by 9: every round keeps `n % 9`, and the last digit has it
+too.
+
+That digit is one of `1` to `9` (for `n > 0`: a digit sum of a positive
+number is positive). Among those, the one with remainder `r` is `r`, but
+for `r = 0`, where it is `9`. One expression says both: `1 + (n - 1) % 9`
+shifts down by one, takes the remainder (now `0` to `8`), and shifts back,
+so that a multiple of 9 gives `9` and not `0`. And `0` is its own root.
+
+## 5. The solution
+
+```idyll
+digitalRoot : Int -> Int
+digitalRoot n
+  | n == 0 = 0
+  | otherwise = 1 + (n - 1) % 9
+```
+
+For `n = 0` the guard says `0`. (The formula alone would give `0` too,
+since `%` keeps the sign of the number divided and `(0 - 1) % 9` is `-1`;
+but that is a detail of `%` the reader shouldn't need.) For `n > 0`, the
+digital root and `n` have the same remainder mod 9, and the digital root is
+between 1 and 9: `1 + (n - 1) % 9` is the one number there that does. The
+multiples of 9, like `9`, `18` and `99`, are the case to watch: a plain
+`n % 9` says `0` for them.
+
+Its type needs no `! Div` now, and it still fits the problem's
+`Int -> Int ! Div`: a function that surely ends may be used where one that
+may not is allowed.
+
+## 6. Check it
+
+```idyll eval
+digitalRoot 38
+```
+
+```idyll eval
+map digitalRoot (range 0 20)
+```
+
+```idyll eval
+digitalRoot 9223372036854775807 == slowDigitalRoot 9223372036854775807
+```
+
+```idyll eval
+sum (map digitalRoot (range 0 20000)) == sum (map slowDigitalRoot (range 0 20000))
+```
+
+## 7. What it costs
+
+One subtraction, one remainder and one addition, whatever `n` is, against
+a few rounds of up to 19 steps each for the first idea. The first idea is
+fast enough for any `Int`; the better one is worth knowing for what it
+shows: when a process repeats, look for what every step keeps. No memory
+beyond the number.
+
+## The ideas it uses
+
+- [Recursion](../recursion.lidl): the first idea's loops, and why a loop
+  that only makes a number smaller says `! Div`.

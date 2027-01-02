@@ -13,11 +13,13 @@ The code is in `idyll-driver/src/notebook/`.
 
 Bare `idyll`, when both its input and output are a terminal, opens the start
 screen: a box each for **New Notebook**, **REPL** (the line REPL), **Tour**
-(below, under The tour) and **Learn Dependent Types** (the course), and beside
+(below, under The tour), **Learn Dependent Types** (the course) and
+**Competitive Programming** (the practice set, under Practice), and beside
 them the recent notebooks, those opened lately and then the others in the
 notebooks folder, the latest first. The prompt at the bottom is ready at once,
 so an expression typed first runs as it did at the REPL. At the prompt `:new`,
-`:open PATH`, `:tour`, `:learn`, `:repl` and `:q` do what the screen does.
+`:open PATH`, `:tour`, `:learn`, `:practice`, `:repl` and `:q` do what the
+screen does.
 
 | Keys, with nothing typed | What they do |
 |---|---|
@@ -31,7 +33,8 @@ so an expression typed first runs as it did at the REPL. At the prompt `:new`,
 What the mouse is over is chosen, a click opens it, and the wheel scrolls the
 list. (So on this screen the terminal selects text only with `Shift`, or
 `Option` on a Mac, held down.) On a screen under 72 columns the list is under
-the boxes, which are two by two, or one by one in a narrower one; on a short
+the boxes, which are two by two (the fifth alone under the first), or one by
+one in a narrower one; on a short
 one the boxes keep only their names. The code for that is `places.rs`.
 
 With nothing typed, `Delete` or `Backspace` (the Mac's delete key) on a
@@ -529,6 +532,49 @@ the checker proves with `Refl` alone, and three others were changed because the 
 induction is the point. front/ also turned down a native that takes a type
 in a proof; the notebook does not check for that yet.
 
+## Practice
+
+**Competitive Programming**, the practice set `:practice` opens, is a
+second course (`idyll-driver/src/notebook/practice/`), taken the way the
+course on dependent types is: problems that get harder, in four parts
+(Warm-up, Easy, Medium, Hard), and after them short lessons on the ideas
+they use (recursion, hash maps, prefix sums, two pointers, stacks, greedy
+choices, dynamic programming, sliding windows, binary search, depth-first
+search). **Competitive Programming** on the start screen lists them, the
+first not done chosen; `:practice` and `:practice N` at a prompt do the same.
+They are written into `Practice` in the notebooks folder the first time
+each is opened, and the ones done are kept in the user data folder
+(`practice`).
+
+A problem says what to write, with examples, and asks for it in the
+`exercise` cell. It is solved when its code passes every one of its tests
+(eight to thirteen, some of them large inputs built by an expression): the
+exercise box turns green, and the note says `all N tests pass`; until then
+it says which test failed first, `test 3 of 9 fails: ...`, and what the code
+gave. `Space L h` gives hints, each telling more.
+
+`Space L s` (`:solution`) opens the problem's **worked solution**, a
+notebook of its own in `Practice/Solutions/`: what is asked, the first idea
+that works and what it costs, where its time goes, the better idea, the
+solution and why it is right, its examples run as `eval` cells, and what it
+costs against the first idea. It links to the lessons on the ideas it uses.
+
+**Links.** A link in a notebook's text, `[hash maps](../hash-maps.lidl)`, is
+drawn underlined, and `g d` (`Space l d`) with the cursor on it opens the
+notebook it names, from the folder of the notebook it is in. A notebook
+of a course that is not written yet, such as a lesson a worked solution
+links to, is written first, as the course ships it. A web address is not
+opened: the line at the bottom says to open it in a browser.
+
+`tests/learn.rs` replays the set as it does the course: every model solution
+passes, a plausible wrong one does not (greedy where only a table works, a
+missed tie), and no exercise passes as it starts. `tests/practice.rs` checks
+each worked solution's code against its problem's tests, its links, and
+that every notebook in the folder ships (`practice/files.rs`). To add a
+problem: its notebook and worked solution in the folder, a line each in
+`files.rs`, and its entry in `practice.json` (type, tests, hints, a
+solution, a wrong answer, and the ids of the lessons it uses).
+
 ## The tour
 
 **Tour** on the start screen, or `:tour` at a prompt, is the line
@@ -581,6 +627,9 @@ a fresh session, and as the notebook takes them (the code cells a module
 that checks, the `eval` cells run after it in order).
 
 ## Not built yet
+
+A practice problem's tests have no time limit yet, so a slow answer that
+is right passes; its worked solution says what the fast one costs.
 
 In the design's order: editing a file that is not a notebook (an `.idl`
 module opens only to be read, and `o` in the file tree hands it to

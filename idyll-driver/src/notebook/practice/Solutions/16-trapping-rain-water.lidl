@@ -1,0 +1,157 @@
++++
+title = "Trapping Rain Water: a worked solution"
++++
+# Trapping Rain Water: a worked solution
+
+[Back to the problem](../16-trapping-rain-water.lidl) · Uses:
+[prefix sums](../prefix-sums.lidl), [two pointers](../two-pointers.lidl)
+
+## 1. What is asked
+
+Look at one bar at a time. The water on it rises until it would spill over
+the lower of its two walls: the tallest bar on its left, and the tallest on
+its right (each counting the bar itself, so a bar taller than both walls
+holds nothing). So the water on bar `i` is the lower of the two walls less
+the bar's own height, and the answer is the sum of that over every bar.
+
+## 2. The first idea that works
+
+Say exactly that: for each bar, look through the bars up to it for the
+tallest, and through the bars from it on for the tallest.
+
+```idyll
+use Std.Cmp (max, min)
+use Std.Collections.List (drop, foldl, length, map, maximum, range, reverse, sum, take, zip, zipWith)
+use Std.Maybe (withDefault)
+use Std.Num.Nat as N
+
+slowTrapped : List Int -> Int
+slowTrapped heights = heights |> zip (range 0 (N.fromInt (length heights))) |> map water |> sum
+  where
+    water : (Int, Int) -> Int
+    water (i, h) =
+      min (tallest (take (N.fromInt (i + 1)) heights)) (tallest (drop (N.fromInt i) heights)) - h
+
+    tallest : List Int -> Int
+    tallest = maximum >> withDefault 0
+```
+
+Each bar looks at every bar: for `n` bars, `n * n` steps, 400 million for
+the test of 20,000.
+
+## 3. Where the time goes
+
+The tallest bar at or left of `i + 1` is the taller of two things already
+known: the tallest at or left of `i`, and bar `i + 1` itself. Yet each bar
+starts again from the left end. The same is true from the right.
+
+## 4. The better idea
+
+Work out all the left walls in one walk from the left, carrying the tallest
+so far, and all the right walls in one walk from the right. A running
+maximum is a **prefix sum** with `max` in place of `+`: each entry is the
+one before it combined with the next bar.
+
+```idyll
+runningMax : List Int -> List Int
+runningMax = go 0
+  where
+    go : Int -> List Int -> List Int
+    go top Nil = Nil
+    go top (h :: rest) = max top h :: go (max top h) rest
+
+listTrapped : List Int -> Int
+listTrapped heights =
+  let levels = zipWith min (runningMax heights) (heights |> reverse |> runningMax |> reverse)
+  in zipWith (\level h -> level - h) levels heights |> sum
+```
+
+That is `n` steps a walk, a few walks: fast. But it keeps two more lists as
+long as the row. Can it be done with none?
+
+Look at the two ends at once. Keep a position `lo` coming in from the left,
+with the tallest bar seen from that side, `leftMax`, and `hi` coming in from
+the right with `rightMax`. Say the bar at `lo` is lower than the bar at
+`hi`. Then `lo`'s right wall is at least as tall as the bar at `hi`, so it
+is taller than `lo`'s bar; and its left wall is no taller than that
+(below). So the lower of its walls is the left one, whatever lies between
+`lo` and `hi`: the water at `lo` is `max leftMax (height lo) - height lo`,
+settled now. Add it and move `lo` on. If the bar at `hi` is the lower, or
+the two are the same height, the same holds the other way round: settle
+`hi` and move it back. These are **two pointers**, walking in from the ends
+until they meet.
+
+Why the left wall is no taller: `lo` only ever moved on past a bar lower
+than the bar at `hi` at the time, and that bar is still at or right of `hi`.
+So every bar in `leftMax` is lower than some bar from `hi` on, and so lower
+than `lo`'s right wall. (The same goes for `rightMax`, with "no taller" for
+"lower", since a tie moves `hi`.)
+
+## 5. The solution
+
+```idyll
+trapped : List Int -> Int
+trapped heights = range 0 (N.fromInt (n - 1)) |> foldl step (0, n - 1, 0, 0, 0) |> water
+  where
+    bars : Array Int
+    bars = arrayFromList heights
+
+    n : Int
+    n = arrayLen bars
+
+    at : Int -> Int
+    at = arrayGetOr 0 bars
+
+    water : (Int, Int, Int, Int, Int) -> Int
+    water (lo, hi, leftMax, rightMax, w) = w
+
+    step : (Int, Int, Int, Int, Int) -> Int -> (Int, Int, Int, Int, Int)
+    step (lo, hi, leftMax, rightMax, w) k
+      | at lo < at hi = (lo + 1, hi, max leftMax (at lo), rightMax, w + max leftMax (at lo) - at lo)
+      | otherwise = (lo, hi - 1, leftMax, max rightMax (at hi), w + max rightMax (at hi) - at hi)
+```
+
+The bars go into an array so that either end is read in a step. The state
+is `(lo, hi, leftMax, rightMax, w)`, `w` the water settled so far, and each
+`step` settles one bar and moves one pointer in by one. The pointers start
+`n - 1` apart, so after `n - 1` steps they meet, and the fold walks a list
+of exactly that many numbers: it ends because the list does, with no `! Div`
+and no fuel. The bar they meet on is never settled, and needs not be: the
+pointer that stays put is always on the taller bar, so they meet on a
+tallest bar of the row, which holds no water. An empty row makes `n - 1`
+below 0, and `N.fromInt` of a negative number is 0: no steps.
+
+## 6. Check it
+
+```idyll eval
+trapped #[0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]
+```
+
+```idyll eval
+trapped #[4, 2, 0, 3, 2, 5]
+```
+
+```idyll eval
+listTrapped #[4, 2, 0, 3, 2, 5]
+```
+
+```idyll eval
+trapped (Std.Collections.List.map (\i -> (i * 7919) % 1000) (Std.Collections.List.range 0 20000))
+```
+
+## 7. What it costs
+
+- Every bar looking both ways: `n * n` steps, and no memory besides.
+- Running maxima: a few walks of `n` steps, and two more lists of `n`.
+- Two pointers: one walk of `n` steps, and five numbers.
+
+The two pointers read each bar once and keep only their state. (Here the
+bars are first copied into an array, a walk of its own, so that both ends
+can be read; a language whose input is already an array skips that.)
+
+## The ideas it uses
+
+- [Prefix sums](../prefix-sums.lidl): a running total, or a running maximum,
+  answers "what is there up to here?" for every position in one walk.
+- [Two pointers](../two-pointers.lidl): two positions walking in from the
+  ends, each step moving the one whose answer is already settled.

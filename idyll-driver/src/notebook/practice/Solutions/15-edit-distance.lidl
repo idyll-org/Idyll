@@ -1,0 +1,186 @@
++++
+title = "Edit Distance: a worked solution"
++++
+# Edit Distance: a worked solution
+
+[Back to the problem](../15-edit-distance.lidl) · Uses:
+[recursion](../recursion.lidl), [dynamic programming](../dynamic-programming.lidl)
+
+## 1. What is asked
+
+Turn `a` into `b` with as few changes as can be done, each change
+inserting, deleting or replacing one character, and say how many that is.
+Nothing needs changing when the two are the same; when one is empty, every
+character of the other has to be inserted or deleted.
+
+## 2. The first idea that works
+
+Look at the last characters, `x` at the end of `a` and `y` at the end of
+`b`. In the best way of turning `a` into `b`, the `y` at the end got there
+in one of three ways:
+
+- **`x` was deleted**, and the rest of `a` was turned into all of `b`: one
+  change, and the distance from `a` without `x` to `b`.
+- **`y` was inserted** at the end, after `a` was turned into the rest of
+  `b`: one change, and the distance from `a` to `b` without `y`.
+- **`x` became `y`**: for nothing if they are the same, or one replacement
+  if not; and the rest of `a` was turned into the rest of `b`.
+
+(If `y` came from some character before `x`, then `x` had to go: that is the
+first case.) So the distance is the smallest of the three, and each of them
+is a distance between shorter strings: a recursion, which stops when one
+string is empty, where the answer is the other's length.
+
+Lists are taken apart from the front, so the code reverses the strings
+first: then the last character is the head.
+
+```idyll
+use Std.Collections.List (foldl, last, length, range, reverse, size)
+use Std.Cmp (min)
+use Std.Maybe (withDefault)
+use Nat.*
+
+slowEditDistance : String -> String -> Int
+slowEditDistance a b = go (backwards a) (backwards b)
+  where
+    go : List Char -> List Char -> Int
+    go Nil ys = length ys
+    go xs Nil = length xs
+    go (x :: xs) (y :: ys) =
+      min (min (1 + go xs (y :: ys)) (1 + go (x :: xs) ys)) (cost x y + go xs ys)
+
+backwards : String -> List Char
+backwards = stringToChars >> arrayToList >> reverse
+
+cost : Char -> Char -> Int
+cost x y
+  | x == y = 0
+  | otherwise = 1
+```
+
+Each of `go`'s calls makes one of its lists shorter, so the checker can see
+that it ends. But each call that gets past the empty cases makes three
+more: for two words of 9 letters that is 2.2 million calls, and for two of
+20 letters about 400 million million.
+
+## 3. Where the time goes
+
+The calls ask the same questions over and over. Delete `x` then insert `y`,
+or insert `y` then delete `x`, or go straight to the third case: three ways
+to arrive at the distance between `a` without `x` and `b` without `y`, and
+each works it all out again, and the same happens at every level below.
+
+Yet every question is about a *beginning* of `a` and a *beginning* of `b`:
+the first `i` characters of one against the first `j` of the other. For two
+9-letter words there are only `10 * 10 = 100` such questions, and the 2.2
+million calls are those 100 asked again and again.
+
+## 4. The better idea
+
+Answer each of those questions once, in an order in which every answer it
+needs has already been found: dynamic programming. Lay them out as a table
+with a row for each beginning of `a` (from the empty one to all of it) and
+a column for each beginning of `b`. The entry at row `i`, column `j` is the
+distance between the first `i` characters of `a` and the first `j` of `b`.
+
+- The top row, against the empty beginning of `a`, is `0, 1, 2, ...`: that
+  many inserts. The first column is `0, 1, 2, ...` too: that many deletes.
+- Every other entry is the smallest of the one **above** it plus 1 (delete
+  `a`'s `i`-th character), the one to its **left** plus 1 (insert `b`'s
+  `j`-th), and the one **above and to the left** plus 0 or 1 (keep or
+  replace): the three cases of the recursion.
+- The answer is the entry at the bottom right.
+
+For `"horse"` and `"ros"`:
+
+```
+       ""  r  o  s
+   ""   0  1  2  3
+   h    1  1  2  3
+   o    2  2  1  2
+   r    3  2  2  2
+   s    4  3  3  2
+   e    5  4  4  3
+```
+
+Fill it a row at a time, left to right, and each entry's three neighbours
+are ready when it is reached. And a row needs nothing but the row above it,
+so only one row need be kept: the table is never built whole.
+
+## 5. The solution
+
+```idyll
+editDistance : String -> String -> Int
+editDistance a b =
+  a |> charsOf |> foldl (nextRow bs) (range 0 (S (size bs))) |> last |> withDefault 0
+  where
+    bs = charsOf b
+
+charsOf : String -> List Char
+charsOf = stringToChars >> arrayToList
+
+nextRow : List Char -> List Int -> Char -> List Int
+nextRow bs Nil c = Nil
+nextRow bs (corner :: above) c = reverse (go bs corner above (corner + 1) #[corner + 1])
+  where
+    go : List Char -> Int -> List Int -> Int -> List Int -> List Int
+    go (d :: ds) diag (up :: ups) left done =
+      let here = min (min (up + 1) (left + 1)) (diag + cost c d) in go ds up ups here (here :: done)
+    go _ _ _ _ done = done
+```
+
+The fold walks `a` a character at a time, carrying one row of the table: it
+starts as the top row, `range 0 (S (size bs))`, which is `0` up to the
+length of `b`. `nextRow bs row c` is the row below `row`, for `a`'s next
+character `c`:
+
+- Its first entry is one more than the first entry of the row above
+  (`corner + 1`): one more character of `a` to delete.
+- `go` walks along `b`'s characters and the row above together. At each
+  column it has the entry above and to the left (`diag`), the one above
+  (`up`) and the one just worked out to its left (`left`), and the new
+  entry is the smallest of the three cases. Then the `up` of this column is
+  the `diag` of the next.
+- The new entries are put on the front of `done` as they are found, so the
+  row comes out backwards and is reversed once at the end.
+
+After the last character of `a`, the last entry of the row is the bottom
+right of the table: the answer. If `a` is empty, the fold does nothing and
+the answer is the last entry of the top row, the length of `b`; if `b` is
+empty, every row is one entry long, and the last row's is the length of `a`.
+(A row is never empty, so `nextRow`'s first equation never runs, but every
+case has to be covered.)
+
+## 6. Check it
+
+```idyll eval
+editDistance "horse" "ros"
+```
+
+```idyll eval
+editDistance "intention" "execution"
+```
+
+```idyll eval
+slowEditDistance "kitten" "sitting" == editDistance "kitten" "sitting"
+```
+
+```idyll eval
+editDistance (Std.String.repeat "abc" 200) (Std.String.repeat "acb" 200)
+```
+
+## 7. What it costs
+
+One entry for each pair of a beginning of `a` and a beginning of `b`: about
+`n * m` steps for strings of lengths `n` and `m`, 360,000 for two strings of
+600, where the recursion's calls grow about five or six times over with each
+character added to both. Only one row is kept at a time, so the memory is
+about `m` numbers, not the whole table's `n * m`.
+
+## The ideas it uses
+
+- [Recursion](../recursion.lidl): say the answer for two strings in terms of
+  the answers for shorter ones.
+- [Dynamic programming](../dynamic-programming.lidl): when a recursion asks
+  the same questions again and again, answer each once, in an order where
+  what it needs is ready, and keep only what is still needed.

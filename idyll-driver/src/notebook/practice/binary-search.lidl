@@ -1,0 +1,79 @@
++++
+title = "Binary search"
++++
+# Binary search
+
+Binary search finds a place in something sorted by halving where it might
+be. Keep a range that surely holds the answer; look once at its middle;
+that one look says which half the answer is in, so throw the other half
+away. A million places take 20 looks.
+
+It works whenever a yes-or-no question about positions is "no, no, ...,
+no, yes, yes, ..., yes": it turns from no to yes once and stays yes. In a
+sorted array, *is this element at least `t`?* is such a question. So is
+*is `i * i` at least 50?* about the numbers `i`: binary search can search
+for an answer, not only in an array.
+
+## The search, once
+
+`firstTrue holds lo hi` is the first `i` from `lo` up to `hi` (not
+counting `hi`) for which `holds i` is true, or `hi` if there is none,
+when `holds` turns true once and stays true.
+
+```idyll
+firstTrue : (Int -> Bool) -> Int -> Int -> Int ! Div
+firstTrue holds lo hi
+  | lo >= hi = lo
+  | holds mid = firstTrue holds lo mid
+  | otherwise = firstTrue holds (mid + 1) hi
+  where
+    mid = (lo + hi) / 2
+```
+
+```idyll eval
+firstTrue (\i -> i * i >= 50) 0 100
+```
+
+```idyll eval
+firstTrue (\i -> arrayGetOr 0 #[2; 4; 8; 16; 32] i >= 9) 0 5
+```
+
+The rule that keeps it right: everything before `lo` is a no, and
+everything from `hi` on is a yes. If the middle is a yes, the first yes is
+there or before, so `hi` moves to `mid`; if it is a no, the first yes is
+after it, so `lo` moves to `mid + 1`. Both steps make the range smaller,
+and when it is empty, `lo` is the first yes. Most mistakes are here: a
+`mid` where `mid + 1` is needed (and the search never ends), or `<` where
+`<=` is meant (and it finds the last no instead).
+
+## Why `! Div`
+
+Idyll checks that a function ends, and it sees that easily when each call
+takes an argument apart (see the lesson on recursion). Here the range
+`hi - lo` shrinks, but no argument is taken apart, so the checker cannot
+see it. `! Div` in the type says that the function may loop, and lets it
+recur on numbers. The argument above is the proof that it does not, which
+is why the two steps must each make the range smaller. A caller of a
+`! Div` function is `! Div` too (or runs where looping is allowed, as the
+cells here do).
+
+## When to reach for one
+
+- Look up a value, or where it would go, in a sorted array, many times.
+- The answer is a number, and for a guess you can check "is it too big?"
+  cheaply: search the guesses (the smallest speed that is fast enough, the
+  largest size that fits).
+- A list of `n` elements searched once is not the case: reading it is `n`
+  steps anyway. Sort once, or build the array once, and search often.
+
+## Your turn
+
+Define `isqrt`: for `n` 0 or more, the largest `r` with `r * r` at most
+`n`. So `isqrt 15` is `3`, `isqrt 16` is `4` and `isqrt 0` is `0`. Trying
+`0, 1, 2, ...` works too, but takes as many steps as the answer; halving
+takes about 32 for any `n` the tests try (up to about two billion).
+
+```idyll id=exercise
+isqrt : Int -> Int ! Div
+isqrt n = ?solve
+```

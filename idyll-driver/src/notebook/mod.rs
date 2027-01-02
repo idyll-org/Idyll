@@ -35,6 +35,7 @@ pub mod doc;
 pub mod editor;
 pub mod learn;
 pub mod library;
+pub mod link;
 pub mod paint;
 pub mod places;
 pub mod prompt;
@@ -192,11 +193,12 @@ fn plain_if(opts: &Options, start: Start) -> Start {
     if opts.style.color { start } else { start.plain() }
 }
 
-/// Lesson `n` of the course, its notebook written into the course's
-/// folder the first time.
-fn lesson(opts: &Options, n: usize) -> Result<View, String> {
-    let folder = learn::folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
-    let path = learn::open_in(&folder, n).map_err(|e| format!("cannot write the lesson into {}: {e}", folder.display()))?;
+/// Lesson `n` of a course, its notebook written into the course's folder
+/// the first time.
+fn lesson(opts: &Options, which: learn::Which, n: usize) -> Result<View, String> {
+    let course = which.course();
+    let folder = course.folder().ok_or("there is no folder for notebooks: neither HOME nor a config.toml names one")?;
+    let path = course.open_in(&folder, n).map_err(|e| format!("cannot write the {} into {}: {e}", course.noun, folder.display()))?;
     open(opts, &path)
 }
 
@@ -391,12 +393,12 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         Some(Item::LineRepl) => return Ok(Left::LineRepl),
                         Some(Item::Tour) => next = Some(tour(opts, 0)),
                         Some(Item::New) => next = Some(new_notebook(opts)),
-                        Some(Item::Learn) => {
+                        Some(Item::Course(which)) => {
                             let _ = to_worker.send(start.load());
-                            *start = plain_if(opts, Start::contents(learn::done())).after_click();
+                            *start = plain_if(opts, Start::contents(which, which.course().done())).after_click();
                         }
                         Some(Item::Back) => *start = plain_if(opts, Start::new(crate::user_dirs::notebooks_dir(), library::recent())).after_click(),
-                        Some(Item::Lesson(n)) => next = Some(lesson(opts, n)),
+                        Some(Item::Lesson(which, n)) => next = Some(lesson(opts, which, n)),
                         Some(Item::Open(path)) => {
                             next = Some(if idyllic::literate::is_literate(&path) {
                                 open(opts, &path)
@@ -462,9 +464,9 @@ fn screen(opts: &Options, first: Screen, project: Option<PathBuf>) -> std::io::R
                         let _ = view.save_now();
                         next = Some(tour(opts, n));
                     }
-                    if step.contents {
+                    if let Some(which) = step.contents {
                         let _ = view.save_now();
-                        let start = plain_if(opts, Start::contents(learn::done()));
+                        let start = plain_if(opts, Start::contents(which, which.course().done()));
                         let _ = to_worker.send(start.load());
                         // (kept open, to be gone back to)
                         if let Screen::Notebook(view) = std::mem::replace(&mut screen, Screen::Start(start)) {

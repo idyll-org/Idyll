@@ -6,16 +6,16 @@
 use ratatui::layout::Rect;
 
 /// How many main options there are, each with a box.
-pub const BOXES: usize = 4;
+pub const BOXES: usize = 5;
 
 /// The least width the list is beside the boxes at.
 const BESIDE: u16 = 72;
 
 /// The least width of a box, for the longest name in it.
-const NARROWEST: u16 = 26;
+const NARROWEST: u16 = 28;
 
 /// The least width of a box with room for what it opens.
-const ROOMY: u16 = 28;
+const ROOMY: u16 = 30;
 
 /// The rows kept for a list under the boxes: its border, and three
 /// notebooks.
@@ -59,7 +59,7 @@ pub struct Places {
 type Shape = (usize, Look, u16);
 
 fn height((columns, look, gap): Shape) -> u16 {
-    let rows = (BOXES / columns) as u16;
+    let rows = BOXES.div_ceil(columns) as u16;
     rows * look.height() + (rows - 1) * gap
 }
 
@@ -116,7 +116,7 @@ mod tests {
         assert!(p.beside);
         assert_eq!((p.look, p.columns), (Look::Full, 1));
         assert_eq!(p.list.y, p.boxes[0].y);
-        assert_eq!(p.list.bottom(), p.boxes[3].bottom());
+        assert_eq!(p.list.bottom(), p.boxes[BOXES - 1].bottom());
         assert!(p.list.x > p.boxes[0].right());
         assert_eq!(p.list.right(), 100);
         // more notebooks than the boxes are tall take what room there is
@@ -126,22 +126,24 @@ mod tests {
 
     #[test]
     fn a_narrow_screen_has_the_list_under_the_boxes_two_by_two_then_one_by_one() {
-        let p = at(60, 30, 5);
+        let p = at(64, 30, 5);
         assert!(!p.beside);
         assert_eq!((p.look, p.columns), (Look::Full, 2));
-        assert_eq!(p.list.y, p.boxes[3].bottom());
+        assert_eq!(p.list.y, p.boxes[BOXES - 1].bottom());
         assert_eq!(p.list.right(), p.boxes[1].right(), "their right edges in line");
+        // (five boxes: the last alone on its row, under the first)
+        assert_eq!(p.boxes[4].x, p.boxes[0].x);
         let p = at(40, 30, 5);
         assert_eq!((p.look, p.columns), (Look::Full, 1));
     }
 
     #[test]
     fn a_short_screen_has_smaller_boxes() {
-        assert_eq!((at(100, 17, 5).look, at(100, 17, 5).columns), (Look::Full, 1));
-        assert_eq!((at(100, 12, 5).look, at(100, 12, 5).columns), (Look::Name, 1));
-        assert_eq!((at(100, 7, 5).look, at(100, 7, 5).columns), (Look::Name, 2));
-        assert_eq!((at(100, 4, 5).look, at(100, 4, 5).columns), (Look::Row, 1));
-        assert_eq!((at(60, 11, 5).look, at(60, 11, 5).columns), (Look::Name, 2));
+        assert_eq!((at(100, 21, 5).look, at(100, 21, 5).columns), (Look::Full, 1));
+        assert_eq!((at(100, 16, 5).look, at(100, 16, 5).columns), (Look::Name, 1));
+        assert_eq!((at(100, 10, 5).look, at(100, 10, 5).columns), (Look::Name, 2));
+        assert_eq!((at(100, 5, 5).look, at(100, 5, 5).columns), (Look::Row, 1));
+        assert_eq!((at(64, 14, 5).look, at(64, 14, 5).columns), (Look::Name, 2));
         assert_eq!(at(40, 10, 5).look, Look::Row);
     }
 

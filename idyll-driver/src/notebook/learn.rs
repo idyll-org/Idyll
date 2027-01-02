@@ -23,6 +23,12 @@
 //! A lesson's notebook is written into `Learn` in the notebooks folder the
 //! first time it is opened, and is the learner's from then on; the lessons
 //! done are kept in the user data folder (`learn`), an id a line.
+//!
+//! The same machinery holds a second course, **Competitive Programming**
+//! (`:practice`, `practice/`): problems that get harder, each solved when
+//! its tests all pass, with hints, and a walkthrough of a model solution
+//! (a notebook of its own, in `Solutions/`) that links to the short lessons
+//! on the ideas it uses. Which course a lesson is in is a [`Which`].
 
 use super::worker::{CheckStep, Verdict};
 use crate::user_dirs;
@@ -30,9 +36,13 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// What the course is called wherever it is shown. (Its command is `:learn`,
-/// and its notebooks' folder `Learn`.)
+/// What the course on dependent types is called wherever it is shown. (Its
+/// command is `:learn`, and its notebooks' folder `Learn`.)
 pub const NAME: &str = "Learn Dependent Types";
+
+/// What the practice set is called wherever it is shown. (Its command is
+/// `:practice`, and its notebooks' folder `Practice`.)
+pub const PRACTICE: &str = "Competitive Programming";
 
 /// Each lesson's notebook, by its file's name.
 const FILES: &[(&str, &str)] = &[
@@ -61,6 +71,31 @@ const FILES: &[(&str, &str)] = &[
 
 const COURSE: &str = include_str!("course/course.json");
 
+/// The practice set's notebooks: each problem's and each concept lesson's,
+/// and each walkthrough's, under `Solutions/`. (`tests/learn.rs` checks that
+/// every file `practice.json` names is here, and every file here is named.)
+pub const PRACTICE_FILES: &[(&str, &str)] = &include!("practice/files.rs");
+
+const PRACTICE_JSON: &str = include_str!("practice/practice.json");
+
+/// Which course: the one on dependent types, or the practice set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Which {
+    Types,
+    Practice,
+}
+
+impl Which {
+    pub const ALL: [Which; 2] = [Which::Types, Which::Practice];
+
+    pub fn course(self) -> &'static Course {
+        match self {
+            Which::Types => course(),
+            Which::Practice => practice(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Define,
@@ -80,6 +115,7 @@ pub enum Answer {
 
 #[derive(Clone, Debug)]
 pub struct Lesson {
+    pub which: Which,
     pub id: String,
     pub file: String,
     pub title: String,
@@ -97,9 +133,26 @@ pub struct Lesson {
     /// a plausible wrong one, which the check turns down
     pub wrong: String,
     pub why: String,
+    /// the walkthrough of a model solution, a notebook of its own under
+    /// `Solutions/` (empty: the solution is shown in a note)
+    pub walkthrough: String,
+    /// the ids of the course's lessons on the ideas the solution uses
+    pub concepts: Vec<String>,
 }
 
 pub struct Course {
+    pub which: Which,
+    /// what it is called wherever it is shown
+    pub name: &'static str,
+    /// its command at a prompt, `:learn` or `:practice`
+    pub command: &'static str,
+    /// what one of its lessons is called in the header (`lesson 3 of 21`)
+    pub noun: &'static str,
+    /// its notebooks' folder, in the notebooks folder
+    pub folder_name: &'static str,
+    /// where the lessons done are kept, in the user data folder
+    progress_name: &'static str,
+    files: &'static [(&'static str, &'static str)],
     pub parts: Vec<String>,
     pub lessons: Vec<Lesson>,
 }
@@ -112,111 +165,168 @@ fn string(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// The course, read once.
+/// The course on dependent types, read once.
 pub fn course() -> &'static Course {
     static COURSE_READ: OnceLock<Course> = OnceLock::new();
-    COURSE_READ.get_or_init(|| {
-        let v: Value = serde_json::from_str(COURSE).expect("course.json is JSON");
-        let lessons = v["lessons"]
-            .as_array()
-            .map(|ls| {
-                ls.iter()
-                    .map(|l| {
-                        let file = string(l, "file");
-                        let text = text_of(&file).unwrap_or("");
-                        let title = idyllic::literate::read(text)
-                            .front
-                            .and_then(|f| text[f.body].lines().find_map(|line| line.trim().strip_prefix("title").map(|r| r.trim_start().trim_start_matches('=').trim().trim_matches('"').to_string())))
-                            .unwrap_or_else(|| string(l, "id"));
-                        let answer = match l.get("answer") {
-                            Some(a) if a.get("typed").is_some() => Some(Answer::Typed(string(a, "typed"))),
-                            Some(a) => Some(Answer::Said(strings(&a["said"]), strings(&a["not"]))),
-                            None => None,
-                        };
-                        Lesson {
-                            id: string(l, "id"),
-                            file,
-                            title,
-                            part: l["part"].as_u64().unwrap_or(0) as usize,
-                            kind: match l["kind"].as_str() {
-                                Some("fix") => Kind::Fix,
-                                Some("predict") => Kind::Predict,
-                                _ => Kind::Define,
-                            },
-                            name: string(l, "name"),
-                            want: string(l, "want"),
-                            tests: l["tests"]
-                                .as_array()
-                                .map(|ts| ts.iter().filter_map(|t| Some((t.get(0)?.as_str()?.to_string(), t.get(1)?.as_str()?.to_string()))).collect())
-                                .unwrap_or_default(),
-                            answer,
-                            hints: strings(&l["hints"]),
-                            solution: string(l, "solution"),
-                            wrong: string(l, "wrong"),
-                            why: string(l, "why"),
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Course { parts: strings(&v["parts"]), lessons }
-    })
+    COURSE_READ.get_or_init(|| read(Which::Types, COURSE))
 }
 
-/// A lesson's notebook, as the course has it.
-pub fn text_of(file: &str) -> Option<&'static str> {
-    FILES.iter().find(|(f, _)| *f == file).map(|(_, t)| *t)
+/// The practice set, read once.
+pub fn practice() -> &'static Course {
+    static PRACTICE_READ: OnceLock<Course> = OnceLock::new();
+    PRACTICE_READ.get_or_init(|| read(Which::Practice, PRACTICE_JSON))
 }
 
-/// Where the lessons' notebooks are written: `Learn` in the notebooks
-/// folder.
-pub fn folder() -> Option<PathBuf> {
-    user_dirs::notebooks_dir().map(|d| d.join("Learn"))
+fn read(which: Which, json: &str) -> Course {
+    let (name, command, noun, folder_name, progress_name, files) = match which {
+        Which::Types => (NAME, "learn", "lesson", "Learn", "learn", FILES),
+        Which::Practice => (PRACTICE, "practice", "problem", "Practice", "practice", PRACTICE_FILES),
+    };
+    let v: Value = serde_json::from_str(json).expect("a course is JSON");
+    let text_of = |file: &str| files.iter().find(|(f, _)| *f == file).map(|(_, t)| *t);
+    let lessons = v["lessons"]
+        .as_array()
+        .map(|ls| {
+            ls.iter()
+                .map(|l| {
+                    let file = string(l, "file");
+                    let text = text_of(&file).unwrap_or("");
+                    let title = idyllic::literate::read(text)
+                        .front
+                        .and_then(|f| text[f.body].lines().find_map(|line| line.trim().strip_prefix("title").map(|r| r.trim_start().trim_start_matches('=').trim().trim_matches('"').to_string())))
+                        .unwrap_or_else(|| string(l, "id"));
+                    let answer = match l.get("answer") {
+                        Some(a) if a.get("typed").is_some() => Some(Answer::Typed(string(a, "typed"))),
+                        Some(a) => Some(Answer::Said(strings(&a["said"]), strings(&a["not"]))),
+                        None => None,
+                    };
+                    Lesson {
+                        which,
+                        id: string(l, "id"),
+                        file,
+                        title,
+                        part: l["part"].as_u64().unwrap_or(0) as usize,
+                        kind: match l["kind"].as_str() {
+                            Some("fix") => Kind::Fix,
+                            Some("predict") => Kind::Predict,
+                            _ => Kind::Define,
+                        },
+                        name: string(l, "name"),
+                        want: string(l, "want"),
+                        tests: l["tests"]
+                            .as_array()
+                            .map(|ts| ts.iter().filter_map(|t| Some((t.get(0)?.as_str()?.to_string(), t.get(1)?.as_str()?.to_string()))).collect())
+                            .unwrap_or_default(),
+                        answer,
+                        hints: strings(&l["hints"]),
+                        solution: string(l, "solution"),
+                        wrong: string(l, "wrong"),
+                        why: string(l, "why"),
+                        walkthrough: string(l, "walkthrough"),
+                        concepts: strings(&l["concepts"]),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Course { which, name, command, noun, folder_name, progress_name, files, parts: strings(&v["parts"]), lessons }
 }
 
-/// Lesson `n`'s notebook, written into `folder` the first time.
-pub fn open_in(folder: &Path, n: usize) -> std::io::Result<PathBuf> {
-    let lesson = course().lessons.get(n).ok_or_else(|| std::io::Error::other("the course has no such lesson"))?;
-    let path = folder.join(&lesson.file);
-    if !path.exists() {
-        std::fs::create_dir_all(folder)?;
-        std::fs::write(&path, text_of(&lesson.file).unwrap_or(""))?;
+impl Course {
+    /// A notebook of this course's, as it ships: a lesson's, by its file's
+    /// name, or a walkthrough's (`Solutions/...`).
+    pub fn text_of(&self, file: &str) -> Option<&'static str> {
+        self.files.iter().find(|(f, _)| *f == file).map(|(_, t)| *t)
     }
-    Ok(path)
+
+    /// Every notebook the course ships, by its file's name.
+    pub fn files(&self) -> &'static [(&'static str, &'static str)] {
+        self.files
+    }
+
+    /// Where its notebooks are written: its folder in the notebooks folder.
+    pub fn folder(&self) -> Option<PathBuf> {
+        user_dirs::notebooks_dir().map(|d| d.join(self.folder_name))
+    }
+
+    /// Lesson `n`'s notebook, written into `folder` the first time.
+    pub fn open_in(&self, folder: &Path, n: usize) -> std::io::Result<PathBuf> {
+        let lesson = self.lessons.get(n).ok_or_else(|| std::io::Error::other("the course has no such lesson"))?;
+        self.write_in(folder, &lesson.file)
+    }
+
+    /// Lesson `n`'s walkthrough, written into `folder` the first time.
+    pub fn walkthrough_in(&self, folder: &Path, n: usize) -> std::io::Result<PathBuf> {
+        let lesson = self.lessons.get(n).ok_or_else(|| std::io::Error::other("the course has no such lesson"))?;
+        if lesson.walkthrough.is_empty() {
+            return Err(std::io::Error::other("this lesson has no walkthrough"));
+        }
+        self.write_in(folder, &lesson.walkthrough)
+    }
+
+    /// The course's notebook `file` in `folder`, written from what ships
+    /// if it is not there yet.
+    fn write_in(&self, folder: &Path, file: &str) -> std::io::Result<PathBuf> {
+        let path = folder.join(file);
+        if !path.exists() {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&path, self.text_of(file).unwrap_or(""))?;
+        }
+        Ok(path)
+    }
+
+    /// Where the lessons done are kept, in the user data folder.
+    pub fn progress_file(&self) -> Option<PathBuf> {
+        user_dirs::data_dir().map(|d| d.join(self.progress_name))
+    }
+
+    /// The ids of the lessons done.
+    pub fn done(&self) -> Vec<String> {
+        self.progress_file().map(|f| done_in(&f)).unwrap_or_default()
+    }
+
+    /// The lesson with id `id`, and where it is in the course.
+    pub fn lesson(&self, id: &str) -> Option<(usize, &Lesson)> {
+        self.lessons.iter().enumerate().find(|(_, l)| l.id == id)
+    }
+}
+
+/// A lesson's notebook, as the course on dependent types has it.
+pub fn text_of(file: &str) -> Option<&'static str> {
+    course().text_of(file)
 }
 
 /// Which lesson the notebook at `path` is, if it is one: a lesson's file,
-/// in a folder called `Learn`.
-pub fn lesson_at(path: &Path) -> Option<usize> {
+/// in a folder named for its course (`Learn`, `Practice`).
+pub fn lesson_at(path: &Path) -> Option<(Which, usize)> {
     let name = path.file_name()?.to_str()?;
-    let in_learn = path.parent().and_then(Path::file_name).is_some_and(|d| d == "Learn");
-    if !in_learn {
-        return None;
-    }
-    course().lessons.iter().position(|l| l.file == name)
+    let folder = path.parent().and_then(Path::file_name)?;
+    Which::ALL.into_iter().find_map(|w| {
+        let c = w.course();
+        (folder == c.folder_name).then(|| c.lessons.iter().position(|l| l.file == name)).flatten().map(|n| (w, n))
+    })
 }
 
-/// Where the lessons done are kept: `learn` in the user data folder.
-pub fn progress_file() -> Option<PathBuf> {
-    user_dirs::data_dir().map(|d| d.join("learn"))
-}
-
-/// The ids of the lessons done.
-pub fn done() -> Vec<String> {
-    progress_file().map(|f| done_in(&f)).unwrap_or_default()
+/// What a course ships for the notebook at `path`, a file of its in its
+/// folder (`Practice/two-sum.lidl`, `Practice/Solutions/two-sum.lidl`): so
+/// that a link to one not opened yet opens it as it ships.
+pub fn shipped(path: &Path) -> Option<(&'static Course, &'static str)> {
+    let parts: Vec<&str> = path.components().rev().take(3).filter_map(|c| c.as_os_str().to_str()).collect();
+    Which::ALL.into_iter().map(Which::course).find_map(|c| {
+        let file = match parts.as_slice() {
+            [f, "Solutions", folder, ..] if *folder == c.folder_name => format!("Solutions/{f}"),
+            [f, folder, ..] if *folder == c.folder_name => f.to_string(),
+            _ => return None,
+        };
+        c.text_of(&file).map(|t| (c, t))
+    })
 }
 
 /// The ids of the lessons kept as done in `file`.
 pub fn done_in(file: &Path) -> Vec<String> {
     std::fs::read_to_string(file).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
-}
-
-/// Keep lesson `id` as done.
-pub fn mark_done(id: &str) -> std::io::Result<()> {
-    match progress_file() {
-        Some(file) => mark_done_in(&file, id),
-        None => Ok(()),
-    }
 }
 
 /// Keep lesson `id` as done in `file`. The file is read again first, so
@@ -246,6 +356,39 @@ pub fn checks(lesson: &Lesson) -> Vec<CheckStep> {
         steps.push(CheckStep::Says { expr: expr.clone(), want: said.clone() });
     }
     steps
+}
+
+/// What a practice problem's check says, in a line or two: every test
+/// passing, as one line, or which test failed first, by its number, and
+/// what the code gave for it.
+pub fn tests_said(lesson: &Lesson, passed: bool, said: Vec<String>) -> Vec<String> {
+    let n = lesson.tests.len();
+    if passed {
+        return vec![if n == 1 { "its test passes".to_string() } else { format!("all {n} tests pass") }];
+    }
+    said.into_iter()
+        .map(|line| {
+            let failed = lesson.tests.iter().position(|(expr, _)| line.starts_with(&format!("`{expr}` says ")));
+            match failed {
+                Some(k) => {
+                    let (expr, want) = &lesson.tests[k];
+                    let got = line[expr.len() + 8..].split(", and the lesson wants ").next().unwrap_or("");
+                    format!("test {} of {n} fails: `{}` gives {got}, and should give {}", k + 1, shorten(expr), want.trim())
+                }
+                None => line,
+            }
+        })
+        .collect()
+}
+
+/// `text` cut to a line's length, with `…` for the rest.
+fn shorten(text: &str) -> String {
+    const MOST: usize = 72;
+    if text.chars().count() <= MOST {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(MOST - 1).collect();
+    format!("{cut}…")
 }
 
 /// What checks a typed answer: that it and the type wanted are each taken
@@ -304,20 +447,52 @@ mod tests {
 
     #[test]
     fn every_lesson_has_its_notebook_and_an_exercise_cell() {
-        let c = course();
-        assert!(!c.lessons.is_empty());
-        for l in &c.lessons {
-            let text = text_of(&l.file).unwrap_or_else(|| panic!("{} has no notebook", l.id));
-            let read = idyllic::literate::read(text);
-            assert!(read.problems.is_empty(), "{}: {:?}", l.id, read.problems);
-            if l.kind != Kind::Predict {
-                assert!(read.cells.iter().any(|c| c.id.as_deref() == Some("exercise")), "{} has no exercise cell", l.id);
-            } else {
-                assert!(l.answer.is_some(), "{} has no answer", l.id);
+        for c in Which::ALL.map(Which::course) {
+            assert!(!c.lessons.is_empty());
+            for l in &c.lessons {
+                let text = c.text_of(&l.file).unwrap_or_else(|| panic!("{} has no notebook", l.id));
+                let read = idyllic::literate::read(text);
+                assert!(read.problems.is_empty(), "{}: {:?}", l.id, read.problems);
+                if l.kind != Kind::Predict {
+                    assert!(read.cells.iter().any(|c| c.id.as_deref() == Some("exercise")), "{} has no exercise cell", l.id);
+                } else {
+                    assert!(l.answer.is_some(), "{} has no answer", l.id);
+                }
+                assert!(!l.hints.is_empty() && !l.solution.is_empty() && !l.wrong.is_empty(), "{}", l.id);
+                assert!(l.part < c.parts.len(), "{}", l.id);
             }
-            assert!(!l.hints.is_empty() && !l.solution.is_empty() && !l.wrong.is_empty(), "{}", l.id);
-            assert!(l.part < c.parts.len(), "{}", l.id);
         }
+    }
+
+    #[test]
+    fn practice_is_a_course_of_its_own() {
+        let p = practice();
+        assert_eq!((p.which, p.command, p.folder_name, p.progress_name), (Which::Practice, "practice", "Practice", "practice"));
+        assert!(p.lessons.iter().all(|l| l.which == Which::Practice));
+        // a lesson's notebook is known by its folder
+        let first = &p.lessons[0];
+        assert_eq!(lesson_at(Path::new(&format!("/n/Practice/{}", first.file))), Some((Which::Practice, 0)));
+        assert_eq!(lesson_at(Path::new(&format!("/n/Learn/{}", course().lessons[0].file))), Some((Which::Types, 0)));
+        assert_eq!(lesson_at(Path::new(&format!("/n/Elsewhere/{}", first.file))), None);
+        // and what it ships, a walkthrough too, by its place in that folder
+        assert!(shipped(Path::new(&format!("/n/Practice/{}", first.walkthrough))).is_some());
+        assert!(shipped(Path::new(&format!("/n/Practice/{}", first.file))).is_some());
+        assert!(shipped(Path::new("/n/Practice/nothing.lidl")).is_none());
+        assert!(shipped(Path::new(&format!("/n/Other/{}", first.file))).is_none());
+    }
+
+    #[test]
+    fn a_practice_check_says_how_many_tests_passed_or_which_failed() {
+        let lesson = practice().lessons.iter().find(|l| l.tests.len() > 2).expect("a problem with tests");
+        let n = lesson.tests.len();
+        assert_eq!(tests_said(lesson, true, vec!["`x` is 1".into()]), vec![format!("all {n} tests pass")]);
+        let (expr, want) = &lesson.tests[1];
+        let said = tests_said(lesson, false, vec![format!("`{expr}` says 7 : Int, and the lesson wants {want}")]);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].starts_with(&format!("test 2 of {n} fails: `")), "{said:?}");
+        assert!(said[0].contains("gives 7 : Int, and should give"), "{said:?}");
+        // anything else is said as it was
+        assert_eq!(tests_said(lesson, false, vec!["a goal is still to fill".into()]), vec!["a goal is still to fill".to_string()]);
     }
 
     #[test]
@@ -375,5 +550,22 @@ mod tests {
         assert!(matches!(steps.first(), Some(CheckStep::Complete { code, .. }) if code.contains("check0 : (Vec (S Z)) -> (Vec (S Z))")));
         // and then as `:answer` checks it
         assert_eq!(steps.len(), 1 + typed_checks("Vec (S Z)", "Vec (S Z) Bool").len());
+    }
+
+    #[test]
+    fn a_walkthrough_is_written_the_first_time_and_kept_after() {
+        let dir = std::env::temp_dir().join(format!("idyll-walkthrough-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = practice();
+        let path = p.walkthrough_in(&dir, 0).expect("written");
+        assert_eq!(path, dir.join(&p.lessons[0].walkthrough));
+        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), p.text_of(&p.lessons[0].walkthrough));
+        std::fs::write(&path, "mine").expect("written");
+        p.walkthrough_in(&dir, 0).expect("there");
+        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("mine"));
+        // a concept lesson has none
+        let concept = p.lessons.iter().position(|l| l.walkthrough.is_empty()).expect("a concept lesson");
+        assert!(p.walkthrough_in(&dir, concept).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

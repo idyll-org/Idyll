@@ -1,0 +1,103 @@
++++
+title = "Two Sum: a worked solution"
++++
+# Two Sum: a worked solution
+
+[Back to the problem](../04-two-sum.lidl) · Uses: [hash maps](../hash-maps.lidl),
+[recursion](../recursion.lidl)
+
+## 1. What is asked
+
+For each position `j`, is there an earlier position `i` whose number is
+exactly `target - xs[j]`? The first `j` for which there is one is the answer,
+with the first such `i`.
+
+## 2. The first idea that works
+
+Try every pair: for each `j`, look back through every `i` before it. It is
+right, and a good thing to write first, because it gives something to check
+a faster answer against.
+
+```idyll
+use Std.Collections.List (range, find, reverse)
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Tuple (fst, snd)
+
+slowTwoSum : List Int -> Int -> Maybe (Int, Int)
+slowTwoSum xs target = go 0 Nil xs
+  where
+    go : Int -> List (Int, Int) -> List Int -> Maybe (Int, Int)
+    go j before Nil = Nothing
+    go j before (x :: rest) =
+      case find (\p -> snd p + x == target) (reverse before) of
+        Just p -> Just (fst p, j)
+        Nothing -> go (j + 1) ((j, x) :: before) rest
+```
+
+For `n` numbers that is up to `n * (n - 1) / 2` additions: 200 million for
+the test of 20,000 numbers.
+
+## 3. Where the time goes
+
+Each `j` looks again at every number before it, to ask one question: *have I
+seen `target - x` yet, and where?* The answer to that changes by one number
+a step. Keep the numbers seen so far where the question is cheap to ask.
+
+## 4. The better idea
+
+A hash map from each number seen to the first position it was seen at.
+Walk the list once. At `x`, look up `target - x`: if it is there, that is
+the answer; if not, remember `x` (unless it is there already: the first
+position is the one wanted) and go on.
+
+## 5. The solution
+
+```idyll
+twoSum : List Int -> Int -> Maybe (Int, Int)
+twoSum xs target = go H.empty 0 xs
+  where
+    go : HashMap Int Int -> Int -> List Int -> Maybe (Int, Int)
+    go seen j Nil = Nothing
+    go seen j (x :: rest) =
+      case H.lookup (target - x) seen of
+        Just i -> Just (i, j)
+        Nothing -> go (remember x j seen) (j + 1) rest
+
+    remember : Int -> Int -> HashMap Int Int -> HashMap Int Int
+    remember x j seen
+      | H.member x seen = seen
+      | otherwise = H.insert x j seen
+```
+
+`go` takes the list apart one number at a time, which is what lets the
+checker see that it ends (see the lesson on recursion). It stops at the
+first `j` that has a partner, so the smallest `j` is found; and the map
+keeps each number's first position, so it is the smallest `i` too.
+
+## 6. Check it
+
+```idyll eval
+twoSum #[2, 7, 11, 15] 9
+```
+
+```idyll eval
+twoSum #[3, 2, 4] 6
+```
+
+```idyll eval
+twoSum (range 0 20000) 39997
+```
+
+## 7. What it costs
+
+One pass, and a lookup and an insert a number: about `n` steps, each a
+hash map operation, against `n * n / 2` for the first idea. The map holds
+up to `n` numbers, so the time is bought with memory.
+
+## The ideas it uses
+
+- [Hash maps](../hash-maps.lidl): remember what you have seen, and ask about
+  it in one step.
+- [Recursion](../recursion.lidl): walk a list by taking it apart, so the
+  walk is sure to end.
