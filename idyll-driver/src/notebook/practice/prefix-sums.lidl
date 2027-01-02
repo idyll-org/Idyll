@@ -1,0 +1,81 @@
++++
+title = "Prefix sums"
++++
+# Prefix sums
+
+The prefix sums of a list are its running totals, with a `0` in front: the
+sum of the first 0 numbers, of the first 1, of the first 2, and so on. For
+`#[3, 1, 4, 1, 5]` they are `0, 3, 4, 8, 9, 14`. They take one pass to
+make, and then they answer a question that would otherwise mean a walk:
+what do the numbers from here to there add up to?
+
+The sum of the numbers from position `i` up to, but not including,
+position `j` is the sum of the first `j` numbers less the sum of the first
+`i`: `p[j] - p[i]`. One subtraction, however long the stretch.
+
+## Making them
+
+Walk the list once, carrying the total so far, and put the totals in an
+array, so that a look at position `k` is one step.
+
+```idyll
+use Std.Collections.List (map, range)
+
+prefixSums : List Int -> Array Int
+prefixSums xs = arrayFromList (0 :: totals 0 xs)
+  where
+    totals : Int -> List Int -> List Int
+    totals before Nil = Nil
+    totals before (x :: rest) = (before + x) :: totals (before + x) rest
+
+stretchSum : Array Int -> Int -> Int -> Int
+stretchSum p i j = arrayGetOr 0 p j - arrayGetOr 0 p i
+
+squares : Array Int
+squares = prefixSums (map (\k -> k * k) (range 1 100))
+```
+
+```idyll eval
+prefixSums #[3, 1, 4, 1, 5]
+```
+
+The numbers at positions 1 to 3 of `#[3, 1, 4, 1, 5]` are `1 + 4 + 1`:
+
+```idyll eval
+stretchSum (prefixSums #[3, 1, 4, 1, 5]) 1 4
+```
+
+The prefix sums of the squares `1, 4, 9, ..., 10000` answer any stretch of
+them at once: here `11 * 11 + ... + 20 * 20`.
+
+```idyll eval
+stretchSum squares 10 20
+```
+
+The array has one more number than the list, and the empty stretch, `i` to
+`i`, is `0`, as it should be. That `0` in front is what makes a stretch
+that starts at position 0 need no case of its own.
+
+## When to reach for them
+
+- You are asked for the sums of many stretches of one list: make the prefix
+  sums once, and answer each in one step.
+- You look for a stretch with a given sum: a stretch from `i` to `j` sums
+  to `k` when `p[j] - p[i] = k`, so keep the prefix sums seen so far in a
+  hash map and ask for `p[j] - k` (see the lesson on hash maps).
+- You compare what is before a position with what is after it: the sum
+  before `i` is `p[i]`, and the sum after is the total less that and the
+  number at `i`.
+
+## Your turn
+
+Define `balanceIndex`: the first position of a list where the sum of the
+numbers before it equals the sum of the numbers after it (the number at the
+position itself counts on neither side), or `Nothing` when there is none.
+So `balanceIndex #[1, 7, 3, 6, 5, 6]` is `Just 3`: `1 + 7 + 3` and `5 + 6`
+are both `11`. An empty side sums to `0`.
+
+```idyll id=exercise
+balanceIndex : List Int -> Maybe Int
+balanceIndex xs = ?solve
+```

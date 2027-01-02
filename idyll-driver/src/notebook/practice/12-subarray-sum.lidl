@@ -1,0 +1,33 @@
++++
+title = "Subarray Sum Equals K"
++++
+# Subarray Sum Equals K
+
+*Medium.* Given a list of numbers and a target `k`, count the runs of them
+that add up to `k`.
+
+`countSums xs k` is the number of non-empty runs of neighbouring numbers of
+`xs` whose sum is exactly `k`. A run is fixed by where it starts and where
+it ends, so two runs at different places count twice even when they hold
+the same numbers. The numbers may be negative or 0. The empty list has no
+runs, and gives 0.
+
+## Examples
+
+- `countSums #[1, 1, 1] 2` is `2`: the first two `1`s, and the last two.
+- `countSums #[1, 2, 3] 3` is `2`: `1, 2` and `3`.
+- `countSums #[1, -1, 0] 0` is `3`: `1, -1`, `0`, and `1, -1, 0`.
+- `countSums #[] 0` is `0`.
+
+The tests also try lists of 5,000 and 20,000 numbers.
+
+## Your turn
+
+Fill in `?solve` in the cell below: move into it and press `i`. The box at
+the bottom turns green once every test passes. `Space L h` gives a hint,
+and `Space L s` opens a worked solution, with the lessons it uses.
+
+```idyll id=exercise
+countSums : List Int -> Int -> Int
+countSums xs k = ?solve
+```

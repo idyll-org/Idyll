@@ -684,7 +684,7 @@ impl Uses {
             Is::Perform { effect, .. } => {
                 self.effects.insert(*effect);
             }
-            Is::Call(name, _) if name.ends_with("Ref") => self.mutates = true,
+            Is::Call(name, _) if name.starts_with("Std.Ref.") => self.mutates = true,
             Is::Handle { effect, inside: row, body, result, clauses } => {
                 let mut inside = Uses::default();
                 inside.term(body);

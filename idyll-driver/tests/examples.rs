@@ -207,7 +207,7 @@ fn miniml_types_and_runs_its_programs() {
 #[test]
 fn the_examples_own_tests_pass() {
     // their `@test` definitions, as `idyll test` runs them
-    for (name, count) in [("Tour", 4), ("RockPaperScissors", 4), ("MiniML", 23), ("Buffers", 5)] {
+    for (name, count) in [("Tour", 4), ("RockPaperScissors", 4), ("MiniML", 24), ("Buffers", 5)] {
         let dir = example(name, "test");
         let printed = common::on_big_stack(|| {
             let out = pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &Default::default());

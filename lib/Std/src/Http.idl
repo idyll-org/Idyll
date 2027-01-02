@@ -7,13 +7,13 @@
 --
 --   main : () -> () ! Eff
 --   main u = case Http.serve "127.0.0.1" 8080 hello of
---     Err why -> putStrLn ("cannot serve: " ++ why)
+--     Err why -> writeLine ("cannot serve: " ++ why)
 --     Ok v -> ()
 --
 --   -- and from anywhere else:
 --   case Http.get "https://example.com/" of
---     Ok r -> putStrLn (showInt r.status ++ ": " ++ Http.bodyText r)
---     Err why -> putStrLn why
+--     Ok r -> writeLine (showInt r.status ++ ": " ++ Http.bodyText r)
+--     Err why -> writeLine why
 --
 -- `serve` answers each connection on a green thread of its own, so a
 -- handler is a function a thread may run -- `Request -> Response ! Eff` --
@@ -81,7 +81,8 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
 use Std.Maybe as M
-use Std.Bytes (stringToBytes, bytesToString, bytesEmpty, bytesLength, bytesSlice, bytesConcat)
+use Std.Bytes (stringToBytes, bytesToString)
+use Std.Bytes as Bytes
 use Std.Tuple (fst, snd)
 use Std.Num.Int (max, min)
 use Std.Bool (not)
@@ -296,7 +297,7 @@ defaultClientLimits =
 
 -- --- bytes -------------------------------------------------------------------
 
--- `parts`, one after another. Joined a half at a time by `bytesConcat`,
+-- `parts`, one after another. Joined a half at a time by `Bytes.append`,
 -- each byte is copied once for each halving, where joining them one by one
 -- would copy all that came before again for each.
 joinBytes : Vector (Array UInt8) -> Array UInt8
@@ -305,10 +306,10 @@ joinBytes parts = joinRange parts 0 (V.len parts)
 @terminating
 joinRange : Vector (Array UInt8) -> Int -> Int -> Array UInt8
 joinRange parts lo hi
-  | hi - lo <= 0 = bytesEmpty
-  | hi - lo == 1 = V.getOr bytesEmpty parts lo
+  | hi - lo <= 0 = Bytes.empty
+  | hi - lo == 1 = V.getOr Bytes.empty parts lo
   | otherwise =
-    let mid = lo + (hi - lo) / 2 in bytesConcat (joinRange parts lo mid) (joinRange parts mid hi)
+    let mid = lo + (hi - lo) / 2 in Bytes.append (joinRange parts lo mid) (joinRange parts mid hi)
 
 -- The byte at `i` of `b`, as an `Int`.
 byteOf : Array UInt8 -> Int -> Int
@@ -451,7 +452,7 @@ refused status why = Err (Failure.Refused status why)
 @terminating
 blankAt : Array UInt8 -> Int -> Maybe Int
 blankAt b i
-  | i + 3 >= bytesLength b = Nothing
+  | i + 3 >= Bytes.length b = Nothing
   | byteOf b i == 13 and byteOf b (i + 1) == 10 and byteOf b (i + 2) == 13 and byteOf b (i + 3) == 10 =
     Just i
   | otherwise = blankAt b (i + 1)
@@ -460,7 +461,7 @@ blankAt b i
 @terminating
 lineEndAt : Array UInt8 -> Int -> Maybe Int
 lineEndAt b i
-  | i + 1 >= bytesLength b = Nothing
+  | i + 1 >= Bytes.length b = Nothing
   | byteOf b i == 13 and byteOf b (i + 1) == 10 = Just i
   | otherwise = lineEndAt b (i + 1)
 
@@ -475,8 +476,8 @@ readHead
   -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 readHead s most alive have
-  | bytesLength have == 0 = headFrom s most alive V.empty 0 bytesEmpty
-  | otherwise = headWith s most alive V.empty 0 bytesEmpty have
+  | Bytes.length have == 0 = headFrom s most alive V.empty 0 Bytes.empty
+  | otherwise = headWith s most alive V.empty 0 Bytes.empty have
 
 -- `parts` are the `total` bytes so far, `tail` the last three of them.
 @terminating
@@ -494,7 +495,7 @@ headFrom s most alive parts total tail
     case Net.read s 16384 of
       Err why -> if total == 0 then Err (Failure.Ended why) else Err (readFailed why)
       Ok more
-        | bytesLength more > 0 -> headWith s most alive parts total tail more
+        | Bytes.length more > 0 -> headWith s most alive parts total tail more
         | total == 0 -> Err (Failure.Ended "closed")
         | otherwise -> refused 400 "the connection closed mid-head"
 
@@ -511,17 +512,17 @@ headWith
   -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
 headWith s most alive parts total tail more =
-  let window = bytesConcat tail more
+  let window = Bytes.append tail more
       all = V.pushBack parts more
   in case blankAt window 0 of
     Just k ->
-      let i = total - bytesLength tail + k
+      let i = total - Bytes.length tail + k
       in if i > most
         then refused 431 "the head is too large"
-        else let b = joinBytes all in Ok (bytesSlice b 0 i, bytesSlice b (i + 4) (bytesLength b))
+        else let b = joinBytes all in Ok (Bytes.slice b 0 i, Bytes.slice b (i + 4) (Bytes.length b))
     Nothing ->
-      let now = total + bytesLength more
-          last = bytesSlice window (max 0 (bytesLength window - 3)) (bytesLength window)
+      let now = total + Bytes.length more
+          last = Bytes.slice window (max 0 (Bytes.length window - 3)) (Bytes.length window)
       in if now > most
         then refused 431 "the head is too large"
         else headFrom s most alive all now last
@@ -540,12 +541,12 @@ takeAt
   -> Int
   -> Result Failure (Array UInt8, Array UInt8, Int) ! {Net | e}
 takeAt s buf at n
-  | bytesLength buf - at >= n = Ok (bytesSlice buf at (at + n), buf, at + n)
+  | Bytes.length buf - at >= n = Ok (Bytes.slice buf at (at + n), buf, at + n)
   | otherwise =
-    let first = bytesSlice buf at (bytesLength buf)
-    in case gather s (V.fromList (first :: Nil)) (bytesLength first) n of
+    let first = Bytes.slice buf at (Bytes.length buf)
+    in case gather s (V.fromList (first :: Nil)) (Bytes.length first) n of
       Err f -> Err f
-      Ok b -> Ok (bytesSlice b 0 n, b, n)
+      Ok b -> Ok (Bytes.slice b 0 n, b, n)
 
 -- Pieces read until there are at least `n` bytes, joined.
 @terminating
@@ -556,9 +557,9 @@ gather s parts got n
     case Net.read s (readSize (n - got)) of
       Err why -> Err (readFailed why)
       Ok more ->
-        if bytesLength more == 0
+        if Bytes.length more == 0
           then refused 400 "the connection closed mid-body"
-          else gather s (V.pushBack parts more) (got + bytesLength more) n
+          else gather s (V.pushBack parts more) (got + Bytes.length more) n
 
 -- Everything to the end of the stream, if that is no more than `most`
 -- bytes: `got` of them so far.
@@ -570,9 +571,9 @@ readToEnd s most parts got
     case Net.read s 65536 of
       Err why -> Err (readFailed why)
       Ok more ->
-        if bytesLength more == 0
+        if Bytes.length more == 0
           then Ok (joinBytes parts)
-          else readToEnd s most (V.pushBack parts more) (got + bytesLength more)
+          else readToEnd s most (V.pushBack parts more) (got + Bytes.length more)
 
 -- A line of at most `most` bytes from `buf` at `at`, without its `\r\n`,
 -- and where the reader is then. `from` is where to look for its end: what
@@ -590,17 +591,17 @@ lineFrom s buf at from most =
     Just i ->
       if i - at > most
         then refused 400 "a line of the body is too long"
-        else Ok (bytesToString (bytesSlice buf at i), buf, i + 2)
+        else Ok (bytesToString (Bytes.slice buf at i), buf, i + 2)
     Nothing ->
-      if bytesLength buf - at > most
+      if Bytes.length buf - at > most
         then refused 400 "a line of the body is too long"
         else case Net.read s 16384 of
           Err why -> Err (readFailed why)
           Ok more ->
-            if bytesLength more == 0
+            if Bytes.length more == 0
               then refused 400 "the connection closed mid-body"
-              else let pending = bytesSlice buf at (bytesLength buf)
-                   in lineFrom s (bytesConcat pending more) 0 (max 0 (bytesLength pending - 1)) most
+              else let pending = Bytes.slice buf at (Bytes.length buf)
+                   in lineFrom s (Bytes.append pending more) 0 (max 0 (Bytes.length pending - 1)) most
 
 -- A body sent `Transfer-Encoding: chunked` from `buf` at `at`, joined, and
 -- what came after it. `parts` are the chunks so far; `total` is their bytes
@@ -637,14 +638,14 @@ chunkOf s lim buf1 at1 parts sofar size
   | size == 0 =
     case trailer s lim.maxHead buf1 at1 0 of
       Err f -> Err f
-      Ok (buf2, at2) -> Ok (joinBytes parts, bytesSlice buf2 at2 (bytesLength buf2))
+      Ok (buf2, at2) -> Ok (joinBytes parts, Bytes.slice buf2 at2 (Bytes.length buf2))
   | otherwise =
     case takeAt s buf1 at1 (size + 2) of
       Err f -> Err f
       Ok (chunk, buf2, at2) ->
         if byteOf chunk size != 13 or byteOf chunk (size + 1) != 10
           then refused 400 "a chunk is not ended by a line break"
-          else chunks s lim buf2 at2 (V.pushBack parts (bytesSlice chunk 0 size)) (sofar + size)
+          else chunks s lim buf2 at2 (V.pushBack parts (Bytes.slice chunk 0 size)) (sofar + size)
 
 -- A chunk's size line, `1*HEXDIG [ ext ]`: the size, of at most fifteen
 -- digits so that it cannot overflow. An extension may follow the digits
@@ -834,18 +835,18 @@ readBody
   -> Framing
   -> Array UInt8
   -> Result Failure (Array UInt8, Array UInt8) ! {Net | e}
-readBody s lim Framing.NoBody rest = Ok (bytesEmpty, rest)
+readBody s lim Framing.NoBody rest = Ok (Bytes.empty, rest)
 readBody s lim (Framing.Length n) rest
   | n > lim.maxBody = refused 413 "the body is too large"
   | otherwise =
     case takeAt s rest 0 n of
       Err f -> Err f
-      Ok (body, buf, at) -> Ok (body, bytesSlice buf at (bytesLength buf))
+      Ok (body, buf, at) -> Ok (body, Bytes.slice buf at (Bytes.length buf))
 readBody s lim Framing.Chunks rest = chunks s lim rest 0 V.empty 0
 readBody s lim Framing.ToEnd rest =
-  case readToEnd s lim.maxBody (V.fromList (rest :: Nil)) (bytesLength rest) of
+  case readToEnd s lim.maxBody (V.fromList (rest :: Nil)) (Bytes.length rest) of
     Err f -> Err f
-    Ok b -> Ok (b, bytesEmpty)
+    Ok b -> Ok (b, Bytes.empty)
 
 -- Is `headers`' `Host` as a request of `version` must have it: one, and a
 -- name or an address, for HTTP/1.1; at most one for HTTP/1.0.
@@ -937,7 +938,7 @@ readRequest s have =
 @pub
 readResponse : Stream -> Result String Response ! {Net | e}
 readResponse s =
-  case responseFrom defaultClientLimits "GET" s bytesEmpty 0 of
+  case responseFrom defaultClientLimits "GET" s Bytes.empty 0 of
     Err f -> Err (failureText f)
     Ok r -> Ok r
 
@@ -1038,13 +1039,14 @@ keepsAfter keep r = keep and (r |> Response.headers |> connectionOptions |> has 
 lengthFor : String -> Response -> Vector (String, String)
 lengthFor method r
   | r.status < 200 or r.status == 204 or r.status == 304 = V.empty
-  | method == "HEAD" and bytesLength (Response.body r) == 0 =
+  | method == "HEAD" and Bytes.length (Response.body r) == 0 =
     let given = allOf "Content-Length" (Response.headers r)
         n = V.getOr "" given 0
     in if V.len given == 1 and M.isJust (lengthOf n)
       then V.fromList (("Content-Length", n) :: Nil)
       else V.fromList (("Content-Length", "0") :: Nil)
-  | otherwise = V.fromList (("Content-Length", r |> Response.body |> bytesLength |> showInt) :: Nil)
+  | otherwise =
+    V.fromList (("Content-Length", r |> Response.body |> Bytes.length |> showInt) :: Nil)
 
 -- `r` to `s`, as an answer to a `GET`: see `writeResponseTo`.
 @pub
@@ -1070,7 +1072,7 @@ writeResponseTo s method r keep =
       in case Net.writeText s head of
         Err why -> Err why
         Ok v ->
-          if bodiless method r.status or bytesLength (Response.body r) == 0
+          if bodiless method r.status or Bytes.length (Response.body r) == 0
             then Ok ()
             else Net.write s (Response.body r)
 
@@ -1081,7 +1083,7 @@ writeResponseTo s method r keep =
 serveStream : Limits -> Stream -> (Request -> Response ! Eff) -> () ! Eff
 serveStream lim s handler =
   let t = if lim.timeout > 0 then Net.setTimeout s lim.timeout else Ok ()
-  in connection lim s handler bytesEmpty
+  in connection lim s handler Bytes.empty
 
 -- The requests of one connection, each answered, until it is closed.
 @terminating
@@ -1148,7 +1150,7 @@ lingerFor s left
     case Net.read s 65536 of
       Err why -> ()
       Ok more ->
-        if bytesLength more == 0 then () else lingerFor s (left - max 16384 (bytesLength more))
+        if Bytes.length more == 0 then () else lingerFor s (left - max 16384 (Bytes.length more))
 
 -- Has `l` been closed? Then an `accept` that failed will not succeed
 -- again, where one that failed for want of a file handle, say, may.
@@ -1169,9 +1171,9 @@ onItsOwn body =
   handle body () with
     return x -> x
     abort m k ->
-      let a = putErr "a connection was given up: "
-          b = putErr m
-      in putErr "\n"
+      let a = writeError "a connection was given up: "
+          b = writeError m
+      in writeError "\n"
 
 -- Each connection `l` takes, answered on a thread of its own, until `l` is
 -- closed.
@@ -1193,7 +1195,7 @@ serveOnWith lim l handler = acceptEach lim l (\(s : Stream) -> serveStream lim s
 -- 10 ms the first time and twice as long each time after, up to a second,
 -- rather than at once and over and over.
 acceptEach : Limits -> Listener -> (Stream -> () ! Eff) -> () ! Eff
-acceptEach lim l serve = acceptFrom lim l serve (Stm.newTVarIO 0) 0
+acceptEach lim l serve = acceptFrom lim l serve (Stm.newNow 0) 0
 
 -- The same, with `live` the connections being served, and `pause` how long
 -- the last pause was, after an `accept` that failed, or 0.
@@ -1202,7 +1204,7 @@ acceptFrom : Limits -> Listener -> (Stream -> () ! Eff) -> TVar Int -> Int -> ()
 acceptFrom lim l serve live pause =
   let room =
         if lim.maxConnections > 0
-          then Stm.atomically (\(u : ()) -> Stm.check (Stm.readTVar live < lim.maxConnections))
+          then Stm.atomically (\(u : ()) -> Stm.check (Stm.read live < lim.maxConnections))
           else ()
   in case Net.accept l of
     Err why ->
@@ -1213,7 +1215,7 @@ acceptFrom lim l serve live pause =
                  w = sleep next
              in acceptFrom lim l serve live next
     Ok (s, peer) ->
-      let more = Stm.atomically (\(u : ()) -> Stm.modifyTVar live (\(n : Int) -> n + 1))
+      let more = Stm.atomically (\(u : ()) -> Stm.modify live (\(n : Int) -> n + 1))
           t = Thread.spawn (\(u : ()) -> servedOf serve s live)
       in acceptFrom lim l serve live 0
 
@@ -1221,7 +1223,7 @@ acceptFrom lim l serve live pause =
 servedOf : (Stream -> () ! Eff) -> Stream -> TVar Int -> () ! Eff
 servedOf serve s live =
   let v = onItsOwn (\(w : ()) -> serve s)
-  in Stm.atomically (\(x : ()) -> Stm.modifyTVar live (\(n : Int) -> n - 1))
+  in Stm.atomically (\(x : ()) -> Stm.modify live (\(n : Int) -> n - 1))
 
 -- The next connection `l` takes, answered here, on this thread: what a
 -- test or a server of one client at a time wants.
@@ -1476,8 +1478,8 @@ requestHead method u headers body
         (if theirs "Host" then Nil else ("Host", host) :: Nil)
           :: (if theirs "User-Agent" then Nil else ("User-Agent", "idyll") :: Nil)
           :: (("Connection", "close") :: Nil)
-          :: (if bytesLength body > 0 or method == "POST" or method == "PUT" or method == "PATCH"
-            then ("Content-Length", showInt (bytesLength body)) :: Nil
+          :: (if Bytes.length body > 0 or method == "POST" or method == "PUT" or method == "PATCH"
+            then ("Content-Length", showInt (Bytes.length body)) :: Nil
             else Nil)
           :: Nil))
     all = V.append own headers
@@ -1505,10 +1507,10 @@ exchange lim method s head body =
   case Net.writeText s head of
     Err why -> Err why
     Ok w ->
-      case (if bytesLength body == 0 then Ok () else Net.write s body) of
+      case (if Bytes.length body == 0 then Ok () else Net.write s body) of
         Err why -> Err why
         Ok x ->
-          case responseFrom lim method s bytesEmpty 0 of
+          case responseFrom lim method s Bytes.empty 0 of
             Err f -> Err (failureText f)
             Ok r -> Ok r
 
@@ -1519,7 +1521,7 @@ secured u plain
 
 @pub
 get : String -> Result String Response ! {Net | e}
-get url = request "GET" url V.empty bytesEmpty
+get url = request "GET" url V.empty Bytes.empty
 
 -- `body` to `url`, said to be `contentType`.
 @pub

@@ -540,14 +540,13 @@ sliced mach st =
 -- has. The thread that reads adds to one shared list.
 taken : TVar (Vector Arrived) -> Vector Arrived ! {Thread, Div}
 taken queue =
-  Stm.atomically (\(u : ()) ->
-    let { got = Stm.readTVar queue; w = Stm.writeTVar queue V.empty } in got)
+  Stm.atomically (\(u : ()) -> let { got = Stm.read queue; w = Stm.write queue V.empty } in got)
 
 waited : TVar (Vector Arrived) -> Vector Arrived ! {Thread, Div}
 waited queue =
   Stm.atomically (\(u : ()) ->
-    let { got = Stm.readTVar queue; c = got |> V.isEmpty |> not |> Stm.check; w =
-            Stm.writeTVar queue V.empty }
+    let { got = Stm.read queue; c = got |> V.isEmpty |> not |> Stm.check; w =
+            Stm.write queue V.empty }
     in got)
 
 -- What has arrived, answered in order: the state after, and whether the
@@ -608,11 +607,11 @@ reading queue =
   case readMessage () of
     Nothing ->
       Stm.atomically (\(u : ()) ->
-        Stm.modifyTVar queue (\(q : Vector Arrived) -> V.pushBack q Arrived.NoMore))
+        Stm.modify queue (\(q : Vector Arrived) -> V.pushBack q Arrived.NoMore))
     Just msg ->
       let u =
             Stm.atomically (\(v : ()) ->
-              Stm.modifyTVar queue (\(q : Vector Arrived) -> V.pushBack q (Arrived.Got msg)))
+              Stm.modify queue (\(q : Vector Arrived) -> V.pushBack q (Arrived.Got msg)))
           w = Thread.yieldNow ()
       in if M.andThen J.asString (J.get "command" msg) == Just "disconnect"
         then ()
@@ -623,7 +622,7 @@ reading queue =
 @pub
 serve : {m : Type} -> {e : Effect} -> Machine m e -> () ! {Console, Stdin, Thread, Div | e}
 serve mach =
-  let queue = Stm.newTVarIO V.empty
+  let queue = Stm.newNow V.empty
       reader = Thread.spawn (\(u : ()) -> reading queue)
   in writtenOut (\(v : ()) -> attending mach queue (fresh ()))
 

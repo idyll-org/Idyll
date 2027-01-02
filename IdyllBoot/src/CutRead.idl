@@ -20,6 +20,7 @@ use Value as V
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- A token: a name, a symbol, a literal or punctuation. A float is kept as
 -- its text, which nothing that checks looks at.
@@ -309,11 +310,11 @@ readProgram text =
   case tokens text of
     Nothing -> Nothing
     Just toks ->
-      let r = Rd { rdToks = newRef toks, rdBad = newRef False, rdSources = newRef M.empty }
+      let r = Rd { rdToks = Ref.new toks, rdBad = Ref.new False, rdSources = Ref.new M.empty }
           p = program r
-      in if getRef r.rdBad
+      in if Ref.get r.rdBad
         then Nothing
-        else if anyUndeclared (M.values (getRef r.rdSources)) then Nothing else Just p
+        else if anyUndeclared (M.values (Ref.get r.rdSources)) then Nothing else Just p
 
 anyUndeclared : List (Maybe String) -> Bool
 anyUndeclared Nil = False
@@ -322,16 +323,16 @@ anyUndeclared (Just p :: rest) = anyUndeclared rest
 
 peek : Rd -> CTok ! Checks
 peek r
-  | getRef r.rdBad = End
+  | Ref.get r.rdBad = End
   | otherwise =
-    case getRef r.rdToks of
+    case Ref.get r.rdToks of
       t :: rest -> t
       Nil -> End
 
 -- The token after the next.
 peek2 : Rd -> CTok ! Checks
 peek2 r =
-  case getRef r.rdToks of
+  case Ref.get r.rdToks of
     t :: u :: rest -> u
     _ -> End
 
@@ -340,17 +341,17 @@ next : Rd -> CTok ! Checks
 next r =
   let t = peek r
       _ =
-        (case getRef r.rdToks of
+        (case Ref.get r.rdToks of
           End :: rest -> ()
-          t1 :: rest -> setRef r.rdToks rest
+          t1 :: rest -> Ref.set r.rdToks rest
           Nil -> ())
   in t
 
 bad : Rd -> () ! Checks
-bad r = setRef r.rdBad True
+bad r = Ref.set r.rdBad True
 
 isBad : Rd -> Bool ! Checks
-isBad r = getRef r.rdBad
+isBad r = Ref.get r.rdBad
 
 isP : Rd -> String -> Bool ! Checks
 isP r p =
@@ -520,9 +521,9 @@ position r =
   in if isBad r
     then ()
     else let key = symbolText s
-         in if M.member key (getRef r.rdSources)
+         in if M.member key (Ref.get r.rdSources)
            then ()
-           else setRef r.rdSources (M.insert key Nothing (getRef r.rdSources))
+           else Ref.set r.rdSources (M.insert key Nothing (Ref.get r.rdSources))
 
 offset : Rd -> () ! Checks
 offset r =
@@ -634,13 +635,13 @@ declarations r p =
                                in (case next r of
                                  Str path ->
                                    let key = symbolText s
-                                   in (case M.lookup key (getRef r.rdSources) of
+                                   in (case M.lookup key (Ref.get r.rdSources) of
                                      Just (Just other)
                                        | other == path -> declarations r p
                                        | otherwise -> let _ = bad r in p
                                      _ ->
                                        let _ =
-                                             setRef r.rdSources (M.insert key (Just path) (getRef r.rdSources))
+                                             Ref.set r.rdSources (M.insert key (Just path) (Ref.get r.rdSources))
                                        in declarations r p)
                                  _ -> let _ = bad r in p)
                           else let _ = bad r in p

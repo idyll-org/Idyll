@@ -47,7 +47,7 @@ fn a_build_writes_and_deletes_nothing_through_a_linked_incremental_folder() {
     write(&repo.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDep = { path = \"Dep\" }\n");
     write(&repo.join("Dep/Idyll.toml"), "[package]\nname = \"Dep\"\nversion = \"0.1.0\"\n");
     write(&repo.join("Dep/src/Main.idl"), "@pub payload : String\npayload = \"\\nvictim\\n\"\n");
-    write(&repo.join("src/Main.idl"), "use Dep (payload)\n\nmain : () -> () ! Eff\nmain () = putStrLn payload\n");
+    write(&repo.join("src/Main.idl"), "use Dep (payload)\n\nmain : () -> () ! Eff\nmain () = println payload\n");
     // what is there already, and older than any `idyll`: pruning would take it
     let victim = dir.join("victim");
     write(&victim.join("precious.ipk"), "precious\n");
@@ -69,7 +69,7 @@ fn a_build_writes_nothing_through_a_link_where_a_cache_file_is_written_aside() {
     let dir = scratch("aside");
     let repo = dir.join("Proj");
     write(&repo.join("Idyll.toml"), "[package]\nname = \"Proj\"\nversion = \"0.1.0\"\n");
-    write(&repo.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = putStrLn \"x\"\n");
+    write(&repo.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = println \"x\"\n");
     write(&dir.join("victim.txt"), "victim\n");
     std::fs::create_dir_all(repo.join("target/debug/incremental")).unwrap();
     symlink("../../../../victim.txt", repo.join(format!("target/debug/incremental/Proj@0.1.0.ipk.{}", std::process::id()))).unwrap();
@@ -105,7 +105,7 @@ fn nothing_is_written_under_a_target_that_is_a_link() {
     let dir = scratch("target-link");
     let repo = dir.join("App");
     write(&repo.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n");
-    write(&repo.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = putStrLn \"x\"\n");
+    write(&repo.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = println \"x\"\n");
     std::fs::create_dir_all(dir.join("victim")).unwrap();
     for link in ["target", "target/debug"] {
         let _ = std::fs::remove_file(repo.join("target"));

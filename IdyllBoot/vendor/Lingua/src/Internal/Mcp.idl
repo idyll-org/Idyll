@@ -287,7 +287,7 @@ called tools db params id =
 -- transport. Writing nothing to standard error sends what standard output
 -- holds, so an agent has each reply as it is written.
 write : Json -> () ! Console
-write j = let _ = putStr "${J.render j}\n" in putErr ""
+write j = let _ = writeOutput "${J.render j}\n" in writeError ""
 
 -- A server, until its input ends: each line a message, each reply a line.
 @pub

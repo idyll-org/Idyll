@@ -96,10 +96,10 @@ fn existing_sources_are_not_replaced() {
     let target = dir.join("has-code");
     std::fs::create_dir_all(target.join("src")).unwrap();
     let main = target.join("src").join("Main.idl");
-    std::fs::write(&main, "main () = printInt 7\n").unwrap();
+    std::fs::write(&main, "main () = println 7\n").unwrap();
 
     init_at(&target, Some("HasCode")).expect("init");
-    assert_eq!(std::fs::read_to_string(&main).unwrap(), "main () = printInt 7\n", "the existing `main` should survive");
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "main () = println 7\n", "the existing `main` should survive");
     assert!(target.join("Idyll.toml").is_file(), "but the manifest arrives");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -469,7 +469,7 @@ $$
 
 `calls(M)` holds when `M` contains an application or an operation outside
 any lambda: such a right-hand side runs once whether or not its value is
-used, so `let u = putStr s in ..` uses `s` even if `u` is never used
+used, so `let u = writeOutput s in ..` uses `s` even if `u` is never used
 **[D-8.7]**. If `x` is of a linear type, `q ⊑ 0..1` is also required
 (§8.10).
 
@@ -513,6 +513,12 @@ where `s`, the **matched value's grade**, is:
 - otherwise, in a module that is not linear and `D ā` not linear: worked out
   as §8.4.3 from how the alternatives use the matched value;
 - otherwise `δ`, or `1` if `D ā` is linear.
+
+When `D ā` is linear, only its fields of linear types (§8.10) are held to
+that: a field of any other type has `s = δ`. Which a field is, is judged by
+its type at `ā`, not as the constructor declares it: matching a `Maybe
+(MArray Int)`, the field of `Just : a -> Maybe a` is of type `MArray Int`.
+A field of a linear type is used at most once in any case, by G-LinUse.
 
 Only one alternative runs, so the alternatives' usages are joined (`⊔`):
 **Example.** `if b then x else y` uses `x` and `y` `0..1` times each.
@@ -762,8 +768,11 @@ In every module, linear or not:
 
 1. **(G-LinUse)** A variable of a linear type is used at most once, whatever
    its grade: where its binder is left, its usage must fit `0..1` (as well
-   as its grade). This holds for `let` binders, `case` fields, and
-   top-level definitions within a program.
+   as its grade). This holds for `let` binders, for top-level definitions
+   within a program, and for what a pattern binds, wherever patterns may be:
+   a field (`Just m`, `(m, n)`, a record's `held = m`), of whatever type it
+   has once what is matched is known (§8.5.5), and all of what is matched
+   (`m -> ..`, `p@(m, n) -> ..`). **[D-8.9]**
 2. **(G-LinDefault)** An explicit binder of a linear type that writes no
    grade has grade `1` (§8.4.2 rule 3), so a constructor's field or a
    parameter of one charges what it is given once.

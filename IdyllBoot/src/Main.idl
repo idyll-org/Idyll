@@ -221,13 +221,13 @@ after (d :: rest) = let a = after rest in if d.pkEnd > a then d.pkEnd else a
 dumpAll : (String -> String ! {Mut, Div, Fs}) -> List String -> () ! Eff
 dumpAll dump Nil = ()
 dumpAll dump (f :: rest) =
-  let _ = putStrLn ("== " ++ f)
+  let _ = writeLine ("== " ++ f)
       _ = dumpOne dump f (readToString f)
   in dumpAll dump rest
 
 dumpOne : (String -> String ! {Mut, Div, Fs}) -> String -> Result String String -> () ! Eff
-dumpOne dump f (Ok src) = putStrLn (dump src)
-dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
+dumpOne dump f (Ok src) = writeLine (dump src)
+dumpOne dump f (Err e) = writeError ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
 usage =
@@ -280,7 +280,7 @@ main () =
     _ -> badUsage ()
 
 badUsage : () -> () ! Eff
-badUsage u = let _ = putErr (usage ++ "\n") in exit 2
+badUsage u = let _ = writeError (usage ++ "\n") in exit 2
 
 run : String -> Opts -> List String -> () ! Eff
 run "tokens" o files = dumpAll tokensDump files
@@ -341,9 +341,10 @@ withPackages o check (m :: rest) done =
   let read = (if check then packageOf o (\(u : ()) -> done) m else renamedPackageOf o done m)
   in case read of
     Just (d, pk)
-      | d == "(error)" -> let _ = putErr ("the package " ++ m ++ " does not rename\n") in Nothing
+      | d == "(error)" ->
+        let _ = writeError ("the package " ++ m ++ " does not rename\n") in Nothing
       | otherwise -> withPackages o check rest (snocP done pk)
-    Nothing -> let _ = putErr ("the package " ++ m ++ " does not read\n") in Nothing
+    Nothing -> let _ = writeError ("the package " ++ m ++ " does not read\n") in Nothing
 
 snocP : List Package -> Package -> List Package
 snocP Nil x = x :: Nil
@@ -558,8 +559,8 @@ cutAll : List String -> () ! Eff
 cutAll files =
   case ready () of
     Done rd -> dumpAllEff (cutCase rd.rdPrep rd.rdStd) files
-    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
-    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+    Stopped d -> let _ = writeError "Std does not compile\n" in exit 2
+    Beyond w -> let _ = writeError ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 
 -- What each case's build expands its macros to (`Build.expandCase`), after
 -- Std is compiled, once.
@@ -567,8 +568,8 @@ expandAll : List String -> () ! Eff
 expandAll files =
   case ready () of
     Done rd -> dumpAllEff (expandCase rd.rdPrep rd.rdStd) files
-    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
-    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+    Stopped d -> let _ = writeError "Std does not compile\n" in exit 2
+    Beyond w -> let _ = writeError ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 
 -- What each case's build has its derives write and say
 -- (`Build.deriveCase`), after Std is compiled, once.
@@ -576,27 +577,27 @@ deriveAll : List String -> () ! Eff
 deriveAll files =
   case ready () of
     Done rd -> dumpAllEff (deriveCase rd.rdPrep rd.rdStd) files
-    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
-    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+    Stopped d -> let _ = writeError "Std does not compile\n" in exit 2
+    Beyond w -> let _ = writeError ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 
 -- What each case's build comes to when it is run on Glade (`Run.runCase`).
 runAll : List String -> () ! Eff
 runAll files =
   case ready () of
     Done rd -> dumpAllEff (runCase rd) files
-    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
-    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+    Stopped d -> let _ = writeError "Std does not compile\n" in exit 2
+    Beyond w -> let _ = writeError ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
 
 -- Each file's dump, after a line naming it, by a dump that may run other
 -- programs.
 dumpAllEff : (String -> String ! Eff) -> List String -> () ! Eff
 dumpAllEff dump Nil = ()
 dumpAllEff dump (f :: rest) =
-  let _ = putStrLn ("== " ++ f)
+  let _ = writeLine ("== " ++ f)
       _ =
         (case readToString f of
-          Ok src -> putStrLn (dump src)
-          Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
+          Ok src -> writeLine (dump src)
+          Err e -> writeError ("cannot read " ++ f ++ ": " ++ e ++ "\n"))
   in dumpAllEff dump rest
 
 -- ---------------------------------------------------------------------------
@@ -627,12 +628,12 @@ dumpInputs
   -> () ! Eff
 dumpInputs o dump deps Nil = ()
 dumpInputs o dump deps (File f :: rest) =
-  let _ = putStrLn ("== " ++ f)
+  let _ = writeLine ("== " ++ f)
       _ = dumpOne dump f (readToString f)
   in dumpInputs o dump deps rest
 dumpInputs o dump deps (Manifest f :: rest) =
-  let _ = putStrLn ("== " ++ f)
-      _ = putStrLn (case packageOf o deps f of { Just (d, pk) -> d; Nothing -> "(error)" })
+  let _ = writeLine ("== " ++ f)
+      _ = writeLine (case packageOf o deps f of { Just (d, pk) -> d; Nothing -> "(error)" })
   in dumpInputs o dump deps rest
 
 -- The package a manifest names, renamed and checked as one: its dump and

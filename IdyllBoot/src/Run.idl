@@ -31,10 +31,10 @@ noHow : How
 noHow = How { hwRelease = False, hwEmit = Nil, hwDir = ".", hwArgs = Nil }
 
 say : String -> String -> () ! Console
-say word what = putErr (S.repeat " " (12 - S.byteLength word) ++ word ++ " " ++ what ++ "\n")
+say word what = writeError (S.repeat " " (12 - S.byteLength word) ++ word ++ " " ++ what ++ "\n")
 
 failWith : String -> () ! Eff
-failWith why = let _ = putErr ("error: " ++ why ++ "\n") in exit 1
+failWith why = let _ = writeError ("error: " ++ why ++ "\n") in exit 1
 
 -- The package at the directory `h` names built (with `mark` for a run on
 -- Glade): what `idyll build` compiles and lowers.
@@ -251,8 +251,8 @@ saidOf out ranMain ty =
 shown : Pr.Output -> Bool -> Maybe String -> () ! Eff
 shown out ranMain ty =
   let said = saidOf out ranMain ty
-      _ = putStr said.sdOut
-      _ = putErr said.sdErr
+      _ = writeOutput said.sdOut
+      _ = writeError said.sdErr
   in if said.sdCode != 0 then exit said.sdCode else ()
 
 -- `runcase`: a build a case asks for (as `cut` reads one) run on Glade,

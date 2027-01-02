@@ -41,7 +41,8 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.HashMap as M
 use Std.Collections.HashMap (HashMap)
 use Std.String as S
-use Std.Sort (sort, sortOn)
+use Std.Sort (sort)
+use Std.Sort as Sort
 use Std.Bytes (stringToBytes, bytesToString)
 use Std.Bool (not)
 use Scythe.Regex (Re)
@@ -186,7 +187,7 @@ buildBranch from out m r =
 -- The ranges 0..255 leaves out.
 @pub
 complement : Vector (Int, Int) -> Vector (Int, Int)
-complement ranges = gaps (sortOn lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
+complement ranges = gaps (Sort.byKey lowOf Std.Num.Int.compare (V.toList ranges)) 0 V.empty
 
 lowOf : (Int, Int) -> Int
 lowOf (lo, _) = lo

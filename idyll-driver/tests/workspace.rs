@@ -66,7 +66,7 @@ backend = "glade"
     write(
         &root.join("app/src/Main.idl"),
         "use Util (double)\nuse Text (label)\n\n\
-         main : () -> () ! Eff\nmain () = let u = printInt (double 21) in printInt (label 5)\n",
+         main : () -> () ! Eff\nmain () = let u = println (double 21) in println (label 5)\n",
     );
     root
 }
@@ -331,7 +331,7 @@ fn packages_beside_each_other_keep_their_own_definitions() {
         &dir.join("app/src/Main.idl"),
         "use A (fa, va)\nuse B (fb, vb)\n\n\
          main : () -> () ! Eff\n\
-         main () = let u = printInt (fa 1) in let v = printInt va in let w = printInt (fb 2) in printInt vb\n",
+         main () = let u = println (fa 1) in let v = println va in let w = println (fb 2) in println vb\n",
     );
     let out = pipeline::build(&dir.join("app"), Profile::Debug, &common::OPTS);
     assert!(said(&out).is_empty(), "{:?}", said(&out));

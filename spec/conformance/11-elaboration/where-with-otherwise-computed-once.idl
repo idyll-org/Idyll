@@ -8,7 +8,7 @@ sign n
   | m == 0 = 0
   | otherwise = 1
   where
-    m = let _ = putStrLn "m" in n
+    m = let _ = writeLine "m" in n
 
 main : () -> () ! Console
-main () = putStrLn (showInt (sign 5))
+main () = writeLine (showInt (sign 5))

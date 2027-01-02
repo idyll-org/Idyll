@@ -317,6 +317,7 @@ impl Checker {
     pub(super) fn declare_effects(&mut self, ctx: &Ctx, effects: &[hir::EffectDecl]) -> Ctx {
         let mut ctx = ctx.clone();
         for e in effects {
+            self.work_on(e.id, &e.name.text);
             let mut under = ctx.clone();
             let mut kinds = Vec::new();
             for (x, kind) in &e.params {
@@ -350,6 +351,7 @@ impl Checker {
         let mut ctx = ctx.clone();
         for e in effects {
             let Some(info) = e.name.unique.and_then(|u| self.effects.get(&u).cloned()) else { continue };
+            self.work_on(e.id, &e.name.text);
             let n = e.params.len();
             let mut params = ctx.clone();
             for ((x, _), k) in e.params.iter().zip(&info.kinds) {
@@ -715,7 +717,7 @@ impl Checker {
         );
         // (a clause may have made it more already: one that gives back a
         // function, calling the resumption and performing the handled effect
-        // itself, `\st -> let u = putStr s in k () st`, has made resuming
+        // itself, `\st -> let u = writeOutput s in k () st`, has made resuming
         // that function's effects; claiming more than it does is sound)
         if !self.unify(ctx.lvl, resumed.clone(), total.clone()) && !self.effects_fit(ctx.lvl, total.clone(), resumed) {
             let row = self.quote(ctx.lvl, total.clone());

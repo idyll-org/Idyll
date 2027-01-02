@@ -50,6 +50,7 @@ use Macros.Expanded (Untouched)
 use Macros.Diag.*
 use Derives (Derived, derivePackage, derivedDump, placed)
 use Std.Bool (not)
+use Std.Ref as Ref
 
 effect Compiles = Eff
 
@@ -83,7 +84,7 @@ use Compiled (Failed)
 -- What every package is compiled from.
 @pub
 newPrep : () -> Prep ! Compiles
-newPrep u = Prep { frChecked = newBase (), frDump = newRef Nil, frDerived = newRef Nil }
+newPrep u = Prep { frChecked = newBase (), frDump = Ref.new Nil, frDerived = Ref.new Nil }
 
 -- ---------------------------------------------------------------------------
 -- What boot/ cannot do yet
@@ -198,7 +199,7 @@ compileSource fr src all direct first entry parallel =
       Expanded.Beyond w -> Compiled.Beyond w
       e@(Expanded.Expanded final changed said written) ->
         let _ =
-              setRef fr.frDump (L.append (getRef fr.frDump) (("package " ++ src.soName) :: expandedDump (L.length files) e :: Nil))
+              Ref.set fr.frDump (L.append (Ref.get fr.frDump) (("package " ++ src.soName) :: expandedDump (L.length files) e :: Nil))
             modules =
               L.map (\(mc : (Module, (Vector Macros.MTok, Bool))) ->
                 (case mc of
@@ -384,7 +385,7 @@ derivesThen fr src all direct first table files paths programs k =
     Derived.Beyond w -> Compiled.Beyond w
     d@(Derived.Derived written said files2) ->
       let _ =
-            setRef fr.frDerived (L.append (getRef fr.frDerived) (("package " ++ src.soName) :: derivedDump (L.length files) d :: Nil))
+            Ref.set fr.frDerived (L.append (Ref.get fr.frDerived) (("package " ++ src.soName) :: derivedDump (L.length files) d :: Nil))
           compiled = k written
       in if L.any (\(g : Diag) -> (case g of { Diag err m ls hs -> err })) said
         then (case compiled of
@@ -959,10 +960,10 @@ expandCase : Prep -> Package -> String -> String ! Compiles
 expandCase fr std text =
   case caseConfig text of
     (entry :: more, config) ->
-      let _ = setRef fr.frDump Nil
+      let _ = Ref.set fr.frDump Nil
       in (case graphBuilt fr std entry config of
         Err s -> s
-        Ok gb -> S.join "\n" (getRef fr.frDump))
+        Ok gb -> S.join "\n" (Ref.get fr.frDump))
     (Nil, config) -> "(no entry)"
 
 -- `derive`: what each package of a build a case asks for that has derives
@@ -974,10 +975,10 @@ deriveCase : Prep -> Package -> String -> String ! Compiles
 deriveCase fr std text =
   case caseConfig text of
     (entry :: more, config) ->
-      let _ = setRef fr.frDerived Nil
+      let _ = Ref.set fr.frDerived Nil
       in (case graphBuilt fr std entry config of
         Err s -> s
-        Ok gb -> S.join "\n" (getRef fr.frDerived))
+        Ok gb -> S.join "\n" (Ref.get fr.frDerived))
     (Nil, config) -> "(no entry)"
 
 -- `cut`: what a build a case asks for comes to, its Cut or what it came to

@@ -50,7 +50,7 @@ fn app(dir: &Path, dep: &str) -> PathBuf {
     );
     common::write(
         &app.join("src/Main.idl"),
-        "use Shapes (shape, style, volume)\n\nmain : () -> () ! Console\nmain () = putStrLn (shape ++ \" \" ++ style ++ \" \" ++ volume)\n",
+        "use Shapes (shape, style, volume)\n\nmain : () -> () ! Console\nmain () = writeLine (shape ++ \" \" ++ style ++ \" \" ++ volume)\n",
     );
     app
 }
@@ -129,7 +129,7 @@ fn a_feature_is_on_when_anything_in_the_build_asks_for_it() {
     );
     common::write(
         &app.join("src/Main.idl"),
-        "use Shapes (shape, volume)\nuse Loud (how)\n\nmain : () -> () ! Console\nmain () = putStrLn (shape ++ \" \" ++ volume ++ \" \" ++ how)\n",
+        "use Shapes (shape, volume)\nuse Loud (how)\n\nmain : () -> () ! Console\nmain () = writeLine (shape ++ \" \" ++ volume ++ \" \" ++ how)\n",
     );
     // Loud asks for the defaults, so round is on for App's Shapes too
     assert_eq!(printed(&app, Profile::Debug), "round LOUD LOUD\n");
@@ -148,7 +148,7 @@ fn the_command_line_turns_on_features_of_the_package_built() {
         "@cfg(feature = \"round\")\nshape : String\nshape = \"round\"\n\n@cfg(not(feature = \"round\"))\nshape : String\nshape = \"square\"\n\n\
          @cfg(feature = \"fancy\")\nstyle : String\nstyle = \"fancy\"\n\n@cfg(not(feature = \"fancy\"))\nstyle : String\nstyle = \"plain\"\n\n\
          @cfg(feature = \"loud\")\nvolume : String\nvolume = \"LOUD\"\n\n@cfg(not(feature = \"loud\"))\nvolume : String\nvolume = \"quiet\"\n\n\
-         main : () -> () ! Console\nmain () = putStrLn (shape ++ \" \" ++ style ++ \" \" ++ volume)\n",
+         main : () -> () ! Console\nmain () = writeLine (shape ++ \" \" ++ style ++ \" \" ++ volume)\n",
     );
     let shapes = solo;
     let config = |features: &[&str], no_default: bool, all: bool| BuildConfig {
@@ -221,7 +221,7 @@ fn flags_come_from_the_command_line_and_the_profile() {
         "@cfg(fast)\nspeed : String\nspeed = \"fast\"\n\n@cfg(not(fast))\nspeed : String\nspeed = \"slow\"\n\n\
          @cfg(feature = \"gpu\")\nunit : String\nunit = \"gpu\"\n\n@cfg(not(feature = \"gpu\"))\nunit : String\nunit = \"cpu\"\n\n\
          @cfg(release)\nwhich : String\nwhich = \"release\"\n\n@cfg(debug)\nwhich : String\nwhich = \"debug\"\n\n\
-         main : () -> () ! Console\nmain () = putStrLn (speed ++ \" \" ++ unit ++ \" \" ++ which)\n",
+         main : () -> () ! Console\nmain () = writeLine (speed ++ \" \" ++ unit ++ \" \" ++ which)\n",
     );
     assert_eq!(printed(&app, Profile::Debug), "slow cpu debug\n");
     let flagged = BuildConfig {
@@ -308,7 +308,7 @@ fn test_holds_for_the_package_under_test_and_no_other() {
         "use Std.Test (assertEq)\nuse Helper (place)\n\n\
          @cfg(test)\nmodule Checks where\n  use Std.Test (assertEq)\n  use Helper (place)\n\n  @test\n  helperIsPlain : () -> () ! Test\n  helperIsPlain u = assertEq place \"helper\" \"helper\"\n\n\
          @cfg(test)\n@test\nonlyUnderTest : () -> () ! Test\nonlyUnderTest u = assertEq 1 1 \"one\"\n\n\
-         main : () -> () ! Console\nmain () = putStrLn place\n",
+         main : () -> () ! Console\nmain () = writeLine place\n",
     );
     assert_eq!(printed(&app, Profile::Debug), "helper\n");
     let out = pipeline::build_tests(

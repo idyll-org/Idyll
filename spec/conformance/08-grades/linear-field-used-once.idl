@@ -1,0 +1,5 @@
+-- spec: §8.10.2 G-LinUse; §8.5.5 G-Case (the field beside it is used as often as wanted)
+-- expect: value (14, #[0; 7; 0]) : (Int, Array Int)
+use Std.Collections.Mut.Array (new, write, freeze, readOr)
+
+case readOr 0 (write (new 3 0) 1 7) 1 of (b, m) -> let [x] = b in (x + x, freeze m)

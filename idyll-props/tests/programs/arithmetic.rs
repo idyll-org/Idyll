@@ -230,7 +230,7 @@ fn printing(tables: &[Table]) -> String {
     for (i, t) in tables.iter().enumerate() {
         out += &format!("table{i} : () -> String\ntable{i} _ = {}\n\n", t.text());
     }
-    let lines: Vec<String> = (0..tables.len()).map(|i| format!("  let u{i} = putStrLn (table{i} ()) in\n")).collect();
+    let lines: Vec<String> = (0..tables.len()).map(|i| format!("  let u{i} = writeLine (table{i} ()) in\n")).collect();
     out + &format!("main : () -> () ! Console\nmain _ =\n{}  ()\n", lines.concat())
 }
 
@@ -337,7 +337,7 @@ fn what_stops_a_program_stops_it_everywhere() {
     }
     let cases: String = (0..stops.len()).map(|i| format!("  \"{i}\" -> stop{i} ()\n")).collect();
     text += &format!("stop : String -> String\nstop n = case n of\n{cases}  _ -> \"none\"\n\n");
-    let doing = |n: &str| format!("{text}main : () -> () ! {{Console, Process}}\nmain _ =\n  let u = putStrLn \"before\" in putStrLn (stop ({n}))\n");
+    let doing = |n: &str| format!("{text}main : () -> () ! {{Console, Process}}\nmain _ =\n  let u = writeLine \"before\" in writeLine (stop ({n}))\n");
     let mut wrong = Vec::new();
     let told = compiled(&doing("case args () of { n :: _ -> n; Nil -> \"\" }")).unwrap_or_else(|why| panic!("{why}"));
     let cut = told.cut.as_deref().expect("its Cut");

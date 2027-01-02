@@ -275,9 +275,18 @@ what is needed to take such marks off (`set` families).
   2 · 10^9) and, on Linux, 2 GiB more memory than there was when it started; a
   package's macros may make 1,000 calls, those their answers make included,
   and be given and write 200,000 tokens in all (`IDYLL_MACRO_CALLS` and
-  `IDYLL_MACRO_TOKENS` say otherwise). A macro whose answer calls it twice
+  `IDYLL_MACRO_TOKENS` say otherwise), 8,000 of them in one call. Once a
+  macro has run out of steps or memory, no call of the package is run after
+  it. A macro whose answer calls it twice
   nests no deeper than 64, and yet would run 2^64 calls; expansion runs in
   every build and in the editor, so it is stopped.
+* In the editor, a package's macros and derives have two seconds while an
+  answer is waited for. What has not been run by then writes nothing, with a
+  warning at the call that says so, and the errors found after it are left
+  out, as they may be for want of it. It is run while nothing is asked of the
+  editor, with the steps a build gives it, and what is wrong is then said as
+  a build says it. What a call came to is kept, and the same call is not run
+  again.
 * What it wrote does not parse: in the expansion's file, and at the call.
 * Passed-through code that does not check: at the place the caller wrote it.
 

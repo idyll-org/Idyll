@@ -4,14 +4,14 @@ description: "If the change is meant, in idyll-props/: INSTA_UPDATE=always cargo
 ---
 # EffectNotAllowed
 | f : () -> ()
-| f u = putStrLn "hello"
+| f u = writeLine "hello"
 
 Error: effects not allowed
    ,-[ Main.idl:2:1 ]
    |
- 2 | f u = putStrLn "hello"
-   | ^^^^^^^^^^^|^^^^^^^^^^
-   |            `------------ this has the effects Console, but its type allows none
+ 2 | f u = writeLine "hello"
+   | ^^^^^^^^^^^|^^^^^^^^^^^
+   |            `------------- this has the effects Console, but its type allows none
    |
    | Help: a type with no row means none; say so with ! Console
 ---'
@@ -20,14 +20,14 @@ Error: effects not allowed
 | effect Ask where
 |   ask : () -> Int
 | f : () -> Int ! Ask
-| f u = let v = putStrLn "hello" in ask ()
+| f u = let v = writeLine "hello" in ask ()
 
 Error: effects not allowed
    ,-[ Main.idl:4:1 ]
    |
- 4 | f u = let v = putStrLn "hello" in ask ()
-   | ^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^
-   |                     `--------------------- this has the effects {Console, Ask}, but its type allows Ask
+ 4 | f u = let v = writeLine "hello" in ask ()
+   | ^^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^^^
+   |                     `---------------------- this has the effects {Console, Ask}, but its type allows Ask
 ---'
 
 # EffectNotAllowed

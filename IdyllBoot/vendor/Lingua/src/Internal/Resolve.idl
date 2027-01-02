@@ -34,6 +34,7 @@ use Std.Tuple (fst, snd)
 use Std.Collections.List as L
 use Std.Process as P
 use Std.Path as Path
+use Std.Ref as Ref
 
 -- --- versions ----------------------------------------------------------------
 
@@ -623,10 +624,10 @@ resolver cache lockPath offline locked update only =
     locked
     update
     only
-    (newRef had)
+    (Ref.new had)
     had
-    (newRef V.empty)
-    (newRef V.empty)
+    (Ref.new V.empty)
+    (Ref.new V.empty)
 
 cacheOf : Resolver -> String
 cacheOf (Resolver c _ _ _ _ _ _ _ _ _) = c
@@ -710,7 +711,7 @@ resolve r from (Dep.Git name url ref) =
   let source = sourceOf url ref
   in case r
     |> seenOf
-    |> getRef
+    |> Ref.get
     |> V.find (\(s : ((String, String), String)) -> fst s == (name, source)) of
     Just s -> Ok (snd s)
     Nothing ->
@@ -719,7 +720,7 @@ resolve r from (Dep.Git name url ref) =
           had =
             r
               |> entriesOf
-              |> getRef
+              |> Ref.get
               |> V.find (\(l : Locked) -> lockedName l == name and lockedSource l == source)
           pinned = if refresh then Nothing else had
       in if lockedOf r and M.isNothing pinned
@@ -730,10 +731,10 @@ resolve r from (Dep.Git name url ref) =
             case ensure (cacheOf r) url actual (M.withDefault "" (M.map lockedRev pinned)) (offlineOf r) of
               Err why -> Err why
               Ok (path, rev, tree) ->
-                let u = setRef (seenOf r) (V.pushBack (getRef (seenOf r)) ((name, source), path))
+                let u = Ref.set (seenOf r) (V.pushBack (Ref.get (seenOf r)) ((name, source), path))
                     w =
-                      setRef (entriesOf r) (V.pushBack (V.filter (\(l : Locked) ->
-                        not (lockedName l == name and lockedSource l == source)) (getRef (entriesOf r))) (Locked name source rev tree version))
+                      Ref.set (entriesOf r) (V.pushBack (V.filter (\(l : Locked) ->
+                        not (lockedName l == name and lockedSource l == source)) (Ref.get (entriesOf r))) (Locked name source rev tree version))
                 in Ok path
 
 -- A release asked for: the one the lock recorded, or the newest that meets
@@ -766,8 +767,8 @@ trimStart s prefix
 -- Record that `url`'s releases of `v`'s breaking digit resolve to `v`.
 held : Resolver -> String -> Version -> () ! Mut
 held r url v =
-  setRef (releasesHeld r) (V.pushBack (V.filter (\(x : ((String, (Int, Int)), Version)) ->
-    fst x != (url, breaking v)) (getRef (releasesHeld r))) ((url, breaking v), v))
+  Ref.set (releasesHeld r) (V.pushBack (V.filter (\(x : ((String, (Int, Int)), Version)) ->
+    fst x != (url, breaking v)) (Ref.get (releasesHeld r))) ((url, breaking v), v))
 
 -- The release `q` resolves to: the one already decided for its repository
 -- and breaking digit if `q` takes it, and otherwise the newest that meets
@@ -782,7 +783,7 @@ releaseFor r name url q =
   let group = (url, breaking (least q))
       earlier =
         M.map snd (V.find (\(x : ((String, (Int, Int)), Version)) ->
-          fst x == group) (getRef (releasesHeld r)))
+          fst x == group) (Ref.get (releasesHeld r)))
   in case earlier of
     Just v ->
       if allows q v
@@ -838,16 +839,16 @@ tagOf r url v =
 @pub
 settle : Resolver -> String -> Result String () ! {Fs, Mut}
 settle r program =
-  let seen = getRef (seenOf r)
+  let seen = Ref.get (seenOf r)
   in lockWritten r program (V.filter (\(l : Locked) ->
     V.any (\(s : ((String, String), String)) ->
-      fst s == (lockedName l, lockedSource l)) seen) (getRef (entriesOf r)))
+      fst s == (lockedName l, lockedSource l)) seen) (Ref.get (entriesOf r)))
 
 -- The same for a build of some of what the lock file covers: what it did not
 -- reach may be what the rest depends on, so nothing is dropped.
 @pub
 settleSome : Resolver -> String -> Result String () ! {Fs, Mut}
-settleSome r program = lockWritten r program (getRef (entriesOf r))
+settleSome r program = lockWritten r program (Ref.get (entriesOf r))
 
 lockWritten : Resolver -> String -> Vector Locked -> Result String () ! Fs
 lockWritten r program kept
@@ -870,7 +871,7 @@ movedBy : Resolver -> Vector (String, String, String) ! Mut
 movedBy r =
   V.foldl (\(acc : Vector (String, String, String)) (m : (String, String, String)) ->
     insertMoved acc m) V.empty (V.concatMap (\(now : Locked) ->
-    movedOne (beforeOf r) now) (getRef (entriesOf r)))
+    movedOne (beforeOf r) now) (Ref.get (entriesOf r)))
 
 movedOne : Vector Locked -> Locked -> Vector (String, String, String)
 movedOne before now =
@@ -908,7 +909,7 @@ seenNames r =
   V.foldl (\(acc : Vector String) (s : ((String, String), String)) ->
     if V.any (\(n : String) -> n == fst (fst s)) acc
       then acc
-      else V.pushBack acc (fst (fst s))) V.empty (getRef (seenOf r))
+      else V.pushBack acc (fst (fst s))) V.empty (Ref.get (seenOf r))
 
 -- Git, run in `dir`: for the tests, which make repositories on the spot.
 @pub

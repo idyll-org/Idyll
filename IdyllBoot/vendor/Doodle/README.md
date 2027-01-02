@@ -22,7 +22,7 @@ picker names chosen =
 
 -- under the line the cursor is on, the cursor left where it was
 main : () -> () ! Console
-main u = putStr (below (picker (V.fromList #["length", "lines", "last"]) 1))
+main u = writeOutput (below (picker (V.fromList #["length", "lines", "last"]) 1))
 ```
 
 - **Where**: `rect x y w h`; `inside` is what a border leaves; `columns` and

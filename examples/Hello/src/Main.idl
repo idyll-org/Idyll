@@ -8,7 +8,7 @@
 -- checker can't see the recursion end, and says it may not (`Div`, which
 -- `Eff` has).
 countdown : Int -> () ! Eff
-countdown n = if n == 0 then putStrLn "liftoff!" else let u = printInt n in countdown (n - 1)
+countdown n = if n == 0 then writeLine "liftoff!" else let u = println n in countdown (n - 1)
 
 -- Whom to greet: everyone named on the command line, or the world.
 listed : List String -> String
@@ -18,4 +18,4 @@ listed (name :: last :: Nil) = name ++ " and " ++ last
 listed (name :: rest) = name ++ ", " ++ listed rest
 
 main : () -> () ! Eff
-main () = let u = putStrLn ("Hello, " ++ listed (args ()) ++ "!") in countdown 3
+main () = let u = writeLine ("Hello, " ++ listed (args ()) ++ "!") in countdown 3

@@ -1739,6 +1739,7 @@ impl Checker {
             if matches!(sig.kind, TermKind::Eff(..)) {
                 continue;
             }
+            self.work_on(b.id, super::work::called(&b.name.text));
             let mark = self.mark();
             // (and what a signature's checking leaves besides, which a
             // search's does not)
@@ -1750,12 +1751,16 @@ impl Checker {
             self.infer_spine = 0;
             let signature = self.generalise(&ctx, sig, sig_c, before);
             let open = self.metas.range(mark.metas..self.metas.len()).any(|e| matches!(e, MetaEntry::Unsolved(_)));
-            if self.errors.len() > mark.errors || open || signature.core.mentions_error() {
+            let spent = self.spent();
+            if spent || self.errors.len() > mark.errors || open || signature.core.mentions_error() {
                 self.roll_back(mark);
                 self.holes.truncate(holes);
                 self.goals.truncate(goals);
                 self.linear_wants.truncate(wants);
                 self.row_wants.truncate(row_wants);
+                // (one that takes too much work is an error here, whatever
+                // comes of it where it is checked)
+                self.finish_work();
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);
@@ -1879,15 +1884,11 @@ impl Checker {
                 let ty_bound = ty.clone();
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
-                    // a local one's value, only if a type asks for it (a
-                    // value spells out what it computes, and `h20 x` spells
-                    // 2^20 stuck `+`s); a top-level one's at once, which
-                    // `globals` has, and with its parts shared
+                    // (its value, only if a type asks for it: a value spells
+                    // out what it computes, and `h20 x` spells 2^20 stuck
+                    // `+`s, and `fib 90` takes longer than anyone has)
                     None if self.lets > 0 => ctx.define_delayed(&b.name, ty, rhs.clone()),
-                    None => {
-                        let v = self.consing(|| self.eval(&ctx.env, &rhs));
-                        ctx.define_by(&b.name, ty, v, rhs.clone())
-                    }
+                    None => ctx.define_later(&b.name, ty, rhs.clone()),
                 };
                 // a local function to be called once for a linear variable it
                 // holds: that variable is charged at each of its uses (G-Let),
@@ -2179,8 +2180,20 @@ impl Checker {
                 c.retry_postponed(false);
                 checked
             };
+            if let (0, Some(b)) = (self.lets, g.binds().first()) {
+                self.work_on(b.id, super::work::called(&b.name.text));
+            }
             let before = (self.lets == 0 && self.unwritten.is_some()).then(|| self.clone());
-            let (next, p, w) = check(self, &ctx, g);
+            let (mut next, p, w) = check(self, &ctx, g);
+            // (one that took too much work is not worked out again wherever
+            // it is used: it is an error there too)
+            if self.lets == 0 && self.finish_work() {
+                let wrong = || Rc::new(Value::Error);
+                next = match g {
+                    hir::BindGroup::NonRec(b) => ctx.define(&b.name, wrong(), wrong()),
+                    hir::BindGroup::Rec(bs) => bs.iter().fold(ctx.clone(), |c, b| self.declare_constant(&c, &b.name, wrong())),
+                };
+            }
             if let Some(before) = before {
                 self.judge_group(before, &ctx, g, check);
             }
@@ -2191,8 +2204,8 @@ impl Checker {
                 if let hir::BindGroup::NonRec(b) = g {
                     if let Some(super::Entry::Local(level)) = b.name.unique.and_then(|u| ctx.names.get(&u)) {
                         if ctx.binders[*level].info == BinderInfo::Defined {
-                            let value = ctx.value(self, *level);
-                            self.globals.entry(b.name.unique.expect("found by it")).or_insert(value);
+                            let slot = ctx.env.outer(ctx.lvl - level - 1);
+                            self.globals.entry(b.name.unique.expect("found by it")).or_insert(slot);
                         }
                     }
                 }
@@ -2300,7 +2313,7 @@ impl Checker {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
                 // A right-hand side that calls something is run, once,
-                // whether its value is used or not: `let u = putStr s in ..`
+                // whether its value is used or not: `let u = writeOutput s in ..`
                 // uses `s`.
                 if rhs.calls() {
                     if let Some(g) = n.as_constant() {
@@ -3310,8 +3323,8 @@ impl Checker {
                         let e = self.quote(ctx.lvl, expected.clone());
                         let a = self.quote(ctx.lvl, actual);
                         self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
-                        // An ill-typed term is never evaluated.  A definition's
-                        // value is computed eagerly, and one that fails to check
+                        // An ill-typed term is never evaluated.  A type may ask
+                        // for a definition's value, and one that fails to check
                         // may not terminate: a universe mismatch is exactly how
                         // a looping term like Girard's paradox gets stopped.
                         (Rc::new(Core::Error), usage)
@@ -3380,6 +3393,7 @@ impl Checker {
         // how many indices follow them
         let mut kinds: Vec<(Vec<Rc<Core>>, usize)> = Vec::new();
         for d in datas {
+            self.work_on(d.id, &d.name.text);
             let mut under = ctx.clone();
             let mut ks = Vec::new();
             for (x, kind) in &d.params {
@@ -3453,6 +3467,7 @@ impl Checker {
         }
         let mut shapes = Vec::new();
         for (d, (ks, indices)) in datas.iter().zip(&kinds) {
+            self.work_on(d.id, &d.name.text);
             // the parameters again, now that the type itself is in scope
             let mut params = ctx.clone();
             for ((x, _), k) in d.params.iter().zip(ks) {

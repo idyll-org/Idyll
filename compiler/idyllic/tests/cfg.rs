@@ -88,7 +88,7 @@ greet name = "Hello, " ++ name ++ "."
 
 @cfg(debug)
 log : String -> () ! Console
-log msg = putStrLn ("[debug] " ++ msg)
+log msg = writeLine ("[debug] " ++ msg)
 
 @cfg(release)
 log : String -> () ! Console
@@ -97,7 +97,7 @@ log msg = ()
 main : () -> () ! Console
 main () =
   let u = log "starting" in
-  putStr (greet "Ann" ++ newline)
+  writeOutput (greet "Ann" ++ newline)
 "#;
 
 #[test]
@@ -146,7 +146,7 @@ c = 100
 c : Int
 c = 200
 
-main () = printInt (a + b + c)
+main () = println (a + b + c)
 "#;
     assert_eq!(printed(src, linux("")), "221\n");
     assert_eq!(printed(src, linux("fast")), "211\n");
@@ -175,7 +175,7 @@ main () = printInt (a + b + c)
 
 #[test]
 fn a_left_out_declaration_cannot_be_named() {
-    let src = "@cfg(gpu)\nfast : Int\nfast = 1\n\nmain () = printInt fast\n";
+    let src = "@cfg(gpu)\nfast : Int\nfast = 1\n\nmain () = println fast\n";
     let out = run(src, linux(""));
     assert!(out.has_errors(), "{:#?}", diags(&out));
     assert!(
@@ -215,7 +215,7 @@ area : Shape -> Int
 area (Shape.Circle r) = 3 * r * r
 area (Shape.Square w) = w * w
 
-main () = printInt (area (Shape.Square 3) + (Point { x = 1, y = 2 }).y)
+main () = println (area (Shape.Square 3) + (Point { x = 1, y = 2 }).y)
 "#;
     assert_eq!(printed(src, linux("")), "11\n");
 }
@@ -234,7 +234,7 @@ module Tests where
 
 use Tests (checks)
 
-main () = printInt checks
+main () = println checks
 "#;
     assert_eq!(printed(src, linux("")), "2\n");
     assert_eq!(
@@ -269,7 +269,7 @@ effect Ask where
 describe : Mode -> Int
 describe Mode.Plain = 1
 
-main () = printInt (describe Mode.Plain)
+main () = println (describe Mode.Plain)
 
 s : Settings
 s = Settings { name = "x" }
@@ -307,7 +307,7 @@ fn a_constructor_signature_can_be_left_out() {
 count : Op -> Int
 count Op.Add = 1
 
-main () = printInt (count Op.Add)
+main () = println (count Op.Add)
 "#;
     assert_eq!(printed(src, linux("")), "1\n");
 }
@@ -315,7 +315,7 @@ main () = printInt (count Op.Add)
 #[test]
 fn a_value_a_built_in_key_never_has_is_an_error() {
     let out = run(
-        "@cfg(os = \"linx\")\nx : Int\nx = 1\n\nmain () = printInt 1\n",
+        "@cfg(os = \"linx\")\nx : Int\nx = 1\n\nmain () = println 1\n",
         linux(""),
     );
     assert_eq!(
@@ -325,7 +325,7 @@ fn a_value_a_built_in_key_never_has_is_an_error() {
         ]
     );
     let out = run(
-        "@cfg(backend = \"jit\")\nx : Int\nx = 1\n\nmain () = printInt 1\n",
+        "@cfg(backend = \"jit\")\nx : Int\nx = 1\n\nmain () = println 1\n",
         linux(""),
     );
     assert_eq!(
@@ -338,7 +338,7 @@ fn a_value_a_built_in_key_never_has_is_an_error() {
 fn conditions_that_cannot_be_read_are_errors() {
     let wrong = |cond: &str| {
         diags(&run(
-            &format!("@cfg({cond})\nx : Int\nx = 1\n\nmain () = printInt 1\n"),
+            &format!("@cfg({cond})\nx : Int\nx = 1\n\nmain () = println 1\n"),
             linux(""),
         ))
     };
@@ -360,7 +360,7 @@ fn conditions_that_cannot_be_read_are_errors() {
     );
     // inside a declaration as well
     let out = run(
-        "record P = {\n  @cfg(arch = \"mips\")\n  x : Int,\n}\n\nmain () = printInt 1\n",
+        "record P = {\n  @cfg(arch = \"mips\")\n  x : Int,\n}\n\nmain () = println 1\n",
         linux(""),
     );
     assert_eq!(
@@ -372,12 +372,12 @@ fn conditions_that_cannot_be_read_are_errors() {
 #[test]
 fn an_expression_or_a_fixity_takes_no_cfg() {
     let out = run(
-        "main () = printInt 1\n\n@cfg(unix)\nprintInt 2\n",
+        "main () = println 1\n\n@cfg(unix)\nprintInt 2\n",
         linux(""),
     );
     assert!(out.has_errors());
     let out = run(
-        "@cfg(unix)\ninfixl 6 <+>\n\nmain () = printInt 1\n",
+        "@cfg(unix)\ninfixl 6 <+>\n\nmain () = println 1\n",
         linux(""),
     );
     assert!(
@@ -393,7 +393,7 @@ fn an_expression_or_a_fixity_takes_no_cfg() {
 fn a_file_with_no_cfg_parses_as_it_did() {
     // what IdyllBoot/ is compared on: the same program, whatever the flags
     let src =
-        "data T = A | B\n\nf : T -> Int\nf T.A = 1\nf T.B = 2\n\nmain () = printInt (f T.B)\n";
+        "data T = A | B\n\nf : T -> Int\nf T.A = 1\nf T.B = 2\n\nmain () = println (f T.B)\n";
     assert_eq!(
         printed(src, linux("")),
         printed(
@@ -410,7 +410,7 @@ fn a_file_with_no_cfg_parses_as_it_did() {
 fn a_package_built_in_parts_keys_them_on_its_flags() {
     // a module of its own, which a package of several builds as a part
     let util = "@cfg(fast)\n@pub\nspeed : Int\nspeed = 2\n\n@cfg(not(fast))\n@pub\nspeed : Int\nspeed = 1\n";
-    let root = "use Util (speed)\n\nmain () = printInt speed\n";
+    let root = "use Util (speed)\n\nmain () = println speed\n";
     let slow = pipeline::run_package(
         &package(root, &[("Util", util)], linux("")),
         &OPTIONS,

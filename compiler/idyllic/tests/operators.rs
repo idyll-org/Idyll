@@ -76,11 +76,11 @@ fn a_pipeline_does_what_it_does_in_the_order_it_reads() {
     // what `x` does is done before what computing `f` does, for `x |> f`;
     // after it, for `f <| x`
     let src = "tick : Int -> Int ! Console\n\
-               tick n =\n  let\n    u = printInt n\n  in n\n\n\
+               tick n =\n  let\n    u = println n\n  in n\n\n\
                pick : Int -> (Int -> Int) ! Console\n\
-               pick n =\n  let\n    u = printInt n\n  in \\x -> x * 10 + n\n\n\
+               pick n =\n  let\n    u = println n\n  in \\x -> x * 10 + n\n\n\
                main : () -> () ! Console\n\
-               main u =\n  let\n    a = printInt (tick 1 |> pick 2)\n  in printInt (pick 4 <| tick 3)\n";
+               main u =\n  let\n    a = println (tick 1 |> pick 2)\n  in println (pick 4 <| tick 3)\n";
     let out = run(src);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", diags(&out));
     assert_eq!(out.printed, "1\n2\n12\n4\n3\n34\n");
@@ -96,12 +96,12 @@ fn a_pipeline_takes_a_linear_value_through_and_finds_auto_arguments() {
                step : Int -> (j : [1] Job) -> Job\n\
                step n (Job { name = nm, steps = bs }) = let [s] = bs in Job { name = nm, steps = [s + n] }\n\n\
                finish : (j : [1] Job) -> () ! Console\n\
-               finish (Job { name = bn, steps = bs }) = let [nm] = bn in let [s] = bs in putStrLn (nm ++ \" \" ++ showInt s)\n\n\
+               finish (Job { name = bn, steps = bs }) = let [nm] = bn in let [s] = bs in writeLine (nm ++ \" \" ++ showInt s)\n\n\
                size : {a : Type} -> List a -> Int\nsize Nil = 0\nsize (x :: xs) = 1 + size xs\n\n\
                shown : {a : Type} -> {auto d : Debug a} -> a -> String\nshown x = debug x\n\n\
                main : () -> () ! Console\n\
                main u =\n  let\n    a = start \"make\" |> step 2 |> step 3 |> finish\n    \
-               b = printInt (1 :: 2 :: 3 :: Nil |> size)\n  in putStrLn (shown <| Just 7)\n";
+               b = println (1 :: 2 :: 3 :: Nil |> size)\n  in writeLine (shown <| Just 7)\n";
     let out = run(src);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", diags(&out));
     assert_eq!(out.printed, "make 5\n3\nJust 7\n");

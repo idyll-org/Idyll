@@ -3,7 +3,9 @@
 -- reads UTF-8 and puts the replacement character for what is none) and to
 -- hex (`bytesToHex`, `bytesFromHex`); this module adds building one,
 -- setters that take any integer and keep its low 8 bits, and little- and
--- big-endian reads and writes of the wider unsigned types.
+-- big-endian reads and writes of the wider unsigned types. Its own names
+-- are meant to be used through the module, as `Bytes.get` and
+-- `Bytes.getU16LE` after `use Std.Bytes as Bytes`.
 
 use Std.Num.Bits (Bits, bitAnd, bitOr, shl, shr)
 
@@ -25,52 +27,53 @@ bytesFromHex : (s : [0..1] String) -> Maybe (Array UInt8)
 
 -- The empty byte array.
 @pub
-bytesEmpty : Array UInt8
-bytesEmpty = stringToBytes ""
+empty : Array UInt8
+empty = stringToBytes ""
 
 @pub
-bytesLength : {a : Type} -> Array a -> Int
-bytesLength b = arrayLen b
+length : {a : Type} -> Array a -> Int
+length b = arrayLen b
 
 @pub
-bytesIsEmpty : {a : Type} -> Array a -> Bool
-bytesIsEmpty b = arrayLen b == 0
+isEmpty : {a : Type} -> Array a -> Bool
+isEmpty b = arrayLen b == 0
 
 -- `Just` the byte at `i`, or `Nothing` if `i` is out of range.
 @pub
-bytesGet : {a : Type} -> Array a -> Int -> Maybe a
-bytesGet b i =
+get : {a : Type} -> Array a -> Int -> Maybe a
+get b i =
   case arrayIndex b i of
     Just ok -> Just (arrayAt b i ok)
     Nothing -> Nothing
 
 -- The byte at `i`, or `default` out of range.
 @pub
-bytesGetOr : {a : Type} -> a -> Array a -> Int -> a
-bytesGetOr default b i = arrayGetOr default b i
+getOr : {a : Type} -> a -> Array a -> Int -> a
+getOr default b i = arrayGetOr default b i
 
 -- `b` with byte `i` set to the low 8 bits of `v`, which may be any integer.
 @pub
-bytesSet : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSet b i v = arraySet b i (uint8FromInt (toInt v))
+set : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+set b i v = arraySet b i (uint8FromInt (toInt v))
 
 -- `b` with the low 8 bits of `v` after it.
 @pub
-bytesPush : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> n -> Array UInt8
-bytesPush b v = arrayPush b (uint8FromInt (toInt v))
+push : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> n -> Array UInt8
+push b v = arrayPush b (uint8FromInt (toInt v))
 
 @pub
-bytesPop : {a : Type} -> Array a -> Array a
-bytesPop b = arrayPop b
+pop : {a : Type} -> Array a -> Array a
+pop b = arrayPop b
 
 -- The bytes from `from` up to but not including `to`, kept within bounds.
 @pub
-bytesSlice : {a : Type} -> Array a -> Int -> Int -> Array a
-bytesSlice b from to = arraySlice b from to
+slice : {a : Type} -> Array a -> Int -> Int -> Array a
+slice b from to = arraySlice b from to
 
+-- `x`, then `y` (as `Array.append`).
 @pub
-bytesConcat : {a : Type} -> Array a -> Array a -> Array a
-bytesConcat x y = arrayConcat x y
+append : {a : Type} -> Array a -> Array a -> Array a
+append x y = arrayConcat x y
 
 -- --- reads of several bytes (a byte past the end reads as 0) ------------------
 
@@ -95,28 +98,28 @@ bigFrom b i n acc
   | otherwise = bigFrom b (i + 1) (n - 1) (bitOr (shl acc 8) (at b i))
 
 @pub
-bytesGetU16LE : Array UInt8 -> Int -> UInt16
-bytesGetU16LE b i = uint16FromInt (little b i 2)
+getU16LE : Array UInt8 -> Int -> UInt16
+getU16LE b i = uint16FromInt (little b i 2)
 
 @pub
-bytesGetU16BE : Array UInt8 -> Int -> UInt16
-bytesGetU16BE b i = uint16FromInt (big b i 2)
+getU16BE : Array UInt8 -> Int -> UInt16
+getU16BE b i = uint16FromInt (big b i 2)
 
 @pub
-bytesGetU32LE : Array UInt8 -> Int -> UInt32
-bytesGetU32LE b i = uint32FromInt (little b i 4)
+getU32LE : Array UInt8 -> Int -> UInt32
+getU32LE b i = uint32FromInt (little b i 4)
 
 @pub
-bytesGetU32BE : Array UInt8 -> Int -> UInt32
-bytesGetU32BE b i = uint32FromInt (big b i 4)
+getU32BE : Array UInt8 -> Int -> UInt32
+getU32BE b i = uint32FromInt (big b i 4)
 
 @pub
-bytesGetU64LE : Array UInt8 -> Int -> UInt64
-bytesGetU64LE b i = uint64FromInt (little b i 8)
+getU64LE : Array UInt8 -> Int -> UInt64
+getU64LE b i = uint64FromInt (little b i 8)
 
 @pub
-bytesGetU64BE : Array UInt8 -> Int -> UInt64
-bytesGetU64BE b i = uint64FromInt (big b i 8)
+getU64BE : Array UInt8 -> Int -> UInt64
+getU64BE b i = uint64FromInt (big b i 8)
 
 -- --- writes of several bytes, each a new byte array -----------------------------
 
@@ -135,25 +138,25 @@ putBig b i n v
   | otherwise = putBig (arraySet b (i + n - 1) (uint8FromInt v)) i (n - 1) (shr v 8)
 
 @pub
-bytesSetU16LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU16LE b i v = putLittle b i 2 (toInt v)
+setU16LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU16LE b i v = putLittle b i 2 (toInt v)
 
 @pub
-bytesSetU16BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU16BE b i v = putBig b i 2 (toInt v)
+setU16BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU16BE b i v = putBig b i 2 (toInt v)
 
 @pub
-bytesSetU32LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU32LE b i v = putLittle b i 4 (toInt v)
+setU32LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU32LE b i v = putLittle b i 4 (toInt v)
 
 @pub
-bytesSetU32BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU32BE b i v = putBig b i 4 (toInt v)
+setU32BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU32BE b i v = putBig b i 4 (toInt v)
 
 @pub
-bytesSetU64LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU64LE b i v = putLittle b i 8 (toInt v)
+setU64LE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU64LE b i v = putLittle b i 8 (toInt v)
 
 @pub
-bytesSetU64BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
-bytesSetU64BE b i v = putBig b i 8 (toInt v)
+setU64BE : {n : Type} -> {auto k : Integer n} -> Array UInt8 -> Int -> n -> Array UInt8
+setU64BE b i v = putBig b i 8 (toInt v)

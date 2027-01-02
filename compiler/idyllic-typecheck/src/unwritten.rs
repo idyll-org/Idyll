@@ -156,6 +156,11 @@ impl Checker {
                 u.came_to.clear();
             }
             check(&mut tried, ctx, group);
+            // (one tried without them that takes too much work to check)
+            if self.forget_work() {
+                out.clear();
+                break;
+            }
             let came_to = tried.unwritten.as_mut().map(|u| std::mem::take(&mut u.came_to)).unwrap_or_default();
             let mut same: HashSet<NodeId> = came_to.iter().map(|&(id, _)| id).collect();
             for (id, grade) in &came_to {

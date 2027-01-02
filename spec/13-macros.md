@@ -425,23 +425,29 @@ path.
 The path must name a file of the module's **include root** R(D), if the
 module has a directory:
 
-* the nearest directory at or above D containing an entry named `.git`;
-* failing that, the nearest at or above D containing a file `Idyll.toml` or
-  `Idyll.pkg`;
-* failing that, the parent of the nearest directory at or above D named
-  `src`;
-* failing all three, D itself.
+* the module's package: the nearest directory at or above D containing a
+  file `Idyll.toml` or `Idyll.pkg`;
+* failing that (a file of no package), D itself.
+
+A repository around the package does not widen it: a `.git` above the
+package plays no part. **[D-13.23]** IdyllBoot's include root is still the
+nearest directory with a `.git`.
 
 D is first made canonical (symbolic links and `..` resolved through the
 file system). The path is made canonical in the same way, and it must lie
 under R(D). **[D-13.4]** IdyllBoot resolves `..` as written and takes a
 link as it is, where the Rust renamer asks the file system.
 
+There is one exception: a canonical path under the `src` directory of a
+directory whose `Idyll.toml` names its package `Std` may be embedded by any
+module. Those are the standard library's sources, which every build has
+anyway; IdyllBoot embeds them from beside itself.
+
 A module with no directory has no include root and may name any file.
 
-**Note.** A dependency's files are a repository of their own, so its
-`includeStr` can read only that repository's files, never the depending
-package's.
+**Note.** So neither a package being built nor a dependency can embed a file
+of the packages that use it, of another member of its workspace, or of the
+folders it was copied into.
 
 ### 13.3.3 Reading
 
@@ -1066,13 +1072,22 @@ Every compile-time run is bounded. The limits are:
 | nesting of expansions | 64 | depth | none |
 | macro calls per package | 1,000 | runs, every run counted: nested calls, and each re-run of a call set aside | `IDYLL_MACRO_CALLS` **[D-13.17]** |
 | tokens per package | 200,000 | tokens given (all tokens of each call, name, `!`, brackets and virtual tokens) plus tokens written (one per token tree, two per `Group`'s brackets plus its contents, the trees of a `Laid`'s items, and the whitespace-separated words of a `Code`, at least one) | `IDYLL_MACRO_TOKENS` **[D-13.17]** |
+| tokens given to one call | 8,000 | tokens given, counted as above, checked before the call's program is compiled | none **[D-13.24]** |
 
 A run over its steps is an error at the call: "m! did not finish: it took
 more than 200000000 steps" (for a derive, "@derive(D) did not finish …").
 When a package's calls or tokens are spent, the error "expanding m! made
-more than N macro calls" (or "was given and wrote more than N tokens") is
-reported **once**, at the call written in the package whose expansion spent
-the last of it, and every call after that expands to nothing.
+more than N macro calls" (or "was given and wrote more than N tokens", or
+"gave one call more than N tokens") is reported **once**, at the call written
+in the package whose expansion spent the last of it, and every call after
+that expands to nothing. So does every call after one that ran out of steps
+or memory, each of which might take as long in turn; the error is then that
+call's alone. Derives likewise: after one that ran out, no other of its
+package is run. **[D-13.24]**
+
+An editor may run less than a build does while an answer is waited for. What
+it has not run it must say at the call, as a warning, and it must not report
+as an error what may only follow from that.
 
 **Note.** The call and token budgets are what stop a macro whose answer
 calls it twice (2^64 calls within depth 64) or doubles its input; before

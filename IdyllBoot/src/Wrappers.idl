@@ -35,6 +35,7 @@ use Packages (Checked)
 use Link (spineOf, nthL, prune)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- How many functions, wrappers and methods read off a record alike, are
 -- looked into for one call: `toUInt8 k` takes four, and two that call each
@@ -84,15 +85,15 @@ unwrapped ck program live native =
           wrBase = base,
           wrLets = letsOf program n 0 M.empty,
           wrRecs = liveRecs live ck.ckRecDefs M.empty,
-          wrCtors = getRef ck.ckTc.ctors,
+          wrCtors = Ref.get ck.ckTc.ctors,
           wrNative = native,
-          wrInstances = newRef M.empty,
-          wrSteps = newRef 0
+          wrInstances = Ref.new M.empty,
+          wrSteps = Ref.new 0
         }
-      changed = newRef False
+      changed = Ref.new False
       rewritten = letsRewritten w program base n changed
       recs = recsRewritten w live ck.ckRecDefs changed
-  in if getRef changed
+  in if Ref.get changed
     then let ckAgain = { ck | ckRecDefs = recs }
          in (case prune ckAgain rewritten of (pruned, liveAgain) -> (ckAgain, pruned, liveAgain))
     else (ck, program, live)
@@ -160,9 +161,9 @@ visited w c depth top changed
           (head, args)
             | anyInstance w args ->
               let given = rewrites w args depth top changed
-                  _ = setRef w.wrSteps steps
+                  _ = Ref.set w.wrSteps steps
               in (case called w head given depth top of
-                Just made -> let _ = setRef changed True in Just made
+                Just made -> let _ = Ref.set changed True in Just made
                 Nothing -> Just (applied (rewrite w head depth top changed) given))
             | otherwise -> Nothing)
       _ -> Nothing
@@ -205,12 +206,12 @@ asInstance w c = Nothing
 -- nothing: worked out once, and `False` while it is.
 madeOfNothing : Wrappers -> Int -> List Core -> Bool ! Checks
 madeOfNothing w u fields =
-  case M.lookup u (getRef w.wrInstances) of
+  case M.lookup u (Ref.get w.wrInstances) of
     Just made -> made
     Nothing ->
-      let _ = setRef w.wrInstances (M.insert u False (getRef w.wrInstances))
+      let _ = Ref.set w.wrInstances (M.insert u False (Ref.get w.wrInstances))
           made = fieldsFree w fields
-          _ = setRef w.wrInstances (M.insert u made (getRef w.wrInstances))
+          _ = Ref.set w.wrInstances (M.insert u made (Ref.get w.wrInstances))
       in made
 
 fieldsFree : Wrappers -> List Core -> Bool ! Checks
@@ -245,10 +246,10 @@ definition w head depth top
 -- method; `Nothing` if an instance is left in it, or it is neither.
 called : Wrappers -> Core -> List Core -> Int -> Int -> Maybe Core ! Checks
 called w head args depth top =
-  let left = getRef w.wrSteps
+  let left = Ref.get w.wrSteps
   in if left <= 0
     then Nothing
-    else let _ = setRef w.wrSteps (left - 1)
+    else let _ = Ref.set w.wrSteps (left - 1)
          in (case definition w head depth top of
            Just (core, lvl) ->
              (case lambdasOff core 0 of

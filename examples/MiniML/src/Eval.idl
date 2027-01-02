@@ -19,6 +19,7 @@
 use Syntax (Expr)
 use Std.String as S
 use Std.Exn (Exn, throw, toResult)
+use Std.Ref as Ref
 
 -- A closure's environment is a list, for the reason `Infer.idl` gives.
 @pub
@@ -59,22 +60,22 @@ applyOp op _ _ = throw ("unknown operator: " ++ op)
 eval : List (String, Ref Value) -> Expr -> Value ! Runs
 eval env (Expr.Int n) = Value.Int n
 eval env (Expr.Bool b) = Value.Bool b
-eval env (Expr.Var name) = getRef (lookupCell env name)
+eval env (Expr.Var name) = Ref.get (lookupCell env name)
 eval env (Expr.Lam param body) = Value.Closure param body env
 eval env (Expr.App f a) =
   let fv = eval env f
       av = eval env a
   in case fv of
-    Value.Closure param body closed -> eval ((param, newRef av) :: closed) body
+    Value.Closure param body closed -> eval ((param, Ref.new av) :: closed) body
     other -> throw ("not a function: " ++ showValue other)
-eval env (Expr.Let name rhs body) = eval ((name, newRef (eval env rhs)) :: env) body
+eval env (Expr.Let name rhs body) = eval ((name, Ref.new (eval env rhs)) :: env) body
 -- The knot: a cell first, then the closure that captures the environment
 -- the cell is in, then the cell filled with the closure. What it held first
 -- is never read: making a `fun` does not run its body.
 eval env (Expr.LetRec name param rhs body) =
-  let cell = newRef (Value.Int 0)
+  let cell = Ref.new (Value.Int 0)
       inner = (name, cell) :: env
-      _ = setRef cell (Value.Closure param rhs inner)
+      _ = Ref.set cell (Value.Closure param rhs inner)
   in eval inner body
 eval env (Expr.If c t f) = if asBool (eval env c) then eval env t else eval env f
 eval env (Expr.Bin op l r) = applyOp op (eval env l) (eval env r)

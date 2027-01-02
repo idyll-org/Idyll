@@ -139,7 +139,7 @@ fn a_program_uses_a_package_compiled_apart() {
     let out = program(
         "use Util (double, Nat)\nuse Util.Nat.*\n\n\
          count : Nat -> Int\ncount Z = 0\ncount (S n) = 1 + count n\n\n\
-         main () = let a = printInt (double 21) in let b = printInt (count (Util.plus (S Z) (S (S Z)))) in putStrLn Util.greeting\n",
+         main () = let a = println (double 21) in let b = println (count (Util.plus (S Z) (S (S Z)))) in writeLine Util.greeting\n",
         &[&util],
         &[("Util", &util)],
     );
@@ -182,7 +182,7 @@ fn a_chain_of_packages_links_in_order() {
         2,
     );
     let out = program(
-        "use Text (shout, hello)\nuse Util (double)\n\nmain () = let a = printInt (double shout) in putStrLn hello\n",
+        "use Text (shout, hello)\nuse Util (double)\n\nmain () = let a = println (double shout) in writeLine hello\n",
         &[&util, &text],
         &[("Util", &util), ("Text", &text)],
     );
@@ -246,7 +246,7 @@ fn a_program_runs_from_compiled_packages_alone() {
     // what a build does when nothing changed: every package, the program's
     // own too, read back compiled, linked, and run
     let util = library("Util", UTIL, &[], &[], 1);
-    let root = "use Util (double)\n\nmain () = printInt (double 21)\n";
+    let root = "use Util (double)\n\nmain () = println (double 21)\n";
     let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(2), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
@@ -291,7 +291,7 @@ fn a_compiled_package_survives_being_saved() {
     let util = library("Util", UTIL, &[], &[], 1);
     let bytes = postcard::to_stdvec(&util).expect("serializes");
     let back: CompiledPackage = postcard::from_bytes(&bytes).expect("deserializes");
-    let out = program("use Util (double, greeting)\n\nmain () = let a = printInt (double 21) in putStrLn greeting\n", &[&back], &[("Util", &back)]);
+    let out = program("use Util (double, greeting)\n\nmain () = let a = println (double 21) in writeLine greeting\n", &[&back], &[("Util", &back)]);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "42\nhello\n");
 }
@@ -330,7 +330,7 @@ e = 3
 fn a_packages_fixities_hold_in_the_packages_that_depend_on_it() {
     let ops = library("Ops", "infixl 6 <+>\n\n@pub\n(<+>) : Int -> Int -> Int\na <+> b = a * 10 + b\n", &[], &[], 1);
     assert_eq!(ops.fixities.len(), 1);
-    let out = program("use Ops ((<+>))\n\nmain () = printInt (1 <+> 2 * 3)\n", &[&ops], &[("Ops", &ops)]);
+    let out = program("use Ops ((<+>))\n\nmain () = println (1 <+> 2 * 3)\n", &[&ops], &[("Ops", &ops)]);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "16\n");
 }
@@ -351,7 +351,7 @@ fn a_codata_type_is_observed_and_built_in_another_package() {
     let out = program(
         "use Streams (Stream, from)\nuse Streams.Stream.*\n\n\
          @terminating\nevens : Int -> Stream Int\nevens n = cocase\n  Head -> n\n  Tail -> evens (n + 2)\n\n\
-         main () = printInt ((from 1).Tail.Head + Stream.Head (evens 4).Tail)\n",
+         main () = println ((from 1).Tail.Head + Stream.Head (evens 4).Tail)\n",
         &[&streams],
         &[("Streams", &streams)],
     );

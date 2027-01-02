@@ -24,6 +24,7 @@ use Dump as D
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Ref as Ref
 
 -- ---------------------------------------------------------------------------
 -- Whether a program uses a package (`packages::uses`)
@@ -170,14 +171,14 @@ spineOf c args = (c, args)
 @pub
 prune : Checked -> Core -> (Core, Map Int Bool) ! Checks
 prune ck program =
-  let ctors = getRef ck.ckTc.ctors
+  let ctors = Ref.get ck.ckTc.ctors
       base = 25
   in case letsOf program (V.lengthL ck.ckToplevel) Nil of
     (lets, body) ->
       let n = V.lengthL lets
           recs = recsBy ck.ckRecDefs M.empty
-          liveLets = newRef M.empty
-          liveRecs = newRef M.empty
+          liveLets = Ref.new M.empty
+          liveRecs = Ref.new M.empty
           -- (each term with how many variables there are where it is, and
           -- how many of them are top-level definitions: past those a local
           -- definition's are those of the one it is in, at levels that later
@@ -186,7 +187,7 @@ prune ck program =
             (base + n, base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets
           rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs
           _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs)
-      in (rebuilt lets (getRef liveLets) 0 body, getRef liveRecs)
+      in (rebuilt lets (Ref.get liveLets) 0 body, Ref.get liveRecs)
 
 letsOf : Core -> Int -> List (String, Core) -> (List (String, Core), Core)
 letsOf c n acc
@@ -215,7 +216,7 @@ impureLets ctors ck ((x, rhs) :: lets) (u :: us) base i live =
   let computes =
         (if isPureValue ctors rhs then False else (if M.member u ck.ckPure then False else True))
   in if computes or M.member u ck.ckRoots
-    then let _ = setRef live (M.insert i True (getRef live))
+    then let _ = Ref.set live (M.insert i True (Ref.get live))
          in (base + i, base + i, rhs) :: impureLets ctors ck lets us base (i + 1) live
     else impureLets ctors ck lets us base (i + 1) live
 impureLets ctors ck lets us base i live = Nil
@@ -223,8 +224,8 @@ impureLets ctors ck lets us base i live = Nil
 rootRecDefs : List RecDef -> Map Int Bool -> Ref (Map Int Bool) -> List (Int, Int, Core) ! Checks
 rootRecDefs Nil roots live = Nil
 rootRecDefs (d :: rest) roots live
-  | M.member d.rdUnique roots and (if M.member d.rdUnique (getRef live) then False else True) =
-    let _ = setRef live (M.insert d.rdUnique True (getRef live))
+  | M.member d.rdUnique roots and (if M.member d.rdUnique (Ref.get live) then False else True) =
+    let _ = Ref.set live (M.insert d.rdUnique True (Ref.get live))
     in workOf d :: rootRecDefs rest roots live
   | otherwise = rootRecDefs rest roots live
 
@@ -238,11 +239,11 @@ work
   -> () ! Checks
 work lets recs liveLets liveRecs base Nil = ()
 work lets recs liveLets liveRecs base ((at, top, c) :: rest) =
-  let levels = newRef M.empty
-      opaques = newRef M.empty
+  let levels = Ref.new M.empty
+      opaques = Ref.new M.empty
       _ = references c at 0 levels opaques
       more =
-        V.appendL (levelWork lets liveLets base (below top (M.keys (getRef levels)))) (recWork recs liveRecs (M.keys (getRef opaques)))
+        V.appendL (levelWork lets liveLets base (below top (M.keys (Ref.get levels)))) (recWork recs liveRecs (M.keys (Ref.get opaques)))
   in work lets recs liveLets liveRecs base (V.appendL more rest)
 
 levelWork
@@ -254,8 +255,8 @@ levelWork
 levelWork lets live base Nil = Nil
 levelWork lets live base (l :: rest) =
   let i = l - base
-  in if i >= 0 and i < V.lengthL lets and (if M.member i (getRef live) then False else True)
-    then let _ = setRef live (M.insert i True (getRef live))
+  in if i >= 0 and i < V.lengthL lets and (if M.member i (Ref.get live) then False else True)
+    then let _ = Ref.set live (M.insert i True (Ref.get live))
          in (case nthL lets i of
            Just (x, rhs) -> (base + i, base + i, rhs) :: levelWork lets live base rest
            Nothing -> levelWork lets live base rest)
@@ -266,9 +267,9 @@ recWork recs live Nil = Nil
 recWork recs live (u :: rest) =
   case M.lookup u recs of
     Just d
-      | M.member u (getRef live) -> recWork recs live rest
+      | M.member u (Ref.get live) -> recWork recs live rest
       | otherwise ->
-        let _ = setRef live (M.insert u True (getRef live)) in workOf d :: recWork recs live rest
+        let _ = Ref.set live (M.insert u True (Ref.get live)) in workOf d :: recWork recs live rest
     Nothing -> recWork recs live rest
 
 -- A recursive definition as `work` takes it: a local one's variables past
@@ -300,9 +301,9 @@ references c at depth levels opaques =
     Var i x
       | i >= depth ->
         let l = at - (i - depth + 1)
-        in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ()
+        in if l >= 0 then Ref.set levels (M.insert l True (Ref.get levels)) else ()
       | otherwise -> ()
-    Opaque u x -> setRef opaques (M.insert u True (getRef opaques))
+    Opaque u x -> Ref.set opaques (M.insert u True (Ref.get opaques))
     Core.Runtime Erased a -> ()
     Lam x b -> references b at (depth + 1) levels opaques
     Let x e b ->

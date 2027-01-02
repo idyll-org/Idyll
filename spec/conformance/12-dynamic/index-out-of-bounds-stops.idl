@@ -4,4 +4,4 @@
 use Std.Collections.Mut.Array (new, write, freeze)
 
 main : () -> () ! Eff
-main () = let u = putStrLn "before" in printInt (arrayLen (freeze (write (new 2 0) 5 1)))
+main () = let u = writeLine "before" in println (arrayLen (freeze (write (new 2 0) 5 1)))

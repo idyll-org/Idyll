@@ -1,0 +1,172 @@
++++
+title = "Coin Change: a worked solution"
++++
+# Coin Change: a worked solution
+
+[Back to the problem](../13-coin-change.lidl) · Uses:
+[greedy](../greedy.lidl), [dynamic programming](../dynamic-programming.lidl),
+[recursion](../recursion.lidl)
+
+## 1. What is asked
+
+Of all the ways of writing `amount` as a sum of coin values, each value used
+as often as wanted, find one with the fewest terms, and say how many that
+is. `0` is the empty sum; an amount no sum reaches is `Nothing`.
+
+## 2. The first idea that works
+
+The first idea that comes is not one that works. Take the biggest coin that
+fits, as many times as it fits, then the next biggest, and so on: that is
+how change is given in a shop. It is a **greedy** method, and it is right
+for a shop's coins, `1, 5, 10, 25`.
+
+```idyll
+use Nat.*
+use Std.Collections.List (foldl, map, range)
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Maybe as M
+use Std.Num.Nat as N
+use Std.Sort as Sort
+
+greedyCoins : List Int -> Int -> Maybe Int
+greedyCoins coins amount = go (Sort.descending coins) amount 0
+  where
+    go : List Int -> Int -> Int -> Maybe Int
+    go cs left n
+      | left == 0 = Just n
+    go Nil left n = Nothing
+    go (c :: rest) left n = go rest (left % c) (n + left / c)
+```
+
+```idyll eval
+greedyCoins #[1, 3, 4] 6
+```
+
+But with coins `1, 3, 4` it makes 6 as `4 + 1 + 1`, three coins, when
+`3 + 3` is two. With coins `5, 3` it is worse: it takes a 5 for 9, is left
+with 4, takes a 3, is left with 1, and gives up, though `3 + 3 + 3` makes
+9. Taking the biggest coin can spoil what the rest can do.
+
+What does work is to try every coin as the first. If `c` is the first coin,
+the rest make `amount - c`, and should do it in as few coins as can be:
+so the answer for `amount` is one more than the best of the answers for
+`amount - c`, over every coin `c`. Amount 0 needs no coins; an amount below
+0 cannot be made.
+
+```idyll
+fewer : Maybe Int -> Maybe Int -> Maybe Int
+fewer (Just x) (Just y)
+  | y < x = Just y
+  | otherwise = Just x
+fewer Nothing m = m
+fewer m Nothing = m
+
+slowCoins : List Int -> Int -> Maybe Int
+slowCoins coins amount = go (N.fromInt amount) amount
+  where
+    go : Nat -> Int -> Maybe Int
+    go fuel left
+      | left == 0 = Just 0
+      | left < 0 = Nothing
+    go Z left = Nothing
+    go (S k) left =
+      coins |> map (\c -> go k (left - c) |> M.map (\n -> n + 1)) |> foldl fewer Nothing
+```
+
+`fewer` is the smaller of two answers, where `Nothing` (cannot be made)
+loses to any count. `go` calls itself on `left - c`, an `Int`, which the
+checker does not see get smaller, so it carries fuel: a `Nat` that starts at
+`amount` and loses one a call. Every coin is at least 1, so by the time the
+fuel is gone `left` is 0 or below, and the first equation has answered.
+
+It is right, but each call makes a call for every coin. With coins `1, 2`,
+an amount of 30 takes over 4 million calls, and 40 takes over 500 million.
+
+## 3. Where the time goes
+
+The calls ask about the same amounts again and again. For coins `1, 2` and
+amount 30, the answer for 28 is worked out once by way of `30 - 2` and again
+by way of `30 - 1 - 1`, and all the work below 28 is done twice; below that,
+more times still. Yet there are only 31 different questions: the amounts
+from 0 to 30.
+
+## 4. The better idea
+
+Answer each amount once, smallest first, and write the answers down in a
+table. The answer for `a` needs only answers for amounts below `a`, which are
+in the table by then: so `best a` is one more than the fewest of
+`best (a - c)`, read from the table, over the coins `c` that fit. This is
+**dynamic programming**: a recursion whose questions repeat, turned into a
+table filled in an order in which each entry's questions are answered
+before it.
+
+The table is a `Vector`: it grows by one at the back in a step or so, and
+reads any entry in a few. (The prelude's `Array` would copy itself at each
+new entry.)
+
+## 5. The solution
+
+```idyll
+fewestCoins : List Int -> Int -> Maybe Int
+fewestCoins coins amount
+  | amount < 0 = Nothing
+  | otherwise = V.getOr Nothing table amount
+  where
+    table : Vector (Maybe Int)
+    table = range 1 (N.fromInt amount) |> foldl fill (V.singleton (Just 0))
+
+    fill : Vector (Maybe Int) -> Int -> Vector (Maybe Int)
+    fill best a = V.pushBack best (coins |> map (after best a) |> foldl fewer Nothing)
+
+    after : Vector (Maybe Int) -> Int -> Int -> Maybe Int
+    after best a c
+      | c > a = Nothing
+      | otherwise = V.getOr Nothing best (a - c) |> M.map (\n -> n + 1)
+```
+
+The table starts with the answer for 0, `Just 0`, and `fill` adds the answer
+for `a`, for each `a` from 1 to `amount` in turn: so when it is adding `a`,
+the table holds exactly the answers for 0 to `a - 1`, and entry `a - c` is
+there for every coin that fits (`c > a` would go below 0, which cannot be
+made). An amount that no coin leads to from a made amount stays `Nothing`,
+and so does every amount that could only be reached through it. The fold
+walks a list, so it ends; there is no fuel to count.
+
+## 6. Check it
+
+```idyll eval
+fewestCoins #[1, 3, 4] 6
+```
+
+```idyll eval
+fewestCoins #[5, 3] 9
+```
+
+```idyll eval
+fewestCoins #[2] 3
+```
+
+```idyll eval
+fewestCoins #[186, 419, 83, 408] 6249
+```
+
+## 7. What it costs
+
+For an amount `A` and `k` coins, the table has `A + 1` entries and each
+takes `k` reads: about `A * k` steps, each a vector operation, where the
+recursion took a number of calls that grows exponentially with `A`. The
+table holds `A + 1` answers, the price of never asking twice. The greedy
+method is quicker still, about `k` steps after sorting, but it is not
+right.
+
+## The ideas it uses
+
+- [Greedy](../greedy.lidl): take what looks best now and never go back;
+  fast, and right only when the problem promises that it is, as a shop's
+  coins do and `1, 3, 4` do not.
+- [Dynamic programming](../dynamic-programming.lidl): answer each smaller
+  question once, in an order in which its own questions come first, and
+  keep the answers in a table.
+- [Recursion](../recursion.lidl): the first correct answer, and the way to
+  see the table's rule; fuel lets a recursion on an `Int` end.

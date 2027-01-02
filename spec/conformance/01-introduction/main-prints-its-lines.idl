@@ -5,6 +5,6 @@
 -- | world
 main : () -> () ! Console
 main () =
-  let u = putStrLn "hello"
-      v = putStrLn ""
-  in putStrLn "world"
+  let u = writeLine "hello"
+      v = writeLine ""
+  in writeLine "world"

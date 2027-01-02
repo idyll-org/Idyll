@@ -13,7 +13,8 @@ type Line = (String, String);
 
 /// What the lines use.
 const USES: &str = "\
-use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex, bytesSetU16LE, bytesGetU16LE, bytesSetU16BE, bytesGetU16BE, bytesSetU32LE, bytesGetU32LE, bytesSetU32BE, bytesGetU32BE, bytesSetU64LE, bytesGetU64LE, bytesSetU64BE, bytesGetU64BE)
+use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex)
+use Std.Bytes as Bytes
 use Std.Char as C
 use Std.Json as J
 use Std.Num.Float (fromDecimal)
@@ -60,7 +61,7 @@ fn agree_on(lines: &[Line]) -> Result<(), String> {
     }
     // (in a list, as a `let` in a `let` goes no deeper than is needed)
     let all = (0..lines.len()).rev().fold(String::from("Nil"), |rest, i| format!("line{i} :: {rest}"));
-    text += "every : List (() -> String) -> () ! Console\nevery Nil = ()\nevery (f :: fs) = let u = putStrLn (f ()) in every fs\n\n";
+    text += "every : List (() -> String) -> () ! Console\nevery Nil = ()\nevery (f :: fs) = let u = writeLine (f ()) in every fs\n\n";
     text += &format!("main : () -> () ! Console\nmain _ = every ({all})\n");
     let out = compiled(&text)?;
     let cut = out.cut.as_deref().ok_or("there is no Cut")?;
@@ -183,7 +184,7 @@ fn lines_of_numbers((n, x, y, (digits, e), past): &(i64, f64, f32, (String, i32)
     // (JSON's numbers have no zero before others)
     let whole = digits.trim_start_matches('0');
     let whole = if whole.is_empty() { "0" } else { whole };
-    let bytes = |order: &str, w: u32| format!("yes (toInt (bytesGetU{w}{order} (bytesSetU{w}{order} (stringToBytes \"abcdefghij\") 1 ({n})) 1) == toInt (toUInt{w} ({n})))");
+    let bytes = |order: &str, w: u32| format!("yes (toInt (Bytes.getU{w}{order} (Bytes.setU{w}{order} (stringToBytes \"abcdefghij\") 1 ({n})) 1) == toInt (toUInt{w} ({n})))");
     let mut out = vec![
         (format!("showInt ({n})"), n.to_string()),
         (format!("int (S.toInt (showInt ({n})))"), n.to_string()),

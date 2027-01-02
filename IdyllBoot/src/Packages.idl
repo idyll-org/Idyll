@@ -41,6 +41,7 @@ use Around (solution)
 use Eval (withoutAround)
 use OrdMap as M
 use OrdMap (Map)
+use Std.Ref as Ref
 
 -- A constant a dependent knows of (`ImportedConstant`): its unique, name,
 -- type, what it is if it is a transparent definition, and how it unfolds
@@ -230,26 +231,26 @@ importEach t ctx Nil = ctx
 importEach t ctx (p :: rest) =
   let ctx2 = importConstants t ctx p.pkConstants
       tb = p.pkTables
-      _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors))
-      _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas))
-      _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams))
+      _ = Ref.set t.ctors (insertAll tb.tCtors (Ref.get t.ctors))
+      _ = Ref.set t.datas (insertAll tb.tDatas (Ref.get t.datas))
+      _ = Ref.set t.positiveParams (insertAll tb.tPositive (Ref.get t.positiveParams))
       _ = T.setCovariant t (insertAll tb.tCovariant (T.covariantOf t))
-      _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs))
-      _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos))
-      _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos))
-      _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives))
+      _ = Ref.set t.seqs (insertAll tb.tSeqs (Ref.get t.seqs))
+      _ = Ref.set t.effectInfos (insertAll tb.tEffects (Ref.get t.effectInfos))
+      _ = Ref.set t.opInfos (insertAll tb.tOps (Ref.get t.opInfos))
+      _ = Ref.set t.natives (insertAll tb.tNatives (Ref.get t.natives))
       _ = T.setDtors t (insertAll tb.tDtors (T.dtorsOf t))
       _ = T.setCodatas t (insertAll tb.tCodatas (T.codatasOf t))
       -- (what `check_module` takes of each dependency: its hints, with the
       -- names a type shows them by, its traits and its instances' fields; and
       -- what its renamer would have handed on of its traits)
-      _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints))
-      _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames))
-      _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits))
-      _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields))
-      _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers))
-      _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods))
-      _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames))
+      _ = Ref.set t.hints (insertAll (truesOf p.pkHints) (Ref.get t.hints))
+      _ = Ref.set t.hintNames (insertAll p.pkHints (Ref.get t.hintNames))
+      _ = Ref.set t.traits (insertAll (trueEach p.pkTraits) (Ref.get t.traits))
+      _ = Ref.set t.instanceFields (insertAll p.pkInstanceFields (Ref.get t.instanceFields))
+      _ = Ref.set t.supers (insertAll p.pkSupers (Ref.get t.supers))
+      _ = Ref.set t.methods (insertAll (firstsOf p.pkMethods) (Ref.get t.methods))
+      _ = Ref.set t.methodNames (insertAll (secondsOf p.pkMethods) (Ref.get t.methodNames))
   in importEach t ctx2 rest
 
 importConstants : Tc -> Ctx -> List Imported -> Ctx ! Checks
@@ -264,7 +265,7 @@ importConstants t ctx (c :: rest) =
       _ =
         (case c.cUnfold of
           Just (arity, body, onCase) ->
-            setRef t.transparent (M.insert c.cUnique (Unfold Nil arity body onCase) (getRef t.transparent))
+            Ref.set t.transparent (M.insert c.cUnique (Unfold Nil arity body onCase) (Ref.get t.transparent))
           Nothing -> ())
   in importConstants t ctx2 rest
 
@@ -377,7 +378,7 @@ instantiate j x body =
 -- placeholders, which were written over (`meta_solutions`).
 @pub
 metaSolutions : Tc -> Map Int Core ! Checks
-metaSolutions t = solutionsFrom t 0 (getRef t.metaCount) M.empty
+metaSolutions t = solutionsFrom t 0 (Ref.get t.metaCount) M.empty
 
 solutionsFrom : Tc -> Int -> Int -> Map Int Core -> Map Int Core ! Checks
 solutionsFrom t m end acc
@@ -385,7 +386,7 @@ solutionsFrom t m end acc
   | otherwise =
     case T.metaEntry t m of
       Solved v info
-        | M.member m (getRef t.placeholders) -> solutionsFrom t (m + 1) end acc
+        | M.member m (Ref.get t.placeholders) -> solutionsFrom t (m + 1) end acc
         | otherwise ->
           solutionsFrom t (m + 1) end (M.insert m (withoutAround t (solution t v info)) acc)
       Unsolved info -> solutionsFrom t (m + 1) end acc
@@ -419,14 +420,14 @@ compilePackage t m ctx groups wraps0 body0 main answerDebug symbols =
         (case body0 of {
           Just (c, ty) -> Just (withoutAround t c, withoutAround t ty); Nothing -> Nothing })
       first = m.mfirst
-      next = getRef t.nextUnique
+      next = Ref.get t.nextUnique
       code =
         Code {
           cdBase = (case codeBase ctx first next groups of
             Just b -> b
             Nothing -> firstOwnSlot ctx first next 0),
           cdLets = codeLets first next groups wraps,
-          cdRecDefs = ownRecDefs t ctx first next (getRef t.recDefs),
+          cdRecDefs = ownRecDefs t ctx first next (Ref.get t.recDefs),
           cdBody = body,
           cdMain = main,
           cdAnswerDebug = answerDebug,
@@ -493,7 +494,7 @@ ownRecDefs t ctx first next (d :: rest)
   | d.rdUnique >= first and d.rdUnique < next =
     let ty =
           (if d.rdLocal
-            then (case M.lookup d.rdUnique (getRef t.constants) of
+            then (case M.lookup d.rdUnique (Ref.get t.constants) of
               Just v -> Just (withoutAround t (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v)))
               Nothing -> Nothing)
             else Nothing)
@@ -516,7 +517,7 @@ compileInterface
   -> Package ! Checks
 compileInterface t m ctx groups wraps sols =
   let first = m.mfirst
-      next = getRef t.nextUnique
+      next = Ref.get t.nextUnique
       datas = dataConstants t ctx sols first next m.mdatas
       effects = effectConstants t ctx sols first next m.meffects
       natives = nativeConstants t ctx sols first next m.mnatives
@@ -528,22 +529,22 @@ compileInterface t m ctx groups wraps sols =
     pkNames = m.mnames,
     pkConstants = V.appendL datas (V.appendL effects (V.appendL natives defs)),
     pkTables = Tables {
-      tCtors = ownOf first next (M.toList (getRef t.ctors)),
-      tDatas = ownOf first next (M.toList (getRef t.datas)),
-      tPositive = ownOf first next (M.toList (getRef t.positiveParams)),
+      tCtors = ownOf first next (M.toList (Ref.get t.ctors)),
+      tDatas = ownOf first next (M.toList (Ref.get t.datas)),
+      tPositive = ownOf first next (M.toList (Ref.get t.positiveParams)),
       tCovariant = t |> T.covariantOf |> M.toList |> ownOf first next,
-      tSeqs = ownOf first next (M.toList (getRef t.seqs)),
-      tEffects = ownOf first next (M.toList (getRef t.effectInfos)),
-      tOps = ownOf first next (M.toList (getRef t.opInfos)),
-      tNatives = ownOf first next (M.toList (getRef t.natives)),
+      tSeqs = ownOf first next (M.toList (Ref.get t.seqs)),
+      tEffects = ownOf first next (M.toList (Ref.get t.effectInfos)),
+      tOps = ownOf first next (M.toList (Ref.get t.opInfos)),
+      tNatives = ownOf first next (M.toList (Ref.get t.natives)),
       tDtors = t |> T.dtorsOf |> M.toList |> ownOf first next,
       tCodatas = t |> T.codatasOf |> M.toList |> ownOf first next
     },
-    pkHints = hintsOf first next (M.toList (getRef t.hints)) (getRef t.hintNames),
+    pkHints = hintsOf first next (M.toList (Ref.get t.hints)) (Ref.get t.hintNames),
     pkTraits = traitsOf first next m.mdatas,
-    pkInstanceFields = ownOf first next (M.toList (getRef t.instanceFields)),
-    pkSupers = ownOf first next (M.toList (getRef t.supers)),
-    pkMethods = methodsOf first next (M.toList (getRef t.methods)) (getRef t.methodNames),
+    pkInstanceFields = ownOf first next (M.toList (Ref.get t.instanceFields)),
+    pkSupers = ownOf first next (M.toList (Ref.get t.supers)),
+    pkMethods = methodsOf first next (M.toList (Ref.get t.methods)) (Ref.get t.methodNames),
     pkCode = noCode,
     pkEnd = next,
     pkFixities = Nil
@@ -586,12 +587,12 @@ methodsOf first next ((u, info) :: rest) names
 constantOf : Tc -> Ctx -> Map Int Core -> Id -> Maybe Imported ! Checks
 constantOf t ctx sols x =
   let u = idUnique x
-  in case M.lookup u (getRef t.constants) of
+  in case M.lookup u (Ref.get t.constants) of
     Nothing -> Nothing
     Just ty ->
       let closed = close ctx (quote t ctx.lvl ty)
           unfold =
-            (case M.lookup u (getRef t.transparent) of -- the case tree, under its parameters, closed for another package
+            (case M.lookup u (Ref.get t.transparent) of -- the case tree, under its parameters, closed for another package
             -- to unfold: as it was written, solutions in the place of its
             -- metavariables (`Unfold::export`)
               Just (Unfold env arity body onCase) ->
@@ -816,7 +817,7 @@ anyUnknown t Nil = False
 anyUnknown t (c :: rest) =
   (case c.cValue of
     Nothing
-      | M.member c.cUnique (getRef t.constants) -> False
+      | M.member c.cUnique (Ref.get t.constants) -> False
       | otherwise -> True
     Just v -> False) or anyUnknown t rest
 
@@ -941,7 +942,7 @@ declareLocalsOf t p offset (d :: rest) =
 declareLocal : Tc -> Int -> Int -> Core -> (Int -> Int) -> () ! Checks
 declareLocal t u at ty movedTo =
   let env = movedEnv at 0 movedTo Nil
-  in setRef t.constants (M.insert u (eval t env ty) (getRef t.constants))
+  in Ref.set t.constants (M.insert u (eval t env ty) (Ref.get t.constants))
 
 -- The environment of `at` variables, each the one at its moved level,
 -- innermost first.
@@ -953,7 +954,7 @@ movedEnv at l movedTo acc
 -- What checking the program found wrong, by kind.
 @pub
 checkedErrors : Checked -> List String ! Checks
-checkedErrors ck = getRef ck.ckTc.errors
+checkedErrors ck = Ref.get ck.ckTc.errors
 
 -- ---------------------------------------------------------------------------
 -- A package of several parts, made one

@@ -201,7 +201,7 @@ greet : String -> Int -> String
 greet name n = name ++ showInt n
 
 main : () -> () ! Console
-main u = putStrLn (showInt (double 21))
+main u = writeLine (showInt (double 21))
 ";
 
 #[test]
@@ -298,7 +298,7 @@ fn a_function_of_a_library_is_debugged_though_it_has_nothing_to_run() {
 #[test]
 fn a_program_that_does_not_compile_is_a_launch_that_fails_with_what_the_compiler_said() {
     // (Glade is never started: the build stops first)
-    let dir = package("broken", "main : () -> () ! Console\nmain u = putStrLn (1 + True)\n");
+    let dir = package("broken", "main : () -> () ! Console\nmain u = writeLine (1 + True)\n");
     let mut s = Session::start(&dir);
     s.initialize();
     let seq = s.send("launch", json!({ "program": "." }));

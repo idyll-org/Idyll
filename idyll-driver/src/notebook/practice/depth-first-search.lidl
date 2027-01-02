@@ -1,0 +1,110 @@
++++
+title = "Depth-first search"
++++
+# Depth-first search
+
+Many problems are about things joined to other things: squares of a map
+joined to their neighbours, towns joined by roads, tasks that lead on to
+other tasks. A *graph* is the name for that: points, and links between
+them. A depth-first search visits everything that can be reached from a
+starting point, each thing once.
+
+It goes like this. To visit a point: if it has been seen already, stop.
+If not, mark it seen, then visit each point it links to, one after the
+other. The search follows one way as deep as it goes before it comes back
+to try the next: hence *depth-first*.
+
+## A search in Idyll
+
+Some one-way roads, as pairs `(from, to)`, and the towns each town leads to:
+
+```idyll
+use Nat.*
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.HashMap as H
+use Std.Collections.List (filter, foldl, length, map, reverse)
+use Std.Num.Nat as N
+use Std.Tuple (fst, snd)
+
+roads : List (Int, Int)
+roads = #[(1, 2), (1, 3), (2, 4), (3, 4), (4, 1), (5, 6)]
+
+next : List (Int, Int) -> Int -> List Int
+next edges x = edges |> filter (\e -> fst e == x) |> map snd
+```
+
+The search carries the towns seen, in a hash map, and the order they were
+first reached in, newest first:
+
+```idyll
+visitOrder : List (Int, Int) -> Int -> List Int
+visitOrder edges start = visit (N.fromInt (length edges + 1)) (H.empty, Nil) start |> snd |> reverse
+  where
+    visit : Nat -> (HashMap Int Bool, List Int) -> Int -> (HashMap Int Bool, List Int)
+    visit Z state x = state
+    visit (S k) (seen, order) x
+      | H.member x seen = (seen, order)
+      | otherwise = next edges x |> foldl (visit k) (H.insert x True seen, x :: order)
+```
+
+```idyll eval
+visitOrder roads 1
+```
+
+From 1 it goes to 2, and from 2 on to 4 (and from 4 back to 1, seen
+already) before it comes back to try 3; 3 leads only to 4, seen too. Town
+5 is never reached: no road leads there.
+
+```idyll eval
+visitOrder roads 5
+```
+
+## Why the seen map
+
+Without it, the round trip 1, 2, 4, 1 would go round for ever. The seen
+map is what makes each point visited once, so a search of `n` points and
+`m` links does about `n + m` steps (here `next` looks through every road,
+which is fine for a few; a hash map from each town to its list of roads
+makes it a step).
+
+## A search that is sure to end
+
+`visit` calls itself on the towns `x` leads to, which are not smaller
+pieces of anything, so the checker cannot see that it ends. Two ways out:
+
+- Say in the type that it may not end, `! Div`. Then so must everything
+  that uses it.
+- Say *why* it ends, with **fuel**: a `Nat` that each level of the search
+  takes one from. A search goes a level deeper only onto a point it has
+  just marked, so it is never deeper than there are points. Start the fuel
+  at that number (here one more than the number of roads, since each road
+  adds at most one town), and it never runs out while there is a new point
+  to visit. `visit Z` is there for the checker; it is never reached on a new
+  town.
+
+The search's unfinished visits, the ones waiting for a deeper one to come
+back, are a stack: the recursion keeps it for you. A walk that keeps its
+own stack, a list of points still to visit, is the same search.
+
+## When to reach for it
+
+- Is there a way from here to there? Search from here, and see whether
+  there was marked.
+- How many separate groups are there (islands on a map, circles of
+  friends)? Search from each point not seen yet, and count the searches.
+- Everything joined to one point: its group, to colour in or to measure.
+- The points are a grid: each square links to the squares up, down, left
+  and right of it.
+
+## Your turn
+
+Define `reachable`: how many towns the roads `edges` lead to from the town
+`from`, in any number of steps, counting `from` itself. Write the search
+yourself, carrying only the map of towns seen. So
+`reachable #[(1, 2), (2, 3)] 1` is `3`, but `reachable #[(1, 2), (2, 3)] 3`
+is `1`: the roads go one way.
+
+```idyll id=exercise
+reachable : List (Int, Int) -> Int -> Int
+reachable edges from = ?solve
+```

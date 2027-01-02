@@ -115,7 +115,7 @@ fn a_record_from_another_module_or_package() {
     let geometry = "@pub\nrecord Point = { x : Int, y : Int }\n";
     let main = "use Geometry (Point)\n\n\
                 swap : (p : [] Point) -> Point\nswap p = Point { x = p.y, y = p.x }\n\n\
-                main () = printInt (swap (Point { x = 1, y = 2 })).x\n";
+                main () = println (swap (Point { x = 1, y = 2 })).x\n";
     let out = pipeline::run_package(&package(main, &[("Geometry", geometry)]), &OPTS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "2\n");
@@ -138,7 +138,7 @@ fn a_record_from_another_module_or_package() {
         modules: vec![ModuleFile {
             path: Vec::new(),
             file: "App/src/Main.idl".into(),
-            text: "use Geo (Point)\n\nmain () = printInt (Point { x = 3, y = 4 }).y\n".into(),
+            text: "use Geo (Point)\n\nmain () = println (Point { x = 3, y = 4 }).y\n".into(),
         }],
         cfg: Default::default(),
         root: None,

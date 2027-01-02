@@ -125,7 +125,7 @@ pub enum Value {
     /// The rest of a handled computation, from where it performed an
     /// operation up to and including its handler: frames to put back.
     Resumption(Rc<Vec<Frame>>),
-    /// A mutable cell (`newRef`), which may be shared: every value that is
+    /// A mutable cell (`Ref.new`), which may be shared: every value that is
     /// it sees what is put in it.
     Ref(Rc<std::cell::RefCell<Rc<Value>>>),
     /// A thunk (`delay`), which may be shared: what is put off until it is
@@ -225,15 +225,32 @@ fn compact_into(region: &std::cell::RefCell<Region>, v: &Rc<Value>) -> Result<()
 
 /// An environment: a persistent list of values, innermost first, so that a
 /// de Bruijn index counts along it.  Extending one shares the rest.
+///
+/// A program's top-level definitions are in it too, thousands of them where
+/// a library is linked in, and a recursive definition's body belongs where
+/// it was defined, out past them: walked a value at a time, each variable
+/// and each call took as long as the program had definitions.  So each cell
+/// has a way further out as well, `jump`, and a value is found in a number
+/// of moves that grows as the logarithm of how many there are (Myers, *An
+/// applicative random-access stack*, 1983).
 #[derive(Clone, Debug, Default)]
 pub struct Env(Option<Rc<Cell>>);
 
-#[derive(Debug)]
 struct Cell {
     value: Rc<Value>,
     next: Env,
+    /// the environment as it was some way further out: one that `next` has
+    /// too, so that it is never the last to hold anything
+    jump: Env,
     /// how many values the environment holds: its innermost one's level + 1
     len: usize,
+}
+
+/// (but for `jump`, which says again what `next` does)
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cell").field("value", &self.value).field("next", &self.next).field("len", &self.len).finish()
+    }
 }
 
 impl Env {
@@ -245,31 +262,41 @@ impl Env {
         self.0.is_none()
     }
 
+    /// How far out its innermost cell's `jump` goes, and that cell's in turn.
+    fn jump(&self) -> &Env {
+        const OUTERMOST: &Env = &Env(None);
+        self.0.as_ref().map_or(OUTERMOST, |c| &c.jump)
+    }
+
     pub fn push(&self, value: Rc<Value>) -> Env {
-        Env(Some(Rc::new(Cell { value, next: self.clone(), len: self.len() + 1 })))
+        // (two jumps of one length in a row are made one, twice as long and
+        // one more)
+        let (one, two) = (self.jump(), self.jump().jump());
+        let even = self.len() - one.len() == one.len() - two.len();
+        let jump = if even && !self.is_empty() { two } else { self };
+        Env(Some(Rc::new(Cell { value, next: self.clone(), jump: jump.clone(), len: self.len() + 1 })))
     }
 
     /// The value at de Bruijn index `i`.
-    fn get(&self, mut i: usize) -> Option<Rc<Value>> {
-        let mut at = self;
-        loop {
-            let cell = at.0.as_ref()?;
-            if i == 0 {
-                return Some(cell.value.clone());
-            }
-            i -= 1;
-            at = &cell.next;
-        }
+    fn get(&self, i: usize) -> Option<Rc<Value>> {
+        let at = self.out_to(self.len().checked_sub(i)?);
+        at.0.as_ref().map(|c| c.value.clone())
     }
 
     /// The outermost `lvl` values: the environment as it was when it was
     /// that long, which is where a recursive definition's body belongs.
     fn at_level(&self, lvl: usize) -> Option<Env> {
-        let mut at = self.clone();
-        while at.len() > lvl {
-            at = at.0.as_ref()?.next.clone();
+        (lvl <= self.len()).then(|| self.out_to(lvl).clone())
+    }
+
+    /// The environment as it was when it held `len` values, if it holds as
+    /// many.
+    fn out_to(&self, len: usize) -> &Env {
+        let mut at = self;
+        while let Some(cell) = at.0.as_ref().filter(|c| c.len > len) {
+            at = if cell.jump.len() >= len { &cell.jump } else { &cell.next };
         }
-        (at.len() == lvl).then_some(at)
+        at
     }
 }
 
@@ -360,6 +387,8 @@ impl Drop for Value {
 impl Cell {
     fn hand_over(&mut self, out: &mut Vec<Garbage>) {
         out.push(Garbage::Value(std::mem::replace(&mut self.value, hollow())));
+        // (`next` holds what `jump` does)
+        self.jump = Env(None);
         out.extend(self.next.0.take().map(Garbage::Cell));
     }
 }
@@ -576,7 +605,7 @@ impl Program<'_> {
                 // as a program that gives up does: said on standard error,
                 // then exit status 1
                 Control::Goal(name) => {
-                    let _ = world.perform("putErr", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
+                    let _ = world.perform("writeError", &[Arg::Str(format!("reached the goal ?{name}\n").into())]);
                     return Err(EvalError::Exited(1));
                 }
             };
@@ -996,7 +1025,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::ChannelSend
         | Native::ChannelReceive
         | Native::StmNew
-        | Native::StmNewIO
+        | Native::StmNewNow
         | Native::StmRead
         | Native::StmWrite
         | Native::StmBegin
@@ -1053,14 +1082,14 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {
             Value::Ref(cell) => cell.borrow().as_ref().clone(),
-            _ => return stuck("getRef is given something that is not a cell"),
+            _ => return stuck("Ref.get is given something that is not a cell"),
         },
         Native::SetRef => match &*args[0] {
             Value::Ref(cell) => {
                 *cell.borrow_mut() = args[1].clone();
                 Value::Unit
             }
-            _ => return stuck("setRef is given something that is not a cell"),
+            _ => return stuck("Ref.set is given something that is not a cell"),
         },
         Native::ArrayLen => Value::Int(array(&args[0])?.len() as i64),
         Native::ArrayAt => {
@@ -1365,6 +1394,49 @@ mod tests {
         let closure = Value::Closure { env, body: Rc::new(Core::Type(0)) };
         drop(list);
         drop(closure);
+    }
+
+    /// A value is where its de Bruijn index says, and the environment a
+    /// definition was made in is the one it was, however many values were
+    /// put in since.
+    #[test]
+    fn an_environment_is_a_list_of_its_values() {
+        let int = |v: Option<Rc<Value>>| match v.as_deref() {
+            Some(Value::Int(n)) => Some(*n),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let mut env = Env::default();
+        assert_eq!(int(env.get(0)), None);
+        for n in 0..300 {
+            env = env.push(Rc::new(Value::Int(n)));
+            assert_eq!(env.len() as i64, n + 1);
+            for i in 0..=n + 1 {
+                assert_eq!(int(env.get(i as usize)), (i <= n).then_some(n - i), "index {i} of {}", n + 1);
+                let outer = env.at_level(i as usize).expect("it was that long");
+                assert_eq!((outer.len() as i64, int(outer.get(0))), (i, (i > 0).then_some(i - 1)));
+            }
+            assert!(env.at_level(n as usize + 2).is_none());
+        }
+        // (two that part after a while share what came before)
+        let (a, b) = (env.push(Rc::new(Value::Int(-1))), env.push(Rc::new(Value::Int(-2))));
+        drop(env);
+        assert_eq!((int(a.get(0)), int(b.get(0)), int(a.get(300)), int(b.get(1))), (Some(-1), Some(-2), Some(0), Some(299)));
+    }
+
+    /// And it is found in a few moves, however far out it is.
+    #[test]
+    fn a_value_far_out_in_an_environment_is_found_in_a_few_moves() {
+        let env = (0..1_000_000).fold(Env::default(), |env: Env, n| env.push(Rc::new(Value::Int(n))));
+        for len in [0, 1, 2, 1_000, 65_535, 65_536, 500_000, 999_998] {
+            let (mut at, mut moves) = (&env, 0);
+            while at.len() > len {
+                at = if at.jump().len() >= len { at.jump() } else { &at.0.as_ref().unwrap().next };
+                moves += 1;
+            }
+            assert_eq!(at.len(), len);
+            assert!(moves <= 60, "{moves} moves to {len}");
+        }
     }
 
     /// A long list is shown on a small stack, as a short one is: along the

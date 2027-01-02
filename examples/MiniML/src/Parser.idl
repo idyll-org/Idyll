@@ -54,8 +54,8 @@ isReserved name = V.any (\(r : String) -> r == name) reserved
 -- is a keyword" "this is no name, look elsewhere" again.
 ident : Parser String String
 ident =
-  P.label "an identifier" (P.try (P.bind (lexeme (P.lift2 (\(c : Char) (cs : String) ->
-    Ch.toString c ++ cs) (P.satisfy isIdentStart) (P.takeWhileP isIdentChar))) named))
+  P.label "an identifier" (P.try (P.bind (lexeme (P.map2 (\(c : Char) (cs : String) ->
+    Ch.toString c ++ cs) (P.satisfy isIdentStart) (P.takeWhile isIdentChar))) named))
 
 named : String -> Parser String String
 named name =
@@ -85,7 +85,7 @@ appE u =
 -- A chain of operators that associate to the left, at one precedence.
 binaryE : Vector String -> (() -> Parser String Expr) -> Parser String Expr
 binaryE ops next =
-  P.chainl1 (P.defer next) (P.choice (V.map (\(o : String) ->
+  P.chainLeft (P.defer next) (P.choice (V.map (\(o : String) ->
     P.mapTo (\(l : Expr) (r : Expr) -> Expr.Bin o l r) (symbol o)) ops))
 
 @terminating
@@ -158,6 +158,6 @@ exprE u = P.choice (V.fromList (P.defer letE :: P.defer lamE :: P.defer ifE :: P
 @pub
 parse : String -> Result String Expr
 parse src =
-  case P.runParser (P.skipThen sc (P.thenSkip (P.defer exprE) P.eof)) src of
+  case P.run (P.skipThen sc (P.thenSkip (P.defer exprE) P.eof)) src of
     Ok e -> Ok e
     Err err -> Err (P.showError err)

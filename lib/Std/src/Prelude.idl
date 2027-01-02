@@ -105,7 +105,7 @@
 -- --- the world: its effects, each with its operations ------------------------
 
 @pub use Std.Eff (Eff, Runtime)
-@pub use Std.Console (Console, Stdin, putStrLn, printInt)
+@pub use Std.Console (Console, Stdin, writeLine, print, println, eprintln)
 @pub use Std.Terminal (Terminal, TerminalEvent)
 @pub use Std.Fs (Fs, FileMeta, readDir)
 @pub use Std.Process (
@@ -118,12 +118,6 @@
 @pub use Std.Test (Test)
 @pub use Std.Exn (Abort)
 @pub use Std.Log (Log)
-@pub use Std.Ref (Mut, Ref, newRef, getRef, setRef)
-@pub use Std.Thread (
-  Thread, Task, Channel, threadSpawn, threadAwait, threadYield, threadCancel, threadCancelled,
-  threadDefer, threadTake, threadFail, channelNew, channelSend, channelReceive
-  )
-@pub use Std.Stm (
-  Stm, TVar, stmNew, stmNewIO, stmRead, stmWrite, stmBegin, stmCommit, stmWait, stmNest, stmMerge,
-  stmRollback
-  )
+@pub use Std.Ref (Mut, Ref)
+@pub use Std.Thread (Thread, Task, Channel)
+@pub use Std.Stm (Stm, TVar)

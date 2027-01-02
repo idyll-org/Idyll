@@ -89,6 +89,24 @@ Error: the recursive binding x needs a type signature
    | Help: give it a signature, as in x : .. = ..
 ---'
 
+# TooMuchWork
+| data IEq : Int -> Int -> Type where
+|   Refl : IEq a a
+| fib : Int -> Int
+| fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+| p : IEq (fib 90) 0
+| p = IEq.Refl
+
+Error: checking p takes too much work
+   ,-[ Main.idl:6:1 ]
+   |
+ 6 | p = IEq.Refl
+   | ^^^^^^|^^^^^
+   |       `------- what its types compute takes too long, or goes too deep, to work out
+   |
+   | Help: a type that computes is worked out while the program is checked: write what it comes to, or compute with smaller values
+---'
+
 # UnknownVariable
 | data T = A | Int Int
 | use T.*

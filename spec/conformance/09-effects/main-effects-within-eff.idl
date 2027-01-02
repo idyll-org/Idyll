@@ -4,4 +4,4 @@ effect Ask where
   ask : () -> Int
 
 main : () -> () ! Eff
-main () = printInt (ask ())
+main () = println (ask ())
