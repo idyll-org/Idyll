@@ -1925,6 +1925,13 @@ instance Sub UInt16
 instance Sub UInt32
 instance Sub UInt64
 instance Sub UInt8
+int16Ne : (x : Int16) -> (y : Int16) -> Bool
+int32Ne : (x : Int32) -> (y : Int32) -> Bool
+int8Ne : (x : Int8) -> (y : Int8) -> Bool
+uint16Ne : (x : UInt16) -> (y : UInt16) -> Bool
+uint32Ne : (x : UInt32) -> (y : UInt32) -> Bool
+uint64Ne : (x : UInt64) -> (y : UInt64) -> Bool
+uint8Ne : (x : UInt8) -> (y : UInt8) -> Bool
 
 # Std.Ops
 Add.+ : {a : Type} -> (self : [0..1] Add a) -> (_ : [1] a) -> (_ : [1] a) -> a
