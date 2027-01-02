@@ -1,0 +1,7 @@
+-- spec: §7.8.5
+-- expect: value 1 : Int
+f : Bool -> Int
+f _ = 1
+f True = 2
+
+f True

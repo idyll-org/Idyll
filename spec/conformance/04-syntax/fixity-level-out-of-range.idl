@@ -1,0 +1,8 @@
+-- spec: §4.9.2
+-- expect: reject parse
+infixl 10 <+>
+
+(<+>) : Int -> Int -> Int
+a <+> b = a
+
+1

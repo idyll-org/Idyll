@@ -1,0 +1,6 @@
+-- spec: §3.4 Lay-In, §3.8.2
+-- expect: reject parse
+-- `in` closes only a `let`'s block when it is the innermost: here the
+-- `case`'s block is, so the `in` stays inside it.
+x : Int
+x = let y = case 1 of n -> n in y

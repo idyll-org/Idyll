@@ -1,0 +1,6 @@
+-- spec: §4.2
+-- expect: reject parse
+1
+
+x : Int
+x = 2

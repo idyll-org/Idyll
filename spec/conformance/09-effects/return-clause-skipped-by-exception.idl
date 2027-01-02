@@ -1,0 +1,13 @@
+-- spec: §9.8.3 E-Handle
+-- expect: reject grade
+-- divergence: D-9.1
+effect Fail where
+  fail : () -> Int
+
+f : (x : [1] Int) -> Int
+f x =
+  handle fail () with
+    return y -> y + x
+    fail _ k -> 0
+
+f 5

@@ -1,0 +1,5 @@
+-- spec: §7.9.2
+-- expect: reject coverage
+both : Bool -> Bool -> Int
+both True True = 1
+both False _ = 0

@@ -36,6 +36,7 @@ boot_evaluates_as_idyll_eval
 boot_expands_macros_as_this_compiler_does
 boot_runs_as_the_driver_does
 boot_runs_out_of_fuel_as_idyll_eval
+boot_evaluates_the_spec_programs_as_idyll_eval
 '
 last=4
 

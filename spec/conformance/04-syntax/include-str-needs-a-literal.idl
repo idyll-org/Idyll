@@ -1,0 +1,6 @@
+-- spec: §4.5.14, §5.5.8
+-- expect: reject
+path : String
+path = "x.txt"
+
+includeStr path

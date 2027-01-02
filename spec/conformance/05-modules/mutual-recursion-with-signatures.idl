@@ -1,0 +1,9 @@
+-- spec: §5.11.1
+-- expect: value True
+isEven : Int -> Bool ! Div
+isEven n = if n == 0 then True else isOdd (n - 1)
+
+isOdd : Int -> Bool ! Div
+isOdd n = if n == 0 then False else isEven (n - 1)
+
+isEven 4

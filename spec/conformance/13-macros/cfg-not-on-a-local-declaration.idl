@@ -1,0 +1,10 @@
+-- spec: §13.2.4
+-- expect: reject parse
+f : Int -> Int
+f x = g x
+  where
+    @cfg(all())
+    g : Int -> Int
+    g y = y
+
+f 1

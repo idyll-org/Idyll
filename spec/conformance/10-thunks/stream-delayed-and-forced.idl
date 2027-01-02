@@ -1,0 +1,24 @@
+-- spec: §10.3 El-Delay; El-Force; §10.1.1
+-- expect: value 60
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+
+use Stream.*
+
+tail : Stream a -> Stream a
+tail (Cons x t) = t
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+nth : Int -> Stream a -> a
+nth n (Cons x t)
+  | n < 1 = x
+  | otherwise = nth (n - 1) t
+
+map : (a -> b) -> Stream a -> Stream b
+map f (Cons x t) = Cons (f x) (map f t)
+
+nth 5 (map (\x -> x * 10) (nats 1))

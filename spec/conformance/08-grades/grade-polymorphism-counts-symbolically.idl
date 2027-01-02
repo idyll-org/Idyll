@@ -1,0 +1,11 @@
+-- spec: §8.2.5; §8.2.3 Eq-Grade; §8.2.4 G-FitsPoly
+-- expect: value 20
+@linear
+
+twice : {r : Grade} -> (Int [r] -> Int) [2] -> Int [r + r] -> Int
+twice [f] [x] = f [x] + f [x]
+
+copy : Int [2] -> Int
+copy [x] = x + x
+
+twice [copy] [5]

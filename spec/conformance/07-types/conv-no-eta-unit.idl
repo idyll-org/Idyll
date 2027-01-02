@@ -1,0 +1,7 @@
+-- spec: §7.5.5
+-- expect: reject type
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+
+etaU : (x : ()) -> Eq x ()
+etaU x = Eq.Refl

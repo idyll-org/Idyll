@@ -1,0 +1,9 @@
+-- spec: §4.4.2, §4.5.6
+-- expect: output
+-- | one
+-- | two
+main : () -> () ! Eff
+main () =
+  let _ = putStrLn "one"
+      _ = putStrLn "two"
+  in ()

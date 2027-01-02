@@ -1,0 +1,9 @@
+-- spec: §10.1.1; §8.9 G-SubPi
+-- expect: accept
+use Std.Thunk (Thunk)
+
+inc : (n : [1] Int) -> Int
+inc n = n + 1
+
+loose : Thunk ((n : [1] Int) -> Int) -> Thunk (Int -> Int)
+loose t = t

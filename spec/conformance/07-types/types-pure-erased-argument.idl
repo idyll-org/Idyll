@@ -1,0 +1,8 @@
+-- spec: §7.12.2
+-- expect: reject effect
+count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+(\(n : [0] Int) -> 5) (count 1)

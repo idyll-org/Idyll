@@ -1,0 +1,4 @@
+-- spec: §2.10 L-Interp
+-- expect: value "a b c" : String
+-- A hole may hold a string with holes of its own.
+"a ${"b ${"c"}"}"

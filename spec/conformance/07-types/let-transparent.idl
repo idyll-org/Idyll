@@ -1,0 +1,13 @@
+-- spec: §7.4.3 T-Let, Eq-Delta
+-- expect: value 3 : Int
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+f : () -> Int
+f u = 3
+
+g : () -> Int
+g u = let x = f () in case (IRefl : IEq x 3) of IRefl -> x
+
+g ()

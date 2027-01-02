@@ -1,0 +1,13 @@
+-- spec: §4.4.9
+-- expect: value 1
+effect Ask where
+  ask : () -> Int
+
+effect App = {Ask, Div}
+
+f : () -> Int ! App
+f () = ask ()
+
+handle f () with
+  return x -> x
+  ask _ k -> k 1

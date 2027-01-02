@@ -34,6 +34,57 @@ fn every_source() -> Vec<PathBuf> {
     out
 }
 
+/// Whether a file is one of the specification's conformance programs
+/// (`spec/conformance/`) that its header says is refused (`-- expect:
+/// reject ..`) or names a divergence (`-- divergence: ..`): either may well
+/// not parse.
+fn refused_by_the_spec(file: &Path, source: &str) -> bool {
+    let conformance = repo().join("spec").join("conformance");
+    file.starts_with(&conformance)
+        && source
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .take_while(|l| l.starts_with("--"))
+            .any(|l| l.trim_end() == "-- expect: reject" || l.starts_with("-- expect: reject ") || l.starts_with("-- divergence:"))
+}
+
+/// The specification's conformance programs the tree does not read yet,
+/// though both compilers do: the tree has no rule for a pattern macro
+/// (`macro m where`) or for an item that starts with a macro call
+/// (D-13.22 in spec/divergences/13.md). Paths under `spec/conformance/`.
+const THE_TREE_CANNOT_READ_YET: &[&str] = &[
+    "04-syntax/pattern-macro.idl",
+    "13-macros/a-call-starting-an-item-is-not-parenthesised.idl",
+    "13-macros/a-macro-called-by-its-path-needs-no-use.idl",
+    "13-macros/a-malformed-rule-is-passed-over.idl",
+    "13-macros/an-expression-call-is-parenthesised.idl",
+    "13-macros/any-function-that-checks-as-a-macro-is-one.idl",
+    "13-macros/cfg-what-a-macro-writes-is-read-with-its-cfgs.idl",
+    "13-macros/pattern-macro-a-block-is-one-token-tree.idl",
+    "13-macros/pattern-macro-called-before-it-is-declared.idl",
+    "13-macros/pattern-macro-ident-and-lit.idl",
+    "13-macros/pattern-macro-is-unhygienic.idl",
+    "13-macros/pattern-macro-pieces-are-put-in-as-written.idl",
+    "13-macros/pattern-macro-question-takes-at-most-one.idl",
+    "13-macros/pattern-macro-recursive-list.idl",
+    "13-macros/pattern-macro-repetitions-in-lockstep.idl",
+    "13-macros/pattern-macro-rules-are-tried-in-order.idl",
+    "13-macros/pattern-macro-trailing-separator.idl",
+    "13-macros/pattern-macro-unknown-kind-is-term.idl",
+    "13-macros/pattern-macro-writes-declarations.idl",
+    "13-macros/pub-before-a-macro-goes-to-the-next-declaration.idl",
+    "13-macros/quote-splices-values.idl",
+    "13-macros/quote-writes-tokens.idl",
+];
+
+fn cannot_read_yet(file: &Path) -> bool {
+    let conformance = repo().join("spec").join("conformance");
+    file.strip_prefix(&conformance).is_ok_and(|rel| {
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        THE_TREE_CANNOT_READ_YET.contains(&rel.as_str())
+    })
+}
+
 /// The leaves under a node, in order.
 fn leaves(node: &Node) -> Vec<&Node> {
     let mut out = Vec::new();
@@ -124,6 +175,18 @@ fn every_program_here_is_its_tree_and_reads_with_no_error() {
         let what = file.display().to_string();
         let tree = read(&what, &source);
         holds(&tree, &source, &what);
+        // a conformance program of the specification that is to be refused,
+        // or that names a divergence (as one of a syntax not built yet does),
+        // may not parse: its tree is still the file, and that is all asked
+        if refused_by_the_spec(file, &source) {
+            continue;
+        }
+        if cannot_read_yet(file) {
+            // a known gap (spec/divergences/13.md, D-13.22): when one of these
+            // reads, take it off the list
+            assert_ne!(tree.errors, vec![], "{what} reads now: take it off THE_TREE_CANNOT_READ_YET");
+            continue;
+        }
         // each is a program the parser reads, and so is read here rule by rule
         assert_eq!(tree.errors, vec![], "{what}");
         let mut stack = vec![&tree.root];

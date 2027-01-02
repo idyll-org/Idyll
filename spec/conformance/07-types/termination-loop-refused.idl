@@ -1,0 +1,4 @@
+-- spec: §7.10.6
+-- expect: reject termination
+loop : Int -> Int
+loop n = loop n

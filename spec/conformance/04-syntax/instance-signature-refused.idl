@@ -1,0 +1,10 @@
+-- spec: §4.4.8
+-- expect: reject parse
+trait Describe (a : Type) where
+  describe : a -> String
+
+instance Describe Int where
+  describe : Int -> String
+  describe n = "int"
+
+1

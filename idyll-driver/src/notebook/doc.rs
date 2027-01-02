@@ -14,6 +14,9 @@ pub struct Notebook {
     pub path: PathBuf,
     pub text: String,
     pub read: Literate,
+    /// stands in for a file that is not a notebook (a source buffer's): it
+    /// is never written to that file, nor read from it
+    read_only: bool,
 }
 
 /// What the screen shows, in order: a stretch of prose, or a cell (by its
@@ -35,7 +38,13 @@ pub fn starter(path: &Path) -> String {
 impl Notebook {
     pub fn new(path: &Path, text: String) -> Notebook {
         let read = literate::read(&text);
-        Notebook { path: path.to_path_buf(), text, read }
+        Notebook { path: path.to_path_buf(), text, read, read_only: false }
+    }
+
+    /// An empty notebook standing in for the file at `path`, which is not
+    /// a notebook: nothing is ever saved over it, or read from it.
+    pub fn stand_in(path: &Path) -> Notebook {
+        Notebook { read_only: true, ..Notebook::new(path, String::new()) }
     }
 
     /// The notebook in the file at `path`, which is made, with
@@ -62,6 +71,9 @@ impl Notebook {
     /// Read the file again, if it no longer says what the notebook does:
     /// whether it changed.
     pub fn reload(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         match std::fs::read_to_string(&self.path) {
             Ok(text) if text != self.text => {
                 self.replace(text);
@@ -72,6 +84,9 @@ impl Notebook {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        if self.read_only {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is open here to be read, not written"));
+        }
         std::fs::write(&self.path, &self.text)
     }
 
@@ -233,6 +248,37 @@ impl Notebook {
         self.read.cells.iter().position(|c| c.fence.start == fence_at).unwrap_or(0)
     }
 
+    /// Take cell `cell` out, its output block with it, and a blank line
+    /// that set it apart: where it was, and the text taken out, which
+    /// [`Notebook::put_back`] puts back.
+    pub fn remove_cell(&mut self, cell: usize) -> (usize, String) {
+        let start = self.read.cells[cell].fence.start;
+        let mut end = self.cell_end(cell);
+        // (one blank line of the two around it goes with it)
+        if self.text[end..].starts_with('\n') && (start == 0 || self.text[..start].ends_with("\n\n")) {
+            end += 1;
+        }
+        let mut text = self.text.clone();
+        let removed: String = text.drain(start..end).collect();
+        self.replace(text);
+        (start, removed)
+    }
+
+    /// Put `removed` back at `at`, as [`Notebook::remove_cell`] took it out
+    /// (at the start of the line `at` is on, if the text has changed since):
+    /// the index of the cell put back.
+    pub fn put_back(&mut self, at: usize, removed: &str) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let at = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let mut text = self.text.clone();
+        text.insert_str(at, removed);
+        self.replace(text);
+        self.read.cells.iter().position(|c| c.fence.start >= at).unwrap_or(0)
+    }
+
     /// New prose, `with`, at `at` (the end of a line, or of the file), set
     /// apart by blank lines: where it starts.
     pub fn insert_prose_at(&mut self, at: usize, with: &str) -> usize {
@@ -328,6 +374,18 @@ impl Fnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stand_in_is_never_saved_over_its_file_nor_read_from_it() {
+        let file = std::env::temp_dir().join(format!("idyll-stand-in-{}.idl", std::process::id()));
+        std::fs::write(&file, "x = 1\n").expect("written");
+        let mut n = Notebook::stand_in(&file);
+        n.replace("# Not this\n".to_string());
+        assert!(n.save().is_err());
+        assert!(!n.reload());
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), "x = 1\n");
+        let _ = std::fs::remove_file(&file);
+    }
 
     const COLLATZ: &str = "+++\ntitle = \"Collatz\"\n+++\n# Steps\n\nHow many steps:\n\n```idyll\nsteps : Int -> Int\nsteps n = n\n```\n\n27 is slow.\n\n```idyll eval id=slow\nsteps 27\n```\n\n```output 0000\n27 : Int\n```\n\nThe end.\n";
 

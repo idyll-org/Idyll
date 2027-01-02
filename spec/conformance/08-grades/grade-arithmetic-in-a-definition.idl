@@ -1,0 +1,9 @@
+-- spec: §8.2.2; §8.2.3 Eq-Grade
+-- expect: value 9
+three : Grade
+three = 2 + 1
+
+f : (x : [three] Int) -> Int
+f x = x + x + x
+
+f 3

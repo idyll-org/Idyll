@@ -1,0 +1,9 @@
+-- spec: §13.2.4
+-- expect: reject coverage
+f : Int -> Int
+f 0 = 10
+@cfg(any())
+f 1 = 11
+f n = n
+
+f 2

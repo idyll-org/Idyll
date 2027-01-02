@@ -1,0 +1,5 @@
+-- spec: §11.19.3 (decision 1: a bare ? is a goal)
+-- expect: accept
+-- divergence: D-11.8
+f : Int -> Int
+f n = ?

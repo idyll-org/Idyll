@@ -98,7 +98,7 @@ extension p =
 
 @pub
 hasExtension : String -> Bool
-hasExtension p = p |> extension |> S.isEmpty |> not
+hasExtension = extension >> S.isEmpty >> not
 
 -- The extension replaced (given without a dot); an empty `ext` removes it.
 @pub

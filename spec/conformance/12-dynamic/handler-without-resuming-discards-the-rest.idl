@@ -1,0 +1,21 @@
+-- spec: §12.4.6 R-Handle-Op (a clause that does not resume)
+-- expect: output
+-- | before
+-- | 0
+effect Fail where
+  fail : () -> Int
+
+go : () -> Int ! {Fail, Console}
+go u =
+  let a = putStrLn "before"
+      n = fail ()
+      b = putStrLn "after"
+  in n
+
+main : () -> () ! Eff
+main () =
+  printInt (
+    handle go () with
+      return x -> x
+      fail _ k -> 0
+    )

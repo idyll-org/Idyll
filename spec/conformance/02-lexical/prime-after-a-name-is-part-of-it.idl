@@ -1,0 +1,7 @@
+-- spec: §2.4.1 L-Lower, §2.9.2
+-- expect: value 3 : Int
+-- After a name, `'` goes on the name: `f'a'` is one name, not `f` and 'a'.
+f'a' : Int
+f'a' = 3
+
+f'a'

@@ -1,0 +1,6 @@
+-- spec: §4.5.14, §4.10 (13)
+-- expect: reject macro
+f : {a : Type} -> {e : Effect} -> (() -> a ! e) -> a!{Div}
+f g = g ()
+
+f (\_ -> 3)

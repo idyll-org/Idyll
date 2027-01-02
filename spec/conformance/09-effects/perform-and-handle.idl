@@ -1,0 +1,9 @@
+-- spec: §9.7; §9.8.3 E-Handle
+-- expect: value 30
+effect Ask where
+  ask : () -> Int
+
+sum3 : () -> Int ! Ask
+sum3 u = ask () + ask () + ask ()
+
+handle sum3 () with ask _ k -> k 10

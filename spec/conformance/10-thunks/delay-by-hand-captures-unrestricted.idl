@@ -1,0 +1,8 @@
+-- spec: §10.1
+-- expect: reject grade
+use Std.Thunk (Thunk, delay)
+
+keep : (x : [1] Int) -> Thunk Int
+keep x = delay (\u -> x)
+
+0

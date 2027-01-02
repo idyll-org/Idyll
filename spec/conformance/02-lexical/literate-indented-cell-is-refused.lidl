@@ -1,0 +1,9 @@
+-- spec: §2.11 L-Literate
+-- expect: reject
+
+A cell must start at column 0.
+
+  ```idyll
+  x : Int
+  x = 1
+  ```

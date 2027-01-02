@@ -1,0 +1,16 @@
+-- spec: §11.7.4 El-Search-Hint
+-- expect: reject type
+record Describe (a : Type) = { describe : a -> String }
+
+@hint
+one : Describe Int
+one = Describe { describe = \(n : Int) -> "one" }
+
+@hint
+two : Describe Int
+two = Describe { describe = \(n : Int) -> "two" }
+
+say : {a : Type} -> {auto d : Describe a} -> a -> String
+say x = d.describe x
+
+say 3

@@ -855,13 +855,13 @@ data Expansion
 -- A constructor, by the last part of its name, and its fields.
 @pub
 conOf : Val -> Maybe (String, List Val) ! Div
-conOf (Val.Con n name tag fields) = Just (lastSegment name, fields)
+conOf (Val.Con n name tag fields nat list) = Just (lastSegment name, fields)
 conOf v = Nothing
 
 @pub
 listVal : Val -> Maybe (List Val) ! Div
-listVal (Val.Con n name tag Nil) = Just Nil
-listVal (Val.Con n name tag (x :: rest :: Nil)) =
+listVal (Val.Con n name tag Nil nat list) = Just Nil
+listVal (Val.Con n name tag (x :: rest :: Nil) nat list) =
   case listVal rest of
     Just xs -> Just (x :: xs)
     Nothing -> Nothing

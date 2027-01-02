@@ -1,0 +1,9 @@
+-- spec: §5.5.4, §5.12
+-- expect: reject rename
+module A where
+  module B where
+    @pub
+    x : Int
+    x = 1
+
+A.B

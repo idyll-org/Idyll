@@ -1,0 +1,11 @@
+-- spec: §3.3.1 Lay-Mark-Herald, §3.4 Lay-Open
+-- expect: value 9 : Int
+sign : Int -> Int
+sign n
+  | m < 0 = -1
+  | m == 0 = 0
+  | otherwise = 1
+  where
+    m = n * 3
+
+sign (-2) + 10 * sign 5

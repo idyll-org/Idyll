@@ -1,0 +1,8 @@
+-- spec: §13.5.1 §13.7.1
+-- expect: reject macro
+macro declare where
+  () => macro twice where { ($x:tt) => $x + $x }
+
+declare! {}
+
+0

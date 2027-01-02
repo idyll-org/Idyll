@@ -1,0 +1,11 @@
+-- spec: §7.11.2 T-Cocase, §7.11.3 T-Proj, §7.11.4
+-- expect: value 4 : Int
+codata Stream (a : Type) where
+  Head : Stream a -> a
+  Tail : Stream a -> Stream a
+
+nats : Int -> Stream Int
+(nats n).Head = n
+(nats n).Tail = nats (n + 1)
+
+(nats 3).Tail.Head

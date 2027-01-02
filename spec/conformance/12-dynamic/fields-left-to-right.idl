@@ -1,0 +1,10 @@
+-- spec: §12.3.4 evaluation contexts; §12.4.2 R-Con
+-- expect: output
+-- | first
+-- | second
+-- | 12
+say : String -> Int ! Console
+say s = let u = putStrLn s in 6
+
+main : () -> () ! Eff
+main () = case Pair (say "first") (say "second") of Pair a b -> printInt (a + b)

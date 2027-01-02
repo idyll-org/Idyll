@@ -1,0 +1,5 @@
+-- spec: §4.4.5
+-- expect: reject parse
+codata S = Head Int
+
+1

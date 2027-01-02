@@ -1,0 +1,8 @@
+-- spec: §11.9.4 El-Update
+-- expect: value Box "one" 2 : Box String
+record Box a = { item : a, tag : Int }
+
+relabel : Box Int -> Box String
+relabel b = { b | item = "one" }
+
+relabel (Box { tag = 2, item = 1 })

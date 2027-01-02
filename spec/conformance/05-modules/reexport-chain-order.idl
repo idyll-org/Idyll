@@ -1,0 +1,17 @@
+-- spec: §5.6.4
+-- expect: value 1
+-- divergence: D-5.5
+module A where
+  @pub use B (x)
+
+module B where
+  @pub use C (x)
+
+module C where
+  @pub
+  x : Int
+  x = 1
+
+use A (x)
+
+x

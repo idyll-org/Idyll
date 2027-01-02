@@ -1,0 +1,8 @@
+-- spec: §10.1.1 (termination)
+-- expect: reject termination
+use Std.Thunk (Thunk, delay, force)
+
+bad : Thunk Int
+bad = delay (\u -> force bad)
+
+0

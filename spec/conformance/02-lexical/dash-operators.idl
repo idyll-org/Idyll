@@ -1,0 +1,8 @@
+-- spec: §2.3.2 L-Comment, §2.6.1 L-Op
+-- expect: value 7 : Int
+-- `--` inside an operator, after its first character, is part of the
+-- operator: `|--` is a name, not the start of a comment.
+(|--) : Int -> Int -> Int
+a |-- b = a + b
+
+3 |-- 4

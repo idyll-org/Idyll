@@ -1,0 +1,9 @@
+-- spec: §13.4.1 §13.7.2 M-Splice-Expr
+-- expect: value (10, 10) : (Int, Int)
+macro sub where
+  ($x:term) => 10 - $x
+
+x : Int
+x = sub!(5) * 2
+
+(x, 2 * sub!(5))

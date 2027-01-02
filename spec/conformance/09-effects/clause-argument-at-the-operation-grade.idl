@@ -1,0 +1,6 @@
+-- spec: §9.8.3 E-Handle
+-- expect: reject grade
+effect Sink where
+  put : (x : [1] Int) -> Int
+
+handle put 1 with put _ k -> k 0

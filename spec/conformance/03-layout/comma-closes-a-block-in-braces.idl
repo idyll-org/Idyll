@@ -1,0 +1,8 @@
+-- spec: §3.4 Lay-Comma
+-- expect: value 3 : Int
+record P = { x : Int, y : Int }
+
+p : P
+p = P { x = case 3 of n -> n, y = 2 }
+
+p.x

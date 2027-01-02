@@ -1,0 +1,9 @@
+-- spec: §13.7.6
+-- expect: value (2, 2) : (Int, Int)
+macro swap where
+  ($a:ident, $b:ident) => let tmp = $a in let other = $b in (other, tmp)
+
+f : Int -> Int -> (Int, Int)
+f tmp y = swap!(y, tmp)
+
+f 1 2

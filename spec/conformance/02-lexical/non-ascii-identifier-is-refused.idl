@@ -1,0 +1,5 @@
+-- spec: §2.4.1 L-Lower, §2.13
+-- expect: reject lex
+-- Names are ASCII: a letter outside it is an unexpected character.
+λ : Int
+λ = 1

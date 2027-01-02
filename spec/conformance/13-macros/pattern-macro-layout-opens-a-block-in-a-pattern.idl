@@ -1,0 +1,14 @@
+-- spec: §13.5.2
+-- expect: reject macro
+-- `of` in a pattern opens a laid-out block there too, which is an exact token
+macro same where
+  (case $s:tt of $alts:tt) => case $s of $alts
+
+pick : Int -> Int
+pick n = same!(
+  case n of
+    1 -> 2
+    _ -> 3
+)
+
+pick 1

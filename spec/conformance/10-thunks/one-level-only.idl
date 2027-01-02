@@ -1,0 +1,8 @@
+-- spec: §10.3.1
+-- expect: reject type
+use Std.Thunk (Thunk)
+
+nested : Thunk (Thunk Int)
+nested = 3
+
+0

@@ -1,0 +1,6 @@
+-- spec: §8.5.4 G-Let
+-- expect: reject grade
+k : (x : [1] Int) -> Int
+k x = let y = x in 5
+
+k 1

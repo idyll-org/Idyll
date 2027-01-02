@@ -1,0 +1,13 @@
+-- spec: §9.8.3 E-Handle; §9.15
+-- expect: value 0
+effect Fail where
+  fail : () -> Int
+
+safeDiv : Int -> Int -> Int ! Fail
+safeDiv a b
+  | b == 0 = fail ()
+  | otherwise = a / b
+
+handle safeDiv 7 0 with
+  return x -> x
+  fail _ k -> 0

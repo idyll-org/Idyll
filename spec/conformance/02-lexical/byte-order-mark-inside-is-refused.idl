@@ -1,0 +1,5 @@
+-- spec: §2.1.1, §2.13
+-- expect: reject lex
+-- A byte order mark anywhere but at the start is an unexpected character.
+x : Int
+x = 1﻿

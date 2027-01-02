@@ -1,0 +1,6 @@
+-- spec: §4.5.1
+-- expect: reject
+f : (_ : [1] Int) -> Int
+f x = x
+
+f 3

@@ -1,0 +1,6 @@
+-- spec: §14.9.1, §14.9.2, §14.9.6
+-- expect: value (18446744073709551615, 9223372036854775807, True) : (UInt64, UInt64, Bool)
+big : UInt64
+big = toUInt64 (0 - 1)
+
+(big, big / 2, big > 1)

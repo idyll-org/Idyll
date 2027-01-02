@@ -1,0 +1,19 @@
+-- spec: §7.10.7, §7.15.5
+-- expect: accept
+data Void
+
+@terminating
+bogus : () -> Void
+bogus u = bogus u
+
+absurd : {a : Type} -> (v : [0] Void) -> a
+absurd v impossible
+
+data TEq : Type -> Type -> Type where
+  TRefl : TEq a a
+
+coerce : {a : Type} -> {b : Type} -> (p : [0] TEq a b) -> a -> b
+coerce TEq.TRefl x = x
+
+boom : () -> Int
+boom u = (coerce (absurd (bogus ())) 12345 : Int -> Int) 1

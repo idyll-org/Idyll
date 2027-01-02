@@ -1,0 +1,8 @@
+-- spec: §7.5.3 Eq-Prim
+-- expect: reject type
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+addZero : (n : [0] Int) -> IEq (n + 0) n
+addZero n = IRefl

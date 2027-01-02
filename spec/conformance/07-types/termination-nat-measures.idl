@@ -1,0 +1,47 @@
+-- spec: §7.10.3
+-- expect: value (55, 7, 3, 4, 3) : (Int, Int, Int, Int, Int)
+-- divergence: D-7.9 (IdyllBoot)
+use Std.Num.Nat (Nat, toInt, pred)
+
+fib : Nat -> Nat
+fib = loop 0 1
+  where
+    loop : Nat -> Nat -> Nat -> Nat
+    loop a b i
+      | i == 0 = a
+      | otherwise = loop b (a + b) (i - 1)
+
+down : Nat -> Int
+down i
+  | i > 0 = 1 + down (i - 1)
+  | otherwise = 0
+
+nonzero : Nat -> Int
+nonzero i
+  | i != 0 = 1 + nonzero (pred i)
+  | otherwise = 0
+
+halve : Nat -> Int
+halve i
+  | i < 2 = 0
+  | otherwise = 1 + halve (i - 2)
+
+data N = Zero | Succ N
+
+use N.*
+
+less : N -> N -> N
+less n Zero = n
+less Zero (Succ m) = Zero
+less (Succ n) (Succ m) = less n m
+
+isZero : N -> Bool
+isZero Zero = True
+isZero (Succ n) = False
+
+count : N -> Int
+count n
+  | isZero n = 0
+  | otherwise = 1 + count (less n (Succ Zero))
+
+(toInt (fib 10), down 7, nonzero 3, halve 9, count (Succ (Succ (Succ Zero))))

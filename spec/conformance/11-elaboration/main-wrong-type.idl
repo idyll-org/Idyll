@@ -1,0 +1,4 @@
+-- spec: §11.18.5 El-Main
+-- expect: reject type
+main : Int -> ()
+main n = ()

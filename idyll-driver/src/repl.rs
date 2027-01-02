@@ -30,6 +30,7 @@ use rustyline::error::ReadlineError;
 use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::history::DefaultHistory;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
+use rustyline::config::Configurer;
 use rustyline::{
     Cmd, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper, Hinter, KeyCode, KeyEvent,
     Modifiers, RepeatCount,
@@ -490,6 +491,16 @@ fn escape_keys() -> Vec<rustyline::KeyEvent> {
         keys.push(rustyline::KeyEvent::ctrl('Z'));
     }
     keys
+}
+
+/// The line editor's keys: vim's, as the notebook's editor has them,
+/// unless `keys = "helix"` in `config.toml`, when they are rustyline's own
+/// (Emacs's: it has no Helix keys).
+fn edit_mode() -> rustyline::EditMode {
+    match idyll::notebook::editor::Keys::from_config() {
+        idyll::notebook::editor::Keys::Vim => rustyline::EditMode::Vi,
+        idyll::notebook::editor::Keys::Helix => rustyline::EditMode::Emacs,
+    }
 }
 
 /// What to do after a command.
@@ -1208,7 +1219,7 @@ pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Op
     };
     let editor = Config::builder()
         .max_history_size(1000)
-        .map(|b| b.completion_type(rustyline::CompletionType::List).build())
+        .map(|b| b.completion_type(rustyline::CompletionType::List).edit_mode(edit_mode()).build())
         .and_then(Editor::<ReplHelper, DefaultHistory>::with_config);
     let mut rl = match editor {
         Ok(rl) => rl,
@@ -1218,6 +1229,7 @@ pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Op
         }
     };
     let mut repl = Repl::new(opts, cut, package);
+    let mut config = idyll::user_dirs::Watch::config();
     rl.set_helper(Some(ReplHelper {
         names: repl.names.clone(),
         colour: opts.style.color,
@@ -1268,6 +1280,10 @@ pub fn run_starting(opts: &Options, cut: bool, package: Option<&Path>, first: Op
         if let Some(h) = rl.helper_mut() {
             h.session = Some(std::mem::take(&mut repl.session));
             *h.seen.borrow_mut() = None;
+        }
+        // keys changed in `config.toml` since the last line apply to this one
+        if config.changed() {
+            rl.set_edit_mode(edit_mode());
         }
         let read = match repl.pending.take() {
             Some(text) => rl.readline_with_initial(PROMPT, (&text, "")),

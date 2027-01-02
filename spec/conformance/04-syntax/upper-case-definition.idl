@@ -1,0 +1,9 @@
+-- spec: §4.4.1, §4.4.2
+-- expect: value 3
+Matrix : Type
+Matrix = Int
+
+m : Matrix
+m = 3
+
+m
