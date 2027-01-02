@@ -1,5 +1,6 @@
 use Std.St as St
 use Std.Collections.Array as Array
+use Std.String as S
 
 inc : Int -> Int
 inc n = n + 1
@@ -72,7 +73,7 @@ allowed n = inc (inc (inc n))
 
 -- the value given to a step again
 charAt : String -> Int -> Char
-charAt s i = Array.getOr ' ' (stringToChars (stringSlice s i (stringByteLength s))) 0
+charAt s i = Array.getOr ' ' (S.toCharArray (S.slice s i (S.byteLength s))) 0
 
 -- a linear value: `|>` takes its value as a type parameter that may be
 -- shared, which a linear type may not be given for

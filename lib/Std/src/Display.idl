@@ -15,7 +15,7 @@ instance Display String where
   display s = s
 
 instance Display Char where
-  display c = charString c
+  display c = Std.Char.toString c
 
 instance Display Bool where
   display b = if b then "True" else "False"

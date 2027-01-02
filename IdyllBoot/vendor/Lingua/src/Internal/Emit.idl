@@ -25,6 +25,7 @@ use Std.Collections.Vector (Vector)
 use Std.String as S
 use Lingua.Internal.Decl as D
 use Lingua.Data as LD
+use Std.Char as C
 
 -- --- reading a call ----------------------------------------------------------
 
@@ -192,7 +193,7 @@ charOf : String -> Char
 charOf s =
   case S.chars s of
     c :: _ -> c
-    Nil -> charFromCode 0
+    Nil -> C.fromCode 0
 
 holeOf : String -> List (String, List M.TokenTree) -> Maybe (List M.TokenTree)
 holeOf w Nil = Nothing
@@ -220,7 +221,7 @@ escapeOf c
   | c == "n" = "\n"
   | c == "t" = "\t"
   | c == "r" = "\r"
-  | c == "0" = charString (charFromCode 0)
+  | c == "0" = C.toString (C.fromCode 0)
   | otherwise = c
 
 -- A name as a token a macro makes up.

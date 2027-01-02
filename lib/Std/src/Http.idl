@@ -81,12 +81,12 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Collections.List as L
 use Std.Maybe as M
-use Std.Bytes (stringToBytes, bytesToString)
 use Std.Bytes as Bytes
 use Std.Tuple (fst, snd)
 use Std.Num.Int (max, min)
 use Std.Bool (not)
 use Std.Collections.Array as Array
+use Std.Char as C
 
 -- --- requests and responses --------------------------------------------------
 
@@ -125,7 +125,7 @@ response status contentType body =
   Response {
     status = status,
     headers = V.fromList (("Content-Type", contentType) :: Nil),
-    body = stringToBytes body
+    body = Bytes.fromString body
   }
 
 @pub
@@ -162,12 +162,12 @@ named want h = S.toLower (fst h) == want
 -- A request's body as text.
 @pub
 requestText : Request -> String
-requestText r = bytesToString (Request.body r)
+requestText r = Bytes.toString (Request.body r)
 
 -- A response's body as text.
 @pub
 bodyText : Response -> String
-bodyText r = bytesToString (Response.body r)
+bodyText r = Bytes.toString (Response.body r)
 
 -- The phrase a status is said with: the one IANA's registry gives it, for
 -- every status it names (RFC 9110's, RFC 6585's, WebDAV's and the rest).
@@ -324,14 +324,14 @@ allBytes keep t = allBytesFrom keep t 0
 allBytesFrom : (Int -> Bool) -> String -> Int -> Bool
 allBytesFrom keep t i
   | i >= S.byteLength t = True
-  | keep (stringByteAt t i) = allBytesFrom keep t (i + 1)
+  | keep (S.byteOrStop t i) = allBytesFrom keep t (i + 1)
   | otherwise = False
 
 -- How many of `t`'s bytes from `i` on `keep` holds of, one after another.
 @terminating
 runOf : (Int -> Bool) -> String -> Int -> Int
 runOf keep t i
-  | i < S.byteLength t and keep (stringByteAt t i) = runOf keep t (i + 1)
+  | i < S.byteLength t and keep (S.byteOrStop t i) = runOf keep t (i + 1)
   | otherwise = i
 
 -- A byte a token -- a method, a header's name -- may hold.
@@ -414,11 +414,11 @@ quoted t =
 shownOr : Char -> Char
 shownOr ch
   | shownAs ch = ch
-  | otherwise = charFromCode 63
+  | otherwise = C.fromCode 63
 
 shownAs : Char -> Bool
 shownAs ch =
-  let n = charCode ch
+  let n = C.code ch
   in not (n < 32 or (n >= 127 and n <= 159) or (n >= 8234 and n <= 8238) or (n >= 8294 and n <= 8297))
 
 -- --- reading from a stream ---------------------------------------------------
@@ -592,7 +592,7 @@ lineFrom s buf at from most =
     Just i ->
       if i - at > most
         then refused 400 "a line of the body is too long"
-        else Ok (bytesToString (Bytes.slice buf at i), buf, i + 2)
+        else Ok (Bytes.toString (Bytes.slice buf at i), buf, i + 2)
     Nothing ->
       if Bytes.length buf - at > most
         then refused 400 "a line of the body is too long"
@@ -700,7 +700,7 @@ hexDigit ch
   | c >= 97 and c <= 102 = c - 87
   | otherwise = 0 - 1
   where
-    c = charCode ch
+    c = C.code ch
 
 -- A length: one to eighteen digits, so that it cannot overflow, and no
 -- sign.
@@ -871,7 +871,7 @@ readRequestWithin lim alive s have =
   case readHead s lim.maxHead alive have of
     Err f -> Err f
     Ok (head, rest) ->
-      let lines = S.split "\r\n" (bytesToString head)
+      let lines = S.split "\r\n" (Bytes.toString head)
       in case lines |> L.head |> M.withDefault "" |> requestLine of
         Err f -> Err f
         Ok (method, target, version) ->
@@ -957,7 +957,7 @@ responseFrom lim method s have interim =
   case readHead s lim.maxHead (\(u : ()) -> True) have of
     Err f -> Err f
     Ok (head, rest) ->
-      let lines = S.split "\r\n" (bytesToString head)
+      let lines = S.split "\r\n" (Bytes.toString head)
           start = M.withDefault "" (L.head lines)
       in case statusLine start of
         Nothing -> refused 400 ("not a status line: " ++ quoted start)
@@ -1528,4 +1528,4 @@ get url = request "GET" url V.empty Bytes.empty
 @pub
 post : String -> String -> String -> Result String Response ! {Net | e}
 post url contentType body =
-  request "POST" url (V.fromList (("Content-Type", contentType) :: Nil)) (stringToBytes body)
+  request "POST" url (V.fromList (("Content-Type", contentType) :: Nil)) (Bytes.fromString body)

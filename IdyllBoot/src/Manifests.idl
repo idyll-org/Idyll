@@ -165,7 +165,7 @@ commentAt : String -> Int -> Int ! Div
 commentAt line i
   | i >= S.byteLength line = i
   | otherwise =
-    let b = stringByteAt line i
+    let b = S.byteOrStop line i
     in if isQuote b
       then commentAt line (stringEnd line i)
       else if b == 35 then i else commentAt line (i + 1)
@@ -256,7 +256,7 @@ bracketsFrom : Reading -> String -> Int -> Reading ! Div
 bracketsFrom rd text i
   | i >= S.byteLength text = rd
   | otherwise =
-    let b = stringByteAt text i
+    let b = S.byteOrStop text i
     in if isQuote b
       then bracketsFrom rd text (stringEnd text i)
       else if b == 91 or b == 123
@@ -310,7 +310,7 @@ malformedValue line key value
   | key == "" = Just ("`" ++ line ++ "` has no key: write `key = value`")
   | value == "" = Just ("`" ++ key ++ "` has no value: write `" ++ key ++ " = \"…\"`")
   | otherwise =
-    let q = stringByteAt value 0
+    let q = S.byteOrStop value 0
     in if isQuote q
       then (if S.startsWith "\"\"\"" value or S.startsWith "'''" value or (case tomlString value of {
         Just t -> True; Nothing -> False })
@@ -373,10 +373,10 @@ rowFrom a b i before prev j acc
   | j > S.byteLength b = L.reverse acc
   | otherwise =
     let changed =
-          nthOr prev (j - 1) + (if stringByteAt a (i - 1) == stringByteAt b (j - 1) then 0 else 1)
+          nthOr prev (j - 1) + (if S.byteOrStop a (i - 1) == S.byteOrStop b (j - 1) then 0 else 1)
         least = smaller (smaller changed (nthOr prev j + 1)) (nthOr acc 0 + 1)
         swapped =
-          i > 1 and j > 1 and stringByteAt a (i - 1) == stringByteAt b (j - 2) and stringByteAt a (i - 2) == stringByteAt b (j - 1)
+          i > 1 and j > 1 and S.byteOrStop a (i - 1) == S.byteOrStop b (j - 2) and S.byteOrStop a (i - 2) == S.byteOrStop b (j - 1)
     in rowFrom a b i before prev (j + 1) ((if swapped
       then smaller least (nthOr before (j - 2) + 1)
       else least) :: acc)
@@ -480,7 +480,7 @@ commasFrom : String -> Int -> Int -> Int -> List String -> List String ! Div
 commasFrom text i depth start acc
   | i >= S.byteLength text = L.reverse (S.slice text start (S.byteLength text) :: acc)
   | otherwise =
-    let b = stringByteAt text i
+    let b = S.byteOrStop text i
     in if isQuote b
       then commasFrom text (stringEnd text i) depth start acc
       else if b == 91 or b == 123
@@ -575,7 +575,7 @@ badField key known (k, v) =
 -- it (letters, digits and `_`, not starting with a digit).
 isDependencyName : String -> Bool ! Div
 isDependencyName key =
-  S.byteLength key > 0 and isNameStart (stringByteAt key 0) and P.allBytes (\(b : Int) ->
+  S.byteLength key > 0 and isNameStart (S.byteOrStop key 0) and P.allBytes (\(b : Int) ->
     P.isAlnum b or b == 95) key
 
 isNameStart : Int -> Bool
@@ -942,11 +942,11 @@ parseJobs value =
 allDigits : String -> Int -> Bool ! Div
 allDigits s i
   | i >= S.byteLength s = True
-  | otherwise = let c = stringByteAt s i in c >= 48 and c <= 57 and allDigits s (i + 1)
+  | otherwise = let c = S.byteOrStop s i in c >= 48 and c <= 57 and allDigits s (i + 1)
 
 dropZeros : String -> String ! Div
 dropZeros s
-  | S.byteLength s > 0 and stringByteAt s 0 == 48 = dropZeros (S.drop s 1)
+  | S.byteLength s > 0 and S.byteOrStop s 0 == 48 = dropZeros (S.drop s 1)
   | otherwise = s
 
 -- `true`, `1`, `yes`, `on`; `false`, `0`, `no`, `off`, quoted or not, in
@@ -988,7 +988,7 @@ profileKey p key value = p
 @pub
 isPackageName : String -> Bool ! Div
 isPackageName name =
-  S.byteLength name > 0 and P.isUpper (stringByteAt name 0) and P.allBytes P.isAlnum name
+  S.byteLength name > 0 and P.isUpper (S.byteOrStop name 0) and P.allBytes P.isAlnum name
 
 -- `name` as a package name: each run of letters and digits capitalised,
 -- everything else dropped.
@@ -1000,7 +1000,7 @@ asNameFrom : String -> Int -> Bool -> String -> String ! Div
 asNameFrom name i starting acc
   | i >= S.byteLength name = acc
   | otherwise =
-    let b = stringByteAt name i
+    let b = S.byteOrStop name i
     in if P.isAlnum b
       then asNameFrom name (i + 1) False (acc ++ P.byteString (if starting
         then P.upperByte b

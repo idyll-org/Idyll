@@ -1708,9 +1708,9 @@ impl Gen<'_> {
                     let from = Ty::Array(Rc::new(any(self)));
                     Is::Call("Std.Collections.Array.length", vec![self.term(env, &from, depth)])
                 }
-                4 => Is::Call("stringByteLength", vec![self.term(env, &Ty::Str, depth)]),
-                5 => Is::Call("charCode", vec![self.term(env, &Ty::Char, depth)]),
-                6 => Is::Call("stringCompare", vec![self.term(env, &Ty::Str, depth), self.term(env, &Ty::Str, depth)]),
+                4 => Is::Call("Std.String.byteLength", vec![self.term(env, &Ty::Str, depth)]),
+                5 => Is::Call("Std.Char.code", vec![self.term(env, &Ty::Char, depth)]),
+                6 => Is::Call("Std.String.compareBytes", vec![self.term(env, &Ty::Str, depth), self.term(env, &Ty::Str, depth)]),
                 _ => {
                     let w = Ty::Word(self.pick(&Width::ALL));
                     Is::Call("toInt", vec![self.term(env, &w, depth)])

@@ -47,18 +47,29 @@ envVar : (name : [1] String) -> (value : [1] String) -> EnvVar
 @native
 ProcessOutput : Type
 
--- The program's exit status, or -1 where a signal ended it.
-@pub
 @native
 processStatus : (output : [1] ProcessOutput) -> Int
 
-@pub
 @native
 processStdout : (output : [1] ProcessOutput) -> String
 
-@pub
 @native
 processStderr : (output : [1] ProcessOutput) -> String
+
+-- The program's exit status, or -1 where a signal ended it.
+@pub
+status : (output : [1] ProcessOutput) -> Int
+status output = processStatus output
+
+-- What it wrote to standard output.
+@pub
+stdout : (output : [1] ProcessOutput) -> String
+stdout output = processStdout output
+
+-- What it wrote to standard error.
+@pub
+stderr : (output : [1] ProcessOutput) -> String
+stderr output = processStderr output
 
 @pub
 effect Process where
@@ -218,12 +229,7 @@ runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
   in let [d] = bd
   in let [vs] = bvs
   in case spawnCaptured p (Array.fromList xs) d (envOf vs) of
-    Ok out ->
-      Ok (Output {
-        status = processStatus out,
-        stdout = processStdout out,
-        stderr = processStderr out
-      })
+    Ok out -> Ok (Output { status = status out, stdout = stdout out, stderr = stderr out })
     Err why -> Err why
 
 -- Run it to its end, writing where this program does: its exit status, or

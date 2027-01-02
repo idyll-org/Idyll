@@ -149,7 +149,7 @@ bigIntsAreWritten u =
         written = B.toStringRadix 2 (B.abs x)
     in assertEq (B.bitLength x) (if B.isZero x
       then 0
-      else stringByteLength written) "`bitLength`, against the digits of base 2")
+      else Std.String.byteLength written) "`bitLength`, against the digits of base 2")
 
 @test
 bigIntsHaveBits : () -> () ! {Test, Process}

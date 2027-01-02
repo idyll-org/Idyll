@@ -253,7 +253,7 @@ spanned p =
     case p e i n of
       No -> No
       Yes x j m ->
-        let from = (case V.get e.toks i of { Just t -> t.start; Nothing -> stringByteLength e.src })
+        let from = (case V.get e.toks i of { Just t -> t.start; Nothing -> S.byteLength e.src })
             to = (case V.get e.toks (j - 1) of { Just t -> t.stop; Nothing -> from })
         in Yes (x, from, to) j m
 
@@ -264,7 +264,7 @@ here =
   \e i n ->
     case V.get e.toks i of
       Just t -> Yes t.start i n
-      Nothing -> Yes (stringByteLength e.src) i n
+      Nothing -> Yes (S.byteLength e.src) i n
 
 -- ---------------------------------------------------------------------------
 -- Tokens
@@ -272,7 +272,7 @@ here =
 
 @pub
 textOf : Env -> Tok -> String
-textOf e t = stringSlice e.src t.start t.stop
+textOf e t = S.slice e.src t.start t.stop
 
 -- The next token, if `ok` says it is one to take.
 @pub
@@ -481,7 +481,7 @@ declaredFrom src toks i table =
   case V.get toks i of
     Nothing -> table
     Just t ->
-      let w = stringSlice src t.start t.stop
+      let w = S.slice src t.start t.stop
           starts =
             i == 0 or (case V.get toks (i - 1) of {
               Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
@@ -499,7 +499,7 @@ levelAt src toks i =
   case V.get toks i of
     Just t
       | t.kind == Kind.Int ->
-        case L.integer (stringSlice src t.start t.stop) of {
+        case L.integer (S.slice src t.start t.stop) of {
           Just l
             | l <= 9 -> Just l
             | otherwise -> Nothing; Nothing -> Nothing }
@@ -523,8 +523,8 @@ declaredOps src toks j f table =
       opText =
         \(t : Tok) ->
           if t.kind == Backtick
-            then stringSlice src (t.start + 1) (t.stop - 1)
-            else stringSlice src t.start t.stop
+            then S.slice src (t.start + 1) (t.stop - 1)
+            else S.slice src t.start t.stop
       found =
         if isOperatorKind (kindAt j)
           then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
@@ -554,7 +554,7 @@ eachFrom src toks i acc =
   case V.get toks i of
     Nothing -> reverseFix acc Nil
     Just t ->
-      let w = stringSlice src t.start t.stop
+      let w = S.slice src t.start t.stop
           starts =
             i == 0 or (case V.get toks (i - 1) of {
               Just p -> elemKind p.kind (VLBrace :: VSemi :: LBrace :: Semi :: Nil); Nothing ->
@@ -579,8 +579,8 @@ eachOps src toks j f acc =
       opText =
         \(t : Tok) ->
           if t.kind == Backtick
-            then stringSlice src (t.start + 1) (t.stop - 1)
-            else stringSlice src t.start t.stop
+            then S.slice src (t.start + 1) (t.stop - 1)
+            else S.slice src t.start t.stop
       found =
         if isOperatorKind (kindAt j)
           then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
@@ -730,8 +730,8 @@ litToken =
 -- `-` and its digits'.
 floatText : String -> String ! Div
 floatText text =
-  let negative = stringByteAt text 0 == 45
-      digits = if negative then stringSlice text 1 (stringByteLength text) else text
+  let negative = S.byteOrStop text 0 == 45
+      digits = if negative then S.slice text 1 (S.byteLength text) else text
       shown = L.float digits
   in if negative then "-" ++ shown else shown
 
@@ -855,7 +855,7 @@ negativesFrom src toks i out before last =
         let minus =
               case last of {
                 Just m
-                  | m.kind == Op and stringSlice src m.start m.stop == "-" and m.stop == t.start ->
+                  | m.kind == Op and S.slice src m.start m.stop == "-" and m.stop == t.start ->
                     Just m
                   | otherwise -> Nothing; Nothing -> Nothing }
             operandBefore =
@@ -903,14 +903,14 @@ chainOperator =
           else if t.kind == ConOp and text != ":?"
             then Yes text (i + 1) n
             else if t.kind == Backtick
-              then Yes (stringSlice text 1 (stringByteLength text - 1)) (i + 1) n
+              then Yes (S.slice text 1 (S.byteLength text - 1)) (i + 1) n
               else if t.kind == And
                 then Yes "and" (i + 1) n
                 else if t.kind == Or then Yes "or" (i + 1) n else No
 
 -- A name in backticks, as its name.
 backticked : P String
-backticked = via (named Backtick) (\s -> stringSlice s 1 (stringByteLength s - 1))
+backticked = via (named Backtick) (\s -> S.slice s 1 (S.byteLength s - 1))
 
 -- The operator `name` itself.
 opNamed : String -> P String
@@ -1373,7 +1373,7 @@ impossibleWith (Con c args) =
     Just Nil
       | c == "True" -> Just (Pat.Lit (Lit.Bool True))
       | c == "False" -> Just (Pat.Lit (Lit.Bool False))
-      | startsLower (stringByteAt c 0) and (if S.contains "." c then False else True) ->
+      | startsLower (S.byteOrStop c 0) and (if S.contains "." c then False else True) ->
         Just (Bind (Param c False Nothing Nothing))
       | otherwise -> Just (Con c Nil)
     Just rest -> Just (Con c rest)
@@ -1474,8 +1474,8 @@ pieceText e t =
   let text = textOf e t
       body =
         if t.kind == InterpEnd
-          then stringSlice text 1 (stringByteLength text - 1)
-          else stringSlice text 1 (stringByteLength text - 2)
+          then S.slice text 1 (S.byteLength text - 1)
+          else S.slice text 1 (S.byteLength text - 2)
   in case L.unescape body of { Just s -> s; Nothing -> "" }
 
 piece : Kind -> P String
@@ -1532,7 +1532,7 @@ atom0 e i n =
               _ -> pure (Update r (withoutPuns fs)))
       :: via (just TypeKeyword) (\t -> Universe)
       :: via (just Underscore) (\t -> Hole)
-      :: via (named Goal) (\g -> Term.Goal (stringSlice g 1 (stringByteLength g)))
+      :: via (named Goal) (\g -> Term.Goal (S.slice g 1 (S.byteLength g)))
       :: via (just Infinity) (\t -> Inf)
       :: mapP Term.Lit literal
       :: mapP var (namedAny (Lower :: Upper :: QualUpper :: QualLower :: Nil))

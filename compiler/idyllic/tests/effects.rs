@@ -800,7 +800,7 @@ fn exit_and_a_failed_test_end_the_program() {
     assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
     // a U+001F of the program's own is kept, and is not taken for an exit
     let out = accepts(
-        "main () = let u = writeOutput (\"a\" ++ charString (charFromCode 31) ++ \"b\\n\") in let x = 10 / (Std.Collections.Array.length (argv ()) * 0) in writeLine (showInt x)\n",
+        "main () = let u = writeOutput (\"a\" ++ Std.Char.toString (Std.Char.fromCode 31) ++ \"b\\n\") in let x = 10 / (Std.Collections.Array.length (argv ()) * 0) in writeLine (showInt x)\n",
     );
     assert_eq!(out.printed, "a\u{1f}b\n");
     assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(_))), "{:?}", out.evaluation);
@@ -1061,13 +1061,13 @@ fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     // fine, and so is a use of it that says the same
     let src = format!(
         "{state}{run}user : (g : () -> Int ! {{St String | r}}) -> Int ! r\nuser g = runSt \"abc\" g\n\n\
-         runSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))"
+         runSt 40 (\\u -> let n = get () in user (\\v -> Std.String.byteLength (get ()) + n - 1))"
     );
     assert_eq!(value(&src), "42 : Int");
     // a use of it that says nothing of its own row variable may be given
     // one with a St in it
     rejects(
-        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n"),
+        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> Std.String.byteLength (get ()) + g ())\n"),
         &["nothing says r has no St in it: this puts r beside St, and a row has one St at most"],
     );
     // and a row given for one that is beside a St of another type is that
@@ -1075,7 +1075,7 @@ fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     let twice = "a row has one St at most: this has both St Int and St String, and a handler of either would answer the operations of both";
     rejects(
         &format!(
-            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = stringByteLength (get ()) + h ()\n\n\
+            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = Std.String.byteLength (get ()) + h ()\n\n\
              outer : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n"
         ),
         &[twice, twice],

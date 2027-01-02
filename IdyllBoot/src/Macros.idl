@@ -54,6 +54,7 @@ use Std.Collections.List as L
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.Ref as Ref
+use Std.Char as C
 
 -- ---------------------------------------------------------------------------
 -- The limits
@@ -138,7 +139,7 @@ tokensOf text base toks =
         \(t : Tok) ->
           MTok {
             mtKind = t.kind,
-            mtText = stringSlice text t.start t.stop,
+            mtText = S.slice text t.start t.stop,
             mtStart = t.start + base,
             mtEnd = t.stop + base
           }
@@ -336,7 +337,7 @@ say ex d = Ref.set ex.exSaid (d :: Ref.get ex.exSaid)
 @pub
 nextBase : List SFile -> Int ! Div
 nextBase Nil = 0
-nextBase (f :: Nil) = f.sfBase + stringByteLength f.sfText + 1
+nextBase (f :: Nil) = f.sfBase + S.byteLength f.sfText + 1
 nextBase (f :: rest) = nextBase rest
 
 -- The file an offset is in, and the offset within it (`locate`).
@@ -345,7 +346,7 @@ locate : List SFile -> Int -> Maybe (SFile, Int) ! Div
 locate files offset =
   case L.find (\(f : SFile) -> f.sfBase <= offset) (L.reverse files) of
     Just f
-      | offset <= f.sfBase + stringByteLength f.sfText -> Just (f, offset - f.sfBase)
+      | offset <= f.sfBase + S.byteLength f.sfText -> Just (f, offset - f.sfBase)
       | otherwise -> Nothing
     Nothing -> Nothing
 
@@ -353,7 +354,7 @@ locate files offset =
 @pub
 boundary : String -> Int -> Bool ! Div
 boundary s k =
-  k == 0 or k == stringByteLength s or (k < stringByteLength s and (stringByteAt s k < 128 or stringByteAt s k >= 192))
+  k == 0 or k == S.byteLength s or (k < S.byteLength s and (S.byteOrStop s k < 128 or S.byteOrStop s k >= 192))
 
 -- The text from `start` to `end` (`text_of`): none if it is not all in one
 -- file, or does not start and end where characters do.
@@ -361,8 +362,8 @@ textOf : Ex -> Int -> Int -> String ! {Mut, Div}
 textOf ex start end =
   case locate (Ref.get ex.exFiles) start of
     Just (f, a)
-      | end >= start and a + (end - start) <= stringByteLength f.sfText and boundary f.sfText a and boundary f.sfText (a + (end - start)) ->
-        stringSlice f.sfText a (a + (end - start))
+      | end >= start and a + (end - start) <= S.byteLength f.sfText and boundary f.sfText a and boundary f.sfText (a + (end - start)) ->
+        S.slice f.sfText a (a + (end - start))
       | otherwise -> ""
     Nothing -> ""
 
@@ -374,14 +375,14 @@ textOf ex start end =
 lastStart : String -> Int -> Int ! Div
 lastStart s k
   | k <= 0 = 0
-  | stringByteAt s k >= 128 and stringByteAt s k < 192 = lastStart s (k - 1)
+  | S.byteOrStop s k >= 128 and S.byteOrStop s k < 192 = lastStart s (k - 1)
   | otherwise = k
 
 -- The last character of `s`, by its code.
 lastChar : String -> Maybe Int ! Div
 lastChar s
-  | stringByteLength s == 0 = Nothing
-  | otherwise = Just (Lt.codeAt s (lastStart s (stringByteLength s - 1)))
+  | S.byteLength s == 0 = Nothing
+  | otherwise = Just (Lt.codeAt s (lastStart s (S.byteLength s - 1)))
 
 -- Whether a character is a letter (`char::is_alphabetic`): ASCII's, and
 -- the letters of Latin, Greek, Cyrillic, CJK and Hangul (the rest of
@@ -413,8 +414,8 @@ spaced s = L.filter (\(w : String) -> w != "") (spacedFrom s 0 0 Nil)
 
 spacedFrom : String -> Int -> Int -> List String -> List String ! Div
 spacedFrom s start i acc
-  | i >= stringByteLength s = L.reverse (stringSlice s start i :: acc)
-  | white (stringByteAt s i) = spacedFrom s (i + 1) (i + 1) (stringSlice s start i :: acc)
+  | i >= S.byteLength s = L.reverse (S.slice s start i :: acc)
+  | white (S.byteOrStop s i) = spacedFrom s (i + 1) (i + 1) (S.slice s start i :: acc)
   | otherwise = spacedFrom s start (i + 1) acc
 
 nthL : {a : Type} -> List a -> Int -> Maybe a ! Div
@@ -447,7 +448,7 @@ trimNonAlnum s =
   case lastChar s of
     Just c
       | alphanumeric c -> s
-      | otherwise -> trimNonAlnum (stringSlice s 0 (lastStart s (stringByteLength s - 1)))
+      | otherwise -> trimNonAlnum (S.slice s 0 (lastStart s (S.byteLength s - 1)))
     Nothing -> s
 
 -- A string literal as Idyll reads it (`derive::quote`).
@@ -457,13 +458,13 @@ quote s = "\"" ++ (s |> S.chars |> L.map quoteChar |> S.concatAll) ++ "\""
 
 quoteChar : Char -> String ! Div
 quoteChar c
-  | charCode c == 34 = "\\\""
-  | charCode c == 92 = "\\\\"
-  | charCode c == 36 = "\\$"
-  | charCode c == 10 = "\\n"
-  | charCode c == 9 = "\\t"
-  | charCode c < 32 or charCode c == 127 = "\\x" ++ hex2 (charCode c)
-  | otherwise = charString c
+  | C.code c == 34 = "\\\""
+  | C.code c == 92 = "\\\\"
+  | C.code c == 36 = "\\$"
+  | C.code c == 10 = "\\n"
+  | C.code c == 9 = "\\t"
+  | C.code c < 32 or C.code c == 127 = "\\x" ++ hex2 (C.code c)
+  | otherwise = C.toString c
 
 hex2 : Int -> String ! Div
 hex2 n = hexDigit (n / 16) ++ hexDigit (n % 16)
@@ -471,7 +472,7 @@ hex2 n = hexDigit (n / 16) ++ hexDigit (n % 16)
 hexDigit : Int -> String ! Div
 hexDigit d
   | d < 10 = showInt d
-  | otherwise = charString (charFromCode (55 + d))
+  | otherwise = C.toString (C.fromCode (55 + d))
 
 -- Items as the Idyll list of them (`list`).
 @pub
@@ -492,9 +493,9 @@ parseInt text =
 -- (`from_str_radix`: a sign, then digits of the base, at least one)
 signed : String -> Int -> Maybe Int ! Div
 signed t radix
-  | S.startsWith "-" t and stringByteLength t > 1 = negated (digitsOf t radix 1 0)
-  | S.startsWith "+" t and stringByteLength t > 1 = digitsOf t radix 1 0
-  | stringByteLength t == 0 = Nothing
+  | S.startsWith "-" t and S.byteLength t > 1 = negated (digitsOf t radix 1 0)
+  | S.startsWith "+" t and S.byteLength t > 1 = digitsOf t radix 1 0
+  | S.byteLength t == 0 = Nothing
   | otherwise = digitsOf t radix 0 0
 
 negated : Maybe Int -> Maybe Int
@@ -505,9 +506,9 @@ negated Nothing = Nothing
 -- 2^63 - 1.
 digitsOf : String -> Int -> Int -> Int -> Maybe Int ! Div
 digitsOf t radix i n
-  | i >= stringByteLength t = Just n
+  | i >= S.byteLength t = Just n
   | otherwise =
-    let d = digitValue (stringByteAt t i)
+    let d = digitValue (S.byteOrStop t i)
     in if d >= radix or n > (9223372036854775807 - d) / radix
       then Nothing
       else digitsOf t radix (i + 1) (n * radix + d)
@@ -620,7 +621,7 @@ tree ex ts i stop =
                     else let text = textOf ex t.mtStart t.mtEnd
                              word =
                                (case S.chars text of {
-                                 c :: rest -> alphabetic (charCode c) or charCode c == 95; Nil ->
+                                 c :: rest -> alphabetic (C.code c) or C.code c == 95; Nil ->
                                    False })
                          in Trees
                            (("Std.Macro.TokenTree." ++ (if word
@@ -1009,11 +1010,11 @@ renderedOne rd t items =
 -- A token written, and where it was, if it was.
 token : Rd -> String -> Maybe (Int, Int) -> Rd ! Div
 token rd text place =
-  let start = stringByteLength rd.rdText
+  let start = S.byteLength rd.rdText
       out = rd.rdText ++ text
   in case place of
     Just (a, b) ->
-      { rd | rdText = out, rdPlaces = ((start, stringByteLength out), (a, b)) :: rd.rdPlaces }
+      { rd | rdText = out, rdPlaces = ((start, S.byteLength out), (a, b)) :: rd.rdPlaces }
     Nothing -> { rd | rdText = out }
 
 treeText : Rd -> Tree -> Rd ! Div
@@ -1025,8 +1026,8 @@ treeText rd (Num n a) = token rd (showInt n) a
 treeText rd (Real x a) = token rd (floatText x) a
 treeText rd (Tree.Code c) = { rd | rdText = rd.rdText ++ c }
 treeText rd (Tree.Group d ts) =
-  let inner = inline { rd | rdText = rd.rdText ++ stringSlice d 0 1 } ts True
-  in { inner | rdText = inner.rdText ++ stringSlice d 1 2 }
+  let inner = inline { rd | rdText = rd.rdText ++ S.slice d 0 1 } ts True
+  in { inner | rdText = inner.rdText ++ S.slice d 1 2 }
 treeText rd (Tree.Laid items) =
   let inner = laidItems { rd | rdText = rd.rdText ++ "{ " } items True
   in { inner | rdText = inner.rdText ++ " }" }
@@ -1050,7 +1051,7 @@ tight : Rd -> Tree -> Bool ! Div
 tight rd (Tree.Punct p a) = p == "!" and endsName rd.rdText
 tight rd (Tree.Word w a) = S.endsWith "@" rd.rdText
 tight rd (Tree.Group d ts) =
-  S.endsWith "!" rd.rdText and endsName (stringSlice rd.rdText 0 (stringByteLength rd.rdText - 1))
+  S.endsWith "!" rd.rdText and endsName (S.slice rd.rdText 0 (S.byteLength rd.rdText - 1))
 tight rd t = False
 
 -- ---------------------------------------------------------------------------
@@ -1240,7 +1241,7 @@ write ex trs call uses settled depth =
              (line, fileName) =
                (case locate files call.clFrom of
                  Just (f, a) ->
-                   (L.length (S.split "\n" (stringSlice f.sfText 0 (minI a (stringByteLength f.sfText)))), f.sfName)
+                   (L.length (S.split "\n" (S.slice f.sfText 0 (minI a (S.byteLength f.sfText)))), f.sfName)
                  Nothing -> (0, ""))
              name =
                "<expanded " ++ call.clName ++ "! at " ++ shortName fileName ++ ":" ++ showInt line ++ ">"
@@ -1429,7 +1430,7 @@ expandPackage base name all direct first files laid =
 filesFrom : List (String, String) -> Int -> List SFile ! Div
 filesFrom Nil b = Nil
 filesFrom ((n, t) :: rest) b =
-  SFile { sfName = n, sfText = t, sfBase = b } :: filesFrom rest (b + stringByteLength t + 1)
+  SFile { sfName = n, sfText = t, sfBase = b } :: filesFrom rest (b + S.byteLength t + 1)
 
 upTo : Int -> Int -> List Int ! Div
 upTo lo hi
@@ -1546,8 +1547,8 @@ readableFrom (t :: rest) pos last text out
               | e == t.mtStart -> ""
               | otherwise -> " "
             Nothing -> "")
-        start = pos + stringByteLength gap
-        stop = start + stringByteLength t.mtText
+        start = pos + S.byteLength gap
+        stop = start + S.byteLength t.mtText
     in readableFrom rest stop (Just t.mtEnd) (t.mtText :: gap :: text) (V.pushBack out (Tok {
       kind = t.mtKind,
       start = start,
@@ -1600,7 +1601,7 @@ diagLine (Diag err message labels help) =
 couldNot : String -> String ! Div
 couldNot message =
   case S.indexOf "! could not be run: " message of
-    Just k -> S.take message (k + stringByteLength "! could not be run")
+    Just k -> S.take message (k + S.byteLength "! could not be run")
     Nothing -> message
 
 @pub
@@ -1619,13 +1620,13 @@ plainQuoted s = "\"" ++ (s |> S.chars |> L.map plainChar |> S.concatAll) ++ "\""
 
 plainChar : Char -> String ! Div
 plainChar c
-  | charCode c == 92 = "\\\\"
-  | charCode c == 34 = "\\\""
-  | charCode c == 10 = "\\n"
-  | charCode c == 9 = "\\t"
-  | charCode c == 13 = "\\r"
-  | charCode c < 32 or charCode c == 127 = "\\u{" ++ hexOf (charCode c) ++ "}"
-  | otherwise = charString c
+  | C.code c == 92 = "\\\\"
+  | C.code c == 34 = "\\\""
+  | C.code c == 10 = "\\n"
+  | C.code c == 9 = "\\t"
+  | C.code c == 13 = "\\r"
+  | C.code c < 32 or C.code c == 127 = "\\u{" ++ hexOf (C.code c) ++ "}"
+  | otherwise = C.toString c
 
 hexOf : Int -> String ! Div
 hexOf n
@@ -1635,4 +1636,4 @@ hexOf n
 lowerHex : Int -> String ! Div
 lowerHex d
   | d < 10 = showInt d
-  | otherwise = charString (charFromCode (87 + d))
+  | otherwise = C.toString (C.fromCode (87 + d))

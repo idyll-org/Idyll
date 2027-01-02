@@ -3,4 +3,6 @@
 use Std.Bytes (bytesToString)
 use Std.Collections.Array as Array
 
-bytesToString (Array.fromList (toUInt8 255 :: toUInt8 65 :: Nil))
+use Std.Bytes as B
+
+B.toString (Array.fromList (toUInt8 255 :: toUInt8 65 :: Nil))

@@ -40,8 +40,8 @@ scytheTokenS0 c l input n i best =
   let here = if best % 65536 == 0 then i * 65536 else best
   in if i >= n
     then here
-    else let b = stringByteAt input i
-             k = stringByteAt c b
+    else let b = Std.String.byteOrStop input i
+             k = Std.String.byteOrStop c b
          in if k == 1 or k == 2
            then scytheTokenS1 c l input n (i + 1) here
            else if k == 3
@@ -76,40 +76,40 @@ scytheTokenS1 c l input n i best =
   let here = i * 65536 + 1
   in if i >= n
     then here
-    else let b = stringByteAt input i
-         in if bitAnd (stringByteAt l (0 + b)) 1 != 0
+    else let b = Std.String.byteOrStop input i
+         in if bitAnd (Std.String.byteOrStop l (0 + b)) 1 != 0
            then scytheTokenS1 c l input n (i + 1) here
            else here
 
 @terminating
 scytheTokenS2 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS2 c l input n i best =
-  let here = i * 65536 + 6 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 6 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS3 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS3 c l input n i best =
-  let here = i * 65536 + 7 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 7 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS4 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS4 c l input n i best =
-  let here = i * 65536 + 11 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 11 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS5 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS5 c l input n i best =
-  let here = i * 65536 + 9 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 9 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS6 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS6 c l input n i best =
-  let here = i * 65536 + 8 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 8 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS7 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS7 c l input n i best =
-  let here = i * 65536 + 10 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 10 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS8 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -117,8 +117,8 @@ scytheTokenS8 c l input n i best =
   let here = i * 65536 + 12
   in if i >= n
     then here
-    else let b = stringByteAt input i
-             k = stringByteAt c b
+    else let b = Std.String.byteOrStop input i
+             k = Std.String.byteOrStop c b
          in if k == 9 then scytheTokenS14 c l input n (i + 1) here else here
 
 @terminating
@@ -127,20 +127,20 @@ scytheTokenS9 c l input n i best =
   let here = i * 65536 + 13
   in if i >= n
     then here
-    else let b = stringByteAt input i
-         in if bitAnd (stringByteAt l (0 + b)) 2 != 0
+    else let b = Std.String.byteOrStop input i
+         in if bitAnd (Std.String.byteOrStop l (0 + b)) 2 != 0
            then scytheTokenS9 c l input n (i + 1) here
            else here
 
 @terminating
 scytheTokenS10 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS10 c l input n i best =
-  let here = i * 65536 + 5 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 5 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS11 : String -> String -> String -> Int -> Int -> Int -> Int
 scytheTokenS11 c l input n i best =
-  let here = i * 65536 + 4 in if i >= n then here else let b = stringByteAt input i in here
+  let here = i * 65536 + 4 in if i >= n then here else let b = Std.String.byteOrStop input i in here
 
 @terminating
 scytheTokenS12 : String -> String -> String -> Int -> Int -> Int -> Int
@@ -148,8 +148,8 @@ scytheTokenS12 c l input n i best =
   let here = i * 65536 + 14
   in if i >= n
     then here
-    else let b = stringByteAt input i
-         in if bitAnd (stringByteAt l (0 + b)) 4 != 0
+    else let b = Std.String.byteOrStop input i
+         in if bitAnd (Std.String.byteOrStop l (0 + b)) 4 != 0
            then scytheTokenS12 c l input n (i + 1) here
            else here
 
@@ -159,8 +159,8 @@ scytheTokenS13 c l input n i best =
   let here = i * 65536 + 14
   in if i >= n
     then here
-    else let b = stringByteAt input i
-             k = stringByteAt c b
+    else let b = Std.String.byteOrStop input i
+             k = Std.String.byteOrStop c b
          in if k == 10 or k == 13 or k == 15 or k == 16
            then scytheTokenS12 c l input n (i + 1) here
            else if k == 14 then scytheTokenS15 c l input n (i + 1) here else here
@@ -171,8 +171,8 @@ scytheTokenS14 c l input n i best =
   let here = i * 65536 + 2
   in if i >= n
     then here
-    else let b = stringByteAt input i
-         in if bitAnd (stringByteAt l (0 + b)) 8 != 0
+    else let b = Std.String.byteOrStop input i
+         in if bitAnd (Std.String.byteOrStop l (0 + b)) 8 != 0
            then scytheTokenS14 c l input n (i + 1) here
            else here
 
@@ -182,8 +182,8 @@ scytheTokenS15 c l input n i best =
   let here = i * 65536 + 14
   in if i >= n
     then here
-    else let b = stringByteAt input i
-             k = stringByteAt c b
+    else let b = Std.String.byteOrStop input i
+             k = Std.String.byteOrStop c b
          in if k == 10 or k == 13 or k == 14 or k == 15
            then scytheTokenS12 c l input n (i + 1) here
            else if k == 16 then scytheTokenS16 c l input n (i + 1) here else here
@@ -194,8 +194,8 @@ scytheTokenS16 c l input n i best =
   let here = i * 65536 + 3
   in if i >= n
     then here
-    else let b = stringByteAt input i
-             k = stringByteAt c b
+    else let b = Std.String.byteOrStop input i
+             k = Std.String.byteOrStop c b
          in if k == 10 or k == 13 or k == 14 or k == 15 or k == 16
            then scytheTokenS12 c l input n (i + 1) here
            else here
@@ -220,8 +220,8 @@ scytheTokenMake id input at upto
   | id == 9 = Token.Minus
   | id == 10 = Token.Star
   | id == 11 = Token.Slash
-  | id == 12 = Token.Number (stringSlice input at upto)
-  | otherwise = Token.Ident (stringSlice input at upto)
+  | id == 12 = Token.Number (Std.String.slice input at upto)
+  | otherwise = Token.Ident (Std.String.slice input at upto)
 
 @terminating
 scytheTokenGo
@@ -309,20 +309,20 @@ scytheTokenStream c l input n at
 @pub
 lexToken : String -> () -> () ! Yield (Result Error (Lexed Token))
 lexToken input u =
-  scytheTokenStream scytheTokenClasses scytheTokenLoops input (stringByteLength input) 0
+  scytheTokenStream scytheTokenClasses scytheTokenLoops input (Std.String.byteLength input) 0
 
 -- Every token in `input` at once, or where it stopped making sense.
 @pub
 lexTokenAll : String -> Result Error (Vector (Lexed Token))
 lexTokenAll input =
-  scytheTokenGo scytheTokenClasses scytheTokenLoops input (stringByteLength input) 0 noTokens
+  scytheTokenGo scytheTokenClasses scytheTokenLoops input (Std.String.byteLength input) 0 noTokens
 
 -- The tokens one at a time, into `f acc token start stop`, keeping none of
 -- them: logos's `Lexer`, which is an iterator rather than a list.
 @pub
 foldToken : {b : Type} -> (b -> Token -> Int -> Int -> b ! e) -> b -> String -> Result Error b ! e
 foldToken f acc input =
-  scytheTokenFold f scytheTokenClasses scytheTokenLoops input (stringByteLength input) 0 acc
+  scytheTokenFold f scytheTokenClasses scytheTokenLoops input (Std.String.byteLength input) 0 acc
 
 -- The token at byte `at` of `input`, past any skipped: logos's `Lexer::next`,
 -- from wherever the caller says. What a lexer reading one part of a text with
@@ -331,7 +331,7 @@ foldToken f acc input =
 @pub
 nextToken : String -> Int -> Result Error (Maybe (Lexed Token))
 nextToken input at =
-  scytheTokenNext scytheTokenClasses scytheTokenLoops input (stringByteLength input) at
+  scytheTokenNext scytheTokenClasses scytheTokenLoops input (Std.String.byteLength input) at
 
 -- How far the machine reads from byte `at`: to the end of the longest match,
 -- or, where nothing matches, to where it stopped -- the span logos gives the
@@ -339,4 +339,4 @@ nextToken input at =
 @pub
 reachToken : String -> Int -> Int
 reachToken input at =
-  scytheTokenS0 scytheTokenClasses scytheTokenLoops input (stringByteLength input) at 0 / 65536
+  scytheTokenS0 scytheTokenClasses scytheTokenLoops input (Std.String.byteLength input) at 0 / 65536

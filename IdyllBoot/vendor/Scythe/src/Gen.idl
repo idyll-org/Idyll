@@ -395,7 +395,7 @@ writtenWith (Options entries runtime) name skips variants d =
       count = V.len variants
       sh = showInt
       tables = t ++ "Classes " ++ t ++ "Loops input"
-      to = "(if end < stringByteLength input then end else stringByteLength input)"
+      to = "(if end < Std.String.byteLength input then end else Std.String.byteLength input)"
   in S.concatAll #[
     "-- A byte's class: bytes no pattern tells apart share one",
     (if packed then ".\n" else ", in two bytes of seven bits each.\n"),
@@ -578,7 +578,7 @@ writtenWith (Options entries runtime) name skips variants d =
       t,
       "Stream ",
       tables,
-      " (stringByteLength input) 0\n\n"
+      " (Std.String.byteLength input) 0\n\n"
     ]),
     only (wants "lexAll") (S.concatAll #[
       "-- Every token in `input` at once, or where it stopped making sense.\n",
@@ -596,7 +596,7 @@ writtenWith (Options entries runtime) name skips variants d =
       t,
       "Go ",
       tables,
-      " (stringByteLength input) 0 ",
+      " (Std.String.byteLength input) 0 ",
       rt,
       "noTokens\n\n"
     ]),
@@ -617,7 +617,7 @@ writtenWith (Options entries runtime) name skips variants d =
       t,
       "Fold f ",
       tables,
-      " (stringByteLength input) 0 acc\n\n"
+      " (Std.String.byteLength input) 0 acc\n\n"
     ]),
     only (wants "next") (S.concatAll #[
       "-- The token at byte `at` of `input`, past any skipped: logos's `Lexer::next`,\n",
@@ -638,7 +638,7 @@ writtenWith (Options entries runtime) name skips variants d =
       t,
       "Next ",
       tables,
-      " (stringByteLength input) at\n\n"
+      " (Std.String.byteLength input) at\n\n"
     ]),
     only (wants "reach") (S.concatAll #[
       "-- How far the machine reads from byte `at`: to the end of the longest match,\n",
@@ -654,7 +654,7 @@ writtenWith (Options entries runtime) name skips variants d =
       t,
       "S0 ",
       tables,
-      " (stringByteLength input) at 0 / 65536\n\n"
+      " (Std.String.byteLength input) at 0 / 65536\n\n"
     ]),
     only (wants "nextBefore") (S.concatAll #[
       "-- `next",
@@ -768,13 +768,13 @@ stateFun t d slots packed s =
           else "if best % 65536 == 0 then i * 65536 else best"
       klass =
         if packed
-          then "stringByteAt c b"
-          else "stringByteAt c (2 * b) * 128 + stringByteAt c (2 * b + 1)"
+          then "Std.String.byteOrStop c b"
+          else "Std.String.byteOrStop c (2 * b) * 128 + Std.String.byteOrStop c (2 * b + 1)"
       body = dispatch t d s klass
       loop =
         if slot < 0
           then body
-          else "if Std.Num.Bits.bitAnd (stringByteAt l (" ++ showInt (256 * (slot / 7)) ++ " + b)) " ++ showInt (pow2 (slot % 7)) ++ " != 0\n"
+          else "if Std.Num.Bits.bitAnd (Std.String.byteOrStop l (" ++ showInt (256 * (slot / 7)) ++ " + b)) " ++ showInt (pow2 (slot % 7)) ++ " != 0\n"
             ++ "        then " ++ me ++ " c l input n (i + 1) here\n        else " ++ body
   in S.concatAll #[
     "@terminating\n",
@@ -788,7 +788,7 @@ stateFun t d slots packed s =
     noted,
     "\n",
     "  in if i >= n\n    then here\n",
-    "    else let b = stringByteAt input i\n",
+    "    else let b = Std.String.byteOrStop input i\n",
     "      in ",
     loop,
     "\n\n"
@@ -837,7 +837,7 @@ build : String -> Vector TokenTree -> String
 build name v =
   let ctor = ctorOf v
   in if takesText v
-    then "(" ++ name ++ "." ++ ctor ++ " (stringSlice input at upto))"
+    then "(" ++ name ++ "." ++ ctor ++ " (Std.String.slice input at upto))"
     else name ++ "." ++ ctor
 
 -- --- writing the tables out ----------------------------------------------------
@@ -855,7 +855,7 @@ literalByte b
   | otherwise = "\\x" ++ hexDigit (b / 16) ++ hexDigit (b % 16)
 
 charText : Int -> String
-charText b = S.fromChars (charFromCode b :: Nil)
+charText b = S.fromChars (Std.Char.fromCode b :: Nil)
 
 hexDigit : Int -> String
 hexDigit n = S.slice "0123456789ABCDEF" n (n + 1)

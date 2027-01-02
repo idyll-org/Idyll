@@ -661,12 +661,12 @@ fn either_sorting_and_comparing() {
 fn characters_are_their_own_type() {
     assert_eq!(value("'a'"), "'a'");
     assert_eq!(value("#['\\'', '\"', '\\n', 'é']"), "#['\\'', '\"', '\\n', 'é']");
-    assert_eq!(value("(charCode 'A', charFromCode 955)"), "(65, 'λ')");
+    assert_eq!(value("(Std.Char.code 'A', Std.Char.fromCode 955)"), "(65, 'λ')");
     // matched as literals are, by their code points
     let kind = "kind : (c : Char) -> String\nkind 'a' = \"a\"\nkind '\\n' = \"newline\"\nkind c = \"other\"\n\n";
     assert_eq!(value(&format!("{kind}(kind 'a', kind '\\n', kind 'z')")), "(\"a\", \"newline\", \"other\")");
     // and a code point that is no character stops the program
-    let out = pipeline::run("charFromCode 55296", &OPTS);
+    let out = pipeline::run("Std.Char.fromCode 55296", &OPTS);
     assert_eq!(out.evaluation, Some(Evaluation::Stopped("charFromCode: 55296 is not a Unicode scalar value".into())));
 }
 
@@ -989,11 +989,11 @@ fn a_clock_of_ones_own_answers_the_time() {
 
 #[test]
 fn bytes_are_read_and_written() {
-    let src = "use Std.Bytes (bytesToHex, bytesToString, bytesFromHex, stringToBytes)\nuse Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
-               (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
-               Bytes.getU16LE b 0, Bytes.getU16BE b 0, bytesToHex (Bytes.setU32BE (stringToBytes \"abcd\") 0 305419896), \
+    let src = "use Std.Bytes as Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
+               (Bytes.toHex (Bytes.fromString \"hé!\"), Bytes.toString (Bytes.fromString \"hé\"), Bytes.fromHex \"0aFf\", Bytes.fromHex \"abc\", \
+               Bytes.getU16LE b 0, Bytes.getU16BE b 0, Bytes.toHex (Bytes.setU32BE (Bytes.fromString \"abcd\") 0 305419896), \
                Bytes.getOr (toUInt8 0) (Bytes.set b 0 511) 0, Bytes.get b 5, \
-               Bytes.getU64LE (Bytes.setU64LE (stringToBytes \"12345678\") 0 (toUInt64 (0 - 1))) 0, bytesToHex (Bytes.setU16LE (stringToBytes \"ab\") 0 4660), \
+               Bytes.getU64LE (Bytes.setU64LE (Bytes.fromString \"12345678\") 0 (toUInt64 (0 - 1))) 0, Bytes.toHex (Bytes.setU16LE (Bytes.fromString \"ab\") 0 4660), \
                Bytes.length (Bytes.push b 4), Bytes.isEmpty Bytes.empty)\n";
     assert_eq!(
         value(src),
@@ -1011,7 +1011,7 @@ fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
                draw u = (nextInt (), secureToken 16)\n\n\
                same : (a : (Int, String)) -> (b : (Int, String)) -> (Bool, Bool)\n\
                same a b = case (a, b) of\n  ((n1, t1), (n2, t2)) -> (n1 == n2, t1 == t2)\n\n\
-               (Std.Collections.Array.length (secureBytes 16), Std.Collections.Array.length (secureBytes 0), stringByteLength (secureToken 16), secureToken 0, \
+               (Std.Collections.Array.length (secureBytes 16), Std.Collections.Array.length (secureBytes 0), Std.String.byteLength (secureToken 16), secureToken 0, \
                secureToken 16 == secureToken 16, secureInt () == secureInt (), \
                same (withSeed 42 draw) (withSeed 42 draw), \
                let n = secureBetween 10 20 in if n >= 10 then n < 20 else False, secureBetween 5 5, secureBetween 7 3, \
@@ -1023,7 +1023,7 @@ fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
 #[test]
 fn a_thread_draws_secure_bytes() {
     let src = "use Std.Thread as Thread\nuse Std.Random (secureToken)\n\n\
-               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (stringByteLength s, s == Thread.await t)\n";
+               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (Std.String.byteLength s, s == Thread.await t)\n";
     assert_eq!(value_on_both(src), "(16, True)");
 }
 
@@ -1031,9 +1031,9 @@ fn a_thread_draws_secure_bytes() {
 /// code that makes keys does to repeat itself.
 #[test]
 fn a_handler_of_entropy_answers_instead_of_the_system() {
-    let src = "use Std.Random (secureToken, secureInt, secureBetween)\nuse Std.Bytes (bytesFromHex, stringToBytes)\n\n\
+    let src = "use Std.Random (secureToken, secureInt, secureBetween)\n\n\
                answering : (hex : String) -> Array UInt8\n\
-               answering hex = case bytesFromHex hex of\n  Just b -> b\n  Nothing -> stringToBytes \"\"\n\n\
+               answering hex = case Std.Bytes.fromHex hex of\n  Just b -> b\n  Nothing -> Std.Bytes.fromString \"\"\n\n\
                (handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (answering \"0102\"),\n \
                handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"0102030405060708\"),\n \
                handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"ffffffffffffffff\"),\n \
@@ -2875,7 +2875,7 @@ fn a_stream_carries_what_is_written_to_it() {
                 \x20       let a = Net.writeText c \"hello\" in\n\
                 \x20       let b = Net.close c in\n\
                 \x20       let got = unwrapOr (Net.readText s 64) \"\" in\n\
-                \x20       let rest = unwrapOr (Net.read s 64) (Std.Bytes.stringToBytes \"?\") in\n\
+                \x20       let rest = unwrapOr (Net.read s 64) (Std.Bytes.fromString \"?\") in\n\
                 \x20       let x = Net.close s in\n\
                 \x20       let again = Net.close s in\n\
                 \x20       let y = Net.closeListener l in\n\
@@ -3029,14 +3029,14 @@ fn bytes_and_what_a_file_is_and_where_the_program_is() {
     std::fs::create_dir_all(&dir).expect("a directory");
     let d = dir.display();
     let src = format!(
-        "use Std.Bytes (stringToBytes, bytesToHex)\n\n\
+        "\
          meta : Result String FileMeta -> (Bool, Bool, Int, Bool, Bool)\n\
          meta (Ok m) = (m.isFile, m.isDir, m.len, m.readonly, m.modified > 0)\n\
          meta (Err why) = (False, False, -1, False, False)\n\n\
          hex : Result String (Array UInt8) -> String\n\
-         hex (Ok b) = bytesToHex b\n\
+         hex (Ok b) = Std.Bytes.toHex b\n\
          hex (Err why) = why\n\n\
-         let w = writeBytes \"{d}/b.bin\" (stringToBytes \"\\0\\x01hi\\xff\") in (w, hex (readBytes \"{d}/b.bin\"), meta (metadata \"{d}/b.bin\"), meta (metadata \"{d}\"), meta (metadata \"{d}/nope\"), currentExe () == \"\")\n"
+         let w = writeBytes \"{d}/b.bin\" (Std.Bytes.fromString \"\\0\\x01hi\\xff\") in (w, hex (readBytes \"{d}/b.bin\"), meta (metadata \"{d}/b.bin\"), meta (metadata \"{d}\"), meta (metadata \"{d}/nope\"), currentExe () == \"\")\n"
     );
     assert_eq!(
         value_on_both(&src),

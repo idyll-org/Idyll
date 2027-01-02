@@ -1603,8 +1603,8 @@ fn going_to_a_definition_from_inside_std_lands_where_std_declares_it() {
         // a trait, and its method
         ("Char.idl", "use Std.Ordering (Ordering)", "Ordering)", "Ordering.idl", "data Ordering"),
         // what is built in
-        ("Char.idl", "charLt x y = intLt", "intLt", "Prelude.idl", "--"),
-        ("Char.idl", "charLe x y = if intLt (charCode y) (charCode x) then False", "False", "Prelude.idl", "--"),
+        ("Char.idl", "lessThan a b = intLt", "intLt", "Prelude.idl", "--"),
+        ("Char.idl", "| otherwise = False", "False", "Prelude.idl", "--"),
         // a guard's `otherwise`, and the type a constructor is written with
         ("Char.idl", "| otherwise = Nothing", "otherwise", "Bool.idl", "otherwise"),
         ("Collections/Mut/HashMap.idl", "withCapacity n = HashMap.Table (M.new (capacityFor n) Slot.Empty", "Slot", "Collections/Mut/HashMap.idl", "data Slot"),

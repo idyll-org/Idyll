@@ -2,4 +2,4 @@
 -- expect: reject
 @export
 size : String -> Int
-size s = stringByteLength s
+size s = Std.String.byteLength s

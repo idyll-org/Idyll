@@ -11,6 +11,7 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Bool (not)
 use Std.Collections.Array as Array
+use Std.String as S
 
 -- This character.
 @pub
@@ -28,14 +29,14 @@ newline = P.label "newline" (char (Ch.fromCode 10))
 
 @pub
 crlf : Parser String String
-crlf = string (charsToString (Array.fromList (Ch.fromCode 13 :: Ch.fromCode 10 :: Nil)))
+crlf = string (S.fromCharArray (Array.fromList (Ch.fromCode 13 :: Ch.fromCode 10 :: Nil)))
 
 -- A newline, or a carriage return before one.
 @pub
 eol : Parser String String
 eol =
   P.label "end of line" (P.alt (P.map (\(c : Char) ->
-    charsToString (Array.fromList (c :: Nil))) newline) crlf)
+    S.fromCharArray (Array.fromList (c :: Nil))) newline) crlf)
 
 @pub
 tab : Parser String Char
@@ -55,9 +56,9 @@ string text = P.chunk text
 @pub
 stringIgnoreCase : String -> Parser String String
 stringIgnoreCase text =
-  let want = text |> stringToChars |> V.fromArray |> V.map Ch.toLower
+  let want = text |> S.toCharArray |> V.fromArray |> V.map Ch.toLower
   in P.label (debug text) (P.try (P.bind (P.take "a word" (V.len want)) (\(got : String) ->
-    if V.map Ch.toLower (V.fromArray (stringToChars got)) == want then P.pure got else P.empty)))
+    if V.map Ch.toLower (V.fromArray (S.toCharArray got)) == want then P.pure got else P.empty)))
 
 isHorizontal : Char -> Bool
 isHorizontal c

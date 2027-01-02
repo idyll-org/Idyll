@@ -31,7 +31,7 @@ isSeparator b
 byteAt : String -> Int -> Int
 byteAt p i
   | i < 0 = 0
-  | i < S.byteLength p = stringByteAt p i
+  | i < S.byteLength p = S.byteOrStop p i
   | otherwise = 0
 
 -- ---------------------------------------------------------------------------

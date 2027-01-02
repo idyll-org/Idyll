@@ -14,8 +14,8 @@
 //! function that is an expression of its own (a lambda, a `case`, an `if`),
 //! and a call given a type, an implicit or an `auto` argument. Nothing is
 //! looked for in a type, a pattern, a macro's call or a string's hole. A
-//! chain that gives its value to a step again (`stringSlice s i
-//! (stringByteLength s)`) is none.
+//! chain that gives its value to a step again (`S.slice s i
+//! (S.byteLength s)`) is none.
 //!
 //! What is piped is the data the calls work on (Chris, 2026-12-24: chains
 //! that pipe an index or a literal key are skipped): where the innermost
@@ -422,7 +422,7 @@ fn chain<'t>(cx: &Rule<'_>, app: &'t Branch, defs: &[&str]) -> Option<Chain<'t>>
     }
     let value = written.last()?.1;
     // (the value is piped once: a chain that gives it to a step again, as
-    // `stringSlice s i (stringByteLength s)` does, is no chain on it)
+    // `S.slice s i (S.byteLength s)` does, is no chain on it)
     if let Some(name) = name_of(src, value) {
         if written.iter().any(|(s, _)| s.args.iter().any(|a| writes(src, a, name))) {
             return None;

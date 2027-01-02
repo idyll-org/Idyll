@@ -162,14 +162,14 @@ isWordByte b = P.isAlnum b or b == 95 or b == 39 or b == 46
 -- or a tab)
 followsName : String -> Int -> Bool
 followsName s at
-  | at >= stringByteLength s = True
+  | at >= S.byteLength s = True
   | otherwise =
-    let b = stringByteAt s at in b == 46 or b == 32 or b == 10 or b == 13 or b == 40 or b == 9
+    let b = S.byteOrStop s at in b == 46 or b == 32 or b == 10 or b == 13 or b == 40 or b == 9
 
 -- (named: followed by `.`, or after `use`)
 namedAt : String -> Int -> Int -> Bool ! Div
 namedAt s start end =
-  (end < stringByteLength s and stringByteAt s end == 46) or S.endsWith "use" (P.trimEnd (stringSlice s 0 start))
+  (end < S.byteLength s and S.byteOrStop s end == 46) or S.endsWith "use" (P.trimEnd (S.slice s 0 start))
 
 -- Whether `text` names the module at `path`: a `use` of it or of
 -- something in it, or a name qualified with it (`imports`).
@@ -179,14 +179,14 @@ imports text path = importsFrom text path 0
 
 importsFrom : String -> String -> Int -> Bool ! Div
 importsFrom text path from
-  | stringByteLength path == 0 = False
+  | S.byteLength path == 0 = False
   | otherwise =
     case S.indexOfFrom path text from of
       Nothing -> False
       Just start ->
-        let end = start + stringByteLength path
+        let end = start + S.byteLength path
             before =
-              start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
+              start == 0 or (if isWordByte (S.byteOrStop text (start - 1)) then False else True)
         in if before and followsName text end and namedAt text start end
           then True
           else importsFrom text path end
@@ -198,17 +198,17 @@ namesRoot text package modules = rootFrom text package modules 0
 
 rootFrom : String -> String -> List String -> Int -> Bool ! Div
 rootFrom text package modules from
-  | stringByteLength package == 0 = False
+  | S.byteLength package == 0 = False
   | otherwise =
     case S.indexOfFrom package text from of
       Nothing -> False
       Just start ->
-        let end = start + stringByteLength package
+        let end = start + S.byteLength package
             before =
-              start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True)
+              start == 0 or (if isWordByte (S.byteOrStop text (start - 1)) then False else True)
         in if followsName text end and namedAt text start end and before
           then let another =
-                     (if end < stringByteLength text and stringByteAt text end == 46
+                     (if end < S.byteLength text and S.byteOrStop text end == 46
                        then let u = nameRun text (end + 1) (end + 1)
                             in L.any (\(m : String) -> u == m or S.startsWith (m ++ ".") u) modules
                        else False)
@@ -219,12 +219,12 @@ rootFrom text package modules from
 -- ASCII taken as a letter's).
 nameRun : String -> Int -> Int -> String ! Div
 nameRun s start i
-  | i >= stringByteLength s = stringSlice s start i
+  | i >= S.byteLength s = S.slice s start i
   | otherwise =
-    let b = stringByteAt s i
+    let b = S.byteOrStop s i
     in if P.isAlnum b or b == 95 or b == 46 or b >= 128
       then nameRun s start (i + 1)
-      else stringSlice s start i
+      else S.slice s start i
 
 -- ---------------------------------------------------------------------------
 -- Clashes

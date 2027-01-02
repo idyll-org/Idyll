@@ -1376,7 +1376,7 @@ the language's roadmap. So far:
   of` with the rest of the block under its one alternative.
 - A `case` inside explicit braces needs braces of its own, or the `}` that
   closes the outer ones closes nothing.
-- A string has no `\u{..}` escape: `charString (charFromCode 1)`.
+- A string has no `\u{..}` escape: `Std.Char.toString (Std.Char.fromCode 1)`.
 - A derived `PartialEq` is not seen by the modules that `use` the type:
   give it a function of its own (`Grades.eq`).
 - A function that takes a function of `{Mut, Div}` takes a lambda that is

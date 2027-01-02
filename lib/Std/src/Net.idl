@@ -38,7 +38,7 @@
 -- reference interpreter stops at the first operation of one, saying so.
 
 use Std.Collections.Vector (Vector, fromArray)
-use Std.Bytes (stringToBytes, bytesToString)
+use Std.Bytes as Bytes
 
 -- TCP sockets and TLS sessions, what the functions here and in `Std.Tls`
 -- are written over: a socket is the runtime's handle,
@@ -122,7 +122,7 @@ read s max = tcpRead (streamId s) max
 readText : Stream -> Int -> Result String String ! {Net | e}
 readText s max =
   case read s max of
-    Ok b -> Ok (bytesToString b)
+    Ok b -> Ok (Bytes.toString b)
     Err why -> Err why
 
 -- All of `bytes`.
@@ -136,7 +136,7 @@ write s bytes =
 -- All of `text`, as UTF-8.
 @pub
 writeText : Stream -> String -> Result String () ! {Net | e}
-writeText s text = write s (stringToBytes text)
+writeText s text = write s (Bytes.fromString text)
 
 -- Close the stream; closing one twice does nothing.
 @pub

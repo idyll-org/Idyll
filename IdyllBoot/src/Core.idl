@@ -13,6 +13,7 @@ use Syntax.Icit.*
 use Grades (Grade, Ext)
 use Grades as G
 use Std.String as S
+use Std.Char as C
 
 @pub
 data Note
@@ -486,7 +487,7 @@ methodsMention (CoMethod u n b :: rest) i = mentions b i or methodsMention rest 
 
 @pub
 unsure : String
-unsure = charString (charFromCode 1)
+unsure = C.toString (C.fromCode 1)
 
 paren : Bool -> String -> String
 paren yes s
@@ -500,8 +501,8 @@ debugString s = "\"" ++ escapedFrom s 0 "" ++ "\""
 
 escapedFrom : String -> Int -> String -> String ! Div
 escapedFrom s i acc
-  | i >= stringByteLength s = acc
-  | otherwise = let b = stringByteAt s i in escapedFrom s (i + 1) (acc ++ escapedByte b)
+  | i >= S.byteLength s = acc
+  | otherwise = let b = S.byteOrStop s i in escapedFrom s (i + 1) (acc ++ escapedByte b)
 
 escapedByte : Int -> String
 escapedByte b
@@ -512,7 +513,7 @@ escapedByte b
   | b == 9 = "\\t"
   | b == 0 = "\\0"
   | b < 32 or b == 127 or b >= 128 = unsure
-  | otherwise = charString (charFromCode b)
+  | otherwise = C.toString (C.fromCode b)
 
 @pub
 showLit : Lit -> String ! Div

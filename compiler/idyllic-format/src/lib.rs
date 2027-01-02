@@ -448,10 +448,10 @@ mod tests {
         // an argument, and an operand, on lines too long for one: a step a
         // line would read as the steps of what is around it
         let arg = "x = paint (prColors printer) (plain |> cyan |> dim |> bold) (padLeft 5 (showInt count)) (rest of the stuff)\n";
-        let operand = "y = quote ++ (text |> stringToChars |> concatMap escapeChar |> charsToString |> concatAll) ++ quote ++ more\n";
+        let operand = "y = quote ++ (text |> S.toCharArray |> concatMap escapeChar |> S.fromCharArray |> concatAll) ++ quote ++ more\n";
         for long in [arg, operand] {
             let out = once(long);
-            assert!(out.contains("|> cyan |> dim |> bold") || out.contains("|> stringToChars |> concatMap"), "{out}");
+            assert!(out.contains("|> cyan |> dim |> bold") || out.contains("|> S.toCharArray |> concatMap"), "{out}");
             assert!(!out.contains("\n    |>"), "{out}");
         }
         // the same chain as a whole body is a step a line
