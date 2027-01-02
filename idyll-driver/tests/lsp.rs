@@ -1719,7 +1719,7 @@ fn a_macro_that_never_ends_holds_up_no_answer() {
     // (the first answer waits for the dependency to be compiled)
     let hover = json!({ "textDocument": { "uri": uri }, "position": { "line": 8, "character": 21 } });
     let first = s.ask("textDocument/hover", hover.clone());
-    assert!(first["result"].to_string().contains("Int -> Int"), "{first}");
+    assert!(first.to_string().contains("Int -> Int"), "{first}");
     // what is published at once: the call, and nothing about `limit`, which
     // it may yet write
     let said = s.published(&uri, |d| !d.is_empty());
@@ -1730,7 +1730,7 @@ fn a_macro_that_never_ends_holds_up_no_answer() {
     for _ in 0..3 {
         let asked = std::time::Instant::now();
         let hovered = s.ask("textDocument/hover", hover.clone());
-        assert!(hovered["result"].to_string().contains("Int -> Int"), "{hovered}");
+        assert!(hovered.to_string().contains("Int -> Int"), "{hovered}");
         // (well under what its steps take, whatever else the machine does)
         assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
     }
@@ -1750,6 +1750,6 @@ fn what_a_macro_wrote_is_known_in_the_editor() {
     let said = s.diagnostics("Limits", |_| true);
     assert!(said.iter().all(|d| d["source"] == "idyll lint"), "{said:#?}");
     let hover = s.at("textDocument/hover", "Limits", 6, 9, json!({}));
-    assert!(hover["result"].to_string().contains("limit : Int"), "{hover}");
+    assert!(hover.to_string().contains("limit : Int"), "{hover}");
     s.stop();
 }

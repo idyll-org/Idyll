@@ -183,6 +183,12 @@ impl Server<'_> {
             };
             match message {
                 Message::Request(req) => {
+                    // (the `exit` that follows, which the connection would
+                    // wait for, may have been read already)
+                    if req.method == "shutdown" && self.backlog.iter().any(|m| matches!(m, Message::Notification(n) if n.method == "exit")) {
+                        self.send(Message::Response(Response::new_ok(req.id, ())));
+                        return Ok(());
+                    }
                     if self.connection.handle_shutdown(&req).map_err(|e| e.to_string())? {
                         return Ok(());
                     }
