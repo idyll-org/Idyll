@@ -3,9 +3,11 @@
 *Partly built (ROADMAP.md, Phase 7, "Low-level code"). What there is today:
 `Std.Low`, C's memory as an effect with a model that runs it ([Step 1, as
 built](#step-1-as-built)); bounds proofs, as far as tests give them ([Step 2,
-as built](#step-2-as-built)); and C made of functions marked `@extract` ([Step
-4, as built](#step-4-as-built)). Not built: specifications, the solver, and so
-any proof of liveness (step 3). The sections before "Step 1, as built" are the
+as built](#step-2-as-built)); C made of functions marked `@extract` ([Step
+4, as built](#step-4-as-built)); and the start of the solver: bounds and
+overflow obligations proved by Z3 or cvc5 ([Step 3, as
+begun](#step-3-as-begun)). Not built: specifications, and so any proof of
+liveness. The sections before "Step 1, as built" are the
 design of 2026-10-18, and the names and syntax in them are sketches; the open
 questions are at the end.*
 
@@ -165,7 +167,8 @@ reverseInto src dst =
 
 ## Checking
 
-Only the first of these is built.
+The first is built, and the other two in part: for bounds and overflow
+only, with no specifications ([Step 3, as begun](#step-3-as-begun)).
 
 1. **Type-check** as any Idyll code, lengths, indices and grades with it.
 2. **Generate verification conditions.** Working backwards through each
@@ -229,9 +232,10 @@ end.
 2. **Bounds by types** (in part, 2026-12-17: proofs from tests; see [Step
    2, as built](#step-2-as-built)): `index`/`update` with grade-`0` bound
    proofs. Left: the checker finding those that normal forms decide.
-3. **The solver** (not begun): verification conditions, SMT-LIB, Z3/cvc5 as a
-   process; liveness, disjointness and `modifies`; termination measures on the
-   same footing.
+3. **The solver** (begun, 2027-01-02: bounds and overflow, with no
+   specifications; see [Step 3, as begun](#step-3-as-begun)): verification
+   conditions, SMT-LIB, Z3/cvc5 as a process; liveness, disjointness and
+   `modifies`; termination measures on the same footing.
 4. **`@extract` and the C back end** (done, 2026-12-17, ahead of step 3):
    the fragment's checks, erasure, C output, and the foreign interface from
    high-level code. See [Step 4, as built](#step-4-as-built).
@@ -344,6 +348,114 @@ The choices it made, in place of questions this note left open:
 - **Frames and other effects.** A body that another effect, handled inside
   `runMem`, cuts short (an exception caught there) leaves its frame pushed:
   C has no such exit, and `withFrame` says so rather than make one up.
+
+## Step 3, as begun
+
+`idyllic --verify PACKAGE` (a directory or a file) proves what the functions
+marked `@extract`, and all they call, need of their indices, with an SMT
+solver, and prints each obligation, where it was written, and whether it was
+proved, failed (with a counterexample) or is unknown:
+
+```
+scheduleFrom assumes, as every call of it establishes: t >= 16
+
+Kernels.idl:108:24: scheduleFrom: read in bounds: read w (t - 2): proved
+Kernels.idl:176:49: pastTheEnd: read in bounds: read b n: FAILED, as when n = 0
+```
+
+`--verify-overflow` adds obligations that `+`, `-` and `*` at a machine
+width never overflow (off by default: Idyll's arithmetic wraps, and most of
+a hash's overflows are meant), and `--verify-timeout` is each query's limit
+in seconds (10). It fails if an obligation failed, or there is no solver:
+`z3`, or `cvc5`, or what `IDYLL_SOLVER` names. The crate is
+`compiler/idyllic-verify`; the tests are `compiler/idyllic/tests/verify.rs`,
+and `compiler/idyllic-verify/tests/solver.rs` for the solver on its own. With
+no solver, the tests of what is proved say so and pass.
+
+The choices it made:
+
+- **The solver is a process.** Stage 1 is an SMT-LIB 2 writer, typed terms of
+  `QF_BV` and `QF_LIA` with the Boolean connectives, and a runner: the script
+  on the solver's input (`z3 -in -smt2`, `cvc5 --lang smt2`), its own time
+  limit given and a wall-clock one a second past it, then `sat` and its model,
+  `unsat` or `unknown` read back, or its error said. Each obligation is a
+  script of its own: `sat` of its path, what its function assumes and the
+  negation of its goal; `unsat` proves it. Its answers are trusted, as F*
+  trusts Z3's (the open question below stands).
+- **What is followed.** Each body is run symbolically once, from its
+  parameters (forward, rather than backwards as "Checking" says: for a body
+  with no loop in it, the conditions are the ones weakest preconditions
+  give, one for each obligation): a machine integer is a bit vector of its width (`Int` of 64),
+  with Idyll's wrapping arithmetic, signed or unsigned comparison, and shifts
+  taken modulo the width, as the C has them; a `Bool` a Boolean. The path is
+  each test passed to get somewhere: an `if`, a guard, `case holds t of Just`,
+  and what an operation that stops the program leaves true after it (a
+  checked `read` in bounds, a divisor not zero, a `malloc` no bigger than
+  `maxWords`). What is not followed (a buffer's contents, a call's result,
+  data, a float) is a fresh unknown of its sort, about which nothing is
+  assumed, which can only make an obligation harder to prove, never easier.
+- **The obligations.** `read b i`, `write b i x`: `i < len`, `len` the length
+  the buffer's type names (the implicit argument the checker gave). `index`
+  and `update` are obligations too, though their proof argument proves them
+  already: that the solver proves them as well is what lets an `index` take
+  its proof from the solver later, where no test gives one. With
+  `--verify-overflow`, `a op b` is its exact answer: computed one bit wider
+  (twice as wide, for `*`) and sign- or zero-extended, the same.
+- **Loops, with no invariants to write.** A loop is a function calling itself,
+  so a body has no loop in it, and what a function may assume on entry is
+  what every call of it gives. With no requires syntax yet, it is inferred,
+  as Houdini does (Flanagan and Leino, 2001): for a recursive definition that
+  only the walk's calls name (not marked `@extract`, not `@pub`, named nowhere
+  else in the program, not given as a value), the candidates are `p >= c` and
+  `p <= c` for the least and greatest constants its calls give a parameter,
+  and `p <= q` between its parameters of one type; a candidate that some call
+  does not establish, assuming the caller's own, is dropped, over and over,
+  until every call establishes what is left. That then holds at every entry,
+  by induction on the calls made, and each obligation is checked assuming it.
+  Every other function assumes nothing of its parameters but their types. So
+  `scheduleFrom` assumes `t >= 16`, from `schedule`'s `scheduleFrom w 16` and
+  its own `t + 1` under `t < 64`, and its four reads below `t` are proved.
+- **Source places.** The package is checked as a debugger's build is
+  (`Note::At`), so each obligation has the place of the operation, and the
+  report quotes its first line.
+
+What it proves of `tests/low/Kernels.idl`: all 16 of its bounds obligations
+but one. The 9 of `index` and `update` in the loops, from their `holds`
+tests; `fill`'s `write w i`, from `i < 16`; and the four reads and the write
+of SHA-256's schedule, from the inferred `t >= 16`. `pastTheEnd`'s `read b n`
+fails, as it should, with `n = 0`. With `--verify-overflow`, 29 of 43: each
+`i + 1` below a length, `len - 1 - i` in the reverse, the schedule's `t - 2`
+.. `t - 16` and `t + 1`; the hashes' arithmetic (FNV's `*`, Adler-32's sums,
+the schedule's additions), the pattern's `i * 7 + 3`, `i * i` and
+`tooBig`'s `0 - 1` fail, as they may. Of `examples/Buffers`, all 6, the read
+from the end, `read src (len - 1 - i)`, among them, from `i < len` alone.
+
+Its limits, as it stands:
+
+- **Only bounds and overflow.** Not liveness (a read after `free`),
+  disjointness or `modifies`: those need the heap in the logic and
+  specifications, which are still an open question. Not termination measures.
+- **Nothing is taken from it yet.** A `read` proved in bounds is still checked
+  in the C, and `index` still takes its proof from a test: giving `index` the
+  solver's proof, or making a proved `read` unchecked, needs the checker to
+  call the solver, or to trust a mark `--verify` leaves, which is the
+  question of trusting the solver below.
+- **What Houdini finds is only what its candidates say.** Constant bounds and
+  orders between parameters; a loop that needs `2 * i < len`, or a fact
+  about a buffer's length from its caller (`len <= maxWords`), gets no such
+  invariant, and an obligation that needs one fails (a counterexample the
+  program never reaches: a failure is not always a bug). Nothing is inferred
+  of what a function gives back.
+- **A function is open to more callers than the walk sees** where it is
+  marked, `@pub`, not recursive (a top-level function named by a variable,
+  which the walk does not count), or named anywhere else; it then assumes
+  nothing. This is sound, and loses the invariants of a loop that high-level
+  code also calls (`squares` in the example is called from `sumOfSquares`
+  too, and assumes nothing).
+- **Soundness rests on** the logic agreeing with the C and the model: widths,
+  wrapping, signedness and shifts are as step 4 writes them; a division by
+  zero stops the program (so its path goes on with the divisor not zero);
+  floats are not followed. And on the solver's answers, taken as they are.
 
 ## Step 4, as built
 

@@ -53,6 +53,24 @@ struct Cli {
     #[arg(long, value_name = "DIR")]
     extract: Option<PathBuf>,
 
+    /// Prove what the package's `@extract` functions need (docs/LOW.md,
+    /// step 3) with an SMT solver: each `read` and `write` in bounds, and
+    /// each `index` and `update` too. Each obligation is printed, where it
+    /// is, and whether it was proved, with a counterexample where it fails.
+    /// The solver is `z3`, or `cvc5`, or what `IDYLL_SOLVER` names.
+    #[arg(long)]
+    verify: bool,
+
+    /// With `--verify`: also that `+`, `-` and `*` at a machine width never
+    /// overflow (they wrap, so this is asked for, not assumed).
+    #[arg(long, requires = "verify")]
+    verify_overflow: bool,
+
+    /// With `--verify`: how long the solver may take over each obligation,
+    /// in seconds.
+    #[arg(long, value_name = "SECONDS", default_value_t = 10, requires = "verify")]
+    verify_timeout: u64,
+
     /// Make every unannotated binder linear, `[1]`, as if each module said
     /// `@linear`; otherwise it is unrestricted, `[]`.
     #[arg(long)]
@@ -84,7 +102,9 @@ fn command() -> ExitCode {
     style.unicode &= !cli.ascii;
     let opts = Options { debug: cli.debug, style, live: true };
 
-    if let Some(dir) = &cli.extract {
+    if cli.verify {
+        verify_file(&cli.file, &opts, &cli)
+    } else if let Some(dir) = &cli.extract {
         extract_file(&cli.file, dir, &opts, &cli)
     } else if cli.output.is_some() {
         compile_file(&cli.file, &opts, &cli)
@@ -142,6 +162,46 @@ fn extract_file(path: &Path, dir: &Path, opts: &Options, cli: &Cli) -> ExitCode 
         }
         Err(why) => {
             eprint!("{why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--verify`: the obligations, each with what became of it. It fails if
+/// one failed, or there is no solver to run.
+fn verify_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
+    let package = match load(path, cli.linear) {
+        Ok(package) => package,
+        Err(why) => {
+            eprintln!("error: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(solver) = idyllic_verify::solver::Solver::find() else {
+        eprintln!("error: no SMT solver to run: install z3 or cvc5, or name one in IDYLL_SOLVER");
+        return ExitCode::FAILURE;
+    };
+    let dir = if path.is_dir() { path.to_path_buf() } else { path.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf) };
+    let vc_opts = idyllic_verify::vc::Options { overflow: cli.verify_overflow };
+    let generated = match idyllic::verify::generate(&package, &dir, opts, &vc_opts) {
+        Ok(g) => g,
+        Err(why) => {
+            eprint!("{why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let limit = std::time::Duration::from_secs(cli.verify_timeout.max(1));
+    match idyllic_verify::check::check(&generated, &solver, limit) {
+        Ok(report) => {
+            print!("{}", idyllic_verify::check::render(&report));
+            if report.count(|s| matches!(s, idyllic_verify::check::Status::Failed(_))) > 0 {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(why) => {
+            eprintln!("error: {why}");
             ExitCode::FAILURE
         }
     }

@@ -543,6 +543,7 @@ dependencies = [
  "idyllic-scc",
  "idyllic-span",
  "idyllic-typecheck",
+ "idyllic-verify",
  "idyllic-world",
  "postcard",
 ]
@@ -691,6 +692,15 @@ dependencies = [
  "idyllic-hir",
  "idyllic-span",
  "serde",
+]
+
+[[package]]
+name = "idyllic-verify"
+version = "0.1.0"
+dependencies = [
+ "idyllic-ast",
+ "idyllic-builtins",
+ "idyllic-typecheck",
 ]
 
 [[package]]

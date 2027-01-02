@@ -33,6 +33,7 @@ idyllic-typecheck = { path = "idyllic-typecheck" }
 idyllic-world = { path = "idyllic-world" }
 idyllic-cut = { path = "idyllic-cut" }
 idyllic-extract = { path = "idyllic-extract" }
+idyllic-verify = { path = "idyllic-verify" }
 
 # Every test binary compiles Std, once a process, and unoptimised that alone
 # took most of each one's time: a third of it at this level, and still with
