@@ -5816,7 +5816,7 @@ pick : (b : Bool) -> (x : Int) -> Int
 ```
 
 What a goal will use is not known yet, so no variable is held to its grade
-over one. A program that reaches a goal stops there, saying `reached the goal
+over one. There, an entry that reaches a goal stops, saying `reached the goal
 ?other` on standard error, with exit status 1.
 
 Anywhere else (`idyll build`, `idyll run`, `idyll test`, in any profile, and

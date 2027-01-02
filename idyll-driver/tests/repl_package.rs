@@ -77,6 +77,29 @@ fn the_roots_definitions_and_its_modules_are_in_scope() {
     })
 }
 
+/// A goal in the package worked on is a warning, as one entered is, so that
+/// the REPL can be used to fill it; one in what it depends on is an error.
+#[test]
+fn a_goal_in_the_package_is_a_warning() {
+    on_big_stack(|| {
+        let dir = scratch("goals");
+        let root = app(&dir);
+        write(&root.join("src/Main.idl"), &MAIN.replace("secret = 41", "secret = ?later"));
+        let (live, checked) = live::load(&root, &OPTS).unwrap_or_else(|why| panic!("{why}"));
+        assert!(!checked.has_errors() && errors(&checked).contains("goal ?later"), "{}", errors(&checked));
+        let mut session = Session::in_package(live.loaded.clone());
+        assert_eq!(type_of(&mut session, "secret"), "Int");
+        // a package that depends on it does not load
+        let user = dir.join("user");
+        write(&user.join("Idyll.toml"), "[package]\nname = \"User\"\nversion = \"0.1.0\"\n\n[dependencies]\nApp = { path = \"../app\" }\n");
+        write(&user.join("src/Main.idl"), "one : Int\none = 1\n");
+        match live::load(&user, &OPTS) {
+            Ok((live, checked)) => assert!(!live.loaded.checks() && checked.has_errors(), "{}", errors(&checked)),
+            Err(why) => assert!(why.to_string().contains("goal ?later"), "{why}"),
+        }
+    })
+}
+
 #[test]
 fn a_definition_entered_is_kept_and_only_it_is_reported() {
     on_big_stack(|| {

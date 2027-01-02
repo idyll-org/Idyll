@@ -2106,7 +2106,9 @@ impl Loaded {
         let mut loaded = Loaded { package, all, direct, first_unique, cut, opened: None, declared: Vec::new() };
         let mut compiled = loaded.root_cut();
         compiled.version = loaded.package.version.clone();
-        let mut out = loaded.deps(|deps| build(&compiled, deps, opts, false, Stage::Check));
+        // (a goal in the package worked on is kept, as an entry's is; one in
+        // what it depends on has been refused already)
+        let mut out = typecheck::keeping_goals(|| loaded.deps(|deps| build(&compiled, deps, opts, false, Stage::Check)));
         if !out.has_errors() {
             if let Some(mut cp) = out.checked.as_ref().and_then(|c| c.compiled.clone()) {
                 cp.name = ENTRIES.to_string();
