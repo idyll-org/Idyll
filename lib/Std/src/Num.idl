@@ -22,6 +22,30 @@ Int64 = Int
 Float64 : Type
 Float64 = Float
 
+-- The unsigned integers by the name of what they count, a natural number
+-- below a width: `Nat8` is `UInt8`, to `Nat64`, `UInt64`. (`Nat` alone is
+-- `Std.Num.Nat`'s, counted out, and has no width.)
+@pub
+Nat8 : Type
+Nat8 = UInt8
+
+@pub
+Nat16 : Type
+Nat16 = UInt16
+
+@pub
+Nat32 : Type
+Nat32 = UInt32
+
+@pub
+Nat64 : Type
+Nat64 = UInt64
+
+-- A byte, what a file or a socket is made of: a `Nat8`.
+@pub
+Byte : Type
+Byte = Nat8
+
 -- A type with `+`, `-` and `*`. It has no method of its own, so its instance
 -- is a line, `instance Num V2 where`, after those of the three operators.
 -- It says nothing of comparing: not all that is added and multiplied can be,
@@ -69,3 +93,20 @@ instance Floating Float where
 @pub
 toInt64 : {a : Type} -> Integer a => a -> Int64
 toInt64 x = toInt x
+
+-- Each keeps the low bits, as `toUInt8` to `toUInt64` do.
+@pub
+toNat8 : {a : Type} -> Integer a => a -> Nat8
+toNat8 x = toUInt8 x
+
+@pub
+toNat16 : {a : Type} -> Integer a => a -> Nat16
+toNat16 x = toUInt16 x
+
+@pub
+toNat32 : {a : Type} -> Integer a => a -> Nat32
+toNat32 x = toUInt32 x
+
+@pub
+toNat64 : {a : Type} -> Integer a => a -> Nat64
+toNat64 x = toUInt64 x

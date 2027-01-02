@@ -1342,6 +1342,8 @@ impl Fn<'_, '_> {
             if t == "Int64" || t == "Int" {
                 return Some(NumTy::Int);
             }
+            // `toNat8` to `toNat64` are `toUInt8` to `toUInt64`
+            let t = t.strip_prefix("Nat").map_or(t.to_string(), |bits| format!("UInt{bits}"));
             Width::ALL.into_iter().find(|w| w.name() == t).map(NumTy::Word)
         };
         let ops: &[(&str, NumOp, usize)] = &[

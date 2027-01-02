@@ -486,10 +486,11 @@ Error: type mismatch
 
 ### Sized integers and floats
 
-There are integers of other sizes, which wrap at their
-width: `Int8`, `Int16`, `Int32`, and unsigned `UInt8`, `UInt16`,
-`UInt32` and `UInt64` (`Int64` is another name for `Int`). A number with a
-point in it, `1.5`, is a `Float`, an IEEE double, or a `Float32`, a
+There are integers of other sizes, which wrap at their width: `Int8`,
+`Int16`, `Int32`, and unsigned `UInt8`, `UInt16`, `UInt32` and `UInt64`
+(`Int64` is another name for `Int`; `Nat8` to `Nat64` are `UInt8` to
+`UInt64`, with `toNat8` to `toNat64`, and `Byte` is `Nat8`). A number with
+a point in it, `1.5`, is a `Float`, an IEEE double, or a `Float32`, a
 single (`Float64` is `Float`). A literal is read at the type wanted, so
 `200` is a `UInt8` where one is wanted; with nothing to say which, an
 integer is an `Int` and a number with a point a `Float`.
