@@ -1,6 +1,6 @@
--- spec: §12.6 copy semantics, Requirement 12.6.2.1
--- expect: value (#[1; 0], #[0; 2])
--- divergence: D-12.2, D-8.3
+-- spec: §12.6 copy semantics, Requirement 12.6.2.1; §8.10.3 G-LinClosure
+-- expect: reject grade
+-- divergence: D-8.3 (IdyllBoot)
 use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 hold : (x : [1] MArray Int) -> () -> MArray Int

@@ -181,13 +181,14 @@ withEvents events body = fed events body 0
 
 -- (each clause a function of the next event's place, as `State`'s are of
 -- the state)
-fed : {a : Type} -> Vector Event -> (() -> a ! {Terminal | e}) -> (Int -> a ! e) ! e
-fed events body =
-  handle body () with
+fed : {a : Type} -> Vector Event -> (() -> a ! {Terminal | e}) -> Int -> a ! e
+fed events body start =
+  ((handle body () with
     return x -> \(next : Int) -> x
     readKey u k -> \(next : Int) -> k (encode (V.get events next)) (next + 1)
     rawMode on k -> \(next : Int) -> k True next
-    terminalSize u k -> \(next : Int) -> k (80, 24) next
+    terminalSize u k -> \(next : Int) -> k (80, 24) next) : Int -> a ! e)
+    start
 
 -- --- what crosses to the runtime ---------------------------------------------
 --

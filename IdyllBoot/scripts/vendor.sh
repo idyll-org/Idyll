@@ -23,13 +23,13 @@ set -eu
 # pinned. Scythe's is the one src/LexMachine.idl was made by
 # (scripts/lexer.sh); the rest are their repositories' heads when vendored.
 pins='
-Lingua https://github.com/idyll-org/lingua 4d445b1acf461133fbbe143fa9471c4caa960bc6
+Lingua https://github.com/idyll-org/lingua 927420eef53499a875eb6c0c55a514ce41504157
 Scythe https://github.com/idyll-org/Scythe 175d53967d67ea020cf9efa570aaff4d6edad8a1
 Nettle https://github.com/idyll-org/Nettle 272da4f307eb79c8d2bb234c7b4d06663850593d
 Pretty https://github.com/idyll-org/Pretty 465734a4e5686ec168944f36a40f077e914af177
 Fuzzy https://github.com/idyll-org/Fuzzy 23c348848f7965bf0a3e138661a18e01c58ec1e0
 Doodle https://github.com/idyll-org/Doodle 657f50d2d78279c78daa341d03dc4ff35d18418e
-LineEditor https://github.com/idyll-org/LineEditor 59d0d95c09a2f04ac2007ca5564ca8d143f4aafa
+LineEditor https://github.com/idyll-org/LineEditor f919a36ffcba6bfe576c14b2cf98884cd1d29fd7
 Bloom https://github.com/idyll-org/Bloom 6fb82030359db0a0ff4ca07507cc33d4115b94e4
 UnicodeWidth https://github.com/idyll-org/UnicodeWidth 6b04372b1ef331d92f87798b806895e34245e950
 '

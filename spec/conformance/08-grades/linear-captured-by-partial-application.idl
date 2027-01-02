@@ -1,6 +1,6 @@
 -- spec: §8.10.3 G-LinClosure
 -- expect: reject grade
--- divergence: D-8.3
+-- divergence: D-8.3 (IdyllBoot)
 use Std.Collections.Mut.Array (MArray, new, write, freeze)
 
 hold : (x : [1] MArray Int) -> () -> MArray Int

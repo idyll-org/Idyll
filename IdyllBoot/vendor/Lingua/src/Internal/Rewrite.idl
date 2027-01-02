@@ -164,12 +164,13 @@ effect Writes (j : Type) where
 writingFrom : {j a : Type} -> Writing j -> (() -> a ! {Writes j | e}) -> (a, Writing j) ! e
 writingFrom w body = writesThreaded body w
 
-writesThreaded : {j a : Type} -> (() -> a ! {Writes j | e}) -> (Writing j -> (a, Writing j) ! e) ! e
-writesThreaded body =
-  handle body () with
+writesThreaded : {j a : Type} -> (() -> a ! {Writes j | e}) -> Writing j -> (a, Writing j) ! e
+writesThreaded body start =
+  ((handle body () with
     return x -> \(st : Writing j) -> (x, st)
     wrote f k -> \(st : Writing j) -> k () (f st)
-    seen f k -> \(st : Writing j) -> k (f st) st
+    seen f k -> \(st : Writing j) -> k (f st) st) : Writing j -> (a, Writing j) ! e)
+    start
 
 -- `p` as a tree, if its pieces are the source's text in order: the text is
 -- then a slice of the source's, and every slot is written once.
