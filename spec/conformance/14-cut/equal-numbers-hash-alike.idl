@@ -1,0 +1,5 @@
+-- spec: §14.9.10 hash
+-- expect: value (True, True) : (Bool, Bool)
+use Std.Hash (Hash, hash)
+
+(hash (5 : Int) == hash (5 : UInt8), hash 0.0 == hash (0.0 * (0.0 - 1.0)))

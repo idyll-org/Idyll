@@ -1,0 +1,5 @@
+-- spec: §5.12 (Record)
+-- expect: reject rename
+record Point = { x : Int, y : Int }
+
+Point { x = 1 }

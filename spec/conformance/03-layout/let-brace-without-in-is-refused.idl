@@ -1,0 +1,4 @@
+-- spec: §3.4 Lay-RBrace, §3.7
+-- expect: reject layout
+x : Int
+x = let { y = 1 } y

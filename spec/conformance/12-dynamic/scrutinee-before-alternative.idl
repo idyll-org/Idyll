@@ -1,0 +1,12 @@
+-- spec: §12.3.4 evaluation contexts; §12.4.2 R-Case-Con
+-- expect: output
+-- | scrutinee
+-- | alternative
+pick : () -> Maybe Int ! Console
+pick u = let v = putStrLn "scrutinee" in Just 1
+
+main : () -> () ! Eff
+main () =
+  case pick () of
+    Just n -> putStrLn "alternative"
+    Nothing -> putStrLn "nothing"

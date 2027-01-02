@@ -1,0 +1,16 @@
+-- spec: §2.4.1 L-Lower
+-- expect: value 10 : Int
+-- A name is a letter or `_`, then letters, digits, `_` and `'`.
+x' : Int
+x' = 1
+
+go_2 : Int
+go_2 = 2
+
+_x : Int
+_x = 3
+
+x'' : Int
+x'' = 4
+
+x' + go_2 + _x + x''

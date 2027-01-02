@@ -1,0 +1,11 @@
+-- spec: §4.5.10
+-- expect: reject parse
+record Point = { x : Int, y : Int }
+
+p : Point
+p = Point { x = 1, y = 2 }
+
+x : Int
+x = 9
+
+{ p | x }

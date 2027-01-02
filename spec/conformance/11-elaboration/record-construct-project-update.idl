@@ -1,0 +1,8 @@
+-- spec: §11.9.2 El-D-RecordLit; §11.9.3 El-D-Proj; §11.9.4 El-Update
+-- expect: value (Point 1 2, 2, Point 11 2) : (Point, Int, Point)
+record Point = { x : Int, y : Int }
+
+moved : Point -> Point
+moved p = { p | x = p.x + 10 }
+
+let p = Point { y = 2, x = 1 } in (p, p.y, moved p)

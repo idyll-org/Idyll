@@ -1,0 +1,6 @@
+-- spec: §13.3.1 §13.3.4
+-- expect: reject rename
+place : String
+place = "include-str-fixture.txt"
+
+includeStr place

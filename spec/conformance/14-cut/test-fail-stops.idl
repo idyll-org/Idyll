@@ -1,0 +1,5 @@
+-- spec: §14.12.1 Test.fail, §14.11.2
+-- expect: stop
+-- | before
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in fail "two is not three"

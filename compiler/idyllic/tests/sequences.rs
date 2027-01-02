@@ -50,9 +50,9 @@ use Vec.*
 
 #[test]
 fn with_nothing_to_say_otherwise_a_sequence_is_a_list() {
-    assert_eq!(result("#[1, 2, 3]\n"), "1 :: 2 :: 3 :: Nil : List Int");
-    assert_eq!(result("#[#[1], #[2, 3]]\n"), "(1 :: Nil) :: (2 :: 3 :: Nil) :: Nil : List (List Int)");
-    assert_eq!(result("(#[] : List Bool)\n"), "Nil : List Bool");
+    assert_eq!(result("#[1, 2, 3]\n"), "#[1, 2, 3] : List Int");
+    assert_eq!(result("#[#[1], #[2, 3]]\n"), "#[#[1], #[2, 3]] : List (List Int)");
+    assert_eq!(result("(#[] : List Bool)\n"), "#[] : List Bool");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn an_element_is_checked_against_the_type_it_must_have() {
 #[test]
 fn layout_is_suspended_inside_a_sequence() {
     let src = "f : Bool -> List Int\nf b = #[ case b of\n           True -> 1\n           False -> 2\n       , 3\n       ]\n\nf False\n";
-    assert_eq!(result(src), "2 :: 3 :: Nil : List Int");
+    assert_eq!(result(src), "#[2, 3] : List Int");
 }
 
 #[test]
@@ -135,14 +135,14 @@ const VECTOR: &str = "use Std.Collections.Vector (Vector, toList)\nuse Std.Colle
 #[test]
 fn a_vector_is_built_through_its_sequence_instance() {
     let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
-    assert_eq!(list("toList (#[] : Vector Int)"), "Nil : List Int");
-    assert_eq!(list("toList (#[7] : Vector Int)"), "7 :: Nil : List Int");
-    assert_eq!(list("toList (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil : List Int");
+    assert_eq!(list("toList (#[] : Vector Int)"), "#[] : List Int");
+    assert_eq!(list("toList (#[7] : Vector Int)"), "#[7] : List Int");
+    assert_eq!(list("toList (#[1, 2, 3] : Vector Int)"), "#[1, 2, 3] : List Int");
     // past a chunk of 32, so into the tree
     let forty = (1..=40).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     assert_eq!(list(&format!("(V.len (#[{forty}] : Vector Int), V.get (#[{forty}] : Vector Int) 39)")), "(40, Just 40) : (Int, Maybe Int)");
     // the elements are read at the element type
-    assert_eq!(list("toList (#[1, 200] : Vector UInt8)"), "1 :: 200 :: Nil : List UInt8");
+    assert_eq!(list("toList (#[1, 200] : Vector UInt8)"), "#[1, 200] : List UInt8");
 }
 
 #[test]
@@ -150,10 +150,10 @@ fn vector_literals_nest_with_each_other_and_with_lists() {
     let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
     assert_eq!(
         list("toList (V.map toList (#[#[1], #[], #[2, 3]] : Vector (Vector Int)))"),
-        "(1 :: Nil) :: Nil :: (2 :: 3 :: Nil) :: Nil : List (List Int)"
+        "#[#[1], #[], #[2, 3]] : List (List Int)"
     );
     assert_eq!(list("V.len (#[#[1, 2], #[3]] : Vector (List Int))"), "2 : Int");
-    assert_eq!(list("Std.Collections.List.map V.len (#[#[1, 2], #[3]] : List (Vector Int))"), "2 :: 1 :: Nil : List Int");
+    assert_eq!(list("Std.Collections.List.map V.len (#[#[1, 2], #[3]] : List (Vector Int))"), "#[2, 1] : List Int");
 }
 
 #[test]
@@ -162,11 +162,11 @@ fn a_vector_literal_takes_its_element_type_from_what_it_is_given_to() {
     // the elements are `?a`, which they then say is `Int`
     let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
     assert_eq!(list("V.len #[1, 2]"), "2 : Int");
-    assert_eq!(list("toList (V.append #[1] #[2, 3])"), "1 :: 2 :: 3 :: Nil : List Int");
-    assert_eq!(list("toList (V.map (\\x -> x + 1) #[1, 2])"), "2 :: 3 :: Nil : List Int");
+    assert_eq!(list("toList (V.append #[1] #[2, 3])"), "#[1, 2, 3] : List Int");
+    assert_eq!(list("toList (V.map (\\x -> x + 1) #[1, 2])"), "#[2, 3] : List Int");
     assert_eq!(list("V.len #[\\(x : Int) -> x, \\x -> x + 1]"), "2 : Int");
     let src = format!("{VECTOR}pair : (n : Int) -> Vector Int\npair n = #[n, n * 10]\n\ntoList (pair 4)\n");
-    assert_eq!(result(&src), "4 :: 40 :: Nil : List Int");
+    assert_eq!(result(&src), "#[4, 40] : List Int");
 }
 
 #[test]

@@ -1,0 +1,6 @@
+-- spec: §1.5
+-- expect: value 42 : Int
+double : Int -> Int
+double x = x + x
+
+double 21

@@ -1,0 +1,8 @@
+-- spec: §8.10.2 G-LinNoBox
+-- expect: reject type
+use Std.Collections.Mut.Array (MArray, new)
+
+boxed : MArray Int [2]
+boxed = [new 2 0]
+
+0

@@ -1,0 +1,17 @@
+-- spec: §17.8.4 top-level values (globalReady globalGet globalSet)
+-- expect: output
+-- | 6
+-- | 6
+total : List Int -> Int
+total xs =
+  case xs of
+    Nil -> 0
+    y :: ys -> y + total ys
+
+table : Int
+table = total (1 :: 2 :: 3 :: Nil)
+
+main : () -> () ! Eff
+main () =
+  let u = printInt table
+  in printInt table

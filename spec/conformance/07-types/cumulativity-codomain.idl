@@ -1,0 +1,7 @@
+-- spec: §7.6 Sub-Univ, §8.9 G-SubPi
+-- expect: accept
+f : Int -> Type
+f x = Int
+
+g : Int -> Type 1
+g = f

@@ -1,0 +1,12 @@
+-- spec: §4.4.2
+-- expect: accept
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Fin : Nat -> Type where
+  FZ : Fin (S n)
+  FS : Fin n -> Fin (S n)
+
+noFin : Fin Z -> Int
+noFin i impossible

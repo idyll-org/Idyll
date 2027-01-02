@@ -1,0 +1,4 @@
+-- spec: §2.9.3 L-Escape
+-- expect: value "éa ABC 😀abc" : String
+-- An escape with digits takes as many as it says, and no more.
+"\u00e9a \x41BC \U0001F600abc"

@@ -578,7 +578,7 @@ fn a_producer_can_go_on_for_ever_if_its_consumer_stops() {
                yield x k -> \\(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)\n\
                \n\
                first () 5\n";
-    assert_eq!(value(src), "0 :: 1 :: 2 :: 3 :: 4 :: Nil : List Int");
+    assert_eq!(value(src), "#[0, 1, 2, 3, 4] : List Int");
 }
 
 // ---------------------------------------------------------------------------
@@ -761,7 +761,7 @@ fn the_runtime_does_the_worlds_operations() {
     assert_eq!(value("exists \"no/such/file\"\n"), "False");
     // a test's world has no input, and no arguments
     assert_eq!(value("readLine ()\n"), "Nothing");
-    assert_eq!(value("args ()\n"), "Nil");
+    assert_eq!(value("args ()\n"), "#[]");
     assert_eq!(value("let u = setEnv \"IDYLLIC_TEST_VAR\" \"set\" in getEnv \"IDYLLIC_TEST_VAR\"\n"), "Just \"set\"");
     let t = "let a = monotonic () in let u = sleep 5 in let b = monotonic () in b - a < 5000000\n";
     assert_eq!(value(t), "False");
@@ -785,7 +785,7 @@ fn files_are_written_read_and_listed() {
     let listed = format!(
         "case readDir \"{dir}\" of\n  Ok names -> names\n  Err e -> #[e]\n"
     );
-    assert_eq!(accepts(&listed).evaluation, Some(Evaluation::Value("\"a.txt\" :: Nil".into())));
+    assert_eq!(accepts(&listed).evaluation, Some(Evaluation::Value("#[\"a.txt\"]".into())));
     let gone = format!("let r = removeDirAll \"{dir}\" in exists \"{dir}\"\n");
     assert_eq!(accepts(&gone).evaluation, Some(Evaluation::Value("False".into())));
 }
@@ -840,7 +840,7 @@ fn a_row_variable_made_inside_a_lambda_meets_one_made_outside() {
                table : (xs : List Int) -> (ys : List Int) -> List (List Int)\n\
                table xs ys = map (\\(x : Int) -> map (\\(y : Int) -> x * y) ys) xs\n\n\
                table #[1, 2] #[3, 4]";
-    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("(3 :: 4 :: Nil) :: (6 :: 8 :: Nil) :: Nil".into())));
+    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("#[#[3, 4], #[6, 8]]".into())));
     // and a resumption handed to a function polymorphic in its row: that
     // row's variable, made in the clause, is pruned of the clause's binders
     let search = "effect Search where\n  @many choose : Int -> Int -> Int\n\n\
@@ -849,7 +849,7 @@ fn a_row_variable_made_inside_a_lambda_meets_one_made_outside() {
                   all : (body : () -> a ! {Search, Div | e}) -> List a ! {Div | e}\n\
                   all body = handle body () with\n  return x -> x :: Nil\n  choose lo hi k -> each lo hi k\n\n\
                   all (\\() -> let a = choose 1 2 in let b = choose a 2 in (a, b))";
-    assert_eq!(accepts(search).evaluation, Some(Evaluation::Value("(1, 1) :: (1, 2) :: (2, 2) :: Nil".into())));
+    assert_eq!(accepts(search).evaluation, Some(Evaluation::Value("#[(1, 1), (1, 2), (2, 2)]".into())));
     // which also lets an argument's type be found from how it is used
     assert_eq!(ty("(\\f -> f 1) (\\n -> True)"), "Bool");
 }
@@ -971,7 +971,7 @@ fn matching_a_resumptions_answer_resumes_it_once() {
                told : {a : Type} -> (body : (u : ()) -> a ! {Tell | e}) -> (a, List Int) ! e\n\
                told body = handle body () with\n  return x -> (x, Nil)\n  tell n k -> case k () of\n    (x, said) -> (x, n :: said)\n\n\
                told (\\u -> let a = tell 1 in tell 2)";
-    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("((), 1 :: 2 :: Nil)".into())));
+    assert_eq!(accepts(src).evaluation, Some(Evaluation::Value("((), #[1, 2])".into())));
     // a field used twice still may be, the value matched taken as often
     assert_eq!(value("pair : () -> (Int, Int)\npair u = (2, 3)\n\ncase pair () of\n  (x, y) -> x + x + y"), "7 : Int");
     // and resuming inside a pattern whose fields are used twice is refused

@@ -1,0 +1,6 @@
+-- spec: §7.10.3
+-- expect: reject termination
+up : Int -> Int -> Int
+up i n
+  | i < n = up (i + 4611686018427387904) n
+  | otherwise = i

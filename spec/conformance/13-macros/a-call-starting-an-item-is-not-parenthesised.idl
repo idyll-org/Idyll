@@ -1,0 +1,6 @@
+-- spec: §13.4.1 §13.7.2 M-Splice-Item
+-- expect: value 0 : Int
+macro sub where
+  ($x:term) => 10 - $x
+
+sub!(5) * 2

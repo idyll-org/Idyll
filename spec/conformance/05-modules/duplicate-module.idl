@@ -1,0 +1,11 @@
+-- spec: §5.3.2, §5.12
+-- expect: reject rename
+module A where
+  x : Int
+  x = 1
+
+module A where
+  y : Int
+  y = 1
+
+1

@@ -1,0 +1,19 @@
+-- spec: §12.4.4 R-Proj; §12.3.1 values (cocase)
+-- expect: value 1
+codata Two where
+  First : Two -> Int
+  Second : Two -> Int
+
+@terminating
+spin : Int -> Int
+spin n
+  | n == 0 = 7
+  | otherwise = spin (n - 1)
+
+two : Two
+two =
+  cocase
+    First -> 1
+    Second -> spin 1000000
+
+two.First

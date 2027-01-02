@@ -107,6 +107,7 @@ mod auto;
 mod closing;
 mod compact;
 pub mod core;
+pub mod counting;
 pub mod grade;
 mod elab;
 mod eval;
@@ -1159,6 +1160,9 @@ impl TypeError {
                     termination::Counted::Down => format!(
                         "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
                     ),
+                    termination::Counted::NatDown => format!(
+                        "a Nat counted down is seen to end where it is taken apart, as `{name} (Nat.S k) = {name} k` does, or under a test that it is not zero, as `| n == 0 = .. | otherwise = {name} (n - 1)` does; with no test, n - 1 of zero is zero again. Or {div}"
+                    ),
                     termination::Counted::Apart => format!(
                         "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
                     ),
@@ -1874,6 +1878,9 @@ pub struct Checker {
     /// each type of natural numbers' addition, by its unique and name, as
     /// they are found
     nat_plus: std::cell::RefCell<HashMap<usize, (usize, String)>>,
+    /// which transparent definitions need not count, as worked out (see
+    /// [`counting`])
+    counted: std::cell::RefCell<HashMap<usize, Option<counting::Fast>>>,
     /// that the application being inferred is the head of `f x @{d}`, so
     /// that its auto argument is left for `d`
     auto_given: bool,
@@ -1920,6 +1927,17 @@ pub struct CtorInfo {
     /// superclasses
     #[serde(default)]
     pub opens: Vec<bool>,
+    /// whether it is the zero or the successor of a type of natural numbers
+    /// (one made like Std's `Nat`, see `nats`): a value made of these is
+    /// shown as the number it counts, `3` and not `S (S (S Z))`
+    #[serde(default)]
+    pub nat: bool,
+    /// whether it is the `Nil` or the `::` of a type of lists (one whose
+    /// constructors are those two, as Std's `List`): a value made of these
+    /// is shown as a list literal is written, `#[1, 2]`, and not as
+    /// `1 :: 2 :: Nil`
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// What is known about a destructor of a codata type: at run time a
@@ -2028,6 +2046,13 @@ pub struct TypeCheckResult {
     /// Whether the expression is `main ()`, the module having none of its
     /// own (see [`check_module`]).
     pub ran_main: bool,
+    /// Whether the expression was wrapped in its type's `Debug` instance,
+    /// `debug e`, to be shown: then what it computes is the text to show, as
+    /// it is, though `body_type` is still the type of `e`. A type with no
+    /// instance is shown by its constructors, as the runtime's printer
+    /// writes them; so are the primitive types and natural numbers, which
+    /// that printer writes as their literals are.
+    pub answer_debug: bool,
     /// The types of the top-level definitions, in source order.
     /// With the node each is declared at, which says where in the source.
     pub decl_types: Vec<(NodeId, String, Rc<Core>)>,
@@ -2296,6 +2321,7 @@ fn check_module_as(
         large: HashMap::new(),
         nat_roles: Default::default(),
         nat_plus: Default::default(),
+        counted: Default::default(),
         auto_given: false,
         unwritten: judge.then(unwritten::Unwritten::default),
     };
@@ -2433,6 +2459,7 @@ fn check_module_as(
     // what the program uses of its top-level definitions: its expression's
     // uses, or `main`, used once
     let mut uses: Option<Usage> = main.map(|b| b.name.unique.map_or_else(Usage::none, Usage::var));
+    let mut answer_debug = false;
     let body = match (&m.body, main.zip(main_fits)) {
         (Some(body), _) => {
             // in the root module's mode
@@ -2444,6 +2471,20 @@ fn check_module_as(
                 checked
             });
             uses = Some(usage.clone());
+            // shown as its `Debug` instance writes it, where it has one
+            // (see [`TypeCheckResult::answer_debug`]): the entry's, and one
+            // shown though it is not the entry, as the REPL's and a
+            // notebook's entries are (`hir::Module::shown`)
+            let core = match (entry || m.shown) && !m.testing && shown_by_debug(&tc, &ty) {
+                true => match tc.debugged(&ctx, body.id, &core, &ty) {
+                    Some(called) => {
+                        answer_debug = true;
+                        called
+                    }
+                    None => core,
+                },
+                false => core,
+            };
             let core = tc.resolve(&core, ctx.lvl);
             tc.resolve_rec_defs(mark);
             let core = tc.specialize(&ctx, &core, ctx.lvl);
@@ -2621,6 +2662,7 @@ fn check_module_as(
     let meta_solutions = meta_solutions.iter().map(|c| c.as_ref().map(|c| tc.without_around(c))).collect();
     compiled.exports = own_exports.clone();
     compiled.main = ran_main;
+    compiled.answer_debug = answer_debug;
     compiled.testing = m.testing && entry;
     compiled.symbols = symbols
         .iter()
@@ -2662,6 +2704,7 @@ fn check_module_as(
         body_type,
         compiled,
         ran_main,
+        answer_debug,
         decl_types,
         program,
         rec_defs,
@@ -2990,5 +3033,17 @@ fn number_range(ty: &str) -> String {
     match idyllic_builtins::Width::ALL.into_iter().find(|w| w.name() == ty) {
         Some(w) => format!("{} to {}", w.value(if w.signed() { 1 << (w.bits() - 1) } else { 0 }), w.value(if w.signed() { (1u64 << (w.bits() - 1)) - 1 } else { u64::MAX })),
         None => "what it holds".to_string(),
+    }
+}
+
+/// Whether the program's answer, of type `ty`, is shown by its `Debug`
+/// instance where it has one (see [`TypeCheckResult::answer_debug`]): not a
+/// primitive's, which the runtime's printer writes as its literal is, and
+/// not a natural number's, which it writes as the number.
+fn shown_by_debug(tc: &Checker, ty: &VTy) -> bool {
+    match &*tc.force(ty.clone()) {
+        Value::LitTy(_) => false,
+        Value::Opaque(u, _, _) => !tc.datas.get(u).is_some_and(|cs| cs.iter().any(|c| tc.ctors.get(c).is_some_and(|i| i.nat))),
+        _ => true,
     }
 }

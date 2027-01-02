@@ -1,0 +1,8 @@
+-- spec: §4.9.1
+-- expect: value (12, 4)
+use Std.Collections.List (map, sum)
+
+double : Int -> Int
+double n = n * 2
+
+(#[1, 2, 3] |> map double |> sum, double <| 1 + 1)

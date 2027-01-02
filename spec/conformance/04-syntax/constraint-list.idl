@@ -1,0 +1,6 @@
+-- spec: §4.5.1
+-- expect: value "1 True"
+both : {a b : Type} -> (Display a, Display b) => a -> b -> String
+both x y = display x ++ " " ++ display y
+
+both 1 True

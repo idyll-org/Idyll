@@ -1,0 +1,12 @@
+-- spec: §3.2.2 [D-3.2]
+-- expect: value 3 : Int
+-- A column counts bytes, so a tab is one column: `b` below, after a tab
+-- and five spaces, is at column 7, under `a`, and so a new binding, though
+-- an editor showing a tab as 8 columns shows it further right.
+x : Int
+x =
+  let a = 1
+	     b = 2
+  in a + b
+
+x

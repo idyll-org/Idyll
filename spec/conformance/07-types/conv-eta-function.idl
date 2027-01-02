@@ -1,0 +1,7 @@
+-- spec: §7.5.5 Eq-Eta
+-- expect: accept
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : Eq x x
+
+etaF : (f : Int -> Int) -> Eq f (\x -> f x)
+etaF f = Eq.Refl

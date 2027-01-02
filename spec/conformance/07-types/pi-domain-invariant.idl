@@ -1,0 +1,9 @@
+-- spec: §7.6, §8.9 G-SubPi
+-- expect: reject type
+hi : (k : [] ((Int -> Int) -> Int)) -> Int
+hi k = k (\x -> x)
+
+takesLin : (f : [] ((x : [1] Int) -> Int)) -> Int
+takesLin f = f 2
+
+hi takesLin

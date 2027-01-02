@@ -1,0 +1,6 @@
+-- spec: §13.5.2
+-- expect: reject macro
+macro one where
+  ($a:lit) => $a
+
+one!(x)

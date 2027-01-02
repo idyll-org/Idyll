@@ -1,0 +1,13 @@
+-- spec: §5.3.2, §5.6.1
+-- expect: value 2
+module A where
+  x : Int
+  x = 1
+
+  @pub
+  y : Int
+  y = 2
+
+use A (y)
+
+y

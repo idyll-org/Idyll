@@ -1,0 +1,15 @@
+-- spec: §7.8.3 T-Unify-Stuck
+-- expect: reject type
+data Nat = Z | S Nat
+use Nat.*
+
+times : Nat -> Nat -> Nat
+times Z m = Z
+times (S n) m = m
+
+data Eq : Nat -> Nat -> Type where
+  Refl : Eq x x
+use Eq.*
+
+stuck : (n : Nat) -> (m : Nat) -> Eq (times n m) (times m n) -> Nat
+stuck n m Refl = n

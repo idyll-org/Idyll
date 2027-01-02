@@ -1,0 +1,9 @@
+-- spec: §17.6 AX-Branch AX-BranchPrimK
+-- expect: value ("neg", "zero", "pos")
+sign : Int -> String
+sign n
+  | n < 0 = "neg"
+  | n == 0 = "zero"
+  | otherwise = "pos"
+
+(sign (0 - 4), sign 0, sign 9)

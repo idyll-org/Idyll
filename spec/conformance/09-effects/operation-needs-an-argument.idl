@@ -1,0 +1,6 @@
+-- spec: §9.2.3 E-Op
+-- expect: reject type
+effect Ask where
+  ask : Int
+
+0

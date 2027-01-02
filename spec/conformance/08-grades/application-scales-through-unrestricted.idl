@@ -1,0 +1,6 @@
+-- spec: §8.5.3 G-App
+-- expect: reject grade
+apply2 : (f : [2] Int -> Int) -> (x : Int) -> Int
+apply2 f x = f (f x)
+
+apply2 (\n -> n + 1) 1

@@ -1,0 +1,8 @@
+-- spec: §9.8.3 E-Handle
+-- expect: reject grade
+effect Ask where
+  ask : () -> Int
+
+handle ask () with
+  return x -> x + x
+  ask _ k -> k 2

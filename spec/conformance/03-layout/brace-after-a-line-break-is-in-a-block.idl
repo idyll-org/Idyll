@@ -1,0 +1,7 @@
+-- spec: §3.3.1 Lay-Mark-Herald [D-3.3]
+-- expect: reject parse
+-- Only a `{` right after its keyword, on its line, writes the block out:
+-- one on the next line is the first token of a laid-out block.
+x : Int
+x = case 1 of
+  { n -> n }

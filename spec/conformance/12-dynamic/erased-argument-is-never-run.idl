@@ -1,0 +1,14 @@
+-- spec: §12.2.2 erasure (Erased note); §12.4.1 R-Beta
+-- expect: value 5
+-- (if `spin 1000000` were computed it would take far more than the
+-- reference interpreter's 5 000 000 steps)
+@terminating
+spin : Int -> Int
+spin n
+  | n == 0 = 7
+  | otherwise = spin (n - 1)
+
+const5 : (v : [0] Int) -> Int
+const5 v = 5
+
+const5 (spin 1000000)

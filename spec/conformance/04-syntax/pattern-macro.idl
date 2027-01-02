@@ -1,0 +1,9 @@
+-- spec: §4.4.11, §4.5.14
+-- expect: value 7
+use Std.Num.Int (max)
+
+macro maxOf where
+  ($x:term) => $x
+  ($x:term, $($rest:term),*) => max ($x) maxOf!($($rest),*)
+
+maxOf!(3, 1 + 6, 5)

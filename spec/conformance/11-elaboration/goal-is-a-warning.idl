@@ -1,0 +1,6 @@
+-- spec: §11.19.2 El-Goal
+-- expect: value 3 : Int
+pick : (b : Bool) -> (x : Int) -> Int
+pick b x = if b then x else ?other
+
+pick True 3

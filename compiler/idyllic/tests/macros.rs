@@ -185,13 +185,13 @@ notAMacro = 3
 
 #[test]
 fn a_macro_writes_an_expression() {
-    assert_eq!(value("use Macros (vec)\n\nvec![1, 2 + 3, 4]\n"), "1 :: 5 :: 4 :: Nil");
-    assert_eq!(value("use Macros (vec)\n\n(vec![] : List Int)\n"), "Nil");
+    assert_eq!(value("use Macros (vec)\n\nvec![1, 2 + 3, 4]\n"), "#[1, 5, 4]");
+    assert_eq!(value("use Macros (vec)\n\n(vec![] : List Int)\n"), "#[]");
 }
 
 #[test]
 fn what_a_macro_writes_is_expanded_in_turn() {
-    assert_eq!(value("use Macros (twice, vec)\n\ntwice!(7)\n"), "7 :: 7 :: Nil");
+    assert_eq!(value("use Macros (twice, vec)\n\ntwice!(7)\n"), "#[7, 7]");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn a_macro_writes_a_pattern() {
 #[test]
 fn a_pattern_macro_is_its_rules() {
     let root = "macro list where\n  () => Nil\n  ($x:term) => $x :: Nil\n  ($x:term, $($rest:term),*) => $x :: list!($($rest),*)\n\n(list![1, 2 + 3, 4] : List Int)\n";
-    assert_eq!(value(root), "1 :: 5 :: 4 :: Nil");
+    assert_eq!(value(root), "#[1, 5, 4]");
 }
 
 #[test]

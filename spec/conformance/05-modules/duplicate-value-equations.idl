@@ -1,0 +1,6 @@
+-- spec: §5.10.2
+-- expect: reject rename
+x = 1
+x = 2
+
+x

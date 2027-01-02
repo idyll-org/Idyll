@@ -1,0 +1,8 @@
+-- spec: §13.6.4
+-- expect: value "go 3 \"s\"" : String
+use Std.Macro as M
+
+name : String
+name = "s"
+
+M.spaced M.quote! { go $(1 + 2) $name }

@@ -1,0 +1,9 @@
+-- spec: §9.14; §8.10.4
+-- expect: reject type
+use Std.Thread as Thread
+use Std.Collections.Mut.Array (MArray, new)
+
+f : (ch : [] Channel (MArray Int)) -> () ! Thread
+f ch = Thread.send ch (new 2 0)
+
+0

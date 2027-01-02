@@ -1,0 +1,7 @@
+-- spec: §13.2.3 M-Cfg-BareKey
+-- expect: reject parse
+@cfg(not(arch))
+x : Int
+x = 1
+
+0

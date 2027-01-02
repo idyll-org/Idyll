@@ -1,0 +1,6 @@
+-- spec: §11.8.5
+-- expect: reject type
+instance Display (Maybe Bool) where
+  display m = "m"
+
+1

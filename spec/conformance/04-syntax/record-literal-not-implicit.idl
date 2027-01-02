@@ -1,0 +1,11 @@
+-- spec: §4.10 (3)
+-- expect: reject rename
+use P.*
+
+data P : Type -> Type where
+  MkP : {a : Type} -> a -> P a
+
+f : {a : Type} -> a -> P a
+f {a} x = MkP {a} x
+
+f 3

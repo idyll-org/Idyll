@@ -1,0 +1,11 @@
+-- spec: §9.11.3 E-PureBox
+-- expect: reject effect
+count : Int -> Int ! Div
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+nothing : Int [0] ! Div
+nothing = [count 1]
+
+0

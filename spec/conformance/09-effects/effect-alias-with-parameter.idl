@@ -1,0 +1,9 @@
+-- spec: §9.10
+-- expect: accept
+effect St (s : Type) where
+  get : () -> s
+
+effect Stateful s = {St s, Div}
+
+f : () -> Int ! Stateful Int
+f u = get ()

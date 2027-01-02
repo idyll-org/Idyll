@@ -1,0 +1,11 @@
+-- spec: §11.9.2; §11.9.4; §11.9.5 El-D-RecordPat
+-- expect: value (2, 9) : (Int, Int)
+record Point = { x : Int, y : Int }
+
+flipped : Point -> Point
+flipped (Point { x, y }) = Point { x = y, y = x }
+
+reset : Point -> Point
+reset p = let x = 9 in { p | x, y = 2 }
+
+((flipped (Point { x = 1, y = 2 })).x, (reset (Point { x = 1, y = 5 })).x)

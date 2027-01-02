@@ -1,0 +1,11 @@
+-- spec: §7.5.3 Eq-Beta, Eq-Zeta, Eq-Prim
+-- expect: accept
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+beta : IEq ((\x -> x + 1) 2) 3
+beta = IRefl
+
+zeta : IEq (let x = 2 in x + x) 4
+zeta = IRefl

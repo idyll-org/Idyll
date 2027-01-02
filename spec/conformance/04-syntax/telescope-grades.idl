@@ -1,0 +1,12 @@
+-- spec: §4.5.1, §4.7.4
+-- expect: value (3, 4, 5)
+f : (x : (1, 0) Int) -> Int
+f x = x
+
+g : (x : [0..1] Int) -> Int
+g x = 4
+
+h : {a : Type} -> (x : [] a) -> a
+h x = x
+
+(f 3, g 9, h 5)

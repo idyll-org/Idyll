@@ -1,0 +1,17 @@
+-- spec: §7.5.3 Eq-Unfold, §7.10.6
+-- expect: value 42 : Int
+data Nat = Z | S Nat
+use Nat.*
+
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+
+data Eq : Nat -> Nat -> Type where
+  Refl : Eq x x
+use Eq.*
+
+two : Eq (plus (S Z) (S Z)) (S (S Z))
+two = Refl
+
+42

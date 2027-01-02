@@ -1,0 +1,13 @@
+-- spec: §4.4.2
+-- expect: value 3
+data Nat = Z | S Nat
+
+use Nat.*
+
+infixl 6 <+>
+
+(<+>) : Nat -> Nat -> Nat
+Z <+> m = m
+S n <+> m = S (n <+> m)
+
+S Z <+> S (S Z)

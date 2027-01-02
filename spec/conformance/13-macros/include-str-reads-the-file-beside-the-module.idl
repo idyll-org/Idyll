@@ -1,0 +1,4 @@
+-- spec: §13.3.1 M-Include §13.3.2 §13.3.3
+-- expect: value "hello, file\n" : String
+-- (needs include-str-fixture.txt beside this file)
+includeStr "include-str-fixture.txt"

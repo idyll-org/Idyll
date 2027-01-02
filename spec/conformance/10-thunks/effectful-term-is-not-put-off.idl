@@ -1,0 +1,8 @@
+-- spec: §10.3 El-Delay
+-- expect: reject type
+use Std.Thunk (Thunk)
+
+later : () -> Thunk () ! Console
+later u = putStrLn "now"
+
+0

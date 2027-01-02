@@ -1,0 +1,12 @@
+-- spec: §4.9.3
+-- expect: reject parse
+infixl 6 <+>
+infixr 6 <->
+
+(<+>) : Int -> Int -> Int
+a <+> b = a
+
+(<->) : Int -> Int -> Int
+a <-> b = b
+
+1 <+> 2 <-> 3

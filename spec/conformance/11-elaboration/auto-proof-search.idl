@@ -1,0 +1,22 @@
+-- spec: §11.7.4 El-Cand; §11.7.3 El-AutoApp
+-- expect: value 1 : Nat
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+
+data LTE : Nat -> Nat -> Type where
+  Zero : LTE Z n
+  Succ : LTE n m -> LTE (S n) (S m)
+
+@hint
+zeroLTE : {n : Nat} -> LTE Z n
+zeroLTE = LTE.Zero
+
+@hint
+succLTE : {n m : Nat} -> {auto p : LTE n m} -> LTE (S n) (S m)
+succLTE = LTE.Succ p
+
+minus : (m : Nat) -> (n : Nat) -> {auto p : [0] LTE n m} -> Nat
+minus m Z = m
+minus (S m) (S n) @{LTE.Succ p} = minus m n @{p}
+
+minus 3 2

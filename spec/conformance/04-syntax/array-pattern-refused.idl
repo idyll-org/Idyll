@@ -1,0 +1,6 @@
+-- spec: §4.6
+-- expect: reject parse
+f : Array Int -> Int
+f #[a; b] = a
+
+f #[1; 2]

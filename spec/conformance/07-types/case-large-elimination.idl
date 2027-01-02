@@ -1,0 +1,11 @@
+-- spec: §7.7.3
+-- expect: value 3 : Int
+Of : Bool -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+pick True

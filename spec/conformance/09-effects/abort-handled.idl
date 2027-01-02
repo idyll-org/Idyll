@@ -1,0 +1,8 @@
+-- spec: §9.13.1
+-- expect: value 0
+half : Int -> Int ! Abort
+half n
+  | n % 2 == 0 = n / 2
+  | otherwise = abort "odd"
+
+handle half 7 with abort m k -> let _ = putErr m in 0

@@ -1,0 +1,5 @@
+-- spec: §2.5.1
+-- expect: reject parse
+-- `inf` is a reserved word (the infinite grade), so it names nothing.
+inf : Int
+inf = 1

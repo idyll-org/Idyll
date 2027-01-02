@@ -1,0 +1,6 @@
+-- spec: §13.2.5
+-- expect: reject parse
+@cfg(any())
+data T = A | @cfg(os) B
+
+0

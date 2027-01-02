@@ -1,0 +1,9 @@
+-- spec: §11.5.5; §11.4.10 El-Sub
+-- expect: reject type
+dup : Int -> Int
+dup x = x + x
+
+apply1 : ((x : [1] Int) -> Int) -> Int
+apply1 h = h 1
+
+apply1 dup

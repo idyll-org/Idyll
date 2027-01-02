@@ -1,0 +1,6 @@
+-- spec: §13.7.3
+-- expect: reject macro
+macro loop where
+  ($x:tt) => loop!($x)
+
+(loop!(1) : Int)

@@ -125,10 +125,10 @@ fn a_tuple_type_is_a_field_with_no_more_parentheses() {
     assert_eq!(result(&format!("{w}W (1, True)")), "W (1, True) : W");
     let f = "f : W -> Int\nf (W (n, b)) = if b then n else 0\nf (V () m) = m\nf (U (n, (b, s))) = n\n\n";
     assert_eq!(result(&format!("{w}{f}f (W (2, True)) + f (V () 3) + f (U (4, (False, \"x\")))")), "9 : Int");
-    assert_eq!(result(&format!("{w}debug (W (1, True))")), "\"W((1, True))\" : String");
+    assert_eq!(result(&format!("{w}debug (W (1, True))")), "\"W (1, True)\" : String");
     assert_eq!(result(&format!("{w}(W (1, True) == W (1, True), W (1, True) == W (1, False))")), "(True, False) : (Bool, Bool)");
     // the same, generic in what the tuple holds
-    assert_eq!(result("data P a = P (a, List a)\n\nuse P.*\n\ncase P (1, 2 :: Nil) of\n  P (x, ys) -> x :: ys\n"), "1 :: 2 :: Nil : List Int");
+    assert_eq!(result("data P a = P (a, List a)\n\nuse P.*\n\ncase P (1, 2 :: Nil) of\n  P (x, ys) -> x :: ys\n"), "#[1, 2] : List Int");
     // and in a record's field, and a constructor's signature, which took
     // them already
     assert_eq!(result("record R = { p : (Int, Bool) }\n\nR.p (R { p = (1, True) })"), "(1, True) : (Int, Bool)");
@@ -207,17 +207,17 @@ fn types_can_take_several_parameters_and_be_recursive() {
 
 #[test]
 fn cons_is_an_infix_constructor_and_associates_to_the_right() {
-    assert_eq!(result("1 :: 2 :: 3 :: Nil"), "1 :: 2 :: 3 :: Nil : List Int");
-    assert_eq!(result("(1 :: Nil) :: Nil"), "(1 :: Nil) :: Nil : List (List Int)");
+    assert_eq!(result("1 :: 2 :: 3 :: Nil"), "#[1, 2, 3] : List Int");
+    assert_eq!(result("(1 :: Nil) :: Nil"), "#[#[1]] : List (List Int)");
     // looser than arithmetic, tighter than comparison
-    assert_eq!(result("1 + 1 :: Nil"), "2 :: Nil : List Int");
+    assert_eq!(result("1 + 1 :: Nil"), "#[2] : List Int");
 }
 
 #[test]
 fn recursion_over_lists_terminates() {
     let src = "sum : List Int -> Int\nsum xs = case xs of\n  Nil -> 0\n  y :: ys -> y + sum ys\n\n\
                upto : (n : [] Int) -> List Int ! Div\nupto n = if n == 0 then Nil else n :: upto (n - 1)\n\n";
-    assert_eq!(result(&format!("{src}upto 4")), "4 :: 3 :: 2 :: 1 :: Nil : List Int");
+    assert_eq!(result(&format!("{src}upto 4")), "#[4, 3, 2, 1] : List Int");
     assert_eq!(result(&format!("{src}sum (upto 100)")), "5050 : Int");
 }
 
@@ -293,15 +293,15 @@ fn a_field_whose_type_depends_on_another_is_made_matched_and_shown() {
     let decls = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
                  data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\n\nuse Vec.*\n\n\
                  data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\nuse Sigma.*\n\n";
-    assert_eq!(result(&format!("{decls}(Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "Sigma Z 5 : Sigma Nat (\\k -> Int)");
+    assert_eq!(result(&format!("{decls}(Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "Sigma 0 5 : Sigma Nat (\\k -> Int)");
     assert_eq!(
         result(&format!("{decls}(Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int))\n")),
-        "Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
+        "Sigma 1 (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
     );
     // and an array of such values, whose element's type the field says
     assert_eq!(
         result(&format!("{decls}(Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil; ] : Sigma Nat (\\k -> Array (Vec k Int)))\n")),
-        "Sigma (S Z) #[Cons 5 Nil; Cons 6 Nil] : Sigma Nat (\\k -> Array (Vec k Int))"
+        "Sigma 1 #[Cons 5 Nil; Cons 6 Nil] : Sigma Nat (\\k -> Array (Vec k Int))"
     );
     let second = "second : Sigma Nat (\\k -> Int) -> Int\nsecond (Sigma k n) = n + 1\n\n";
     assert_eq!(result(&format!("{decls}{second}second (Sigma (S Z) 41)\n")), "42 : Int");
@@ -320,7 +320,7 @@ fn a_closure_generic_in_a_type_takes_what_the_type_is_of() {
     assert_eq!(result(&format!("{run}run () Float 0.5\n")), "(0.5, 5) : (Float, Int)");
     // (and one calling a recursive definition that uses what it is inside of)
     let times = "times : (k : [] Int) -> (a : Type) -> (x : [] a) -> List a\ntimes k =\n  let go : {b : Type} -> (n : Int) -> (x : [] b) -> List b\n      go n x = if n <= 0 then Nil else if k == 0 then Nil else x :: go (n - 1) x\n   in \\a x -> go 2 x\n\n";
-    assert_eq!(result(&format!("{times}times 1 Float 0.5\n")), "0.5 :: 0.5 :: Nil : List Float");
+    assert_eq!(result(&format!("{times}times 1 Float 0.5\n")), "#[0.5, 0.5] : List Float");
 }
 
 /// A function generic in a type family, `b : a -> Type`, takes and gives
@@ -334,7 +334,7 @@ fn a_function_of_a_type_family_takes_and_gives_what_the_family_says() {
                  second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)\nsecond (Sigma x y) = y\n\n\
                  onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c\nonSecond f (Sigma x y) = f x y\n\n";
     assert_eq!(result(&format!("{decls}second (Sigma Z 5 : Sigma Nat (\\k -> Int)) + 1\n")), "6 : Int");
-    assert_eq!(result(&format!("{decls}second (Sigma Z (1 :: Nil) : Sigma Nat (\\k -> List Int))\n")), "1 :: Nil : List Int");
+    assert_eq!(result(&format!("{decls}second (Sigma Z (1 :: Nil) : Sigma Nat (\\k -> List Int))\n")), "#[1] : List Int");
     assert_eq!(result(&format!("{decls}onSecond (\\x n -> n + 1) (Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "6 : Int");
     // (a type that computes is known in each case, and its values are left)
     let pick = "Of : (b : Bool) -> Type\nOf True = Int\nOf False = String\n\npick : (b : Bool) -> Of b\npick True = 3\npick False = \"no\"\n\n";
@@ -342,6 +342,6 @@ fn a_function_of_a_type_family_takes_and_gives_what_the_family_says() {
     // Std's own, whose pairs of a length and a vector come as they did
     assert_eq!(
         result("use Std.Collections.Vec (Vec, fromListSome, toList)\nuse Std.Sigma (second)\n\ntoList (second (fromListSome #[1, 2, 3]))\n"),
-        "1 :: 2 :: 3 :: Nil : List Int"
+        "#[1, 2, 3] : List Int"
     );
 }

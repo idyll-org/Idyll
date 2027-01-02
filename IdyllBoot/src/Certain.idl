@@ -827,41 +827,51 @@ prim c op args held =
     then let _ = want 0 Rep.Bool in Just Rep.Unit
     else if op == "add" or op == "sub" or op == "mul" or op == "div" or op == "mod" or op == "bitAnd" or op == "bitOr" or op == "bitXor" or op == "addF" or op == "subF" or op == "mulF" or op == "divF"
       then let _ =
+                 -- (a big integer, a `ptr`, may meet an `i64` beside it: see
+                 -- `Nats`)
                  (case (at 0, at 1) of
+                   (Just Ptr, Just I64) -> ()
                    (Just a, Just b) -> want 1 a
                    _ -> ())
            in at 0
-      else if op == "bitNot" or op == "shl" or op == "shr" or op == "ushr"
-        then at 0
-        else if op == "eq" or op == "lt" or op == "ltF"
-          then let _ = (case at 0 of { Just a -> want 1 a; Nothing -> () }) in Just Rep.Bool
-          else if op == "toInt" or op == "floor" or op == "popCount" or op == "hash"
-            then Just I64
-            else if op == "charCode"
-              then let _ = want 0 Rep.Char in Just I64
-              else if op == "toFloat"
-                then Just F64
-                else if op == "toFloat32"
-                  then Just F32
-                  else if op == "display" or op == "bytesToString" or op == "bytesToHex"
-                    then Just Str
-                    else if op == "concatStrings" or op == "charsToString"
-                      then let _ = want 0 Ptr in Just Str
-                      else if op == "stringByteLength"
-                        then let _ = want 0 Str in Just I64
-                        else if op == "stringCompare" or op == "stringIndexOf"
-                          then let _ = want 0 Str
-                                   _ = want 1 Str
-                               in Just I64
-                          else if op == "stringSlice"
+      else if op == "toBig"
+        then let _ = want 0 I64 in Just Ptr
+        else if op == "bitNot" or op == "shl" or op == "shr" or op == "ushr"
+          then at 0
+          else if op == "eq" or op == "lt" or op == "ltF"
+            then let _ =
+                       (case (at 0, at 1) of
+                         (Just Ptr, Just I64) -> ()
+                         (Just a, b) -> want 1 a
+                         (Nothing, b) -> ())
+                 in Just Rep.Bool
+            else if op == "toInt" or op == "floor" or op == "popCount" or op == "hash"
+              then Just I64
+              else if op == "charCode"
+                then let _ = want 0 Rep.Char in Just I64
+                else if op == "toFloat"
+                  then Just F64
+                  else if op == "toFloat32"
+                    then Just F32
+                    else if op == "display" or op == "bytesToString" or op == "bytesToHex"
+                      then Just Str
+                      else if op == "concatStrings" or op == "charsToString"
+                        then let _ = want 0 Ptr in Just Str
+                        else if op == "stringByteLength"
+                          then let _ = want 0 Str in Just I64
+                          else if op == "stringCompare" or op == "stringIndexOf"
                             then let _ = want 0 Str
-                                     _ = want 1 I64
-                                     _ = want 2 I64
-                                 in Just Str
-                            else if op == "stringToChars" or op == "stringToBytes" or op == "bytesFromHex"
-                              then let _ = want 0 Str in Just Ptr
-                              else if op == "arrayLen"
-                                then let _ = want 0 Ptr in Just I64
-                                else if op == "arraySet" or op == "arrayPush" or op == "arrayPop" or op == "arraySlice" or op == "arrayConcat"
-                                  then let _ = want 0 Ptr in Just Ptr
-                                  else Nothing
+                                     _ = want 1 Str
+                                 in Just I64
+                            else if op == "stringSlice"
+                              then let _ = want 0 Str
+                                       _ = want 1 I64
+                                       _ = want 2 I64
+                                   in Just Str
+                              else if op == "stringToChars" or op == "stringToBytes" or op == "bytesFromHex"
+                                then let _ = want 0 Str in Just Ptr
+                                else if op == "arrayLen"
+                                  then let _ = want 0 Ptr in Just I64
+                                  else if op == "arraySet" or op == "arrayPush" or op == "arrayPop" or op == "arraySlice" or op == "arrayConcat"
+                                    then let _ = want 0 Ptr in Just Ptr
+                                    else Nothing

@@ -1,0 +1,9 @@
+-- spec: §3.4 Lay-RBrace
+-- expect: value 1 : Int
+-- After `let { .. }` its `in` may come on a later line.
+x : Int
+x =
+  let { y = 1 }
+  in y
+
+x

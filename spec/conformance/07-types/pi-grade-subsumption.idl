@@ -1,0 +1,9 @@
+-- spec: §7.6, §8.9 G-SubPi
+-- expect: value 2 : Int
+apply : (Int -> Int) -> Int
+apply f = f 1
+
+lin : (x : [1] Int) -> Int
+lin x = x + 1
+
+apply lin

@@ -1,0 +1,12 @@
+-- spec: §12.4.5 R-Delay
+-- expect: value 1
+-- divergence: D-10.2 (IdyllBoot)
+use Std.Thunk (Thunk, delay, force)
+
+@terminating
+spin : Int -> Int
+spin n
+  | n == 0 = 7
+  | otherwise = spin (n - 1)
+
+let t = delay (\u -> spin 1000000) in 1

@@ -1,0 +1,5 @@
+-- spec: §12.6 copy semantics
+-- expect: value #[3; 2; 1]
+use Std.Collections.Mut.Array (new, write, freeze)
+
+freeze (write (write (write (new 3 0) 0 3) 1 2) 2 1)

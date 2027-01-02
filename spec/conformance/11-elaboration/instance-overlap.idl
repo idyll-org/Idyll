@@ -1,0 +1,12 @@
+-- spec: §11.8.5
+-- expect: reject type
+trait Describe (a : Type) where
+  describe : a -> String
+
+instance Describe Int where
+  describe n = "one"
+
+instance Describe Int where
+  describe n = "two"
+
+1
