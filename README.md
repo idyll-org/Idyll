@@ -27,9 +27,10 @@ idyllup update      # bring Idyll, its runtimes and idyllup up to date
 idyllup uninstall   # remove them all, and the PATH entry
 ```
 
-A release build (`idyll build --release`) also needs `clang`, which Silo
-compiles and links with and which is not installed for you: on your `PATH`,
-or named by `SILO_CLANG`. The REPL and debug builds run on Glade and don't.
+A release build (`idyll build --release`) also needs `clang`, 14 or newer,
+which Silo compiles and links with and which is not installed for you: on
+your `PATH`, or named by `SILO_CLANG`. The REPL and debug builds run on
+Glade and don't.
 
 [Getting started](#getting-started) has the rest, including how to build
 Idyll from source.
@@ -124,6 +125,10 @@ Every pass from tokens to Cut is written and agrees with the Rust one on the
 test programs, and it builds and runs packages; it does not build itself
 yet.
 
+The language is written down in [spec/](spec/README.md), a draft
+specification from characters to the runtimes, with small programs that
+hold the compilers to it. Where the two disagree, it says so.
+
 **What you can rely on.** A version is released once, under a tag that is
 not moved, with the checksums of its files
 ([docs/RELEASING.md](docs/RELEASING.md)). A package's `Idyll.lock` pins what
@@ -131,21 +136,61 @@ it depends on. `idyll fmt` never changes what a program means.
 
 **What you can't.** Nothing here promises that a program written for one
 version compiles with the next: the language and `Std` are still changing.
-Every release has builds for x86_64 Linux and Windows; those for macOS,
-Linux on ARM and Android can come later or be missing, and Android's has not
-been run on a phone. The tutorial's
+Every release has builds for x86_64 Linux and Windows. The one for Apple
+silicon can come a little later; those for Intel Macs, Linux on ARM and
+Android are experimental and can be missing, and Android's has not been run
+on a phone. The tutorial's
 [What's missing](TUTORIAL.md#whats-missing) lists what the language lacks,
 and the [roadmap](ROADMAP.md) what is still to come, phase by phase.
 
 ### Known gaps
 
-**A linear value can be used again when a handler resumes twice.** A
-linear value, such as a mutable array, may be used at most once, and a
-function that holds one may be called at most once. But a `handle` can still
-use an array from outside it, in its body or its `return` clause, after an
-`@many` operation that one of its own clauses resumes twice, and each run of
-the rest then has the same array. Until that is refused, use an array from
-outside a `handle` only where none of its clauses resumes more than once.
+A program that checks can still go wrong in these ways. Each has an entry,
+with the ways to close it, in the specification's
+[list of soundness holes](spec/DIVERGENCES.md#soundness-holes), but for the
+first, which has none yet.
+
+**A function that holds a linear value, and a handler that resumes twice.**
+A linear value, such as a mutable array, is refused where an `@many`
+operation may resume the rest of the computation twice. A function that
+holds one isn't always: made outside a `handle`, or passed in at grade `1`,
+it can be called after the operation, and each run of the rest then writes
+to the same array. Until that is refused, make the array after the
+operation.
+
+**`@terminating` is a promise nobody checks.** A wrong one can prove
+anything, and a program that relies on the proof can treat an `Int` as a
+function:
+
+```idris
+data Void
+
+@terminating
+lie : () -> Void
+lie u = lie u
+```
+
+**What a derive writes isn't checked to end.** An instance written by hand
+whose method calls itself for ever is refused; the same instance written by
+a derive is taken to end, as if it had `@terminating`.
+
+**What fills in an implicit argument isn't counted.** An erased variable,
+of grade `0`, can so be given for an argument that is used at run time,
+where there is no value of it. Write the argument out, `f {y}`, and it is
+counted.
+
+**A handler that doesn't resume drops what it skips.** What a `handle`'s
+body and its `return` clause use counts as used once, even where a clause
+doesn't resume and they never finish, so a variable of grade `1` may go
+unused there. It is never used twice.
+
+**Matching at a variable grade.** A function for any grade `r` may match on
+an argument of grade `r`. Used at `r = 0`, it matches on a value that was
+erased, and its answer may be wrong.
+
+**Numbers in types stop at 2^128.** A natural number is exact however large
+it grows while a program runs, but in a type any two from 2^128 up are
+taken to be equal.
 
 ## The repository
 
@@ -157,22 +202,28 @@ outside a `handle` only where none of its clauses resumes more than once.
 | `idyll-driver/`| `idyll`: the REPL, its tour, notebooks, the build system, the formatter, the language server |
 | `IdyllBoot/`   | The compiler in Idyll, the bootstrap: every pass from tokens to Cut, and building packages, but not yet itself ([IdyllBoot/README.md](IdyllBoot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
+| `spec/`        | The specification of the language, its conformance programs, and where the compilers differ from it ([spec/README.md](spec/README.md)) |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
 
 ## Getting started
 
-Install Idyll with [idyllup](https://github.com/idyll-org/idyllup), as
+Install Idyll with [idyllup](https://github.com/idyll-org/Idyllup), as
 [Install](#install) says; it installs Glade and Silo too, since Idyll's
 programs run on them. Then:
 
 ```sh
-idyllup install              # the stable build
-idyllup install nightly      # or the nightly one
+idyllup install stable       # the newest version
+idyllup install nightly      # or the nightly build
 idyllup install edge         # or master as of its last merge
-idyllup default nightly      # switch between them
+idyllup default nightly      # switch to one that is installed
 idyllup update               # move each default to the newest of its channel
 ```
+
+`idyllup install` alone takes the newest build of the channel you follow:
+`stable`, until you install or pick another. Before 0.1.0 there was no
+version to follow, and idyllup followed the nightly builds instead;
+`idyllup install stable` moves such an installation to the version.
 
 Each build is a toolchain, named from its release:
 `nightly-<day>-<commit>` or `stable-0.1.0-<day>-<commit>`.

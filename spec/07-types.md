@@ -1074,12 +1074,16 @@ guarantees above. Each is a divergence:
   non-terminating term, and with an erased elimination of `Void` a type
   confusion at run time [D-7.3].
 - A linear value captured by a closure that may be called more than once
-  is used more than once (README "Known gaps"); this is §8's [D-7.5].
+  is used more than once; this is §8's [D-7.5], which the Rust compiler
+  refuses (call-once functions) and IdyllBoot does not. The Rust compiler
+  still accepts such a function held where an `@many` operation may resume
+  the rest twice (README "Known gaps"), though E-LinMany (§9.12) refuses the
+  value it holds there.
 - Pure division by zero and `arraySet` out of bounds stop the program
   [D-7.4].
 
 Of the holes the type-checker audit of 2026-12 found, TC-4 is the
-README's known gap above. The others (TC-1: an overloaded name whose
+closure above. The others (TC-1: an overloaded name whose
 choice was deferred lost its usage and effects; TC-2: a handler caught a
 row variable's operations at the wrong type; TC-3: data types holding a
 `Ref` were covariant; TC-5, TC-6: linear values passed through an `@many`
