@@ -6,6 +6,7 @@
 //! it was made from, written beside it: a build of an unchanged package
 //! keeps the one it has.
 
+use crate::artifacts;
 use idyllic::pipeline::Output;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -60,44 +61,73 @@ pub fn keyed(fingerprint: u64, target: Option<&str>) -> u64 {
     h
 }
 
-/// Build `cut` into the executable `exe`, and note that it was made from
-/// the package with `fingerprint`.
-pub fn compile(cut: &str, exe: &Path, fingerprint: Option<u64>) -> Result<(), Failure> {
+/// Build `cut` into the executable `exe`, in `<root>/target`, and note that
+/// it was made from the package with `fingerprint`.
+pub fn compile(cut: &str, root: &Path, exe: &Path, fingerprint: Option<u64>) -> Result<(), Failure> {
     let stem = exe.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
-    compile_for(cut, exe, &stem, fingerprint, None)
+    compile_for(cut, root, exe, &stem, fingerprint, None)
 }
 
 /// [`compile`], for the system `target` names (one of
 /// [`idyllic::runtime::TARGETS`]), or this one: `exe` is where what Silo
 /// makes of the program `name` goes, an executable or a library of its
 /// exports, and `fingerprint` is [`keyed`] by the target already.
-pub fn compile_for(cut: &str, exe: &Path, name: &str, fingerprint: Option<u64>, target: Option<&str>) -> Result<(), Failure> {
-    compile_guided(cut, exe, name, fingerprint, target, None)
+pub fn compile_for(cut: &str, root: &Path, exe: &Path, name: &str, fingerprint: Option<u64>, target: Option<&str>) -> Result<(), Failure> {
+    compile_guided(cut, root, exe, name, fingerprint, target, None)
 }
 
 /// [`compile_for`], guided by the training run's profile `guide`, where
 /// there is one (see [`guide`]).
-pub fn compile_guided(cut: &str, exe: &Path, name: &str, fingerprint: Option<u64>, target: Option<&str>, guide: Option<&Path>) -> Result<(), Failure> {
-    let dir = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+pub fn compile_guided(
+    cut: &str,
+    root: &Path,
+    exe: &Path,
+    name: &str,
+    fingerprint: Option<u64>,
+    target: Option<&str>,
+    guide: Option<&Path>,
+) -> Result<(), Failure> {
+    let work = work_dir(root, exe).map_err(Failure::Failed)?;
     let _ = std::fs::remove_file(stamp(exe));
-    // Silo's own directory, kept between builds
-    let work = dir.join("silo");
     let runtime = idyllic::runtime::Runtime::Silo;
     let made = idyllic::runtime::build_guided(cut, runtime, &work, name, target, guide).map_err(|why| {
         if why.contains("so it needs `silo`") { Failure::Unavailable(why) } else { Failure::Failed(why) }
     })?;
-    std::fs::copy(&made, exe).map_err(|e| Failure::Failed(format!("could not write {}: {e}", exe.display())))?;
+    artifacts::copy(root, &made, exe).map_err(Failure::Failed)?;
     if let Some(print) = fingerprint {
-        let _ = std::fs::write(stamp(exe), format!("{print:016x}\n"));
+        let _ = artifacts::write(root, &stamp(exe), format!("{print:016x}\n"));
     }
     Ok(())
+}
+
+/// The directory Silo builds `exe` in, kept between builds: beside it, in
+/// `<root>/target`, with no link in it that would lead Silo out of it (see
+/// [`crate::artifacts`]).
+fn work_dir(root: &Path, exe: &Path) -> Result<PathBuf, String> {
+    let work = exe.with_file_name("silo");
+    match artifacts::linked_within(root, &work) {
+        Some(link) => Err(artifacts::refused(&link)),
+        None => Ok(work),
+    }
+}
+
+/// A training run of `cut`, the program `name` whose executable is `exe`,
+/// with `args`: what it did is kept as the profile `to` ([`guide_path`]).
+/// Answers the program's status.
+pub fn train(cut: &str, root: &Path, exe: &Path, name: &str, to: &Path, args: &[String]) -> Result<i32, String> {
+    let work = work_dir(root, exe)?;
+    // (beside the profile, Silo says what it is of)
+    for file in [to.to_path_buf(), to.with_added_extension("of")] {
+        artifacts::clear(root, &file)?;
+    }
+    idyllic::runtime::train(cut, &work, name, to, args)
 }
 
 /// Where `idyll run --train` keeps what a training run of a package did:
 /// `target/<profile>/pgo.profdata`, a profile of the LLVM Silo compiles
 /// (Silo's `docs/SILO.md`, "Profile-guided builds").
 pub fn guide_path(root: &Path, profile: crate::profile::Profile) -> PathBuf {
-    crate::artifacts::profile_dir(root, profile).join("pgo.profdata")
+    artifacts::profile_dir(root, profile).join("pgo.profdata")
 }
 
 /// The profile a Silo build of the package at `root` is guided by: the
