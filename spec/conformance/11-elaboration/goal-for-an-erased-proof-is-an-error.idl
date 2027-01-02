@@ -1,0 +1,11 @@
+-- spec: §11.19.2 El-Goal (a goal that stands for an erased proof would never be reached)
+-- expect: reject type
+data Void
+
+lemma : () -> Void
+lemma u = ?later
+
+only : (p : [0] Void) -> Int -> Int
+only p n = n
+
+only (lemma ()) 3

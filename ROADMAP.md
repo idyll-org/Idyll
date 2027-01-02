@@ -1121,20 +1121,24 @@ accepted when what it does fits within what resuming was found to.
   - the checker elaborates a goal to `Runtime(Note::Goal(name), Error)`, so
     to the checker it is anything, and its usage is unknown, so no grade
     is held over it;
-  - each goal is a warning with its type and the variables of its
-    definition, each with its type and grade;
+  - each goal is reported with its type and the variables of its
+    definition, each with its type and grade: an error since 2026-12-29
+    (the Dec 29 audit's TC2-02: an erased goal is never reached, so a
+    program built with one ran on a false proof), but a warning in the REPL
+    and a notebook, which keep it to be worked on, until `--defer` lands;
   - reaching one at run time writes `reached the goal ?name` on standard
     error and exits 1, on the CEK machine and through Cut alike;
-  - the REPL has `:goals`, the language server shows goals as warnings, and
-    the notebook has a pane of them.
+  - the REPL has `:goals`, the language server shows goals, and the
+    notebook has a pane of them.
 
   Tactic mode fills one a step at a time (below).
   `_` is a hole the checker fills in, as it does today. `?name` is a goal
   left for later:
   - it is reported with its type and its context: the variables in scope,
     each with its type and the grade still left of it;
-  - it is a warning, not an error, so a program with goals in it still
-    checks, and what is around them can be worked on;
+  - the rest of a program with goals in it still checks, so what is
+    around them can be worked on (in the REPL and a notebook, where it is
+    a warning, run too);
   - it may be run up to, and stops the program if it is reached.
 
   Left: proof search on a goal in the line REPL (`:prove ?name`).

@@ -5833,8 +5833,9 @@ Holes work in types too: `let x : _ = 5 in x` finds `_ = Int`.
 A hole the checker fills in is one thing; a part of the program you have
 not written yet is another. Write `?name` for that: a *goal*, as Idris and
 Agda have them. The checker tells you the type wanted there and what is
-in scope, each variable with its type and grade, as a warning, and the
-rest of the program still checks, so you can work around it:
+in scope, each variable with its type and grade, and the rest of the
+program still checks, so you can work around it. In the REPL and a
+notebook, which keep the definition to be worked on, that is a warning:
 
 ```idris
 > pick : (b : Bool) -> (x : Int) -> Int
@@ -5848,8 +5849,14 @@ pick : (b : Bool) -> (x : Int) -> Int
 ```
 
 What a goal will use is not known yet, so no variable is held to its grade
-over one. A program that reaches a goal stops there, saying `reached the goal
+over one. There, an entry that reaches a goal stops, saying `reached the goal
 ?other` on standard error, with exit status 1.
+
+Anywhere else (`idyll build`, `idyll run`, `idyll test`, in any profile, and
+in every package a build depends on) a goal is an error, and nothing is
+built until it is filled. A goal that stands for a proof is erased, as every
+proof is, so it would never be reached to stop the program, which would run
+on a proof of something false.
 
 ## How programs run
 
@@ -5964,7 +5971,7 @@ carries on after an error, so one input can report several problems.
 | `unsolved metavariable` | a type, an implicit argument or a box's grade couldn't be inferred; add an annotation |
 | `found hole` (warning) | a `_` the checker filled in, and what it filled it with |
 | `unsolved hole` | a `_` nothing determines |
-| `goal ?x` (warning) | the type of a part not written yet, and what is in scope there; see [Goals](#goals) |
+| `goal ?x` | the type of a part not written yet, and what is in scope there: an error, but a warning in the REPL and a notebook; see [Goals](#goals) |
 | `nothing in scope gives a C t`, `more than one hint gives a C t` | no instance of the trait `C` for `t` (a `+` or `==` on a type without one says this too), or two |
 | `cannot tell what to look for` | an instance is wanted before the types say of what; add an annotation |
 | `usage mismatch` | a variable is used a different number of times than its grade allows; see [Grades](#grades) |

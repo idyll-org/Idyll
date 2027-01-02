@@ -2106,7 +2106,9 @@ impl Loaded {
         let mut loaded = Loaded { package, all, direct, first_unique, cut, opened: None, declared: Vec::new() };
         let mut compiled = loaded.root_cut();
         compiled.version = loaded.package.version.clone();
-        let mut out = loaded.deps(|deps| build(&compiled, deps, opts, false, Stage::Check));
+        // (a goal in the package worked on is kept, as an entry's is; one in
+        // what it depends on has been refused already)
+        let mut out = typecheck::keeping_goals(|| loaded.deps(|deps| build(&compiled, deps, opts, false, Stage::Check)));
         if !out.has_errors() {
             if let Some(mut cp) = out.checked.as_ref().and_then(|c| c.compiled.clone()) {
                 cp.name = ENTRIES.to_string();
@@ -2412,7 +2414,8 @@ impl Session {
         package.version = Some(number.to_string());
         package.cfg = cfg;
         package.linear = self.kept.iter().any(|k| k.linear);
-        let output = self.deps(|deps| build(&package, deps, opts, false, stage));
+        // (a goal is kept, to be worked on: see [`typecheck::keeping_goals`])
+        let output = typecheck::keeping_goals(|| self.deps(|deps| build(&package, deps, opts, false, stage)));
         (output, source, start, name)
     }
 
@@ -2431,7 +2434,7 @@ impl Session {
         package.version = Some((self.kept.len() + 1).to_string());
         package.cfg = cfg;
         package.linear = self.kept.iter().any(|k| k.linear);
-        (self.deps(|deps| analyse_package(&package, deps, check)), start)
+        (typecheck::keeping_goals(|| self.deps(|deps| analyse_package(&package, deps, check))), start)
     }
 
     /// `f`, given every package an entry is compiled against, directly or

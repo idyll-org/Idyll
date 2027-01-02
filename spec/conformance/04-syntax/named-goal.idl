@@ -1,5 +1,5 @@
--- spec: §4.5.13
--- expect: value 1
+-- spec: §4.5.13; §11.19.2 (it reads as a goal, which the checker refuses)
+-- expect: reject type
 f : Int -> Int
 f x = ?todo
 

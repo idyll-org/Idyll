@@ -769,6 +769,29 @@ impl TypeErrorKind {
     }
 }
 
+thread_local! {
+    /// Whether this thread's goals are said as warnings (see [`keeping_goals`]).
+    static GOALS_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, with each goal (`?name`) it reports said as a warning rather than an
+/// error: for the REPL and a notebook, which keep a definition with a goal to
+/// be worked on, and stop the program if it is reached. Everywhere else (a
+/// build in any profile, `idyll run`, `idyll test`, the language server, and
+/// every package a build depends on) a goal is an error: one standing for an
+/// erased proof is never reached, so a program built with it would run on a
+/// false proof. (Deferring them in a debug build, `--defer`, is for later.)
+pub fn keeping_goals<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GOALS_KEPT.with(|k| k.set(self.0));
+        }
+    }
+    let _restore = Restore(GOALS_KEPT.with(|k| k.replace(true)));
+    f()
+}
+
 impl TypeError {
     pub fn to_diagnostic(&self, spans: &SpanTable) -> Diagnostic {
         let mut d = self.notes.iter().fold(self.diagnostic(spans), |d, note| d.help(note.clone()));
@@ -905,7 +928,10 @@ impl TypeError {
             TypeErrorKind::HoleUnsolved(ty) => Diagnostic::error("unsolved hole")
                 .label(here, format!("_ : {ty}, and nothing determines it")),
             TypeErrorKind::Goal { name, ty, context } => {
-                let d = Diagnostic::warning(format!("goal ?{name}")).label(here, format!("?{name} : {ty}"));
+                // (an error, but where work is in progress: see [`keeping_goals`])
+                let said = format!("goal ?{name}");
+                let d = if GOALS_KEPT.with(std::cell::Cell::get) { Diagnostic::warning(said) } else { Diagnostic::error(said) };
+                let d = d.label(here, format!("?{name} : {ty}"));
                 if context.is_empty() {
                     d
                 } else {
@@ -2948,8 +2974,9 @@ impl Checker {
         names.into_iter().rev().fold(read, |acc, x| Rc::new(Core::Lam(x, acc)))
     }
 
-    /// Report every goal, `?name`, with its type and context: a warning, so
-    /// what is around it can still be worked on.
+    /// Report every goal, `?name`, with its type and context: an error, so
+    /// that nothing is built with one, but a warning where work on it is in
+    /// progress (see [`keeping_goals`]).
     fn report_goals(&mut self) {
         for g in std::mem::take(&mut self.goals) {
             let ty = self.quote(g.lvl, g.ty);
