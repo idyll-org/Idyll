@@ -3171,39 +3171,39 @@ fn the_prelude_gives_these_names() {
 }
 
 const PRELUDE: &str = "
-    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff Element
-    Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just List
-    Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput Random Ref Rem
-    Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread Time abort
-    appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex arrayLen
-    arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend charCode
-    charFromCode charGe charGt charLe charLt charString charsToString checkBounds conflictSignal copy
-    createDir createDirAll currentDir currentExe currentPid debug display envVar exists exit fail
-    ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure ffiFree ffiOpen
-    ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts float32Add float32Div
-    float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul float32Show float32Sub
-    float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe floatLt floatMul
-    floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv getRef holds int16Add
-    int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul int16Show int16Sub
-    int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt int32Le int32Lt
-    int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq int8FromInt
-    int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt intBetween intGe
-    intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata monotonic netResolve
-    newRef nextInt nextSeed now otherwise printInt processStatus processStderr processStdout putErr
-    putStr putStrLn rawMode readBytes readDir readExact readKey readLine readToString removeDir
-    removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv setRef showInt sleep
-    spawnCaptured spawnInherited stmBegin stmCommit stmMerge stmNest stmNew stmNewNow stmRead stmRollback
-    stmWait stmWrite stringByteAt stringByteLength stringCompare stringGe stringGt stringIndexOf
-    stringLe stringLt stringSlice stringToChars tcpAccept tcpClose tcpConnect tcpListen tcpLocalPort
-    tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel threadCancelled threadDefer
-    threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect toFloat toFloat32 toFloat64 toInt
-    toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8 uint16Add uint16Div uint16Eq
-    uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul uint16Show uint16Sub
-    uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge uint32Gt uint32Le
-    uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt uint64Add uint64Div
-    uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul uint64Show uint64Sub
-    uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge uint8Gt uint8Le uint8Lt
-    uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes writeString |>
+    != % * + - / :: < << <= <| == > >= >> Abort Add Array Channel Console Debug Display Divide Eff
+    Element Entropy EnvVar Err FfiAnswer FfiArg FileMeta Float64 Floating Fs InBounds Int64 Integer Just
+    List Log Maybe Mul Mut Nat Net Nil Nothing Num Ok Pair PartialEq PartialOrd Process ProcessOutput
+    Random Ref Rem Result Runtime Sequence So Stdin Stm Sub TVar Task Terminal TerminalEvent Test Thread
+    Time abort appendString args argv arrayAt arrayConcat arrayFromList arrayGet arrayGetOr arrayIndex
+    arrayLen arrayPop arrayPush arraySet arraySlice arrayToList channelNew channelReceive channelSend
+    charCode charFromCode charGe charGt charLe charLt charString charsToString checkBounds
+    conflictSignal copy createDir createDirAll currentDir currentExe currentPid debug display envVar
+    exists exit fail ffiAlloc ffiAnswerFloat ffiAnswerInt ffiAnswerText ffiArg ffiCall ffiFailure
+    ffiFree ffiOpen ffiReadFloats ffiReadInts ffiReadText ffiSymbol ffiWriteFloats ffiWriteInts
+    float32Add float32Div float32Eq float32Floor float32Ge float32Gt float32Le float32Lt float32Mul
+    float32Show float32Sub float32ToFloat floatAdd floatDiv floatEq floatFloor floatGe floatGt floatLe
+    floatLt floatMul floatShow floatSub floatToFloat32 floor fromFloat fromInt fromList getEnv getRef
+    holds int16Add int16Div int16Eq int16FromInt int16Ge int16Gt int16Le int16Lt int16Mod int16Mul
+    int16Show int16Sub int16ToFloat int16ToInt int32Add int32Div int32Eq int32FromInt int32Ge int32Gt
+    int32Le int32Lt int32Mod int32Mul int32Show int32Sub int32ToFloat int32ToInt int8Add int8Div int8Eq
+    int8FromInt int8Ge int8Gt int8Le int8Lt int8Mod int8Mul int8Show int8Sub int8ToFloat int8ToInt
+    intBetween intGe intGt intLe intNe intToFloat isDir isFile isTerminal listDir logAt metadata
+    monotonic netResolve newRef nextInt nextSeed now otherwise printInt processStatus processStderr
+    processStdout putErr putStr putStrLn rawMode readBytes readDir readExact readKey readLine
+    readToString removeDir removeDirAll removeEnv removeFile rename retrySignal secureBytes setEnv
+    setRef showInt sleep spawnCaptured spawnInherited stringByteAt stringByteLength stringCompare
+    stringGe stringGt stringIndexOf stringLe stringLt stringSlice stringToChars tcpAccept tcpClose
+    tcpConnect tcpListen tcpLocalPort tcpRead tcpTimeout tcpWrite terminalSize threadAwait threadCancel
+    threadCancelled threadDefer threadFail threadSpawn threadTake threadYield tlsAccept tlsConnect
+    toFloat toFloat32 toFloat64 toInt toInt16 toInt32 toInt64 toInt8 toUInt16 toUInt32 toUInt64 toUInt8
+    uint16Add uint16Div uint16Eq uint16FromInt uint16Ge uint16Gt uint16Le uint16Lt uint16Mod uint16Mul
+    uint16Show uint16Sub uint16ToFloat uint16ToInt uint32Add uint32Div uint32Eq uint32FromInt uint32Ge
+    uint32Gt uint32Le uint32Lt uint32Mod uint32Mul uint32Show uint32Sub uint32ToFloat uint32ToInt
+    uint64Add uint64Div uint64Eq uint64FromInt uint64Ge uint64Gt uint64Le uint64Lt uint64Mod uint64Mul
+    uint64Show uint64Sub uint64ToFloat uint64ToInt uint8Add uint8Div uint8Eq uint8FromInt uint8Ge
+    uint8Gt uint8Le uint8Lt uint8Mod uint8Mul uint8Show uint8Sub uint8ToFloat uint8ToInt writeBytes
+    writeString |>
 ";
 
 /// The prelude's natives and operations take what they are given once, so
