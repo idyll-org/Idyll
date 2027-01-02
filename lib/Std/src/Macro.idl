@@ -743,7 +743,7 @@ again
 again inner sep ts done =
   case matched inner ts of
     Just (took, rest) ->
-      if L.length rest == L.length ts
+      if tookNone inner rest ts
         then (done, ts)
         else (case sep of
           Nothing -> again inner sep rest (took :: done)
@@ -753,6 +753,20 @@ again inner sep ts done =
                 if same s t then again inner sep more (took :: done) else (took :: done, rest)
               Nil -> (took :: done, rest)))
     Nothing -> (done, ts)
+
+-- Whether `inner` matched none of `ts`, leaving `rest`: only a pattern that
+-- may match no tokens can, and only then are the two counted, as counting
+-- takes as long as there are tokens, each time `inner` is matched.
+tookNone : List Piece -> List TokenTree -> List TokenTree -> Bool
+tookNone inner rest ts
+  | mayTakeNone inner = L.length rest == L.length ts
+  | otherwise = False
+
+-- Whether pieces may match no tokens: a repetition may, and nothing else.
+mayTakeNone : List Piece -> Bool
+mayTakeNone Nil = True
+mayTakeNone (Again inner sep op :: rest) = mayTakeNone rest
+mayTakeNone (p :: rest) = False
 
 joined
    : List (String, Took)
@@ -864,22 +878,25 @@ repeated
 repeated took inner sep at =
   case timesIn took (namesIn inner) of
     Nothing -> failAt at "nothing inside this $( … ) was matched again and again"
-    Just n -> written took inner sep 0 n
+    Just n -> written took inner sep n (eachTime took)
 
+-- `inner` written out `n` times, the `i`th with what each name matched again
+-- and again took the `i`th time (the `i`th of `times`).
 @terminating
 written
    : List (String, Took)
   -> List TokenTree
   -> Maybe TokenTree
   -> Int
-  -> Int
+  -> List (List (String, Took))
   -> List TokenTree ! Expand
-written took inner sep i n
-  | i >= n = Nil
+written took inner sep n Nil = Nil
+written took inner sep n (these :: times)
+  | n <= 0 = Nil
   | otherwise =
-    let once = filled (L.append (nth took i) took) inner
-        more = written took inner sep (i + 1) n
-    in if i + 1 < n
+    let once = filled (L.append these took) inner
+        more = written took inner sep (n - 1) times
+    in if n > 1
       then (case sep of
         Just s -> L.append once (s :: more)
         Nothing -> L.append once more)
@@ -902,15 +919,27 @@ timesIn took (x :: rest) =
     Just (Times ts) -> Just (L.length ts)
     _ -> timesIn took rest
 
--- What each name matched again and again took the `i`th time.
+-- What each name matched again and again took each time: the first time,
+-- then the second, for as long as one of them took anything. (Read off a
+-- time at a time, not by the time's number, which would walk each name's
+-- list again for every time.)
 @terminating
-nth : List (String, Took) -> Int -> List (String, Took)
-nth Nil i = Nil
-nth ((x, Times ts) :: rest) i =
-  case itemAt i ts of
-    Just these -> L.append these (nth rest i)
-    Nothing -> nth rest i
-nth (other :: rest) i = nth rest i
+eachTime : List (String, Took) -> List (List (String, Took))
+eachTime took =
+  case firsts took of
+    Just (these, rest) -> these :: eachTime rest
+    Nothing -> Nil
+
+-- What each name matched again and again took the first time, and what is
+-- left of them after it; nothing if none took anything.
+@terminating
+firsts : List (String, Took) -> Maybe (List (String, Took), List (String, Took))
+firsts Nil = Nothing
+firsts ((x, Times (these :: more)) :: rest) =
+  case firsts rest of
+    Just (others, after) -> Just (L.append these others, (x, Times more) :: after)
+    Nothing -> Just (these, (x, Times more) :: Nil)
+firsts (other :: rest) = firsts rest
 
 @terminating
 findTook : String -> List (String, Took) -> Maybe Took
@@ -918,10 +947,3 @@ findTook x Nil = Nothing
 findTook x ((y, t) :: rest)
   | x == y = Just t
   | otherwise = findTook x rest
-
-@terminating
-itemAt : {a : Type} -> Int -> List a -> Maybe a
-itemAt i Nil = Nothing
-itemAt i (x :: rest)
-  | i == 0 = Just x
-  | otherwise = itemAt (i - 1) rest

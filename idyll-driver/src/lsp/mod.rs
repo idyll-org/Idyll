@@ -19,6 +19,7 @@ pub mod text;
 
 use crate::editor::names;
 use features::At;
+use idyllic::compile_time;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use serde_json::{json, Value};
 use state::{guarded, Facts, State};
@@ -55,6 +56,7 @@ pub fn serve() -> Result<(), String> {
     // `initialized` -- a request, `$/setTrace` -- is answered as anything
     // after it is, rather than taken for a broken handshake)
     let _ = connection.sender.send(Message::Response(Response::new_ok(id, result)));
+    compile_time::keep_runs();
     let mut server = Server { state: State::default(), encoding, connection: &connection, backlog: VecDeque::new(), changed: HashMap::new() };
     let outcome = server.run();
     drop(server);
@@ -78,7 +80,9 @@ fn stdio() -> (Connection, Io) {
             from_server.into_iter().try_for_each(|m| m.write(&mut stdout))
         })
         .expect("the writer starts");
-    let (to_server, from_reader) = crossbeam_channel::bounded::<Message>(0);
+    // (a channel that holds none is always empty, and what runs while nothing
+    // is asked looks whether it is)
+    let (to_server, from_reader) = crossbeam_channel::bounded::<Message>(64);
     let reader = std::thread::Builder::new()
         .name("LspServerReader".to_owned())
         .spawn(move || {
@@ -161,14 +165,17 @@ impl Server<'_> {
         loop {
             let message = match self.backlog.pop_front() {
                 Some(m) => m,
-                None if self.state.stale.is_empty() && self.state.cleared.is_empty() => match receiver.recv() {
+                None if self.state.stale.is_empty() && self.state.cleared.is_empty() && self.state.unfinished.is_empty() => match receiver.recv() {
                     Ok(m) => m,
                     Err(_) => return Ok(()),
                 },
                 None => match receiver.recv_timeout(QUIET) {
                     Ok(m) => m,
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                        self.publish();
+                        match self.state.stale.is_empty() && self.state.cleared.is_empty() {
+                            true => self.finish(),
+                            false => self.publish(),
+                        }
                         continue;
                     }
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return Ok(()),
@@ -176,6 +183,12 @@ impl Server<'_> {
             };
             match message {
                 Message::Request(req) => {
+                    // (the `exit` that follows, which the connection would
+                    // wait for, may have been read already)
+                    if req.method == "shutdown" && self.backlog.iter().any(|m| matches!(m, Message::Notification(n) if n.method == "exit")) {
+                        self.send(Message::Response(Response::new_ok(req.id, ())));
+                        return Ok(());
+                    }
                     if self.connection.handle_shutdown(&req).map_err(|e| e.to_string())? {
                         return Ok(());
                     }
@@ -294,6 +307,7 @@ impl Server<'_> {
             // a part at a time, and not while the editor waits for an
             // answer: what is left is published once it is quiet again
             let mut stop = || !receiver.is_empty();
+            compile_time::answering();
             let Some((pkg, mut found)) = self.found(p, encoding, &mut stop) else {
                 if self.state.packages.get(p).is_some_and(Option::is_some) && stop() {
                     self.state.stale.insert(p);
@@ -311,7 +325,7 @@ impl Server<'_> {
             for (index, disk, text) in &opened {
                 // (only while the file is as it was when they were worked out)
                 let said = match self.state.focused(p, *index) {
-                    Some((pkg, f)) if f.analysis.sources.file(*index).text == *text => {
+                    Some((pkg, f)) if f.analysis.sources.file(*index).text == *text && !compile_time::put_off() => {
                         let checked = crate::lint::Checked { read: &pkg.read, analysis: &f.analysis, index: &f.index, module: *index };
                         lints(disk, text, Some(&checked))
                     }
@@ -349,6 +363,12 @@ impl Server<'_> {
                 messages.push(publish_message(&uri, list));
             }
             let pkg = self.state.packages[p].as_mut().expect("analysed");
+            // (once they have been run to their end they are not run again
+            // for the same modules, whatever they come to)
+            match compile_time::put_off() && !pkg.finished {
+                true => self.state.unfinished.insert(p),
+                false => self.state.unfinished.remove(&p),
+            };
             for gone in pkg.published.difference(&now) {
                 cleared.insert(gone.clone());
             }
@@ -363,6 +383,26 @@ impl Server<'_> {
         for path in cleared {
             let uri = open.get(&path).cloned().unwrap_or_else(|| uri_of(&path));
             self.send(publish_message(&uri, Vec::new()));
+        }
+    }
+
+    /// Run to its end what a package's macros and derives had still to do,
+    /// unless the editor sends something, which stops it until it is quiet
+    /// again; and then have what is wrong with the package told again.
+    fn finish(&mut self) {
+        let Some(&p) = self.state.unfinished.iter().next() else { return };
+        let receiver = self.connection.receiver.clone();
+        let asked = receiver.clone();
+        compile_time::quietly(move || !asked.is_empty());
+        let encoding = self.encoding;
+        self.found(p, encoding, &mut || !receiver.is_empty());
+        if compile_time::put_off() || !receiver.is_empty() {
+            return;
+        }
+        self.state.unfinished.remove(&p);
+        if let Some(Some(pkg)) = self.state.packages.get_mut(p) {
+            pkg.finished = true;
+            self.state.stale.insert(p);
         }
     }
 
@@ -407,6 +447,7 @@ impl Server<'_> {
     fn request(&mut self, req: Request) -> Response {
         let id = req.id.clone();
         let method = req.method.clone();
+        compile_time::answering();
         match guarded(|| self.answer(&req)) {
             Ok(Ok(value)) => Response::new_ok(id, value),
             Ok(Err(why)) if why == UNKNOWN => Response::new_err(id, -32601, format!("{method}: {why}")),
@@ -438,7 +479,7 @@ impl Server<'_> {
                 let analysed = at.and_then(|(i, m)| self.state.analysed(i).map(|(_, f)| (i, f, m)));
                 return Ok(match (doc_text, path) {
                     (Some(t), Some(path)) => {
-                        let checked = analysed.as_ref().filter(|(_, f, m)| f.analysis.sources.file(*m).text == t).and_then(|(i, f, m)| {
+                        let checked = analysed.as_ref().filter(|(_, f, m)| !compile_time::put_off() && f.analysis.sources.file(*m).text == t).and_then(|(i, f, m)| {
                             let read = &self.state.packages.get(*i)?.as_ref()?.read;
                             Some(crate::lint::Checked { read, analysis: &f.analysis, index: &f.index, module: *m })
                         });
@@ -470,6 +511,10 @@ impl Server<'_> {
         let whole = WHOLE.contains(&req.method.as_str());
         let answered = if whole { self.state.analysed(p_ix) } else { self.state.focused(p_ix, module) };
         let Some((pkg, facts)) = answered else { return Ok(empty(&req.method)) };
+        // (a name may be used in what a macro has still to write)
+        if compile_time::put_off() && req.method == "textDocument/rename" {
+            return Err("the package's macros have not all been run yet: rename once they have".into());
+        }
         let new_lines = Lines::new(&text, encoding);
         let offset = p.get("position").map_or(0, |pos| new_lines.offset_of(pos));
         // A file that does not parse is known as it was when it last did:

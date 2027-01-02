@@ -157,7 +157,7 @@ pub fn compiled() -> Rc<CompiledPackage> {
                 if let Some(bytes) = kept.and_then(|file| read(file, binary())) {
                     return bytes;
                 }
-                let package = compile().unwrap_or_else(|errors| panic!("Std does not compile:\n{errors}"));
+                let package = crate::compile_time::as_built(compile).unwrap_or_else(|errors| panic!("Std does not compile:\n{errors}"));
                 let bytes = postcard::to_allocvec(&package).expect("a compiled package serializes");
                 if let Some(file) = kept {
                     write(file, binary(), &bytes);

@@ -1,4 +1,4 @@
--- spec: §11.19.3 (decision 2: goals in types are rigid)
+-- spec: §11.19.3 (decision 2: goals in types are rigid); §11.19.2 (a goal is an error)
 -- expect: reject type
 -- divergence: D-11.6
 x : ?t

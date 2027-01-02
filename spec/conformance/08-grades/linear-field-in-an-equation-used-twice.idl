@@ -1,0 +1,9 @@
+-- spec: §8.10.2 G-LinUse; §8.5.5 G-Case
+-- expect: reject grade
+-- divergence: D-8.9 (IdyllBoot)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+dup : (MArray Int, Int) -> (Array Int, Array Int)
+dup (m, n) = (freeze (write m 0 1), freeze (write m 1 2))
+
+dup (new 2 0, 5)

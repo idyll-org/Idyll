@@ -1642,43 +1642,39 @@ double : (n : [1] Int) -> Int
 doubles : () -> () ! Test
 : Int
 
-| -- a named hole: a goal left for later, a warning with its type, and a program that never reaches it runs
+| -- a named hole: a goal left for later, an error with its type and what is in scope, though the program never reaches it
 | double : Int -> Int
 | double n = ?twice
 |
 | 1 + 2
-warning: goal ?twice
+error: goal ?twice
   3:12-18 ?twice : Int
   help: in scope:
       n : Int  (grade 0..∞)
-double : Int -> Int
-: Int
 
-| -- a goal reached stops the program, saying so on standard error, with exit status 1
+| -- a goal in a branch is an error all the same: nothing is built with one (it stops the program where the REPL runs it)
 | pick : (b : Bool) -> (x : Int) -> Int
 | pick b x = if b then x else ?other
 |
 | pick False 3
-warning: goal ?other
+error: goal ?other
   3:29-35 ?other : Int
   help: in scope:
       b : Bool  (grade 0..∞)
       x : Int  (grade 0..∞)
-pick : (b : Bool) -> (x : Int) -> Int
-: Int
 
 | -- a goal takes the type wanted where it is, inferred where nothing is wanted
 | both : (a : Int) -> (b : Bool) -> String
 | both a b = let c = a + 1 in ?here
 |
 | (both 1 True, ?anything)
-warning: goal ?here
+error: goal ?here
   3:29-34 ?here : String
   help: in scope:
       a : Int  (grade 0..∞)
       b : Bool  (grade 0..∞)
       c : Int
-warning: goal ?anything
+error: goal ?anything
   5:15-24 ?anything : ?0
   help: in scope:
       both : (a : Int) -> (b : Bool) -> String

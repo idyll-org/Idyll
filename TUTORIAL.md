@@ -1101,7 +1101,8 @@ array, is, and so is a data type with a field of a linear type, or applied to
 one (`Pair (Int []) (MArray Int)`), and an `Array` of them. In every module,
 linear or not:
 
-- a variable of a linear type is used at most once, whatever its grade;
+- a variable of a linear type is used at most once, whatever its grade and
+  whatever binds it: a parameter, a `let`, or a pattern, `Just m` or `(b, m)`;
 - a binder of one that says no grade is `[1]`, so a constructor's field
   or a parameter of one charges what it is given once;
 - a value of one is never boxed, `[e]`, to be used more often;
@@ -1128,9 +1129,10 @@ function applied where it is written is called that once, so a handler that
 gives back a function of the state to come says so with the function's
 type, `((handle body () with ..) : s -> (a, s) ! e) first`, as Std's do.
 
-One way round this is not refused yet: a function given a linear value can
-be called again when an operation resumes twice (the README's [Known
-gaps](README.md#known-gaps)).
+One way round this is not refused yet: a function that holds a linear value,
+made outside a `handle` or passed in at grade `1`, and called after an
+`@many` operation, is called again when that operation is resumed twice (the
+README's [Known gaps](README.md#known-gaps)).
 
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
@@ -3479,7 +3481,9 @@ halve : Int -> Int
 A local definition's signature, in a `where` or a `let`, may have it too.
 That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
-isn't computed inside a type, which only a recursion seen to end is.
+isn't computed inside a type, which only a recursion seen to end is. But a
+proof made with one that never ends proves nothing, and the checker takes it
+as a proof (the README's [Known gaps](README.md#known-gaps)).
 
 An instance is held to the same: a method that calls itself, or is called
 by what it calls, must give it something smaller each time round. `show
@@ -3487,7 +3491,8 @@ by what it calls, must give it something smaller each time round. `show
 which calls it with pieces of `kids`. What a function gives, as in `show
 (reverse kids)`, is not known to be made of such pieces. A method that may
 not end says `! Div` in the trait, and `@terminating`, on the line before
-`instance`, vouches for one that does. What `@derive` writes needs neither.
+`instance`, vouches for one that does. What `@derive` writes needs neither:
+it is taken to end, unchecked.
 
 ### Types are total
 
@@ -4623,8 +4628,11 @@ The path is taken **beside the file that wrote it**, as an editor would
 read it: `src/Main.idl` saying `"note.txt"` means `src/note.txt`, whatever
 directory the build was started in (an entry of the REPL's, which has no
 file, means the directory the REPL was started in). It has to be a file of
-the module's git repository, or, outside one, of its package: a package you
-depend on can't read your other files.
+the module's own package (the folder with its `Idyll.toml`), or, for a file
+of no package, of that file's folder, once every link is followed: a package
+you build, or depend on, can't read the files around it, even in the same
+git repository. Std's own sources are the one exception, as every build has
+them anyway.
 
 It is read before the program exists, so the path has to be written out:
 a name, however constant it looks, is a value the program computes, and
@@ -5844,8 +5852,9 @@ Holes work in types too: `let x : _ = 5 in x` finds `_ = Int`.
 A hole the checker fills in is one thing; a part of the program you have
 not written yet is another. Write `?name` for that: a *goal*, as Idris and
 Agda have them. The checker tells you the type wanted there and what is
-in scope, each variable with its type and grade, as a warning, and the
-rest of the program still checks, so you can work around it:
+in scope, each variable with its type and grade, and the rest of the
+program still checks, so you can work around it. In the REPL and a
+notebook, which keep the definition to be worked on, that is a warning:
 
 ```idris
 > pick : (b : Bool) -> (x : Int) -> Int
@@ -5859,8 +5868,14 @@ pick : (b : Bool) -> (x : Int) -> Int
 ```
 
 What a goal will use is not known yet, so no variable is held to its grade
-over one. A program that reaches a goal stops there, saying `reached the goal
+over one. There, an entry that reaches a goal stops, saying `reached the goal
 ?other` on standard error, with exit status 1.
+
+Anywhere else (`idyll build`, `idyll run`, `idyll test`, in any profile, and
+in every package a build depends on) a goal is an error, and nothing is
+built until it is filled. A goal that stands for a proof is erased, as every
+proof is, so it would never be reached to stop the program, which would run
+on a proof of something false.
 
 ## How programs run
 
@@ -5975,7 +5990,7 @@ carries on after an error, so one input can report several problems.
 | `unsolved metavariable` | a type, an implicit argument or a box's grade couldn't be inferred; add an annotation |
 | `found hole` (warning) | a `_` the checker filled in, and what it filled it with |
 | `unsolved hole` | a `_` nothing determines |
-| `goal ?x` (warning) | the type of a part not written yet, and what is in scope there; see [Goals](#goals) |
+| `goal ?x` | the type of a part not written yet, and what is in scope there: an error, but a warning in the REPL and a notebook; see [Goals](#goals) |
 | `nothing in scope gives a C t`, `more than one hint gives a C t` | no instance of the trait `C` for `t` (a `+` or `==` on a type without one says this too), or two |
 | `cannot tell what to look for` | an instance is wanted before the types say of what; add an annotation |
 | `usage mismatch` | a variable is used a different number of times than its grade allows; see [Grades](#grades) |
@@ -6160,7 +6175,9 @@ These aren't implemented yet. This section shrinks as they land.
   quadratic time.
 - **Arithmetic in types.** No arithmetic laws are applied when comparing
   types that mention `Int`s: `x + 1` and `1 + x` are different there. (Grades
-  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.)
+  are another matter, and so is addition on `Std.Num.Nat`'s `Nat`.) A `Nat`
+  in a type is exact only below 2^128: any two from there up are taken to be
+  equal.
 - **More of modules.** A module declared at the REPL's prompt
   (`module M where`) is known only in the entry that declares it. There is no
   registry: a dependency is a directory or a git repository.
@@ -6181,11 +6198,17 @@ These aren't implemented yet. This section shrinks as they land.
   out) needs `! Div`, or `@terminating` to vouch for it. Only a top-level
   recursive definition computes in types: one defined in a `let` inside a
   function stays put.
+- **Long computations in types.** A type that computes is worked out while
+  the program is checked, up to a limit no ordinary program comes near: a
+  definition whose types ask for `fib 90` is refused, "takes too much
+  work". A string longer than 1 MiB is not built in a type either, and is
+  equal only to itself there. Neither touches what a program does when it
+  runs.
 - **More of effects.** Another program run with `Std.Process` is waited for
   to its end: its input can't be written, nor its output read, as it runs.
   Rows are sets, so a handler can't handle one `State Int` and leave another.
-  A handler's `return` clause is counted as running once, even where an
-  operation clause aborts.
+  What a `handle`'s body and its `return` clause use is counted as used
+  once, even where an operation clause doesn't resume.
 - **Other kinds of grade.** Grades count uses. Granule's other semirings
   (security levels, …) and its graded *effects* (`a <IO>`) aren't here.
 - **Grade approximation.** Types must match grades exactly: an `a [1]` is

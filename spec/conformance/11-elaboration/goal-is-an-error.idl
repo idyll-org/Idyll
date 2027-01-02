@@ -1,0 +1,6 @@
+-- spec: §11.19.2 El-Goal (a package with a goal does not compile, though the goal is never reached)
+-- expect: reject type
+pick : (b : Bool) -> (x : Int) -> Int
+pick b x = if b then x else ?other
+
+pick True 3

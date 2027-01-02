@@ -65,6 +65,15 @@ t = M.T.A"#,
         NotAFunction: ["1 2"],
         BinderMismatch: [r"(\(x : Bool) -> 1) : Int -> Int"],
         RecursiveBindingNeedsSignature: ["x = x + 1"],
+        TooMuchWork: [
+            r#"
+data IEq : Int -> Int -> Type where
+  Refl : IEq a a
+fib : Int -> Int
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+p : IEq (fib 90) 0
+p = IEq.Refl"#,
+        ],
         UnknownVariable: ["data T = A | Int Int\nuse T.*"],
         UnsolvedMeta: [r"\x -> x"],
         NoImplicitArgument: ["f : Int -> Int\nf x = x\ny = f {Int} 3"],

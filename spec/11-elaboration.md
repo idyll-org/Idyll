@@ -2308,14 +2308,24 @@ $$
 \;\textsf{(El-Goal-Inf)}
 $$
 
-A goal checks as any term of its type would: it is reported as a **warning**
-with its type and the definition's variables in scope, each with its type and
-grade, and the rest of the program checks around it. What a goal will use
-is not known, so no variable is held to its grade over a definition that has
-a goal (its usage is "unknown", §8). Its Core is `goal⟨n⟩`
-(`Runtime(Note::Goal(n), Error)`); a program that reaches it at run time
-writes `reached the goal ?n` on standard error and exits with status 1
-(§12). **[D-11.6] [D-11.7]**
+A goal checks as any term of its type would: it is reported with its type
+and the definition's variables in scope, each with its type and grade, and
+the rest of the program checks around it. What a goal will use is not known,
+so no variable is held to its grade over a definition that has a goal (its
+usage is "unknown", §8). Its Core is `goal⟨n⟩`
+(`Runtime(Note::Goal(n), Error)`).
+
+What is reported is an **error**: a package with a goal anywhere in it does
+not compile, in any profile, and neither does a package that depends on it.
+A goal may stand for an erased proof, which is never run: a program with one
+would not stop at it, but run on a proof of something false.
+
+An interactive session (the REPL, a notebook) is where a goal is worked on.
+There, in what is entered and in the package the session is inside, though
+not in what that package depends on, the same report is a **warning**, and
+the definition is kept. An entry that reaches the goal writes `reached the
+goal ?n` on standard error and exits with status 1 (§12.4.7).
+**[D-11.6] [D-11.7] [D-11.9]**
 
 ### 11.19.3 The decided design (not built)
 
@@ -2345,7 +2355,8 @@ implementation is at variance with it until built.
    unfolded while checking types. Release builds (`--release`, any release
    profile) refuse goals, deferred errors and provisional definitions
    reachable from `main` or an export; `idyll test` runs with them only under
-   `--defer`. **[D-11.9]**
+   `--defer`. Until this is built, every build refuses every goal
+   (§11.19.2). **[D-11.9]**
 5. **Deferred type errors.** Deferral is off by default everywhere, the
    REPL included, and is turned on by `--defer`, by `defer = true` in a debug
    profile, or by `@defer` on a module; only the package being built defers.

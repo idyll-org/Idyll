@@ -56,6 +56,38 @@ fn the_local_functions_of_packages_are_linked_with_their_types() {
     }
 }
 
+/// A goal (`?name`) is an error in the package it is in, in any profile, and
+/// one in a dependency stops what depends on it: standing for an erased
+/// proof it is never reached, so the program would run on a false proof
+/// (TC2-02).
+#[test]
+fn a_goal_is_not_built_in_a_package_or_a_dependency() {
+    let dir = scratch("goals");
+    let (proofs, app) = (dir.join("Goals/Proofs"), dir.join("Goals/App"));
+    let lemma = |is: &str| {
+        let text = format!("@pub\nlemma : (n : Int) -> Int\nlemma n = {is}\n\n@pub\nonly : (p : [0] Int) -> Int -> Int\nonly p n = n\n");
+        common::write(&proofs.join("src/Lib.idl"), &text);
+    };
+    common::write(&proofs.join("Idyll.toml"), "[package]\nname = \"Proofs\"\nversion = \"0.1.0\"\n");
+    common::write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nProofs = { path = \"../Proofs\" }\n");
+    common::write(&app.join("src/Main.idl"), "use Proofs (lemma, only)\n\nonly (lemma 1) 3\n");
+    lemma("?later");
+    for profile in [Profile::Debug, Profile::Release] {
+        for package in [&proofs, &app] {
+            let out = pipeline::build(package, profile, &common::OPTS);
+            assert!(out.errors() > 0 && !out.runnable(), "{profile:?} {}", package.display());
+            assert!(said(&out).iter().any(|d| d == "goal ?later: ?later : Int"), "{:?}", said(&out));
+        }
+    }
+    // filled, it builds
+    lemma("n");
+    for profile in [Profile::Debug, Profile::Release] {
+        let out = pipeline::build(&app, profile, &common::OPTS);
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+        assert_eq!(common::value(&out), "3");
+    }
+}
+
 /// A package has one root, as the compiler's own loader says: `Main.idl`
 /// and `Lib.idl` side by side are refused, where both used to be taken as
 /// the root and one of them lost (`run` found no `main`, `use P.Main` no

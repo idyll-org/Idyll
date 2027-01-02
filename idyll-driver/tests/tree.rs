@@ -346,6 +346,26 @@ impl Rng {
     }
 }
 
+/// However deep a file nests, it is read: an item the parser accepts as the
+/// tree it is, and one deeper than that as its tokens, as the reader recurses
+/// and a stack ends (reading one 300,000 deep overflowed it; FZ2-01, FZ2-05).
+#[test]
+fn a_deeply_nested_file_is_read() {
+    let nested = |(open, close): (&str, &str), n: usize| format!("x = {}1{}\n\ny = 2\n", open.repeat(n), close.repeat(n));
+    for brackets in [("(", ")"), ("#[", "]"), ("\"${", "}\""), ("\\a -> ", ""), ("f $ ", ""), ("if c then ", " else 2")] {
+        // (a lambda counts twice towards the parser's 24,000)
+        let source = nested(brackets, 11_000);
+        assert_eq!(read("Deep.idl", &source).errors, [], "{brackets:?}");
+    }
+    for brackets in [("(", ")"), ("#[", "]"), ("\\a -> ", "")] {
+        let source = nested(brackets, 300_000);
+        let tree = read("Deep.idl", &source);
+        assert!(tree.errors.iter().any(|e| e.message.contains("nests more than 24000 deep")), "{brackets:?}");
+        assert!(tree.declarations.iter().any(|d| d.name == "y"), "{brackets:?}: {:?}", tree.declarations);
+        assert!(leaves(&tree.root).iter().map(|l| tree.text_of(l)).collect::<String>() == source, "{brackets:?}");
+    }
+}
+
 #[test]
 fn a_program_cut_about_anywhere_is_still_all_there() {
     const BITS: &[&str] = &[

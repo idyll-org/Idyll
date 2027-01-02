@@ -71,7 +71,18 @@ impl Server {
     /// The same, with more files in `src/`, each opened too: a name and
     /// what it says.
     fn start_files(who: &str, env: &[(&str, &Path)], more: &[(&str, &str)]) -> Server {
-        let dir = scratch(who);
+        Server::start_in(scratch(who), env, more, true)
+    }
+
+    /// [`Server::start_files`], but on the stacks an editor starts it with:
+    /// not the one `cargo test` asks every thread for (`RUST_MIN_STACK` in
+    /// .cargo/config.toml), which hides a thread that is given too little.
+    fn start_plain(who: &str, more: &[(&str, &str)]) -> Server {
+        Server::start_in(scratch(who), &[], more, false)
+    }
+
+    /// The same, with the package in `dir`, which has a `src/`.
+    fn start_in(dir: PathBuf, env: &[(&str, &Path)], more: &[(&str, &str)], test_stack: bool) -> Server {
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
         std::fs::write(dir.join("src/Geometry.idl"), GEOMETRY).unwrap();
@@ -80,16 +91,12 @@ impl Server {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
-            .args(["lsp", "--stdio"])
-            .current_dir(&dir)
-            .env("IDYLL_HOME", dir.join("home"))
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("idyll lsp starts");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_idyll"));
+        command.args(["lsp", "--stdio"]).current_dir(&dir).env("IDYLL_HOME", dir.join("home")).envs(env.iter().copied());
+        if !test_stack {
+            command.env_remove("RUST_MIN_STACK");
+        }
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("idyll lsp starts");
         let stdin = child.stdin.take().unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let (to, from) = channel();
@@ -341,6 +348,26 @@ fn embedding_what_is_not_the_packages_is_said_and_answered() {
         assert!(h["contents"]["value"].as_str().is_some_and(|v| v.contains("area : Int -> Int")), "{path}: {h}");
     }
     s.stop();
+}
+
+/// A git repository around the package is not the package's: what it holds
+/// outside the package is not embedded, and the server says so (ED-04).
+#[test]
+fn a_repository_around_the_package_is_not_embedded_from() {
+    let outer = scratch("embed-repository");
+    std::fs::create_dir_all(outer.join(".git")).unwrap();
+    std::fs::write(outer.join("victim.txt"), "not the package's").unwrap();
+    let pkg = outer.join("Pkg");
+    std::fs::create_dir_all(pkg.join("src")).unwrap();
+    std::fs::write(pkg.join("note.txt"), "the package's").unwrap();
+    let mut s = Server::start_in(pkg, &[], &[], true);
+    s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"../../victim.txt\"\n"));
+    let g = s.diagnostics("Geometry", |d| !d.is_empty());
+    assert!(g.iter().any(|d| d["message"].as_str().is_some_and(|m| m.starts_with("cannot embed") && m.contains("is outside"))), "{g:?}");
+    s.edit("Geometry", &format!("{GEOMETRY}\nnote : String\nnote = includeStr \"../note.txt\"\n"));
+    assert_eq!(s.diagnostics("Geometry", <[Value]>::is_empty), Vec::<Value>::new());
+    s.stop();
+    let _ = std::fs::remove_dir_all(&outer);
 }
 
 #[test]
@@ -910,6 +937,24 @@ fn a_grade_that_says_nothing_is_a_lint() {
     assert_eq!(found.len(), 1, "{found:?}");
     let line = MAIN.matches('\n').count() as u32 + 1;
     assert_eq!(found[0]["range"], range(line, 14, 16));
+    s.stop();
+}
+
+/// Files that nest as deep as the command reads them are read by the server
+/// too, and are not the end of it: the threads that read a package's modules
+/// had Rust's default stack of 2 MB, which a file of 8 KB, nested 4,000 deep,
+/// overflowed (FZ2-01). One deeper than the compiler goes is said to be.
+#[test]
+fn a_deeply_nested_file_does_not_end_the_server() {
+    let nested = |n: usize| format!("x : Int\nx = {}1{}\n", "(".repeat(n), ")".repeat(n));
+    let mut s = Server::start_plain("deep", &[("Deep.idl", &nested(4_000)), ("TooDeep.idl", &nested(300_000))]);
+    for file in ["Deep", "TooDeep"] {
+        let uri = s.uri(file);
+        let symbols = s.ask("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+        assert!(symbols.as_array().is_some_and(|s| s.iter().any(|s| s["name"] == "x")), "{file}: {symbols}");
+    }
+    let said = s.diagnostics("TooDeep", |d| !d.is_empty());
+    assert!(said.iter().any(|d| d["message"].as_str().is_some_and(|m| m.contains("nests more than 24000 deep"))), "{said:?}");
     s.stop();
 }
 
@@ -1694,4 +1739,62 @@ lt = intLt 1 2
     goes_where_declared(&mut s, &src, &copy, &cases);
     s.stop();
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// A macro that never ends, in a package this one depends on, holds up no
+/// answer for longer than the editor waits for macros: what is asked is
+/// answered without what it would have written, and with no error for want
+/// of it; and while nothing is asked it is run until a build would stop it,
+/// which is then said.
+#[test]
+fn a_macro_that_never_ends_holds_up_no_answer() {
+    let mut s = Server::start("endless");
+    let app = s.dir.join("App");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("Mac/src")).unwrap();
+    std::fs::write(app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nMac = { path = \"Mac\" }\n").unwrap();
+    std::fs::write(app.join("Mac/Idyll.toml"), "[package]\nname = \"Mac\"\nversion = \"0.1.0\"\n").unwrap();
+    let mac = "use Std.Macro (TokenTree, Expand)\n\n@terminating\nspin : Int -> Int\nspin n = spin (n + 1)\n\n@pub\nloop : List TokenTree -> List TokenTree ! Expand\nloop ts = if spin 0 == 0 then ts else ts\n";
+    std::fs::write(app.join("Mac/src/Lib.idl"), mac).unwrap();
+    let main = "use Mac (loop)\n\nloop! { limit }\n\ndouble : Int -> Int\ndouble n = n * limit\n\nmain : () -> () ! Eff\nmain () = println (double 3)\n";
+    let file = app.join("src/Main.idl");
+    std::fs::write(&file, main).unwrap();
+    let uri = uri(&file);
+    s.tell("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "idyll", "version": 1, "text": main } }));
+    // (the first answer waits for the dependency to be compiled)
+    let hover = json!({ "textDocument": { "uri": uri }, "position": { "line": 8, "character": 21 } });
+    let first = s.ask("textDocument/hover", hover.clone());
+    assert!(first.to_string().contains("Int -> Int"), "{first}");
+    // what is published at once: the call, and nothing about `limit`, which
+    // it may yet write
+    let said = s.published(&uri, |d| !d.is_empty());
+    assert!(said.iter().all(|d| d["severity"] != 1), "{said:#?}");
+    assert!(said.iter().any(|d| d["severity"] == 2 && d["message"].as_str().unwrap().starts_with("loop! has not been run to its end in the editor")), "{said:#?}");
+    // (now it is being run while nothing is asked: what is asked stops it)
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..3 {
+        let asked = std::time::Instant::now();
+        let hovered = s.ask("textDocument/hover", hover.clone());
+        assert!(hovered.to_string().contains("Int -> Int"), "{hovered}");
+        // (well under what its steps take, whatever else the machine does)
+        assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
+    }
+    // left alone, it is run until a build would stop it
+    let said = s.published(&uri, |d| d.iter().any(|d| d["severity"] == 1));
+    assert!(said.iter().any(|d| d["message"].as_str().unwrap().starts_with("loop! did not finish: it took more than 200000000 steps")), "{said:#?}");
+    s.stop();
+}
+
+/// A call that the editor has run is not run again for what is asked next,
+/// and what it wrote is known: a package's macros that finish are as they
+/// are in a build.
+#[test]
+fn what_a_macro_wrote_is_known_in_the_editor() {
+    let main = "macro constant where\n  ($name:ident $value:tt) => $name : Int; $name = $value\n\nconstant! { limit 7 }\n\nsmall : Bool\nsmall = limit < 8\n";
+    let mut s = Server::start_files("macros", &[], &[("Limits.idl", main)]);
+    let said = s.diagnostics("Limits", |_| true);
+    assert!(said.iter().all(|d| d["source"] == "idyll lint"), "{said:#?}");
+    let hover = s.at("textDocument/hover", "Limits", 6, 9, json!({}));
+    assert!(hover.to_string().contains("limit : Int"), "{hover}");
+    s.stop();
 }

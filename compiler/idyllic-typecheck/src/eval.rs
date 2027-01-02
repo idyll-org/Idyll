@@ -66,6 +66,16 @@ impl Checker {
     fn force_head(&self, mut v: Rc<Value>, unfold: bool) -> Rc<Value> {
         loop {
             let next = match &*v {
+                // (no step: a metavariable solved with another, and so on,
+                // is as long a way round each time a literal is looked at,
+                // and makes nothing)
+                Value::Flex(m, sp) if sp.is_empty() => match &self.metas[*m] {
+                    MetaEntry::Solved(sol, _) => {
+                        v = sol.clone();
+                        continue;
+                    }
+                    MetaEntry::Unsolved(_) => return v,
+                },
                 Value::Flex(m, sp) => match &self.metas[*m] {
                     MetaEntry::Solved(sol, _) => self.apply_spine(sol.clone(), sp),
                     MetaEntry::Unsolved(_) => return v,
@@ -115,9 +125,15 @@ impl Checker {
                 },
                 // a definition named before its value was known (the
                 // prelude's, in a dependency's exported right-hand side)
-                Value::Opaque(u, _, sp) if unfold && self.globals.contains_key(u) => self.apply_spine(self.globals[u].clone(), sp),
+                Value::Opaque(u, _, sp) if unfold => match self.global(*u) {
+                    Some(known) => self.apply_spine(known, sp),
+                    None => return v,
+                },
                 _ => return v,
             };
+            if !self.step() {
+                return Rc::new(Value::Error);
+            }
             v = next;
         }
     }
@@ -143,8 +159,11 @@ impl Checker {
         }
         let args: Vec<&Value> = forced.iter().map(|a| &**a).collect();
         match (p, args.as_slice()) {
+            // (one longer than a checker should hold is not built, and is
+            // only what it is written as)
             (Prim::StrAppend, [Value::Lit(Lit::Str(a)), Value::Lit(Lit::Str(b))]) => {
-                Some(Rc::new(Value::Lit(Lit::Str(format!("{a}{b}")))))
+                let len = a.len() + b.len();
+                (len <= super::work::STRING && self.steps_for(len)).then(|| Rc::new(Value::Lit(Lit::Str(format!("{a}{b}")))))
             }
             // (by zero it is stuck: an error at run time, not a value)
             (p, [Value::Lit(Lit::Int(a)), Value::Lit(Lit::Int(b))]) => Some(Rc::new(Value::Lit(match p.on_ints(*a, *b)? {
@@ -169,6 +188,28 @@ impl Checker {
             self.delayed.borrow_mut().insert(id, v.clone());
         }
         v
+    }
+
+    /// The value of the [`Env::push_later`] slot of `body` in `env`. It is
+    /// kept for good, so it is what it is anywhere: not while instances are
+    /// opened, nor with what the termination check keeps
+    /// ([`Checker::judging`]), and with its parts shared
+    /// ([`Checker::consing`]).
+    pub(super) fn later_value(&self, env: &Env, body: &Rc<Core>) -> Rc<Value> {
+        if !self.judged.get() && self.opening.borrow().is_empty() {
+            return self.consing(|| self.eval_part(env, body));
+        }
+        let (judged, opening) = (self.judged.replace(false), self.opening.take());
+        let v = self.apart(|| self.consing(|| self.eval(env, body)));
+        self.judged.set(judged);
+        self.opening.replace(opening);
+        v
+    }
+
+    /// The value of a top-level definition another package, or this one, has
+    /// by its unique, worked out the first time it is asked for.
+    pub(super) fn global(&self, u: usize) -> Option<Rc<Value>> {
+        self.globals.get(&u)?.get(0, self)
     }
 
     /// Instantiate a closure.
@@ -333,16 +374,20 @@ impl Checker {
     /// the wrong shape yields [`Value::Error`] rather than panicking, because
     /// the checker keeps going after reporting an error.
     pub fn eval(&self, env: &Env, c: &Core) -> Rc<Value> {
+        if !self.step() {
+            return Rc::new(Value::Error);
+        }
         match c {
             Core::Type(n) => Rc::new(Value::Type(*n)),
             Core::LitTy(b) => Rc::new(Value::LitTy(*b)),
+            Core::Lit(l) if !self.steps_for_lit(l) => Rc::new(Value::Error),
             Core::Lit(l) => Rc::new(Value::Lit(l.clone())),
             Core::Prim(p) => Rc::new(Value::Prim(*p, Vec::new())),
             Core::Error => Rc::new(Value::Error),
             Core::Var(i, _) => env.get(*i, self).unwrap_or_else(|| Rc::new(Value::Error)),
             // another package's transparent definition is what it is
-            Core::Opaque(u, n) => match self.globals.get(u) {
-                Some(v) => v.clone(),
+            Core::Opaque(u, n) => match self.global(*u) {
+                Some(v) => v,
                 None => Rc::new(Value::Opaque(*u, n.clone(), self.caught(*u, env))),
             },
             Core::Meta(m) => match &self.metas[*m] {
@@ -594,10 +639,14 @@ impl Checker {
     }
 
     fn quote_once(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
+        if !self.step() {
+            return Rc::new(Core::Error);
+        }
         let v = self.force(v);
         Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),
             Value::LitTy(b) => Core::LitTy(*b),
+            Value::Lit(x) if !self.steps_for_lit(x) => Core::Error,
             Value::Lit(x) => Core::Lit(x.clone()),
             Value::Error => Core::Error,
             Value::Flex(m, sp) => return self.quote_spine(l, Rc::new(Core::Meta(*m)), sp),

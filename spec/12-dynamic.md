@@ -692,7 +692,8 @@ $$
 
 Reaching a goal (§11, `?name`) writes that it was reached to standard
 error and exits with status `1`, as a program that gives up does
-(`Control::Goal`, `lib.rs:567–570`). The lowering to Cut does not lower
+(`Control::Goal`, `lib.rs:567–570`). Only an entry in an interactive session
+can reach one: a package with a goal does not compile (§11.19.2). The lowering to Cut does not lower
 every goal [D-11.7] [D-12.3]. `⊥` has no rule: a program with
 `⊥err` is refused (§6.3.14), and an impossible `Forced` case is
 unreachable by §7.12.

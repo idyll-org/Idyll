@@ -143,6 +143,16 @@ pub struct Diagnosed {
     pub tests: Vec<(idyllic_span::Span, Rc<idyllic_typecheck::core::Core>)>,
 }
 
+/// Where a macro's or a derive's run was put off (see
+/// [`crate::compile_time`]), the errors in `said`, found since, are left
+/// out: a name it would have written is not there yet, nor is what it stands
+/// for where only a pattern can, which is no mistake of the package's.
+pub(crate) fn drop_follow_ons(said: &mut Vec<Diagnostic>) {
+    if crate::compile_time::put_off() {
+        said.retain(|d| !d.is_error());
+    }
+}
+
 /// The package read once for one analysis: its files lexed at their
 /// places, its modules parsed (read back where unchanged), its parts.
 struct Read {
@@ -191,6 +201,7 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
         })
         .collect();
     crate::macros::expand(package, deps, &pipeline::MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
+    let expanded = diagnostics.len();
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
     let tokens: Vec<&[idyllic_span::Spanned<idyllic_lexer::token::Token>]> = files.iter().map(|f| &f.tokens[..]).collect();
@@ -224,6 +235,9 @@ fn read(package: &PackageSource, deps: Deps<'_>, memory: &mut Memory) -> Option<
         visibility |= program.as_ref().is_some_and(|p| p.1);
         programs.push(program.map(|p| p.0));
     }
+    let mut said = diagnostics.split_off(expanded);
+    drop_follow_ons(&mut said);
+    diagnostics.extend(said);
     let asts: Vec<&Program> = programs.iter().flatten().map(|p| &**p).collect();
     if asts.len() == programs.len() && crate::parts::clash(&paths, &asts) {
         return None;
@@ -449,7 +463,13 @@ impl<'r> Run<'r> {
                 Some((at, ty))
             })
             .collect();
-        let kept = Kept { first: self.first(k), key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), order: done.found.take(), tests };
+        // (one read without what a run put off would have written is not what
+        // its key says)
+        let put_off = crate::compile_time::put_off();
+        let key = if put_off { 0 } else { key };
+        let order = done.found.take().filter(|_| !put_off);
+        drop_follow_ons(&mut done.said);
+        let kept = Kept { first: self.first(k), key, embedded_key, compiled: done.checked.compiled.clone().map(Rc::new), said: done.said.clone(), order, tests };
         memory.parts.insert(id, kept);
         memory.checked += 1;
         memory.times += done.times;

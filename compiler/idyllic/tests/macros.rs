@@ -75,6 +75,15 @@ use Std.Macro as M
 use Std.Collections.List as L
 use Std.String as S
 
+-- `endless!(..)`: never
+@pub
+endless : List TokenTree -> List TokenTree ! Expand
+endless ts = if spin 0 == 0 then ts else ts
+
+@terminating
+spin : Int -> Int
+spin n = spin (n + 1)
+
 -- `vec![a, b, c]`: the list of them
 @pub
 vec : List TokenTree -> List TokenTree ! Expand
@@ -348,4 +357,26 @@ fn a_package_may_take_and_write_so_many_tokens() {
     let src = "macro grow where\n  ($($x:tt)*) => grow!($($x)* $($x)*)\n\ngrow!(1)\n";
     let out = said("tokens", src, &[("IDYLL_MACRO_TOKENS", "200")]);
     assert!(out.contains("Error: expanding grow! was given and wrote more than 200 tokens"), "{out}");
+}
+
+/// And with nothing said of a budget, it is stopped before the call that
+/// would be given too much is compiled: not by the steps a call may take,
+/// nor by how deep the program that gives it its tokens nests, both of
+/// which are reached only after minutes.
+#[test]
+fn a_macro_that_doubles_what_it_is_given_is_stopped_by_what_one_call_may_be_given() {
+    let src = "macro grow where\n  ($($x:tt)*) => grow!($($x)* $($x)*)\n\ngrow!(1)\n";
+    let out = said("doubling", src, &[]);
+    assert!(out.contains("Error: expanding grow! gave one call more than 8000 tokens"), "{out}");
+    assert!(out.contains("Main.idl:4:1"), "{out}");
+    assert!(!out.contains("steps") && !out.contains("nests more than"), "{out}");
+}
+
+/// A macro that never ends is stopped by the steps a call may take, and no
+/// call of the package is run after it, each to take as many in turn.
+#[test]
+fn no_macro_is_run_after_one_that_did_not_finish() {
+    let (out, ..) = compile("use Macros (endless)\n\na : Int\na = endless!(1)\n\nb : Int\nb = endless!(2)\n\na + b\n");
+    let unfinished: Vec<String> = diags(&out).into_iter().filter(|d| d.contains("did not finish")).collect();
+    assert_eq!(unfinished, ["endless! did not finish: it took more than 200000000 steps: this call"]);
 }

@@ -39,7 +39,9 @@ fn a_file_beside_the_one_that_says_it_is_its_text() {
     let dir = scratch("beside");
     write(&dir.join("src/note.txt"), "hello \"there\"\n\tü\n");
     assert_eq!(file_value(&dir, "includeStr \"note.txt\"\n"), Ok("\"hello \\\"there\\\"\\n\\tü\\n\"".into()));
-    // a path that goes up, and one in parentheses, read the same way
+    // a path that goes up, within the package, and one in parentheses,
+    // read the same way
+    write(&dir.join("Idyll.toml"), "[package]\nname = \"Main\"\n");
     write(&dir.join("notes/far.txt"), "far");
     assert_eq!(file_value(&dir, "(includeStr \"../notes/far.txt\", includeStr (\"note.txt\") == \"hello \\\"there\\\"\\n\\tü\\n\")\n"), Ok("(\"far\", True)".into()));
 }
@@ -47,15 +49,16 @@ fn a_file_beside_the_one_that_says_it_is_its_text() {
 #[test]
 fn an_absolute_path_is_taken_as_it_is() {
     let dir = scratch("absolute");
+    write(&dir.join("Idyll.toml"), "[package]\nname = \"Main\"\n");
     let near = dir.join("notes/near.txt");
     write(&near, "from near");
     let src = format!("Std.String.byteLength (includeStr {:?})\n", near.display().to_string());
     assert_eq!(file_value(&dir, &src), Ok("9".into()));
 }
 
-/// What a module embeds is a file of its own repository, or, outside one,
-/// of its own package: not any file on the machine, wherever the path, or a
-/// link, leads.
+/// What a module embeds is a file of its own package, or, for a file of no
+/// package, of its own folder: not any file on the machine, wherever the
+/// path, or a link, leads.
 #[test]
 fn only_a_file_of_the_modules_own_package_is_embedded() {
     let dir = scratch("confined");
@@ -81,12 +84,50 @@ fn only_a_file_of_the_modules_own_package_is_embedded() {
         std::os::unix::fs::symlink(dir.join("src/inside.txt"), dir.join("src/same.txt")).unwrap();
         assert_eq!(file_value(&dir, "includeStr \"same.txt\"\n"), Ok("\"inside\"".into()));
     }
-    // and in a repository, its whole tree is the module's
+}
+
+/// A repository around a package (a home folder kept in git, a monorepo it
+/// was copied into) is not the package's: a file of it outside the package
+/// is refused, and one inside the package is read as ever.
+#[test]
+fn a_repository_above_the_package_is_not_its_to_read() {
+    let dir = scratch("repository");
     std::fs::create_dir_all(dir.join("Repo/.git")).unwrap();
-    write(&dir.join("Repo/shared/top.txt"), "top");
-    let deep = dir.join("Repo/libs/Deep");
-    write(&deep.join("Idyll.toml"), "[package]\nname = \"Deep\"\n");
-    assert_eq!(file_value(&deep, "includeStr \"../../../shared/top.txt\"\n"), Ok("\"top\"".into()));
+    write(&dir.join("Repo/victim.txt"), "not the package's");
+    let pkg = dir.join("Repo/Pkg");
+    write(&pkg.join("Idyll.toml"), "[package]\nname = \"Pkg\"\n");
+    write(&pkg.join("own.txt"), "the package's");
+    let said = file_value(&pkg, "includeStr \"../../victim.txt\"\n").unwrap_err();
+    let root = pkg.display().to_string();
+    assert!(said.iter().any(|d| d.contains(&format!("is outside {root}")) && d.contains("outside the package")), "{said:?}");
+    assert_eq!(file_value(&pkg, "includeStr \"../own.txt\"\n"), Ok("\"the package's\"".into()));
+    // nor is the folder above a lone file's, though it holds its `src`
+    let lone = dir.join("Repo/Lone");
+    write(&lone.join("victim.txt"), "not the file's");
+    let said = file_value(&lone, "includeStr \"../victim.txt\"\n").unwrap_err();
+    assert!(said.iter().any(|d| d.contains("is outside")), "{said:?}");
+}
+
+/// Std's own sources, which every build has anyway, may be embedded from
+/// anywhere: the bootstrap (IdyllBoot/) reads them from beside it.
+#[test]
+fn the_sources_of_std_may_be_embedded_from_beside_it() {
+    let dir = scratch("std-sources");
+    std::fs::create_dir_all(dir.join("Repo/.git")).unwrap();
+    write(&dir.join("Repo/lib/Std/Idyll.toml"), "[package]\nname = \"Std\"\nversion = \"0.1.0\"\n");
+    write(&dir.join("Repo/lib/Std/src/Lib.idl"), "-- Std\n");
+    write(&dir.join("Repo/lib/Std/secret.txt"), "not a source");
+    let boot = dir.join("Repo/Boot");
+    write(&boot.join("Idyll.toml"), "[package]\nname = \"Boot\"\n");
+    assert_eq!(file_value(&boot, "includeStr \"../../lib/Std/src/Lib.idl\"\n"), Ok("\"-- Std\\n\"".into()));
+    // (its sources: not whatever else is in its folder)
+    let said = file_value(&boot, "includeStr \"../../lib/Std/secret.txt\"\n").unwrap_err();
+    assert!(said.iter().any(|d| d.contains("is outside")), "{said:?}");
+    // and a package of another name is not Std
+    write(&dir.join("Repo/lib/Other/Idyll.toml"), "[package]\nname = \"Other\"\n");
+    write(&dir.join("Repo/lib/Other/src/Lib.idl"), "-- Other\n");
+    let said = file_value(&boot, "includeStr \"../../lib/Other/src/Lib.idl\"\n").unwrap_err();
+    assert!(said.iter().any(|d| d.contains("is outside")), "{said:?}");
 }
 
 /// Only a file is read, and only so much of one: a device or a pipe would
