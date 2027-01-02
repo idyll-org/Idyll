@@ -331,9 +331,25 @@ dropping the selection); the status line says `SELECT`. In insert mode keys type
 text or cell next to it, as `j` `k` do), `Enter` starts a line indented as
 the last one (in a cell, two more after `=` or the word `where`, `of` or
 `let`), `Tab` is two
-spaces, and `Esc` goes back to normal mode. `Esc` never leaves the
+spaces (but in a cell after a name, a `.` or a `|>`, where it completes),
+and `Esc` goes back to normal mode. `Esc` never leaves the
 document: `:` goes to the prompt, and so does `Tab`, but in a lesson that
 asks what the checker will do, where `Tab` goes to its answer box.
+
+In a cell, completion offers what may be written as you type, from the
+language server in process (as its completion in an editor does): the
+names in scope at the first letter of one, a module's after `Q.`, the
+modules in a `use`'s path and what one gives in its `( )`, and after
+`x |>` only the functions that take the type of `x`, best fit first (those
+that take it as their only or last argument, then as their first of
+several, then those that take any type), what is in scope before what the
+type's module gives under its whole path. The offers float under the
+word, each with its type, and are narrowed by what is typed: `Tab` takes
+the one chosen, `Ctrl-n` `Ctrl-p` or the arrows choose, and `Enter` takes
+it once one is chosen that way (else it starts a line, as ever); `Esc`
+puts them away and is normal mode too, as Helix's does. `Tab` after a
+name, or `Ctrl-n` anywhere, asks for them when they are not up, and then
+`Enter` takes the first and `Esc` only puts them away.
 
 Typing a fence (```` ``` ````) in text makes a cell of what follows it, and
 changing a cell's fence changes where it ends: the notebook is read again,
@@ -570,7 +586,7 @@ In the design's order: editing a file that is not a notebook (an `.idl`
 module opens only to be read, and `o` in the file tree hands it to
 `$EDITOR`), and other panes in the side pane;
 of the language features, references and rename (`Space l r`, `Space l n`),
-completion while typing, inlay hints, signature help, formatting a cell
+completion at the prompt and in the try box, inlay hints, signature help, formatting a cell
 when it is left, and the code actions the design lists; then MCP, the
 debugger, packaging and the GUI. The cursor edits one cell or stretch of
 text at a time, and what `u` would undo is forgotten when it moves into

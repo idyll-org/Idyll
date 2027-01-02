@@ -489,8 +489,8 @@ fn state_is_a_handler_returning_a_function() {
                counter : () -> Int ! State Int\n\
                counter u =\n  let a = get () in\n  let b = put (a + 1) in\n  let c = get () in\n  c * 10\n\n\
                run : (s : [] Int) -> Int\n\
-               run = handle counter () with\n  return x -> \\(s : [] Int) -> x\n  \
-               get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2\n\n\
+               run s0 = ((handle counter () with\n  return x -> \\(s : [] Int) -> x\n  \
+               get _ k -> \\(s : [] Int) -> k s s\n  put s2 k -> \\(s : [] Int) -> k () s2) : (s : [] Int) -> Int) s0\n\n\
                run 4\n";
     assert_eq!(value(src), "50 : Int");
 }
@@ -572,10 +572,10 @@ fn a_producer_can_go_on_for_ever_if_its_consumer_stops() {
                from : (n : [] Int) -> () ! {Yield, Div}\n\
                from n = let u = yield n in from (n + 1)\n\
                \n\
-               first : () -> ((n : [] Int) -> List Int ! Div) ! Div\n\
-               first u = handle from 0 with\n  \
+               first : () -> (start : [] Int) -> List Int ! Div\n\
+               first u start = ((handle from 0 with\n  \
                return v -> \\(n : [] Int) -> Nil\n  \
-               yield x k -> \\(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)\n\
+               yield x k -> \\(n : [] Int) -> if n == 0 then Nil else x :: k () (n - 1)) : (n : [] Int) -> List Int ! Div) start\n\
                \n\
                first () 5\n";
     assert_eq!(value(src), "#[0, 1, 2, 3, 4] : List Int");
@@ -998,7 +998,7 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
         &["resuming this Store handler does what its clauses may not: resuming runs the rest of the handled computation, which has the effects Div"],
     );
     // with a signature, as Std.State's `threaded` has, it is fine
-    accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
+    accepts(&format!("{store}threaded : (u : ()) -> (start : Int) -> Int ! Div\nthreaded u start = (({handler}) : (s : Int) -> Int ! Div) start\n\nthreaded () 3\n"));
 }
 
 #[test]
@@ -1036,11 +1036,11 @@ fn a_row_has_one_of_each_effect() {
 #[test]
 fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
     let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
-    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> ((st : s) -> a ! e) ! e\n\
-               threadSt body = handle body () with\n  \
+    let run = "threadSt : {s a : Type} -> (body : () -> a ! {St s | e}) -> (start : s) -> a ! e\n\
+               threadSt body start = ((handle body () with\n  \
                  return x -> \\(st : s) -> x\n  \
                  get u k -> \\(st : s) -> k st st\n  \
-                 put new k -> \\(st : s) -> k () new\n\n\
+                 put new k -> \\(st : s) -> k () new) : (st : s) -> a ! e) start\n\n\
                runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
                runSt init body = threadSt body init\n\n";
     let answers = |e: &str| {

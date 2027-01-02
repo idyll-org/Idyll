@@ -41,7 +41,7 @@ use super::tactic;
 use super::tour;
 use super::library::{deletable, file_name, Bin};
 use super::tree::{Picked, Picker, Tree, TreeStep};
-use super::worker::{Goal, Level, Place, Problem, Reply, Request, RunCell, Token, Verdict};
+use super::worker::{Goal, Level, Offer, Place, Problem, Reply, Request, RunCell, Token, Verdict};
 use crate::finder::{self, Catalog, Choice, Held};
 use crate::tour::{Section, STEPS};
 use crate::viewer::Viewer;
@@ -318,6 +318,11 @@ pub struct View {
     /// where on the screen the card goes: the editor's cursor, or the
     /// chosen cell's first line, as the last frame drew it
     anchor: Option<(u16, u16)>,
+    /// completion's offers, while a word is being written in a cell (shown
+    /// while what is typed matches some), and what was asked and not
+    /// answered yet
+    completing: Option<Completing>,
+    asking: Option<Asking>,
     /// the goal chosen in the goals pane
     goal_chosen: usize,
     /// proof search's picker, while it is open
@@ -352,6 +357,41 @@ enum Card {
     Waiting(u64),
     /// what it says
     Shown(Vec<Line<'static>>),
+}
+
+/// What completion offered for the word being written from the byte
+/// `start`, and which of those that match what is typed is chosen.
+struct Completing {
+    start: usize,
+    offers: Vec<Offer>,
+    chosen: usize,
+    /// asked for by a key, not by typing: `Enter` takes an offer, and `Esc`
+    /// only puts them away
+    by_key: bool,
+    /// an offer chosen by a key (`Ctrl-n`, an arrow): `Enter` takes it
+    moved: bool,
+    /// asked for with nothing of the word written (after `|>`, or by a
+    /// key): shown with nothing typed
+    empty_ok: bool,
+}
+
+/// Each completion asked for, in every notebook open: an answer is told
+/// from any other notebook's by it.
+static COMPLETION_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A completion asked for and not answered yet.
+struct Asking {
+    ask: u64,
+    /// where the word it is for starts
+    start: usize,
+    /// asked by a key (`Tab`, `Ctrl-n`), not by typing: an answer of
+    /// nothing is said
+    by_key: bool,
+    /// asked with nothing of the word written
+    empty: bool,
+    /// asked for again while it was out (and whether by a key): what is
+    /// typed is now another word
+    again: Option<bool>,
 }
 
 /// Proof search's picker, floating over the notebook.
@@ -479,6 +519,8 @@ impl View {
             told: 0,
             defining: None,
             anchor: None,
+            completing: None,
+            asking: None,
             goal_chosen: 0,
             found: None,
             open: None,
@@ -902,6 +944,7 @@ impl View {
             Reply::Tried { generation, chosen, why } if generation == self.generation => self.tried(chosen, why),
             Reply::Hover { ask, said } => self.hovered(ask, said),
             Reply::Definition { ask, place, why } => self.defined(ask, place, why),
+            Reply::Completed { ask, start, items } => requests.extend(self.completed(ask, start, items)),
             Reply::Found { generation, goal, terms, why } if generation == self.generation => {
                 if matches!(&self.found, Some(Found::Searching(g)) if *g == goal) {
                     if terms.is_empty() {
@@ -1326,6 +1369,7 @@ impl View {
         // (the terminal reads them as one): the key is normal mode's, the
         // notebook's own keys too
         if mode == Mode::Insert && key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char(_)) {
+            self.completing = None;
             self.edit_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), step);
             self.edit_key(KeyEvent::new(key.code, key.modifiers - KeyModifiers::ALT), step);
             return;
@@ -1357,9 +1401,18 @@ impl View {
                 _ => {}
             }
         }
+        // the completion pop-up's keys, while it is up
+        if mode == Mode::Insert && self.completion_key(key) {
+            return;
+        }
         let Some(editor) = self.editor.as_mut() else { return };
-        match editor.key(key) {
+        let edit = editor.key(key);
+        if edit != Edit::Changed {
+            self.completing = None;
+        }
+        match edit {
             Edit::Moved => {}
+            Edit::Complete => step.requests.extend(self.ask_completion(true)),
             // (Esc and Ctrl-c leave nothing: the notebook is always edited;
             // Ctrl-c says how to quit)
             Edit::Leave if key.code == KeyCode::Char('c') => self.message = ":q quits (or Ctrl-c at the prompt)".into(),
@@ -1411,27 +1464,175 @@ impl View {
                 self.follow = false;
             }
             Edit::Changed => {
-                let (cell, body, mode) = (editor.cell, editor.body(), editor.mode);
-                let at = self.cursor_byte();
-                match self.notebook.set_body(cell, &body) {
-                    Some(i) if self.notebook.cell_text(i) == body => {
-                        if let Some(e) = self.editor.as_mut() {
-                            e.cell = i;
-                        }
-                        self.choose_cell(i);
-                    }
-                    _ => {
-                        // a fence typed in it changed where it ends
-                        self.open_near(at.unwrap_or(0), mode);
-                        self.message = "the cell's fences changed, so the notebook was read again".into();
-                    }
+                self.cell_changed();
+                if mode == Mode::Insert {
+                    self.typed_for_completion(key, step);
                 }
-                // what the colours were for is gone until the next load
-                self.tokens.clear();
-                self.changed();
-                self.follow = false;
             }
         }
+    }
+
+    /// The cell being edited has changed: the notebook takes its text.
+    fn cell_changed(&mut self) {
+        let Some(editor) = self.editor.as_ref() else { return };
+        let (cell, body, mode) = (editor.cell, editor.body(), editor.mode);
+        let at = self.cursor_byte();
+        match self.notebook.set_body(cell, &body) {
+            Some(i) if self.notebook.cell_text(i) == body => {
+                if let Some(e) = self.editor.as_mut() {
+                    e.cell = i;
+                }
+                self.choose_cell(i);
+            }
+            _ => {
+                // a fence typed in it changed where it ends
+                self.open_near(at.unwrap_or(0), mode);
+                self.message = "the cell's fences changed, so the notebook was read again".into();
+            }
+        }
+        // what the colours were for is gone until the next load
+        self.tokens.clear();
+        self.changed();
+        self.follow = false;
+    }
+
+    /// After `key` typed in a cell in insert mode: completion is asked for
+    /// at the first letter of a name, after a `.` that follows one, and
+    /// after a `|>` (what the value can be piped into); and offers for
+    /// another word are put away. More of the same word asks nothing: what
+    /// was offered is filtered by what is typed.
+    fn typed_for_completion(&mut self, key: KeyEvent, step: &mut Step) {
+        let Some(at) = self.cursor_in_file() else {
+            self.completing = None;
+            return;
+        };
+        let text = &self.notebook.text;
+        let start = crate::lsp::features::completion_start(text, at);
+        if self.completing.as_ref().is_some_and(|c| c.start != start) {
+            self.completing = None;
+        }
+        if let Some(c) = self.completing.as_mut() {
+            c.chosen = 0;
+        }
+        let Some(before) = text.get(..at) else { return };
+        let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
+        let wanted = match key.code {
+            _ if !plain => false,
+            KeyCode::Char(c) if c.is_alphabetic() || c == '_' => self.completing.is_none() && start + c.len_utf8() == at,
+            KeyCode::Char('.') => before.strip_suffix('.').and_then(|b| b.chars().next_back()).is_some_and(|c| c.is_alphanumeric() || c == '_'),
+            KeyCode::Char(' ') => before.trim_end().ends_with("|>"),
+            _ => false,
+        };
+        if wanted {
+            step.requests.extend(self.ask_completion(false));
+        }
+    }
+
+    /// Ask what may be written at the editor's cursor, in a cell; with an
+    /// asking still out, ask again once it is answered, if the word is now
+    /// another (or a key asks).
+    fn ask_completion(&mut self, by_key: bool) -> Option<Request> {
+        let at = self.cursor_in_file()?;
+        let start = crate::lsp::features::completion_start(&self.notebook.text, at);
+        if let Some(a) = self.asking.as_mut() {
+            if a.start != start || by_key {
+                a.again = Some(a.again.unwrap_or(false) || by_key);
+            }
+            return None;
+        }
+        let ask = COMPLETION_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.asking = Some(Asking { ask, start, by_key, empty: start == at, again: None });
+        Some(Request::Complete { ask, path: self.notebook.path.clone(), text: self.notebook.text.clone(), at })
+    }
+
+    /// Completion as if never asked for: a notebook put away with an asking
+    /// out, whose answer went to the notebook shown then, is shown again.
+    pub fn forget_completion(&mut self) {
+        self.asking = None;
+        self.completing = None;
+    }
+
+    /// What completion offered, kept if it is for the word being written.
+    fn completed(&mut self, ask: u64, start: usize, items: Vec<Offer>) -> Option<Request> {
+        let asking = self.asking.take_if(|a| a.ask == ask)?;
+        if let Some(by_key) = asking.again {
+            return self.ask_completion(by_key);
+        }
+        let at = self.cursor_in_file()?;
+        let insert = self.editor.as_ref().is_some_and(|e| e.mode == Mode::Insert);
+        if !insert || crate::lsp::features::completion_start(&self.notebook.text, at) != start {
+            return None;
+        }
+        self.completing = Some(Completing { start, offers: items, chosen: 0, by_key: asking.by_key, moved: false, empty_ok: asking.empty });
+        if asking.by_key && self.offered().is_empty() {
+            self.completing = None;
+            self.message = "nothing to complete here".into();
+        }
+        None
+    }
+
+    /// The offers that match what is written of the word, best first: those
+    /// that start with it, then those that have it anywhere, in any case.
+    fn offered(&self) -> Vec<&Offer> {
+        let (Some(c), Some(at)) = (self.completing.as_ref(), self.cursor_in_file()) else { return Vec::new() };
+        let Some(typed) = self.notebook.text.get(c.start..at) else { return Vec::new() };
+        if typed.is_empty() && !c.empty_ok {
+            return Vec::new();
+        }
+        let lower = typed.to_lowercase();
+        let (mut first, mut then): (Vec<&Offer>, Vec<&Offer>) = (Vec::new(), Vec::new());
+        for o in &c.offers {
+            if o.filter.starts_with(typed) {
+                first.push(o);
+            } else if o.filter.to_lowercase().contains(&lower) {
+                then.push(o);
+            }
+        }
+        first.extend(then);
+        first
+    }
+
+    /// A key while completion's pop-up is up: `Tab` takes the chosen offer,
+    /// and `Enter` does once one is chosen by a key or the offers were asked
+    /// for by one (else it starts a line); `Ctrl-n` `Ctrl-p` and the arrows
+    /// choose; `Esc` puts them away, and from offers that came as the word
+    /// was typed goes on to normal mode too, as Helix's does. Whether the key
+    /// was the pop-up's alone.
+    fn completion_key(&mut self, key: KeyEvent) -> bool {
+        let n = self.offered().len();
+        let Some(c) = self.completing.as_mut().filter(|_| n > 0) else { return false };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let step = |c: &mut Completing, by: usize| {
+            c.chosen = (c.chosen + by) % n;
+            c.moved = true;
+        };
+        match key.code {
+            KeyCode::Tab => self.take_completion(),
+            KeyCode::Enter if c.moved || c.by_key => self.take_completion(),
+            KeyCode::Down => step(c, 1),
+            KeyCode::Char('n') if ctrl => step(c, 1),
+            KeyCode::Up => step(c, n - 1),
+            KeyCode::Char('p') if ctrl => step(c, n - 1),
+            KeyCode::Esc if c.by_key => self.completing = None,
+            KeyCode::Enter | KeyCode::Esc => {
+                self.completing = None;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// The chosen offer, in place of what is written of the word.
+    fn take_completion(&mut self) {
+        let (Some(c), Some(at)) = (self.completing.as_ref(), self.cursor_in_file()) else { return };
+        let Some(label) = self.offered().get(c.chosen).map(|o| o.label.clone()) else { return };
+        let written = self.notebook.text[c.start..at].chars().count();
+        self.completing = None;
+        if let Some(e) = self.editor.as_mut() {
+            e.replace_back(written, &label);
+        }
+        self.cell_changed();
     }
 
     /// A key in a source buffer: the notebook's own keys (Space, `:`,
@@ -3096,6 +3297,7 @@ impl View {
             self.draw_menu(frame, prefix, body);
         }
         self.draw_card(frame, body);
+        self.draw_completion(frame, body);
         self.draw_found(frame, over);
         if let Some(picker) = self.picker.as_mut() {
             picker.draw(frame, over, self.plain);
@@ -3175,6 +3377,49 @@ impl View {
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         frame.render_widget(Paragraph::new(shown), Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner });
+    }
+
+    /// Completion's pop-up, under the editor's cursor (or over it, when
+    /// there is no room under), lined up with the word being written: each
+    /// offer and its type, the chosen one marked.
+    fn draw_completion(&self, frame: &mut Frame, over: Rect) {
+        let offered = self.offered();
+        let (Some(c), Some((ax, ay)), Some(at)) = (self.completing.as_ref(), self.anchor, self.cursor_in_file()) else { return };
+        if offered.is_empty() || self.focus != Focus::Edit || self.editor.as_ref().is_none_or(|e| e.mode != Mode::Insert) {
+            return;
+        }
+        const ROWS: usize = 8;
+        let most_w = (over.width as usize).min(72);
+        let label_w = offered.iter().map(|o| o.label.chars().count()).max().unwrap_or(0).min(32);
+        let first = c.chosen.saturating_sub(ROWS - 1);
+        let lines: Vec<Line<'static>> = offered
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(ROWS)
+            .map(|(i, o)| {
+                let label = finder::truncate(&o.label, label_w);
+                let room = most_w.saturating_sub(label_w + 6);
+                let detail = o.detail.as_deref().map(|d| finder::truncate(without_implicits(d), room)).unwrap_or_default();
+                let row = format!(" {label:<label_w$}  {detail}");
+                if i == c.chosen {
+                    Line::styled(row, self.accent().bold().add_modifier(Modifier::REVERSED))
+                } else {
+                    Line::from(vec![Span::raw(format!(" {label:<label_w$}  ")), Span::styled(detail, self.dim())])
+                }
+            })
+            .collect();
+        let width = (lines.iter().map(Line::width).max().unwrap_or(0) + 1).min(most_w) as u16;
+        let height = lines.len() as u16;
+        if width == 0 || width > over.width || height > over.height {
+            return;
+        }
+        let back = self.notebook.text.get(c.start..at).map_or(0, |t| Span::raw(t).width()) as u16 + 1;
+        let x = ax.saturating_sub(back).min(over.x + over.width - width).max(over.x);
+        let y = if ay + 1 + height <= over.y + over.height { ay + 1 } else { ay.saturating_sub(height).max(over.y) };
+        let rect = Rect { x, y, width, height };
+        frame.render_widget(ratatui::widgets::Clear, rect);
+        frame.render_widget(Paragraph::new(lines).style(self.style(Style::new().bg(Color::DarkGray))), rect);
     }
 
     /// Proof search's picker, floating over the notebook.
@@ -3997,9 +4242,11 @@ impl View {
             "SELECT  h j k l w b e extend · x the line · y copy · v or Esc back".into()
         } else if self.focus == Focus::Edit && self.source.is_some() {
             "SOURCE  read-only · j/k move · g d its definition · K what it is · g p back · Space b buffers · :bc close".into()
+        } else if self.focus == Focus::Edit && !self.offered().is_empty() && self.editor.as_ref().is_some_and(|e| e.mode == Mode::Insert) {
+            "COMPLETE  Tab takes it · ↑↓ or Ctrl-n Ctrl-p choose, then Enter takes it too · Esc closes it".into()
         } else if self.focus == Focus::Edit {
             match self.editor.as_ref().map_or(Mode::Normal, |e| e.mode) {
-                Mode::Insert => "INSERT  Esc normal mode".into(),
+                Mode::Insert => "INSERT  Tab completes · Esc normal mode".into(),
                 Mode::Select if self.keys == Keys::Vim => {
                     let lines = self.editor.as_ref().is_some_and(CellEditor::line_visual);
                     format!("{}  moves extend · d delete · y copy · c change · > < indent · o other end · Esc back", if lines { "VISUAL LINE" } else { "VISUAL" })
@@ -4031,6 +4278,29 @@ impl View {
             frame.render_widget(Paragraph::new(Line::styled(format!("running eval cell {at} "), self.accent())).right_aligned(), area);
         }
     }
+}
+
+/// A type as completion's pop-up shows it: without the implicit and `auto`
+/// binders it starts with (`{a : Type} -> `), which are never written and
+/// would push what is out of the narrow room there.
+fn without_implicits(ty: &str) -> &str {
+    let mut rest = ty.trim_start();
+    while rest.starts_with('{') {
+        let mut depth = 0;
+        let Some(end) = rest.char_indices().find_map(|(i, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(i)
+        }) else {
+            break;
+        };
+        let Some(after) = rest[end + 1..].trim_start().strip_prefix("->") else { break };
+        rest = after.trim_start();
+    }
+    rest
 }
 
 /// Where the first name `text` (a cell's code) declares is, as a byte: the
@@ -5269,6 +5539,165 @@ mod tests {
         assert!(!s.iter().any(|l| l.contains("stale")), "{}", s.join("\n"));
     }
 
+    fn offer(label: &str, detail: &str) -> super::super::worker::Offer {
+        super::super::worker::Offer { label: label.into(), detail: (!detail.is_empty()).then(|| detail.into()), filter: label.rsplit('.').next().unwrap_or(label).into() }
+    }
+
+    /// A loaded view, its cursor at the end of the first cell's second line
+    /// (`steps n = n`), in insert mode.
+    fn typing_in_a_cell() -> View {
+        let mut v = view();
+        let Request::Load { generation, .. } = v.load() else { panic!("a load") };
+        v.reply(Reply::Loaded { generation, problems: String::new(), errors: 0, tokens: Vec::new(), goals: Vec::new(), diagnostics: Vec::new() });
+        press(&mut v, "jjjjA");
+        v
+    }
+
+    fn completions(requests: &[Request]) -> Vec<(u64, usize)> {
+        requests.iter().filter_map(|r| if let Request::Complete { ask, at, .. } = r { Some((*ask, *at)) } else { None }).collect()
+    }
+
+    #[test]
+    fn an_offers_type_is_shown_without_its_implicit_binders() {
+        assert_eq!(without_implicits("{e : Effect} -> {a : Type} -> (p : a -> Bool) -> List a -> Bool"), "(p : a -> Bool) -> List a -> Bool");
+        assert_eq!(without_implicits("{a : Type} -> {auto d : Display {x : a} a} -> (x : a) -> String"), "(x : a) -> String");
+        assert_eq!(without_implicits("Int -> Int"), "Int -> Int");
+        assert_eq!(without_implicits("{a : Type} -> a"), "a");
+    }
+
+    #[test]
+    fn typing_a_name_in_a_cell_offers_completions_and_tab_takes_one() {
+        let mut v = typing_in_a_cell();
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        // a space asks for nothing; the first letter of a name does
+        let asked = completions(&typed(&mut v, " + s"));
+        let [(ask, at)] = asked.as_slice() else { panic!("one completion asked for: {asked:?}") };
+        assert_eq!(*at, end + 4);
+        // more of the same name asks nothing more: what comes is filtered
+        assert!(completions(&typed(&mut v, "t")).is_empty());
+        v.reply(Reply::Completed { ask: *ask, start: end + 3, items: vec![offer("showInt", "Int -> String"), offer("steps", "Int -> Int"), offer("stepsDone", "Bool")] });
+        let s = screen(&mut v, 70, 30);
+        // under the cursor's line: `steps`, with its type, then `stepsDone`
+        let (cursor, _) = find(&s, "steps n = n + st");
+        let (done, _) = find(&s, "stepsDone");
+        assert_eq!(done, cursor + 2, "{}", s.join("\n"));
+        assert!(s[cursor + 1].contains("steps") && s[cursor + 1].contains("Int -> Int"), "{}", s.join("\n"));
+        assert!(!s.iter().any(|l| l.contains("showInt")), "filtered out by `st`: {}", s.join("\n"));
+        assert!(s.iter().any(|l| l.contains("Tab takes it")), "the keys are said: {}", s.join("\n"));
+        // Tab takes the first, in place of what was written
+        let step = press_key(&mut v, KeyCode::Tab);
+        assert!(completions(&step.requests).is_empty());
+        assert!(v.notebook.text.contains("steps n = n + steps\n"), "{}", v.notebook.text);
+        let s = screen(&mut v, 70, 30);
+        assert!(!s.iter().any(|l| l.contains("stepsDone")), "the pop-up is gone: {}", s.join("\n"));
+        assert_eq!(v.editor.as_ref().map(|e| e.mode), Some(Mode::Insert));
+    }
+
+    #[test]
+    fn after_a_pipe_the_offers_come_at_once_and_ctrl_n_and_enter_choose() {
+        let mut v = typing_in_a_cell();
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        let asked = completions(&typed(&mut v, " |> "));
+        let [(ask, at)] = asked.as_slice() else { panic!("one completion asked for after the pipe: {asked:?}") };
+        assert_eq!(*at, end + 4);
+        v.reply(Reply::Completed { ask: *ask, start: end + 4, items: vec![offer("steps", "Int -> Int"), offer("showInt", "Int -> String")] });
+        v.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        press_key(&mut v, KeyCode::Enter);
+        assert!(v.notebook.text.contains("steps n = n |> showInt\n"), "{}", v.notebook.text);
+    }
+
+    #[test]
+    fn esc_on_offers_that_came_as_you_typed_is_normal_mode_at_once() {
+        let mut v = typing_in_a_cell();
+        let asked = completions(&typed(&mut v, " + s"));
+        let [(ask, _)] = asked.as_slice() else { panic!("asked") };
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        v.reply(Reply::Completed { ask: *ask, start: end + 3, items: vec![offer("steps", "Int -> Int")] });
+        let s = screen(&mut v, 70, 30);
+        let (y, _) = find(&s, "steps n = n + s");
+        assert!(s[y + 1].contains("steps") && s[y + 1].contains("Int -> Int"), "the pop-up: {}", s.join("\n"));
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(v.editor.as_ref().map(|e| e.mode), Some(Mode::Normal));
+        let s = screen(&mut v, 70, 30);
+        assert!(s[y + 1].starts_with('╰'), "the pop-up is gone: {}", s.join("\n"));
+    }
+
+    #[test]
+    fn esc_on_offers_asked_for_by_a_key_puts_them_away_only() {
+        let mut v = typing_in_a_cell();
+        let mut requests = typed(&mut v, " + s");
+        requests.extend(press_key(&mut v, KeyCode::Tab).requests);
+        let asked = completions(&requests);
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        // (the typing's asking, then Tab's once it is answered)
+        let [(first, _)] = asked.as_slice() else { panic!("asked once: {asked:?}") };
+        let again = v.reply(Reply::Completed { ask: *first, start: end + 3, items: vec![offer("steps", "Int -> Int")] });
+        let again = completions(&again);
+        let [(second, _)] = again[..] else { panic!("Tab asks again: {again:?}") };
+        v.reply(Reply::Completed { ask: second, start: end + 3, items: vec![offer("steps", "Int -> Int")] });
+        press_key(&mut v, KeyCode::Esc);
+        assert_eq!(v.editor.as_ref().map(|e| e.mode), Some(Mode::Insert));
+        let s = screen(&mut v, 70, 30);
+        let (y, _) = find(&s, "steps n = n + s");
+        assert!(s[y + 1].starts_with('╰'), "the pop-up is gone: {}", s.join("\n"));
+    }
+
+    #[test]
+    fn enter_on_offers_nobody_chose_from_starts_a_line() {
+        let mut v = typing_in_a_cell();
+        let asked = completions(&typed(&mut v, " + st"));
+        let [(ask, _)] = asked.as_slice() else { panic!("asked") };
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        v.reply(Reply::Completed { ask: *ask, start: end + 3, items: vec![offer("steps", "Int -> Int")] });
+        press_key(&mut v, KeyCode::Enter);
+        assert!(v.notebook.text.contains("steps n = n + st\n\n```"), "a new line: {}", v.notebook.text);
+    }
+
+    #[test]
+    fn a_word_typed_away_takes_its_offers_with_it() {
+        let mut v = typing_in_a_cell();
+        let asked = completions(&typed(&mut v, " + s"));
+        let [(ask, _)] = asked.as_slice() else { panic!("asked") };
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        v.reply(Reply::Completed { ask: *ask, start: end + 3, items: vec![offer("steps", "Int -> Int")] });
+        press_key(&mut v, KeyCode::Backspace);
+        let s = screen(&mut v, 70, 30);
+        let (y, _) = find(&s, "steps n = n +");
+        assert!(s[y + 1].starts_with('╰'), "nothing is offered for nothing typed: {}", s.join("\n"));
+    }
+
+    #[test]
+    fn a_notebook_shown_again_asks_afresh() {
+        let mut v = typing_in_a_cell();
+        let asked = completions(&typed(&mut v, " + s"));
+        assert_eq!(asked.len(), 1);
+        // (put away with its asking out, whose answer went to another)
+        v.forget_completion();
+        let asked = completions(&press_key(&mut v, KeyCode::Tab).requests);
+        assert_eq!(asked.len(), 1, "Tab asks: {asked:?}");
+    }
+
+    #[test]
+    fn tab_asks_and_says_when_there_is_nothing_to_offer_and_a_stale_answer_is_dropped() {
+        let mut v = typing_in_a_cell();
+        // (an Esc first: what typing asked for is put away)
+        let asked = completions(&typed(&mut v, " + zz"));
+        let [(first, _)] = asked.as_slice() else { panic!("asked") };
+        let end = BOOK.find("steps n = n").expect("there") + "steps n = n".len();
+        v.reply(Reply::Completed { ask: *first, start: end + 3, items: Vec::new() });
+        let step = press_key(&mut v, KeyCode::Tab);
+        let asked = completions(&step.requests);
+        let [(second, at)] = asked.as_slice() else { panic!("Tab asks: {asked:?}") };
+        assert_eq!(*at, end + 5);
+        // an answer to the first asking, come late, is dropped
+        v.reply(Reply::Completed { ask: *first, start: end + 3, items: vec![offer("zzTop", "")] });
+        let s = screen(&mut v, 70, 30);
+        assert!(!s.iter().any(|l| l.contains("zzTop")), "{}", s.join("\n"));
+        v.reply(Reply::Completed { ask: *second, start: end + 3, items: Vec::new() });
+        assert!(v.message.contains("nothing to complete"), "{}", v.message);
+        assert!(v.notebook.text.contains("steps n = n + zz\n"), "Tab typed nothing: {}", v.notebook.text);
+    }
+
     #[test]
     fn g_d_goes_to_a_definition_in_the_notebook_and_says_where_one_elsewhere_is() {
         let mut v = view();
@@ -5863,7 +6292,7 @@ mod tests {
         v.lesson = None;
         press(&mut v, "i");
         let s = screen(&mut v, 100, 30);
-        assert!(s[29].starts_with(" INSERT  Esc normal mode"), "{}", s[29]);
+        assert!(s[29].starts_with(" INSERT  Tab completes · Esc normal mode"), "{}", s[29]);
         // and no box's title says it
         assert!(!s.iter().any(|l| l.contains("· insert") || l.contains("· normal")), "{}", s.join("\n"));
         press(&mut v, "⎋jjj");

@@ -1,8 +1,5 @@
 //! `README.md`'s Idyll is what it says it is: every ```` ```idris ```` block
 //! in it is a whole program, and checks as shown with nothing to say.
-//!
-//! The block under *Known gaps* is there because it checks and should not.
-//! When the checker refuses it, this fails: take the gap out of the README.
 
 use idyllic::pipeline::{self, Options};
 use idyllic_diagnostics::OutputStyle;
@@ -23,7 +20,7 @@ fn programs(markdown: &str) -> Vec<(usize, String)> {
 #[test]
 fn every_program_in_the_readme_checks() {
     let programs = programs(&include_str!("../../../README.md").replace("\r\n", "\n"));
-    assert!(programs.len() >= 2, "only found {} programs; has the format changed?", programs.len());
+    assert!(!programs.is_empty(), "only found {} programs; has the format changed?", programs.len());
     for (line, src) in programs {
         let out = pipeline::check(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
         let said: Vec<String> = out.diagnostics.iter().map(|d| format!("{}: {:?}", d.message, d.labels)).collect();

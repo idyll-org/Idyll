@@ -657,6 +657,7 @@ fn it_completes_after_a_pipe_a_use_and_a_type() {
         items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
         items.iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
     };
+    let at = |l: &[String], x: &str| l.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} not in {l:?}"));
     let head = "use Std.Collections.List (foldl, map)\nuse Geometry (area)\n\ndata Shape = Circle Int | Square Int\n\nxs : List Int\nxs = #[1, 2]\n\n";
     // after a pipe, what the value can be piped into: taking it first
     // (`area` takes an Int, not a list), then taking it last
@@ -669,6 +670,12 @@ fn it_completes_after_a_pipe_a_use_and_a_type() {
     // it replaces what is written of the name, and nothing else
     assert_eq!(foldl["textEdit"]["range"], range(8, 13, 15));
     assert_eq!(foldl["filterText"], "foldl");
+    // what is in scope before what the list's module gives under its whole
+    // path, which the file has no shorter name for
+    s.edit("Main", &format!("{head}demo = xs |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", 8, 13, json!({})));
+    let whole = l.iter().position(|x| x.starts_with("Std.Collections.List.")).unwrap_or_else(|| panic!("the module's others: {l:?}"));
+    assert!(at(&l, "map") < whole && at(&l, "foldl") < whole, "{l:?}");
     // and `area` after an Int
     s.edit("Main", &format!("{head}demo = 3 |> "));
     let l = labels(&s.at("textDocument/completion", "Main", 8, 12, json!({})));
