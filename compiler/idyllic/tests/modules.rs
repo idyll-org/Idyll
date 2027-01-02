@@ -162,7 +162,7 @@ fn every_form_of_use() {
     );
     // written in full, with no use at all
     assert_eq!(printed("main () = println (App.Geometry.Shapes.area (Geometry.Shapes.Shape.Square 5))\n", &others), "25\n");
-    let out = run("use Geometry.Shapes as S\n\nmain () = println (area (S.Shape.Square 3))\n", &others);
+    let out = run("use Geometry.Shapes as S\n\nmain () = println (showInt (area (S.Shape.Square 3)))\n", &others);
     assert_eq!(diags(&out), ["name not in scope: area: used here"]);
 }
 
@@ -357,7 +357,7 @@ fn what_a_module_gives_comes_before_its_namesakes_members() {
     assert_eq!(printed("use Options (Options)\n\nmain () = println Options.width\n", &[("Options", options)]), "7\n");
     // and a type the module keeps to itself lends it nothing
     let hidden = "record Options = { width : Int }\n\n@pub\nmake : Int -> Int\nmake n = n\n";
-    let out = run("use Options (make)\n\nmain () = println (Options.width 1)\n", &[("Options", hidden)]);
+    let out = run("use Options (make)\n\nmain () = println (showInt (Options.width 1))\n", &[("Options", hidden)]);
     assert_eq!(diags(&out), ["Options has no width: used here"]);
 }
 
