@@ -166,7 +166,7 @@ fn expand_noting(
                     Diagnostic::error(format!("expanding {name}! {why}"))
                         .label(at, "this call")
                         .help(format!(
-                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all, {GIVEN} in one call: \
+                            "a package's macros may make {} calls, those their answers make included, and be given and write {} tokens in all: \
                              one whose answer calls it again more than once, or doubles what it is given, never stops (docs/MACROS.md)",
                             budget("IDYLL_MACRO_CALLS", CALLS),
                             budget("IDYLL_MACRO_TOKENS", TOKENS)
