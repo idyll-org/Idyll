@@ -356,7 +356,36 @@ runtime (it includes only `stdbool.h`, `stdint.h`, `stdio.h` and
 of it by `cc -O2` (or `$CC`), `lib<name>.so`, or `.dylib` or `<name>.dll`
 where the system calls it that; and `<Name>C.idl`, an Idyll module binding
 the library at the functions' types. The crate is `compiler/idyllic-extract`;
-the tests are `compiler/idyllic/tests/low.rs`.
+the tests are `compiler/idyllic/tests/low.rs`, and `low_static.rs` for the
+archives below.
+
+**To be linked into another program** (a runtime's, such as Silo's, a Rust
+static library whose executables clang links), `--library` says what to
+build in place of the shared library, by commas:
+
+- `static`: `lib<name>.a`, the C compiled by `cc -O2 -std=c11 -fPIC -c` and
+  archived by `ar rcs` (or `llvm-ar`, or `$AR`).
+- `lto`: `lib<name>-lto.a`, the C compiled by clang with `-flto=thin` into
+  LLVM bitcode and archived by `llvm-ar` (on macOS, `ar` will do). A link
+  by clang with `-flto` (and lld, or another linker that reads bitcode:
+  GNU ld does not, without LLVM's plugin) optimises the C with the
+  program, inlining it across the two; Rust code built with
+  `-Clinker-plugin-lto` is ThinLTO's bitcode too.
+- `shared`: the shared library, as without the option.
+
+`idyllic --extract out --library static,lto Kernels.idl` builds both
+archives. Only the marked functions are global in either: everything they
+call, and the C's own helpers, are `static`, named `idyll_..`, so nothing
+of theirs clashes with the program's, and no marked function may be called
+`idyll_..` (or `IDYLL_..`, the C's macros' names), a keyword of C's, or
+what another one is. Their names are the ones `@extract(name)` gives, or
+their own, and stay those from one build to the next. Where those could
+clash with the program's (`sum`, `reverse`), `--symbol-prefix k_` begins
+each with `k_`, in the C, the header, the archives and the binding, which
+finds them by it; the Idyll names stay. On Windows the archives are
+`<name>.lib` and `<name>-lto.lib`, made the same way with whichever of
+`$AR`, `ar` and `llvm-ar` is there; that is not yet tested, and MSVC's
+`cl` and `lib` are not used.
 
 ```idris
 @extract
@@ -494,6 +523,13 @@ by `runMem` and as C through the binding, and the 40 answers agree. The
 worked example's `sum`, `reverseInto` and `squaresBelow` are extracted and
 called from C. The faults stop the C as they stop the model; arithmetic at
 every width agrees with the model's; and each refusal above says why.
+(`tests/low_static.rs`) The static archive of Kernels has its 14 marked
+functions as its only global names (`nm`), and a C program linked against
+it calls them, with a function of its own called as one of the C's helpers
+is; with a prefix, the names begin with it, beside a `sum` of the
+program's; a Rust program links it (`-l static=kernels`); the LTO archive
+is bitcode with the same names, linked by clang with `-flto=thin`; and the
+names C cannot link by are refused.
 
 ## Step 2, as built
 

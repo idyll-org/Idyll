@@ -1313,7 +1313,9 @@ shows a type.
   - [ ] **Trusted primitives with specifications**, listed in one module:
     the stack switch, system calls, the instruction-cache flush.
   - [ ] **A static library as output**, with exported names, `inline` and
-    `cold`, and LTO with the code LLVM emits.
+    `cold`, and LTO with the code LLVM emits. Built but for `inline` and
+    `cold`: `idyllic --extract DIR --library static,lto`, and
+    `--symbol-prefix` (docs/LOW.md, step 4).
   - [ ] **128-bit products and overflow-checked arithmetic**, for big
     integers and hashing.
 

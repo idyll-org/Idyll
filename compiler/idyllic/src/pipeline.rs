@@ -717,13 +717,18 @@ pub fn compile_package_with(package: &PackageSource, deps: Deps<'_>, opts: &Opti
 /// checked whole and linked, then extracted. `Err` is what is wrong: the
 /// diagnostics, written out, or why the extraction refused.
 pub fn extract_package(package: &PackageSource, opts: &Options) -> Result<idyllic_extract::Extracted, String> {
+    extract_package_with(package, opts, &idyllic_extract::Config::default())
+}
+
+/// [`extract_package`], made as `config` says (a prefix on the C names).
+pub fn extract_package_with(package: &PackageSource, opts: &Options, config: &idyllic_extract::Config) -> Result<idyllic_extract::Extracted, String> {
     let deps = Deps { extracting: true, ..Deps::default() };
     let mut out = build(package, deps, opts, true, Stage::Link);
     if out.has_errors() {
         return Err(idyllic_diagnostics::render_map(&out.diagnostics, &out.sources, opts.style));
     }
     let Some(checked) = out.checked.as_mut() else { return Err("the package did not check".into()) };
-    idyllic_extract::extract(checked).map_err(|why| why.iter().map(|w| format!("error: {w}\n")).collect())
+    idyllic_extract::extract_with(checked, config).map_err(|why| why.iter().map(|w| format!("error: {w}\n")).collect())
 }
 
 pub fn check(src: &str, opts: &Options) -> Output {

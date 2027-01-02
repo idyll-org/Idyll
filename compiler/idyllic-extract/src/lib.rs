@@ -160,11 +160,34 @@ fn bits(n: NumTy) -> u32 {
 /// The most elements a buffer may have: the model's `maxWords`, 2^24.
 pub const MAX_WORDS: u64 = 1 << 24;
 
+/// How the C is to be made.
+#[derive(Clone, Debug, Default)]
+pub struct Config {
+    /// what every marked function's C name begins with (`idyllic --extract
+    /// --symbol-prefix`), so that the C may be linked into a program that
+    /// has names of its own like them; none by default
+    pub prefix: String,
+}
+
 /// Make C of the `@extract` functions of a checked and linked program.
 /// What cannot be is refused: each reason, saying where.
 pub fn extract(tc: &mut TypeCheckResult) -> Result<Extracted, Vec<String>> {
+    extract_with(tc, &Config::default())
+}
+
+/// [`extract`], made as `config` says.
+pub fn extract_with(tc: &mut TypeCheckResult, config: &Config) -> Result<Extracted, Vec<String>> {
     if tc.extracts.is_empty() {
         return Err(vec!["nothing is marked @extract".into()]);
+    }
+    let names: Vec<(String, String)> = tc
+        .extracts
+        .iter()
+        .map(|(u, c)| (tc.symbols.get(u).map_or_else(|| c.clone(), |(_, p)| p.rsplit('.').next().unwrap_or(p).to_string()), format!("{}{c}", config.prefix)))
+        .collect();
+    let refused = linkable(&config.prefix, &names);
+    if !refused.is_empty() {
+        return Err(refused);
     }
     let solutions = tc.meta_solutions.clone();
     let program = tc.program.as_ref().map(|p| p.zonked(&solutions));
@@ -221,7 +244,7 @@ pub fn extract(tc: &mut TypeCheckResult) -> Result<Extracted, Vec<String>> {
     };
     let mut functions = Vec::new();
     for (u, c_name) in tc.extracts.clone() {
-        match x.function(u, Some(c_name.clone())) {
+        match x.function(u, Some(format!("{}{c_name}", config.prefix))) {
             Ok(info) => functions.push(info.signature()),
             Err(why) => x.errors.push(why),
         }
@@ -237,6 +260,49 @@ pub fn extract(tc: &mut TypeCheckResult) -> Result<Extracted, Vec<String>> {
         return Err(errors);
     }
     Ok(x.finish(functions))
+}
+
+/// C's keywords (C11's, and C23's new ones), which no function may be
+/// called.
+const C_KEYWORDS: &[&str] = &[
+    "alignas", "alignof", "auto", "bool", "break", "case", "char", "const", "constexpr", "continue", "default", "do", "double",
+    "else", "enum", "extern", "false", "float", "for", "goto", "if", "inline", "int", "long", "nullptr", "register", "restrict",
+    "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch", "thread_local", "true", "typedef",
+    "typeof", "typeof_unqual", "union", "unsigned", "void", "volatile", "while",
+];
+
+/// What the C made of a function not marked is called: `idyll_` and its
+/// name. A marked one's name may not begin so, since it is global and they
+/// are not, and the two would be one name in one translation unit.
+const OWN: &str = "idyll_";
+
+/// Why the marked functions (each its Idyll name and the C name it is to
+/// have, the prefix on it) cannot be linked by those names: a prefix that
+/// cannot begin a C identifier, a name that is none, or is a keyword, or
+/// begins as the C's own functions' do, and a name two functions have.
+fn linkable(prefix: &str, names: &[(String, String)]) -> Vec<String> {
+    let mut why = Vec::new();
+    let ident_start = |c: char| c.is_ascii_alphabetic() || c == '_';
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if !prefix.is_empty() && !(prefix.starts_with(ident_start) && prefix.chars().all(ident)) {
+        why.push(format!("the symbol prefix `{prefix}` is not the start of a C identifier: it must be letters, digits and `_`, not beginning with a digit"));
+        return why;
+    }
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for (name, c) in names {
+        if !(c.starts_with(ident_start) && c.chars().all(ident)) {
+            why.push(format!("`{c}`, the C name of {name}, is not a C identifier: give it one with `@extract(name)`"));
+        } else if C_KEYWORDS.contains(&c.as_str()) {
+            why.push(format!("`{c}`, the C name of {name}, is a keyword of C's: give it another with `@extract(name)`"));
+        } else if let Some(own) = [OWN, "IDYLL_"].into_iter().find(|o| c.starts_with(o)) {
+            why.push(format!("`{c}`, the C name of {name}, begins with `{own}`, which the extracted C keeps for its own names"));
+        }
+        match seen.iter().find(|(_, d)| d == c) {
+            Some((other, _)) => why.push(format!("{other} and {name} are both `{c}` in C: give one another name with `@extract(name)`")),
+            None => seen.push((name, c)),
+        }
+    }
+    why
 }
 
 /// A function being extracted: what C calls it, what it takes, what it
