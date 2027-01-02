@@ -344,6 +344,7 @@ impl Checker {
                 let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
                 let (core, mut usage) =
                     self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], failed);
+                self.leave_matched(&ctx2, nid, key, clauses.iter().filter_map(|c| c.pats.first()), &usage);
                 self.leave_effects(&ctx2, ctx.lvl, nid, ALTERNATIVE, &mut usage);
                 // what the scrutinee uses, as often as its variable is used
                 let mut n = usage.take(Some(key));
@@ -1174,6 +1175,7 @@ impl Checker {
         let (problems, failed) = self.with_problems(parent, tops, w, clauses, &set_aside);
         args.push(w);
         let (core, mut usage) = self.run_match(&ctx2, scrutinee.id, clauses, problems, goal2, args, failed);
+        self.leave_matched(&ctx2, scrutinee.id, key, clauses.iter().filter_map(|c| c.pats.last()), &usage);
         self.leave_effects(&ctx2, ctx.lvl, scrutinee.id, ALTERNATIVE, &mut usage);
         // what `e` uses, as often as `w` is used
         let mut n = usage.take(Some(key));
@@ -1541,6 +1543,22 @@ impl Checker {
         }
     }
 
+    /// Leaving the variable that stood for what was matched, `key`, where
+    /// what was matched is no variable itself: of a linear type, it is used
+    /// at most once (see [`super::linear`]), and a pattern that names all
+    /// of it, `m -> ..` or `p@(m, n) -> ..`, holds it as any binder does.
+    /// (Its uses are charged to what was matched, as a `let`'s are.)
+    fn leave_matched<'a>(&mut self, ctx: &Ctx, node: NodeId, key: usize, mut pats: impl Iterator<Item = &'a hir::Pattern>, usage: &Usage) {
+        // (only what names all of it can use it more than the match does)
+        let named = pats.find_map(|p| if let PatKind::Var(x) | PatKind::As(x, _) = &p.kind { Some(x.text.clone()) } else { None });
+        let Some(name) = named.filter(|_| !usage.is_unknown()) else { return };
+        let Some(l) = ctx.binders.iter().rposition(|b| b.key == Some(key)) else { return };
+        let ty = ctx.slot_ty(l).clone();
+        self.note_held(ctx, node, Some(&name), &ty, usage);
+        let used = usage.clone().take(Some(key));
+        self.linear_usage(ctx, node, &name, &ty, &used);
+    }
+
     /// Leaving the variable a constructor's argument became: as with any
     /// binder, but a complaint says where its grade came from.
     fn leave_field(
@@ -1553,10 +1571,15 @@ impl Checker {
         whole: Option<String>,
     ) {
         let used = usage.take(Some(key));
-        // (not held where an operation may be resumed again: see `linear`)
-        if let Some(l) = ctx.binders.iter().rposition(|b| b.key == Some(key)).filter(|_| !usage.is_unknown()) {
-            let ty = ctx.slot_ty(l).clone();
-            self.note_held(ctx, node, Some(name), &ty, usage);
+        let ty = ctx.binders.iter().rposition(|b| b.key == Some(key)).filter(|_| !usage.is_unknown()).map(|l| ctx.slot_ty(l).clone());
+        if let Some(ty) = &ty {
+            // (not held where an operation may be resumed again: see `linear`)
+            self.note_held(ctx, node, Some(name), ty, usage);
+            // a value of a linear type is used at most once, whatever the
+            // grade of what it came out of (see [`super::linear`])
+            if self.linear_usage(ctx, node, name, ty, &used) {
+                return;
+            }
         }
         if usage.is_unknown() || self.fits_or_waits(ctx, node, name, &used, allowed.clone(), Some(whole.clone())) {
             return;
@@ -1633,6 +1656,9 @@ impl Checker {
         let linear_slot = self.is_linear(&slot_ty) && self.constant(&whole).is_some_and(|g| !g.is_zero());
         let mut inner = ctx.clone();
         let mut delta = Vec::new();
+        // each field's declared grade, and whether it was taken at the
+        // default for not being of a linear type (as declared)
+        let mut declared = Vec::new();
         for hint in hints {
             let forced = self.force(cty.clone());
             let Value::Pi { name, grade, dom, cod, .. } = &*forced else { break };
@@ -1640,7 +1666,9 @@ impl Checker {
             let key = self.fresh_key();
             let lvl = inner.lvl;
             let (grade, dom) = (grade.clone(), dom.clone());
-            let whole = if linear_slot && !self.is_linear(&dom) { Poly::constant(self.default_grade()).into_value() } else { whole.clone() };
+            let loosened = linear_slot && !self.is_linear(&dom);
+            declared.push((grade.clone(), loosened));
+            let whole = if loosened { Poly::constant(self.default_grade()).into_value() } else { whole.clone() };
             let grade = (&self.to_poly(grade) * &self.to_poly(whole)).into_value();
             inner = inner.bind_keyed(key, &hint, dom.clone(), Some(grade.clone()));
             delta.push((lvl, key, hint.clone(), grade));
@@ -1662,7 +1690,21 @@ impl Checker {
         let spine = delta.iter().map(|(l, _, hint, _)| Elim::App(vvar(*l, hint.clone()))).collect();
         let name = self.ctors[&c].name.clone();
         eqs.push((ctx.value(self, k), Rc::new(Value::Opaque(c, name, spine))));
-        let unified = self.unify_indices(&inner, eqs);
+        let mut unified = self.unify_indices(&inner, eqs);
+        // a field declared of a type parameter's type (`Just : a -> Maybe a`)
+        // is of a linear type once what is matched says what `a` is: then it
+        // is used at most once (exactly once, in a linear module), as any
+        // binder of a linear type is, and what it is taken apart into with it
+        let once = if self.linear { Grade::ONE } else { super::linear::at_most_once() };
+        if let Unified::Refined(ctx2, _) = &mut unified {
+            for ((lvl, _, _, grade), (declared, loosened)) in delta.iter_mut().zip(declared) {
+                if loosened && self.is_linear(&ctx2.slot_ty(*lvl).clone()) {
+                    let g = (&self.to_poly(declared) * &Poly::constant(once)).into_value();
+                    ctx2.binders[*lvl].grade = Some(g.clone());
+                    *grade = g;
+                }
+            }
+        }
         (inner, delta, unified)
     }
 

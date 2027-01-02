@@ -1,0 +1,6 @@
+-- spec: §8.10.2 G-LinUse
+-- expect: reject grade
+-- divergence: D-8.9 (IdyllBoot)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+case new 2 0 of m -> (freeze (write m 0 1), freeze m)

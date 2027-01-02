@@ -120,6 +120,7 @@ These come first: each lets an accepted program break a guarantee of §7–§9.
 | [D-8.6](divergences/08.md#d-86-implicit-arguments-and-holes-filled-by-unification-are-not-charged) | Implicit arguments and holes filled by unification are not charged | soundness hole | yes |
 | [D-8.7](divergences/08.md#d-87-a-right-hand-side-that-calls-used-a-symbolic-number-of-times) | A right-hand side that calls, used a symbolic number of times | undecided design | yes |
 | [D-8.8](divergences/08.md#d-88-is-every-constructor-field-linear) | Is every constructor field linear? | docs out of date | yes |
+| [D-8.9](divergences/08.md#d-89-a-linear-value-bound-by-a-pattern) | A linear value bound by a pattern | IdyllBoot gap | no |
 
 ### §9 Effects ([divergences/09.md](divergences/09.md))
 

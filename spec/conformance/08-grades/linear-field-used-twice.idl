@@ -1,0 +1,12 @@
+-- spec: §8.10.2 G-LinUse; §8.5.5 G-Case
+-- expect: reject grade
+-- divergence: D-8.9 (IdyllBoot)
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+go : () -> (Array Int, Array Int)
+go u =
+  case Just (new 2 0) of
+    Just m -> (freeze (write m 0 1), freeze (write m 1 2))
+    Nothing -> (freeze (new 0 0), freeze (new 0 0))
+
+go ()

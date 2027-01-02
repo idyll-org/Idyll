@@ -8,7 +8,10 @@
 //! a value is not its binder. So what is linear is kept so by its type:
 //!
 //! - a variable of a linear type is used at most once, whatever its grade
-//!   says ([`Checker::linear_usage`], from `leave_key`);
+//!   says and whatever binds it ([`Checker::linear_usage`], from `leave_key`
+//!   for a parameter, `leave_field` for what a pattern takes out of a
+//!   value, by its type once what is matched is known, and `leave_matched`
+//!   for a pattern that names all of it);
 //! - a function type's binder of a linear type that says no grade is `[1]`,
 //!   whatever the module's default ([`Checker::linear_default`]), so that a
 //!   constructor's field or a parameter does not charge what is given for
@@ -119,7 +122,7 @@ pub(super) struct Undecided {
 }
 
 /// `[0..1]`: at most once.
-fn at_most_once() -> Grade {
+pub(super) fn at_most_once() -> Grade {
     Grade::range(Grade::ZERO, Grade::ONE).expect("not empty")
 }
 
