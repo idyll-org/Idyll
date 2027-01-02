@@ -3,7 +3,7 @@
 --
 -- Every table is a string of fixed-width records, each field written in the
 -- base-64 digits '0' ('0' + 0) to 'o' ('0' + 63), most significant first. A
--- lookup reads the digits it needs with `stringByteAt`, which takes constant
+-- lookup reads the digits it needs with `Std.String.byteOrStop`, which takes constant
 -- time; see `Lookup.idl`.
 --
 -- Copyright 2012-2025 The Rust Project Developers, and the Idyll port's

@@ -1,5 +1,6 @@
 -- spec: §14.9.8 bytesToHex bytesFromHex
 -- expect: value ("68c3a9", Nothing, Just #[10; 255]) : (String, Maybe (Array UInt8), Maybe (Array UInt8))
-use Std.Bytes (bytesToHex, bytesFromHex, stringToBytes)
 
-(bytesToHex (stringToBytes "hé"), bytesFromHex "abc", bytesFromHex "0aFF")
+use Std.Bytes as B
+
+(B.toHex (B.fromString "hé"), B.fromHex "abc", B.fromHex "0aFF")

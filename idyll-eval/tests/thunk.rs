@@ -116,18 +116,18 @@ fn a_call_put_off_is_productive() {
 // thunk of a linear type is linear itself, forced at most once
 #[test]
 fn nothing_linear_is_handed_out_twice() {
-    let head = "use Std.Thunk (Thunk, delay, force)\nuse Std.Collections.Mut.Array (MArray, marrayNew, marrayFreeze)\n\n";
+    let head = "use Std.Thunk (Thunk, delay, force)\nuse Std.Collections.Mut.Array (MArray, new, freeze)\n\n";
     let captured = format!("{head}keep : (x : [1] Int) -> Thunk Int\nkeep x = delay (\\u -> x)\n\n0\n");
     let errors = refused(&captured);
     assert!(errors.iter().any(|e| e.contains("usage mismatch")), "{errors:?}");
     let twice = format!(
-        "{head}both : Thunk (MArray Int) -> (Array Int, Array Int)\nboth t = (marrayFreeze (force t), marrayFreeze (force t))\n\n0\n"
+        "{head}both : Thunk (MArray Int) -> (Array Int, Array Int)\nboth t = (freeze (force t), freeze (force t))\n\n0\n"
     );
     let errors = refused(&twice);
     assert!(errors.iter().any(|e| e.contains("linear value used more than once")), "{errors:?}");
     let once = format!(
-        "{head}one : Thunk (MArray Int) -> Array Int\none t = marrayFreeze (force t)\n\n\
-         arrayLen (one (delay (\\u -> marrayNew 3 0)))\n"
+        "{head}one : Thunk (MArray Int) -> Array Int\none t = freeze (force t)\n\n\
+         Std.Collections.Array.length (one (delay (\\u -> new 3 0)))\n"
     );
     assert_eq!(run(&once).0, "3");
 }

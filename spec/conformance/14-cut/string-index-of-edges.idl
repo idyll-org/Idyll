@@ -1,3 +1,6 @@
 -- spec: §14.9.7 stringIndexOf
 -- expect: value (1, 3, -1, 3, -1, 1) : (Int, Int, Int, Int, Int, Int)
-(stringIndexOf "a,b,c" "," 0, stringIndexOf "a,b,c" "," 2, stringIndexOf "a,b,c" ";" 0, stringIndexOf "abc" "" 3, stringIndexOf "abc" "" 4, stringIndexOf "a,b" "," (0 - 5))
+
+use Std.String as S
+
+(S.search "a,b,c" "," 0, S.search "a,b,c" "," 2, S.search "a,b,c" ";" 0, S.search "abc" "" 3, S.search "abc" "" 4, S.search "a,b" "," (0 - 5))

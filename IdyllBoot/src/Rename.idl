@@ -348,8 +348,8 @@ startsWithS prefix s = S.startsWith prefix s
 -- Whether `x` starts with a lower-case letter or `_`.
 lowerName : String -> Bool
 lowerName x
-  | stringByteLength x == 0 = False
-  | otherwise = let b = stringByteAt x 0 in (b >= 97 and b <= 122) or b == 95
+  | S.byteLength x == 0 = False
+  | otherwise = let b = S.byteOrStop x 0 in (b >= 97 and b <= 122) or b == 95
 
 -- ---------------------------------------------------------------------------
 -- The renamer's cells
@@ -622,7 +622,7 @@ useName r x =
             then preludeName r "<"
             else if x == "#append"
               then Id "++" strAppend
-              else if S.contains "." x and stringByteLength x > 1
+              else if S.contains "." x and S.byteLength x > 1
                 then useQualified r x
                 else let found = typeVarFirst r x (lookup r x)
                          _ = (if isNothingM found then complainUnbound r x else ())
@@ -1174,7 +1174,7 @@ sortGiving (x :: rest) = insertGiving x (sortGiving rest)
 insertGiving : (Int, String) -> List (Int, String) -> List (Int, String)
 insertGiving x Nil = x :: Nil
 insertGiving (n, a) ((k, b) :: rest)
-  | n < k or (n == k and stringCompare a b <= 0) = (n, a) :: (k, b) :: rest
+  | n < k or (n == k and S.compareBytes a b <= 0) = (n, a) :: (k, b) :: rest
   | otherwise = (k, b) :: insertGiving (n, a) rest
 
 -- What each `@derive(..)` of a package means (`find_derives`): its modules'
@@ -1635,23 +1635,23 @@ joinPath dir name
 -- What is above `path`: itself, at the top.
 parentOf : String -> String ! Div
 parentOf path =
-  case lastSlash path (stringByteLength path - 1) of
+  case lastSlash path (S.byteLength path - 1) of
     Nothing -> path
     Just 0
       | path == "/" -> path
       | otherwise -> "/"
-    Just i -> stringSlice path 0 i
+    Just i -> S.slice path 0 i
 
 lastPart : String -> String ! Div
 lastPart path =
-  case lastSlash path (stringByteLength path - 1) of
+  case lastSlash path (S.byteLength path - 1) of
     Nothing -> path
-    Just i -> stringSlice path (i + 1) (stringByteLength path)
+    Just i -> S.slice path (i + 1) (S.byteLength path)
 
 lastSlash : String -> Int -> Maybe Int ! Div
 lastSlash s i
   | i < 0 = Nothing
-  | stringSlice s i (i + 1) == "/" = Just i
+  | S.slice s i (i + 1) == "/" = Just i
   | otherwise = lastSlash s (i - 1)
 
 -- `path`, its `.` and `..` and repeated `/`s resolved as written (with no

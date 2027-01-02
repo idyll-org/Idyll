@@ -20,7 +20,6 @@
 
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
-use Std.Bytes (stringToBytes)
 use Std.Bool (not)
 use Std.Sort as Sort
 
@@ -58,7 +57,7 @@ parseUtf8 pattern = parseIn True pattern
 -- `pattern` over characters (`u`) or bytes.
 parseIn : Bool -> String -> Result String Re
 parseIn u pattern =
-  let bytes = V.map toInt (V.fromArray (stringToBytes pattern))
+  let bytes = V.map toInt (V.fromArray (Std.Bytes.fromString pattern))
   in case alternation u bytes 0 of
     Err e -> Err e
     Ok (re, at) -> if at == V.len bytes then Ok re else Err "a `)` with no `(` before it"

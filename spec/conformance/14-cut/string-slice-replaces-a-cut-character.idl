@@ -1,3 +1,6 @@
 -- spec: §14.9.7 stringSlice
 -- expect: value ("h�", "", "hello", 6) : (String, String, String, Int)
-(stringSlice "héllo" 0 2, stringSlice "hello" 3 1, stringSlice "hello" (0 - 3) 99, stringByteLength "héllo")
+
+use Std.String as S
+
+(S.slice "héllo" 0 2, S.slice "hello" 3 1, S.slice "hello" (0 - 3) 99, S.byteLength "héllo")

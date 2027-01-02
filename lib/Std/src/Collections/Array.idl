@@ -1,7 +1,11 @@
 -- Arrays: elements side by side in memory, read at any index in constant
--- time: `Array` itself, written `#[1; 2; 3]`, `#[x;]`, `#[;]`, its natives
--- (`arrayLen`, `arrayAt`, `arraySet`, `arrayPush`, ...), which are in scope
--- everywhere, and the rest, which a `use` brings.
+-- time. `Array` itself, written `#[1; 2; 3]`, `#[x;]`, `#[;]`, is in scope
+-- everywhere; what is done with one a `use` brings:
+--
+--   use Std.Collections.Array as Array
+--
+--   lastTwo : Array Int -> Array Int
+--   lastTwo xs = Array.slice xs (Array.length xs - 2) (Array.length xs)
 --
 -- An array is persistent: `set` gives a new array and the old one is still
 -- there, for whoever has it. That costs a copy only when someone does: an
@@ -9,13 +13,15 @@
 -- loop, with no copies ever, see `Std.Collections.Mut.Array`.
 --
 -- An array, and what is read out of it, may be used as often as wanted, as
--- anything in Std may: these say nothing about grades.
+-- anything in Std may: these say nothing about grades, but for the
+-- runtime's own operations, which say what they use once.
 --
--- Nothing here fails, or has an effect it was not given: every element is
--- read with `arrayAt`, given the proof (`arrayIndex`) that its
--- index is in range. Indexing with an `Int` checks it: `get` gives a
+-- Nothing here fails, or has an effect it was not given, but for
+-- `getOrAbort` (which aborts), `replace` and `withoutLast` (which stop):
+-- every element is read with `atProved`, given the proof (`inBounds`) that
+-- its index is in range. Indexing with an `Int` checks it: `get` gives a
 -- `Maybe`. An index can also be checked once and then used as often as
--- wanted: `checkIndex` gives an `Index (arrayLen xs)`, an index with the
+-- wanted: `checkIndex` gives an `Index (length xs)`, an index with the
 -- proof that it is one of `xs`, which `at` takes and cannot fail with.
 -- `indices` gives every one of them.
 
@@ -28,38 +34,14 @@ use Std.Maybe (isJust, isNothing)
 @native
 Array : (a : [1] Type) -> Type
 
+-- The runtime's operations. Each is wrapped below, by a name of this
+-- module's, with the same type: a program uses those (`length`, `push`,
+-- ...), and these only to test the runtime.
+
 @pub
 @native
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
 
--- That `i` is an index of something `n` long: `0 <= i` (which the
--- primitive says as `-1 < i`) and `i < n`. `checkBounds` gives one, where
--- it is so. Both are erased, so one holds nothing when the program runs.
-@pub
-data InBounds (i : Int) (n : Int) : Type where
-  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
-
--- That `i` is an index of something `n` long, if it is.
-@pub
-checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
-checkBounds i n = boundsOf (intLt (intSub 0 1) i) (intLt i n) (\p -> p) (\p -> p)
-
--- `checkBounds`, given its two tests, `lo` and `hi`, as variables, so that
--- matching on them teaches the types: where both are `True`, `So.Oh` is a
--- `So lo`, and what the test was of is what `isLo` (erased) says it was.
-boundsOf
-   : {i n : Int}
-  -> (lo : Bool)
-  -> (hi : [0..1] Bool)
-  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
-  -> (isHi : [0] So hi -> So (intLt i n))
-  -> Maybe (InBounds i n)
-boundsOf True True isLo isHi = Just (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
-boundsOf lo hi isLo isHi = Nothing
-
--- The element at `i`, which `ok` proves is an index of `xs`: nothing to
--- fail. The proof is erased, and the element read as `arrayGet` reads it,
--- in constant time, with no check.
 @pub
 @native
 arrayAt
@@ -68,40 +50,6 @@ arrayAt
   -> (i : [1] Int)
   -> (ok : [0] InBounds i (arrayLen xs))
   -> a
-
--- The proof that `i` is an index of `xs`, if it is one: what `arrayAt`
--- takes. The test a program makes anyway, `i < arrayLen xs`, made this way
--- gives the proof in the branch where it holds:
---
---   case arrayIndex xs i of
---     Just ok -> arrayAt xs i ok
---     Nothing -> 0
-@pub
-arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (arrayLen xs))
-arrayIndex xs i = checkBounds i (arrayLen xs)
-
--- The element at `i`, checked: an index outside `xs` aborts, saying the
--- index and the length. A pure function could not stop like that (a proof
--- of anything could be made of one that does: `arrayGet #[;] 0 : Void`),
--- so this one has the effect `Abort`, and `arrayAt` is the pure one.
-@pub
-arrayGet : {a : Type} -> Array a -> Int -> a ! Abort
-arrayGet xs i = arrayGetIf xs i (intLt (intSub 0 1) i) (intLt i (arrayLen xs)) (\p -> p) (\p -> p)
-
--- `arrayGet`, given `arrayIndex`'s two tests, as `boundsOf` is: nothing is
--- made for them.
-arrayGetIf
-   : {a : Type}
-  -> (xs : Array a)
-  -> (i : Int)
-  -> (lo : Bool)
-  -> (hi : [0..1] Bool)
-  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
-  -> (isHi : [0] So hi -> So (intLt i (arrayLen xs)))
-  -> a ! Abort
-arrayGetIf xs i True True isLo isHi = arrayAt xs i (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
-arrayGetIf xs i lo hi isLo isHi =
-  abort ("arrayGet: index " ++ showInt i ++ " out of bounds (len " ++ showInt (arrayLen xs) ++ ")")
 
 @pub
 @native
@@ -135,6 +83,123 @@ arrayFromList : {a : Type} -> (items : [1] List a) -> Array a
 @native
 arrayToList : {a : Type} -> (xs : [1] Array a) -> List a
 
+-- How many elements.
+@pub
+length : {a : Type} -> (xs : [0..1] Array a) -> Int
+length xs = arrayLen xs
+
+-- That `i` is an index of something `n` long: `0 <= i` (which the
+-- primitive says as `-1 < i`) and `i < n`. `checkBounds` gives one, where
+-- it is so. Both are erased, so one holds nothing when the program runs.
+@pub
+data InBounds (i : Int) (n : Int) : Type where
+  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
+
+-- That `i` is an index of something `n` long, if it is.
+@pub
+checkBounds : (i : Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
+checkBounds i n = boundsOf (intLt (intSub 0 1) i) (intLt i n) (\p -> p) (\p -> p)
+
+-- `checkBounds`, given its two tests, `lo` and `hi`, as variables, so that
+-- matching on them teaches the types: where both are `True`, `So.Oh` is a
+-- `So lo`, and what the test was of is what `isLo` (erased) says it was.
+boundsOf
+   : {i n : Int}
+  -> (lo : Bool)
+  -> (hi : [0..1] Bool)
+  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
+  -> (isHi : [0] So hi -> So (intLt i n))
+  -> Maybe (InBounds i n)
+boundsOf True True isLo isHi = Just (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+boundsOf lo hi isLo isHi = Nothing
+
+-- The element at `i`, which `ok` proves is an index of `xs`: nothing to
+-- fail. The proof is erased, and the element read as `getOrAbort` reads
+-- it, in constant time, with no check.
+@pub
+atProved
+   : {a : Type}
+  -> (xs : [0..1] Array a)
+  -> (i : [1] Int)
+  -> (ok : [0] InBounds i (length xs))
+  -> a
+atProved xs i ok = arrayAt xs i ok
+
+-- The proof that `i` is an index of `xs`, if it is one: what `atProved`
+-- takes. The test a program makes anyway, `i < length xs`, made this way
+-- gives the proof in the branch where it holds:
+--
+--   case inBounds xs i of
+--     Just ok -> atProved xs i ok
+--     Nothing -> 0
+@pub
+inBounds : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> Maybe (InBounds i (length xs))
+inBounds xs i = checkBounds i (length xs)
+
+-- The element at `i`, checked: an index outside `xs` aborts, saying the
+-- index and the length. A pure function could not stop like that (a proof
+-- of anything could be made of one that does: `getOrAbort #[;] 0 : Void`),
+-- so this one has the effect `Abort`, and `atProved` is the pure one.
+@pub
+getOrAbort : {a : Type} -> Array a -> Int -> a ! Abort
+getOrAbort xs i = getOrAbortIf xs i (intLt (intSub 0 1) i) (intLt i (length xs)) (\p -> p) (\p -> p)
+
+-- `getOrAbort`, given `inBounds`'s two tests, as `boundsOf` is: nothing is
+-- made for them.
+getOrAbortIf
+   : {a : Type}
+  -> (xs : Array a)
+  -> (i : Int)
+  -> (lo : Bool)
+  -> (hi : [0..1] Bool)
+  -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i))
+  -> (isHi : [0] So hi -> So (intLt i (length xs)))
+  -> a ! Abort
+getOrAbortIf xs i True True isLo isHi = atProved xs i (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+getOrAbortIf xs i lo hi isLo isHi =
+  abort ("Array.getOrAbort: index " ++ showInt i ++ " out of bounds (len " ++ showInt (length xs) ++ ")")
+
+-- The element at `i`, or `d` if `i` is not an index of `xs`.
+@pub
+getOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> (i : [1] Int) -> a
+getOr d xs i = arrayGetOr d xs i
+
+-- `xs` with `x` at `i`. An index outside `xs` stops the program; `set`
+-- gives `xs` as it was instead.
+@pub
+replace : {a : Type} -> (xs : [0..1] Array a) -> (i : [1] Int) -> (x : [1] a) -> Array a
+replace xs i x = arraySet xs i x
+
+-- One more, at the end.
+@pub
+push : {a : Type} -> (xs : [1] Array a) -> (x : [1] a) -> Array a
+push xs x = arrayPush xs x
+
+-- All but the last. An empty array stops the program; `pop` gives it back
+-- empty instead.
+@pub
+withoutLast : {a : Type} -> (xs : [0..1] Array a) -> Array a
+withoutLast xs = arrayPop xs
+
+-- The elements from `from` up to but not including `to`, as far as there
+-- are any.
+@pub
+slice : {a : Type} -> (xs : [0..1] Array a) -> (from : [1] Int) -> (to : [1] Int) -> Array a
+slice xs from to = arraySlice xs from to
+
+-- `xs`, then `ys`.
+@pub
+append : {a : Type} -> (xs : [1] Array a) -> (ys : [1] Array a) -> Array a
+append xs ys = arrayConcat xs ys
+
+@pub
+fromList : {a : Type} -> (items : [1] List a) -> Array a
+fromList items = arrayFromList items
+
+@pub
+toList : {a : Type} -> (xs : [1] Array a) -> List a
+toList xs = arrayToList xs
+
 @pub
 empty : {a : Type} -> Array a
 empty = #[;]
@@ -144,32 +209,23 @@ singleton : {a : Type} -> a -> Array a
 singleton x = #[x;]
 
 @pub
-length : {a : Type} -> Array a -> Int
-length xs = arrayLen xs
-
-@pub
 isEmpty : {a : Type} -> Array a -> Bool
-isEmpty xs = arrayLen xs == 0
+isEmpty xs = length xs == 0
 
 -- Whether `i` is an index of `xs`.
 @pub
 inRange : {a : Type} -> Array a -> Int -> Bool
 inRange xs i
   | i < 0 = False
-  | otherwise = i < arrayLen xs
+  | otherwise = i < length xs
 
 -- The element at `i`, counting from zero, if there is one.
 @pub
 get : {a : Type} -> Array a -> Int -> Maybe a
 get xs i =
-  case arrayIndex xs i of
-    Just ok -> Just (arrayAt xs i ok)
+  case inBounds xs i of
+    Just ok -> Just (atProved xs i ok)
     Nothing -> Nothing
-
--- The element at `i`, or `fallback` if there is none.
-@pub
-getOr : {a : Type} -> a -> Array a -> Int -> a
-getOr fallback xs i = arrayGetOr fallback xs i
 
 @pub
 first : {a : Type} -> Array a -> Maybe a
@@ -177,60 +233,37 @@ first xs = get xs 0
 
 @pub
 last : {a : Type} -> Array a -> Maybe a
-last xs = get xs (arrayLen xs - 1)
+last xs = get xs (length xs - 1)
 
 -- `xs` with `x` at `i`, if `i` is an index of it; `xs` as it was if not.
 @pub
 set : {a : Type} -> Array a -> Int -> a -> Array a
 set xs i x
-  | inRange xs i = arraySet xs i x
+  | inRange xs i = replace xs i x
   | otherwise = xs
 
 -- `xs` with what is at `i` replaced by `f` of it.
 @pub
 update : {a : Type} -> Array a -> Int -> (a -> a ! e) -> Array a ! e
 update xs i f =
-  case arrayIndex xs i of
-    Just ok -> arraySet xs i (f (arrayAt xs i ok))
+  case inBounds xs i of
+    Just ok -> replace xs i (f (atProved xs i ok))
     Nothing -> xs
-
--- One more, at the end.
-@pub
-push : {a : Type} -> Array a -> a -> Array a
-push xs x = arrayPush xs x
 
 -- All but the last; an empty array stays empty.
 @pub
 pop : {a : Type} -> Array a -> Array a
 pop xs
-  | arrayLen xs == 0 = xs
-  | otherwise = arrayPop xs
-
--- The elements from `from` up to but not including `to`, as far as there
--- are any.
-@pub
-slice : {a : Type} -> Array a -> Int -> Int -> Array a
-slice xs from to = arraySlice xs from to
+  | length xs == 0 = xs
+  | otherwise = withoutLast xs
 
 @pub
 take : {a : Type} -> Array a -> Int -> Array a
-take xs n = arraySlice xs 0 n
+take xs n = slice xs 0 n
 
 @pub
 drop : {a : Type} -> Array a -> Int -> Array a
-drop xs n = arraySlice xs n (arrayLen xs)
-
-@pub
-append : {a : Type} -> Array a -> Array a -> Array a
-append xs ys = arrayConcat xs ys
-
-@pub
-fromList : {a : Type} -> List a -> Array a
-fromList xs = arrayFromList xs
-
-@pub
-toList : {a : Type} -> Array a -> List a
-toList xs = arrayToList xs
+drop xs n = slice xs n (length xs)
 
 -- The loops below count an index up to the length, which is not an
 -- argument getting smaller, so the checker cannot see that they end:
@@ -244,8 +277,8 @@ map f xs = mapFrom f xs 0 #[;]
 @terminating
 mapFrom : {a b : Type} -> (a -> b ! e) -> Array a -> Int -> Array b -> Array b ! e
 mapFrom f xs i acc =
-  case arrayIndex xs i of
-    Just ok -> mapFrom f xs (i + 1) (arrayPush acc (f (arrayAt xs i ok)))
+  case inBounds xs i of
+    Just ok -> mapFrom f xs (i + 1) (push acc (f (atProved xs i ok)))
     Nothing -> acc
 
 -- `f (.. (f (f z x0) x1) ..) xn`, from the left.
@@ -256,20 +289,20 @@ foldl f z xs = foldlFrom f z xs 0
 @terminating
 foldlFrom : {a b : Type} -> (b -> a -> b ! e) -> b -> Array a -> Int -> b ! e
 foldlFrom f z xs i =
-  case arrayIndex xs i of
-    Just ok -> foldlFrom f (f z (arrayAt xs i ok)) xs (i + 1)
+  case inBounds xs i of
+    Just ok -> foldlFrom f (f z (atProved xs i ok)) xs (i + 1)
     Nothing -> z
 
 -- `f x0 (f x1 (.. (f xn z)))`, from the right.
 @pub
 foldr : {a b : Type} -> (a -> b -> b ! e) -> b -> Array a -> b ! e
-foldr f z xs = foldrFrom f z xs (arrayLen xs - 1)
+foldr f z xs = foldrFrom f z xs (length xs - 1)
 
 @terminating
 foldrFrom : {a b : Type} -> (a -> b -> b ! e) -> b -> Array a -> Int -> b ! e
 foldrFrom f z xs i =
-  case arrayIndex xs i of
-    Just ok -> foldrFrom f (f (arrayAt xs i ok) z) xs (i - 1)
+  case inBounds xs i of
+    Just ok -> foldrFrom f (f (atProved xs i ok) z) xs (i - 1)
     Nothing -> z
 
 -- `f` of each element, for what it does.
@@ -285,10 +318,10 @@ filter keep xs = filterFrom keep xs 0 #[;]
 @terminating
 filterFrom : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Array a -> Array a ! e
 filterFrom keep xs i acc =
-  case arrayIndex xs i of
+  case inBounds xs i of
     Just ok ->
-      filterFrom keep xs (i + 1) (if keep (arrayAt xs i ok)
-        then arrayPush acc (arrayAt xs i ok)
+      filterFrom keep xs (i + 1) (if keep (atProved xs i ok)
+        then push acc (atProved xs i ok)
         else acc)
     Nothing -> acc
 
@@ -301,8 +334,8 @@ findIndex keep xs = findFrom keep xs 0
 @terminating
 findFrom : {a : Type} -> (a -> Bool ! e) -> Array a -> Int -> Maybe Int ! e
 findFrom keep xs i =
-  case arrayIndex xs i of
-    Just ok -> if keep (arrayAt xs i ok) then Just i else findFrom keep xs (i + 1)
+  case inBounds xs i of
+    Just ok -> if keep (atProved xs i ok) then Just i else findFrom keep xs (i + 1)
     Nothing -> Nothing
 
 -- The first element that passes the test.
@@ -329,7 +362,7 @@ containsBy eq x xs = any (\(y : a) -> eq x y) xs
 -- The elements, last first.
 @pub
 reverse : {a : Type} -> Array a -> Array a
-reverse xs = foldr (\(x : a) (acc : Array a) -> arrayPush acc x) #[;] xs
+reverse xs = foldr (\(x : a) (acc : Array a) -> push acc x) #[;] xs
 
 -- The integers from `lo` up to but not including `hi`.
 @pub
@@ -342,12 +375,12 @@ range lo hi = rangeFrom lo hi #[;]
 rangeInclusive : Int -> Int -> Array Int
 rangeInclusive lo hi
   | hi < lo = #[;]
-  | otherwise = arrayPush (range lo hi) hi
+  | otherwise = push (range lo hi) hi
 
 @terminating
 rangeFrom : Int -> Int -> Array Int -> Array Int
 rangeFrom i hi acc
-  | i < hi = rangeFrom (i + 1) hi (arrayPush acc i)
+  | i < hi = rangeFrom (i + 1) hi (push acc i)
   | otherwise = acc
 
 -- `n` copies of `x`.
@@ -359,7 +392,7 @@ replicate n x = replicateOnto n x #[;]
 replicateOnto : {a : Type} -> Int -> a -> Array a -> Array a
 replicateOnto n x acc
   | n < 1 = acc
-  | otherwise = replicateOnto (n - 1) x (arrayPush acc x)
+  | otherwise = replicateOnto (n - 1) x (push acc x)
 
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
@@ -369,11 +402,10 @@ zipWith f xs ys = zipFrom f xs ys 0 #[;]
 @terminating
 zipFrom : {a b c : Type} -> (a -> b -> c ! e) -> Array a -> Array b -> Int -> Array c -> Array c ! e
 zipFrom f xs ys i acc =
-  case arrayIndex xs i of
+  case inBounds xs i of
     Just okx ->
-      (case arrayIndex ys i of
-        Just oky ->
-          zipFrom f xs ys (i + 1) (arrayPush acc (f (arrayAt xs i okx) (arrayAt ys i oky)))
+      (case inBounds ys i of
+        Just oky -> zipFrom f xs ys (i + 1) (push acc (f (atProved xs i okx) (atProved ys i oky)))
         Nothing -> acc)
     Nothing -> acc
 
@@ -392,17 +424,17 @@ product xs = foldl (\(acc : Int) (x : Int) -> acc * x) 1 xs
 -- The arrays, one after another.
 @pub
 concat : {a : Type} -> Array (Array a) -> Array a
-concat xss = foldl (\(acc : Array a) (xs : Array a) -> arrayConcat acc xs) #[;] xss
+concat xss = foldl (\(acc : Array a) (xs : Array a) -> append acc xs) #[;] xss
 
 -- Indices the types check.
 
 -- How many elements, as a `Nat`.
 @pub
 size : {a : Type} -> Array a -> Nat
-size xs = Std.Num.Nat.fromInt (arrayLen xs)
+size xs = Std.Num.Nat.fromInt (length xs)
 
 -- An index of something `n` long: an `Int`, with the proof that it is one,
--- which is erased. An index of `xs` is an `Index (arrayLen xs)`:
+-- which is erased. An index of `xs` is an `Index (length xs)`:
 -- `checkIndex` and `indices` give them, and `at` takes one.
 @pub
 data Index (n : Int) : Type where
@@ -415,21 +447,21 @@ indexInt (Index.Index i ok) = i
 
 -- `i`, as an index of `xs`, if it is one.
 @pub
-checkIndex : {a : Type} -> (xs : Array a) -> Int -> Maybe (Index (arrayLen xs))
+checkIndex : {a : Type} -> (xs : Array a) -> Int -> Maybe (Index (length xs))
 checkIndex xs i =
-  case arrayIndex xs i of
+  case inBounds xs i of
     Just ok -> Just (Index.Index i ok)
     Nothing -> Nothing
 
 -- The element at an index of `xs`: nothing to fail.
 @pub
-at : {a : Type} -> (xs : Array a) -> Index (arrayLen xs) -> a
-at xs (Index.Index i ok) = arrayAt xs i ok
+at : {a : Type} -> (xs : Array a) -> Index (length xs) -> a
+at xs (Index.Index i ok) = atProved xs i ok
 
 -- Every index of `xs`, in order.
 @pub
-indices : {a : Type} -> (xs : Array a) -> List (Index (arrayLen xs))
-indices xs = indicesBelow xs (arrayLen xs - 1) Nil
+indices : {a : Type} -> (xs : Array a) -> List (Index (length xs))
+indices xs = indicesBelow xs (length xs - 1) Nil
 
 -- The indices of `xs` up to `i`, then `acc`.
 @terminating
@@ -437,8 +469,8 @@ indicesBelow
    : {a : Type}
   -> (xs : Array a)
   -> Int
-  -> List (Index (arrayLen xs))
-  -> List (Index (arrayLen xs))
+  -> List (Index (length xs))
+  -> List (Index (length xs))
 indicesBelow xs i acc =
   case checkIndex xs i of
     Just ix -> indicesBelow xs (i - 1) (ix :: acc)

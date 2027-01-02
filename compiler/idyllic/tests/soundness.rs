@@ -142,7 +142,7 @@ fn two_alternatives_hidden_types_are_not_one() {
                f : Pack -> Pack -> Int\n\
                f p q = (handle ((case p of Mk x g -> let u = put x in 1) + (case q of Mk y g -> g (get ()))) with\n  \
                return x -> \\s -> x\n  get _ k -> \\s -> k s s\n  put s k -> \\r -> k () s) 0\n\n\
-               f (Mk 7 (\\n -> n)) (Mk \"hello\" stringByteLength)\n";
+               f (Mk 7 (\\n -> n)) (Mk \"hello\" Std.String.byteLength)\n";
     let said = diags(&run(src));
     let state = "effects known only inside: an alternative of this has the effects State t, and what that is, is known only inside it";
     assert_eq!(said.first().map(String::as_str), Some(state), "{said:#?}");
@@ -261,10 +261,10 @@ fn an_effect_told_by_what_is_outside_leaves() {
     // the constructor's type is one there was already
     let same = "data P : Type -> Type 1 where\n  MkP : {t : Type} -> t -> P t\n\nf : {a : Type} -> P a -> Int ! Exn a\nf (P.MkP x) = throw x\n\nhandle f (P.MkP 3) with { throw e k -> e + 1 }\n";
     assert_eq!(value(&format!("{PACK}{same}")), "4 : Int");
-    let result = "unwrap : Result a b -> b ! Exn a\nunwrap (Err e) = throw e\nunwrap (Ok x) = x\n\nr : Result String Int\nr = Err \"no\"\n\nhandle unwrap r + (case r of { Err e -> throw e; Ok x -> x }) with { throw e k -> stringByteLength e }\n";
+    let result = "unwrap : Result a b -> b ! Exn a\nunwrap (Err e) = throw e\nunwrap (Ok x) = x\n\nr : Result String Int\nr = Err \"no\"\n\nhandle unwrap r + (case r of { Err e -> throw e; Ok x -> x }) with { throw e k -> Std.String.byteLength e }\n";
     assert_eq!(value(&format!("{PACK}{result}")), "2 : Int");
     // and an effect with nothing of the match in it
-    assert_eq!(value(&format!("{PACK}f : Pack -> Int ! Exn String\nf (Mk x) = throw \"none\"\n\nhandle f (pack 0) with {{ throw e k -> stringByteLength e }}\n")), "4 : Int");
+    assert_eq!(value(&format!("{PACK}f : Pack -> Int ! Exn String\nf (Mk x) = throw \"none\"\n\nhandle f (pack 0) with {{ throw e k -> Std.String.byteLength e }}\n")), "4 : Int");
 }
 
 /// A row still to be found, or a type in one, where the alternative ends is
@@ -272,7 +272,7 @@ fn an_effect_told_by_what_is_outside_leaves() {
 #[test]
 fn what_is_not_known_yet_leaves_without_it() {
     let ask = "effect Ask where\n  ask : () -> Int\n\ndata Pack : Type 1 where\n  Mk : {t : Type} -> t -> (t -> Int ! Ask) -> Pack\n\nuse Pack.*\n\nrun : (() -> a ! e) -> a ! e\nrun g = g ()\n\n";
-    let f = "f : Pack -> Int\nf p = handle run (\\u -> case p of Mk x g -> run (\\v -> g x)) with { ask _ k -> k 7 }\n\nf (Mk \"hello\" (\\s -> stringByteLength s + ask ()))\n";
+    let f = "f : Pack -> Int\nf p = handle run (\\u -> case p of Mk x g -> run (\\v -> g x)) with { ask _ k -> k 7 }\n\nf (Mk \"hello\" (\\s -> Std.String.byteLength s + ask ()))\n";
     assert_eq!(value(&format!("{ask}{f}")), "12 : Int");
     let nothing = "f : Pack -> Int\nf p = handle (case p of Mk x -> throw Nothing) with\n  throw e k -> case e of { Nothing -> 1; Just n -> n + 1 }\n\nf (pack 0)\n";
     assert_eq!(value(&format!("{PACK}{nothing}")), "1 : Int");
@@ -300,6 +300,6 @@ fn an_effect_a_match_says_is_a_variable_is_handled_at_what_it_is() {
              handle f IsE.IE with {{ throw n k -> n }}\n"
         )
     };
-    rejects(&src("stringByteLength s"), &["type mismatch: expected String, but this has type Int"]);
+    rejects(&src("Std.String.byteLength s"), &["type mismatch: expected String, but this has type Int"]);
     assert_eq!(value(&src("100")), "100 : Int");
 }

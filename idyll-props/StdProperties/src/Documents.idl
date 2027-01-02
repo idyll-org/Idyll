@@ -10,6 +10,7 @@ use Std.Json (Json, get, index, parse, path, render, renderIndented)
 use Std.Maybe (withDefault)
 use Std.Num.Int (pow)
 use Std.Num.Nat (fromInt)
+use Std.Char as C
 use Std.String as S
 use Std.Test (assertEq)
 use Std.Test.Property (Gen, anyChar, between, bool, element, vector)
@@ -68,9 +69,9 @@ escaped s = "\"" ++ (s |> S.chars |> M.each unit |> S.concatAll) ++ "\""
 -- A character past `\uffff` is written as a pair of surrogates.
 unit : Char -> String
 unit c =
-  let n = charCode c - 65536
+  let n = C.code c - 65536
   in if n < 0
-    then "\\u${hex 4 (charCode c)}"
+    then "\\u${hex 4 (C.code c)}"
     else "\\u${hex 4 (55296 + n / 1024)}\\u${hex 4 (56320 + n % 1024)}"
 
 @terminating

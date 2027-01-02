@@ -1005,8 +1005,9 @@ at (§7.7.4).
    once, before what uses it; a use of it has its effects, so it is never
    a value a type may mention (§9).
 6. **Failure is an effect.** A pure term must not fail: a native that
-   can fail with a value of any type has an effect saying so (`arrayGet`
-   has `Abort`) or takes a proof that it will not (`arrayAt`). Exceptions:
+   can fail with a value of any type has an effect saying so
+   (`Std.Collections.Array.getOrAbort` has `Abort`) or takes a proof that
+   it will not (`arrayAt`, wrapped as `atProved`). Exceptions:
    `Int` division and remainder by zero and `arraySet` out of bounds stop
    the program though they are pure; their types (`Int`, an array) are
    inhabited anyway, so stopping proves nothing that was not so [D-7.4].

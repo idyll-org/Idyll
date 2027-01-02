@@ -1,4 +1,7 @@
 -- spec: §14.9.7 charFromCode, §14.11.2
 -- expect: stop
+
+use Std.Char as C
+
 main : () -> () ! Eff
-main () = println (charCode (charFromCode 1114112))
+main () = println (C.code (C.fromCode 1114112))

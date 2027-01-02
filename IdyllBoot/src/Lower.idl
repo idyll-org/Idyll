@@ -61,6 +61,7 @@ use Certain (certain)
 use Nats (recognised, counted)
 use Counting (Fast)
 use Std.Ref as Ref
+use Std.Char as Ch
 
 -- ---------------------------------------------------------------------------
 -- What the lowering keeps
@@ -426,7 +427,7 @@ cleanName h = h |> S.chars |> cleanChars |> S.fromChars
 
 cleanChars : List Char -> List Char
 cleanChars Nil = Nil
-cleanChars (c :: rest) = (if alnum (charCode c) then c else charFromCode 95) :: cleanChars rest
+cleanChars (c :: rest) = (if alnum (Ch.code c) then c else Ch.fromCode 95) :: cleanChars rest
 
 alnum : Int -> Bool
 alnum c = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
@@ -5320,7 +5321,7 @@ namesVars : List String -> List Producer
 namesVars Nil = Nil
 namesVars (x :: rest) = Var x :: namesVars rest
 
--- `stringByteAt`, which takes no type: the runtime's byte is a `u8`, made
+-- `S.byteOrStop`, which takes no type: the runtime's byte is a `u8`, made
 -- an `Int`.
 makeByteAt : Lw -> Symbol -> () ! Checks
 makeByteAt l sym =
@@ -7840,13 +7841,13 @@ fastBySymbol l ((u, f) :: rest) acc =
 -- exits of its own accord (`EXIT_MARK`).
 @pub
 exitMark : String
-exitMark = charString (charFromCode 31)
+exitMark = Ch.toString (Ch.fromCode 31)
 
 -- What a program run marked writes in front of its answer
 -- (`runtime::ANSWER_MARK`).
 @pub
 answerMark : String
-answerMark = charString (charFromCode 30)
+answerMark = Ch.toString (Ch.fromCode 30)
 
 -- `body`, sending its value to `b`, under a handler of the prelude's
 -- `exit` that first writes `exitMark` on standard output, when the program

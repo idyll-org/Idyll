@@ -114,7 +114,7 @@ aVirtualVariantIsInTheTypeButNotTheLexer u =
       let _ =
             assertTrue (S.contains "  = Plus\n  | Hole Int (Vector Token)\n  | Number String\n" out) "in the type, with its fields"
           _ = assertTrue (not (S.contains "Token.Hole" out)) "never made"
-      in assertTrue (S.contains "if id == 0 then Token.Plus else (Token.Number (stringSlice input at upto))" out) "the others keep their numbers"
+      in assertTrue (S.contains "if id == 0 then Token.Plus else (Token.Number (Std.String.slice input at upto))" out) "the others keep their numbers"
 
 @test
 aVirtualVariantHasNoPatternNumbered : () -> () ! Test
@@ -161,7 +161,7 @@ whatIsWrittenIsWhatItRunsOn u =
               _ =
                 assertTrue (S.contains "scytheTokenS0 " out and S.contains "scytheTokenClasses : String" out) "a function per state, and a packed table"
               _ = assertTrue (S.contains "Token.Plus" out) "a constructor with no text"
-          in assertTrue (S.contains "(Token.Number (stringSlice input at upto))" out) "and one with it"
+          in assertTrue (S.contains "(Token.Number (Std.String.slice input at upto))" out) "and one with it"
 
 @test
 theBoundedEntryPointsAreWritten : () -> () ! Test
@@ -183,8 +183,8 @@ moreLoopsThanOneTableHoldsSpillIntoTheNext : () -> () ! Test
 moreLoopsThanOneTableHoldsSpillIntoTheNext u =
   let d = compile (V.map starOf (V.range 97 106))
       out = written "L" V.empty V.empty d
-      _ = assertTrue (S.contains "stringByteAt l (0 + b)" out) "the first table"
-  in assertTrue (S.contains "stringByteAt l (256 + b)" out) "and the second"
+      _ = assertTrue (S.contains "Std.String.byteOrStop l (0 + b)" out) "the first table"
+  in assertTrue (S.contains "Std.String.byteOrStop l (256 + b)" out) "and the second"
 
 litOf : Int -> (Int, Re)
 litOf b = (b - 1, Lit b)
@@ -198,7 +198,7 @@ tooManyClassesForAByteTakeTwo u =
       out = written "W" V.empty V.empty d
       _ = assertTrue (S.contains "scytheWClasses : String" out) "still a string"
       _ = assertTrue (not (S.contains "Scythe.Automaton" out)) "needing nothing to read it back"
-  in assertTrue (S.contains "stringByteAt c (2 * b) * 128 + stringByteAt c (2 * b + 1)" out) "two bytes to a class"
+  in assertTrue (S.contains "Std.String.byteOrStop c (2 * b) * 128 + Std.String.byteOrStop c (2 * b + 1)" out) "two bytes to a class"
 
 @test
 aFewClassesArePackedIntoAString : () -> () ! Test
@@ -206,7 +206,7 @@ aFewClassesArePackedIntoAString u =
   let d = compile (vec #[(0, Lit 97), (1, Lit 98)])
       out = written "P" V.empty V.empty d
       _ = assertTrue (S.contains "scythePClasses : String" out) "packed"
-  in assertTrue (S.contains "stringByteAt c b" out) "and read a byte at a time"
+  in assertTrue (S.contains "Std.String.byteOrStop c b" out) "and read a byte at a time"
 
 @test
 aVariantWrittenSkipIsMatchedAndLeftOut : () -> () ! Test

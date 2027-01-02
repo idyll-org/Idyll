@@ -23,13 +23,14 @@ down. If they add up to `target`, that is the pair.
 
 ```idyll
 use Nat.*
+use Std.Collections.Array as Array
 use Std.Num.Nat as N
 
 pairWithSum : Array Int -> Int -> Maybe (Int, Int)
-pairWithSum xs target = walk (N.fromInt (arrayLen xs)) 0 (arrayLen xs - 1)
+pairWithSum xs target = walk (N.fromInt (Array.length xs)) 0 (Array.length xs - 1)
   where
     at : Int -> Int
-    at = arrayGetOr 0 xs
+    at = Array.getOr 0 xs
 
     walk : Nat -> Int -> Int -> Maybe (Int, Int)
     walk Z i j = Nothing

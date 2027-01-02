@@ -1,4 +1,6 @@
 -- spec: §14.9.9 arraySet, §14.11.2
 -- expect: stop
+use Std.Collections.Array as Array
+
 main : () -> () ! Eff
-main () = println (arrayLen (arraySet (arrayFromList (1 :: Nil)) 1 5))
+main () = println (Array.length (Array.replace (Array.fromList (1 :: Nil)) 1 5))

@@ -21,6 +21,8 @@ counting `hi`) for which `holds i` is true, or `hi` if there is none,
 when `holds` turns true once and stays true.
 
 ```idyll
+use Std.Collections.Array as Array
+
 firstTrue : (Int -> Bool) -> Int -> Int -> Int ! Div
 firstTrue holds lo hi
   | lo >= hi = lo
@@ -35,7 +37,7 @@ firstTrue (\i -> i * i >= 50) 0 100
 ```
 
 ```idyll eval
-firstTrue (\i -> arrayGetOr 0 #[2; 4; 8; 16; 32] i >= 9) 0 5
+firstTrue (\i -> Array.getOr 0 #[2; 4; 8; 16; 32] i >= 9) 0 5
 ```
 
 The rule that keeps it right: everything before `lo` is a no, and

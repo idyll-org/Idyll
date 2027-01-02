@@ -191,7 +191,7 @@ f : Pack -> Int ! Exn String
 f (Mk x) = throw "none"
 
 handle f (pack 0) with
-  throw e k -> stringByteLength e
+  throw e k -> Std.String.byteLength e
 %%%
 -- an effect told by what is outside
 effect Exn (e : Type) where
@@ -213,7 +213,7 @@ r : Result String Int
 r = Err "no"
 
 handle unwrap r with
-  throw e k -> stringByteLength e
+  throw e k -> Std.String.byteLength e
 %%%
 -- a value in an effect that is what it is defined as
 effect At (n : Int) where

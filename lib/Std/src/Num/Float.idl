@@ -15,6 +15,7 @@
 -- to the same.
 
 use Std.Bool (not)
+use Std.String as S
 
 @pub
 @native
@@ -440,12 +441,12 @@ fromDecimal digits e
   | count > mostDigits =
     let rest = pastZeros digits (start + mostDigits) n == n
         tail = if rest then "" else "1"
-    in nearestOf (stringSlice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - stringByteLength tail) (count + e)
+    in nearestOf (S.slice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - S.byteLength tail) (count + e)
   | otherwise =
     let stop = zerosFrom digits n
-    in nearestOf (stringSlice digits start stop) (e + n - stop) (count + e)
+    in nearestOf (S.slice digits start stop) (e + n - stop) (count + e)
   where
-    n = stringByteLength digits
+    n = S.byteLength digits
     start = pastZeros digits 0 n
     count = n - start
 
@@ -455,7 +456,7 @@ mostDigits : Int
 mostDigits = 800
 
 digitAt : String -> Int -> Int
-digitAt s i = stringByteAt s i - 48
+digitAt s i = S.byteOrStop s i - 48
 
 @terminating
 pastZeros : String -> Int -> Int -> Int
@@ -487,7 +488,7 @@ nearestOf digits e point
 -- multiplying rounds once, and that is the rounding asked for.
 oneStep : String -> Int -> Bool
 oneStep digits e =
-  stringByteLength digits <= 18 and e <= 22 and e >= 0 - 22 and smallDigits digits 0 0 <= 9007199254740992
+  S.byteLength digits <= 18 and e <= 22 and e >= 0 - 22 and smallDigits digits 0 0 <= 9007199254740992
 
 atOneStep : String -> Int -> Float
 atOneStep digits e =
@@ -502,7 +503,7 @@ tenTo k
 @terminating
 smallDigits : String -> Int -> Int -> Int
 smallDigits s i acc
-  | i >= stringByteLength s = acc
+  | i >= S.byteLength s = acc
   | otherwise = smallDigits s (i + 1) (acc * 10 + digitAt s i)
 
 -- The number as a fraction, whole numbers over each other, and the division
@@ -578,7 +579,7 @@ bigMulAdd (d :: ds) m c = let t = d * m + c in (t % limb) :: bigMulAdd ds m (t /
 @terminating
 bigDigits : String -> Int -> List Int -> List Int
 bigDigits s i acc
-  | i >= stringByteLength s = acc
+  | i >= S.byteLength s = acc
   | otherwise = bigDigits s (i + 1) (bigMulAdd acc 10 (digitAt s i))
 
 -- `n` × 10^`k`, nine digits at a time.

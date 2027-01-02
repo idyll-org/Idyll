@@ -32,6 +32,7 @@ use Core as C
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Std.Char as Ch
 
 @pub
 -- (`Proj`: observed by a destructor, by its unique and name)
@@ -179,7 +180,7 @@ envOuter env n
 -- The separator of a monomial's keys: below every character a key has, so
 -- that the joined keys sort as the Rust lists of keys do.
 sep : String
-sep = charString (charFromCode 2)
+sep = Ch.toString (Ch.fromCode 2)
 
 @pub
 polyZero : Poly
@@ -414,7 +415,7 @@ natValue s =
 -- A number as `{:020}` writes it.
 @pub
 pad20 : Int -> String ! Div
-pad20 n = let s = showInt n in padTo (20 - stringByteLength s) s
+pad20 n = let s = showInt n in padTo (20 - S.byteLength s) s
 
 padTo : Int -> String -> String ! Div
 padTo k s

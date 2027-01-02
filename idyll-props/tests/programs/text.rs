@@ -13,7 +13,6 @@ type Line = (String, String);
 
 /// What the lines use.
 const USES: &str = "\
-use Std.Bytes (stringToBytes, bytesToString, bytesToHex, bytesFromHex)
 use Std.Bytes as Bytes
 use Std.Char as C
 use Std.Json as J
@@ -43,11 +42,11 @@ through s = case J.parse (J.render (J.jString s)) of
 
 codes : List Char -> String
 codes Nil = \"\"
-codes (c :: cs) = showInt (charCode c) ++ \" \" ++ codes cs
+codes (c :: cs) = showInt (C.code c) ++ \" \" ++ codes cs
 
 unhex : String -> String
-unhex s = case bytesFromHex s of
-  Just b -> bytesToString b
+unhex s = case Bytes.fromHex s of
+  Just b -> Bytes.toString b
   Nothing -> \"none\"
 
 ";
@@ -129,14 +128,14 @@ fn lines_of_text((s, t, at, escape): &(String, String, i64, bool)) -> Vec<Line> 
         (format!("showInt (S.charLength {a})"), n(s.chars().count())),
         (format!("codes (S.chars {a})"), codes(s)),
         (format!("yes (S.fromChars (S.chars {a}) == {a})"), yes(true)),
-        (format!("yes (bytesToString (stringToBytes {a}) == {a})"), yes(true)),
-        (format!("bytesToHex (stringToBytes {a})"), strings::to_hex(s.as_bytes())),
-        (format!("yes (unhex (bytesToHex (stringToBytes {a})) == {a})"), yes(true)),
+        (format!("yes (Bytes.toString (Bytes.fromString {a}) == {a})"), yes(true)),
+        (format!("Bytes.toHex (Bytes.fromString {a})"), strings::to_hex(s.as_bytes())),
+        (format!("yes (unhex (Bytes.toHex (Bytes.fromString {a})) == {a})"), yes(true)),
         (format!("yes ({a} == {b})"), yes(s == t)),
         (format!("yes ({a} < {b})"), yes(s < t)),
-        (format!("showInt (stringCompare {a} {b})"), strings::compare(s, t).to_string()),
-        (format!("codes (S.chars (stringSlice {a} {at} {}))", at + 4), codes(&strings::slice(s, *at, at + 4))),
-        (format!("showInt (stringIndexOf ({a} ++ {b} ++ {a}) {b} {at})"), strings::index_of(&whole, t, *at).to_string()),
+        (format!("showInt (S.compareBytes {a} {b})"), strings::compare(s, t).to_string()),
+        (format!("codes (S.chars (S.slice {a} {at} {}))", at + 4), codes(&strings::slice(s, *at, at + 4))),
+        (format!("showInt (S.search ({a} ++ {b} ++ {a}) {b} {at})"), strings::index_of(&whole, t, *at).to_string()),
         (format!("yes (S.join {sep} (S.split {sep} ({a} ++ {b} ++ {a})) == {a} ++ {b} ++ {a})", sep = quoted(sep, *escape)), yes(true)),
         (format!("yes (S.startsWith {a} ({a} ++ {b}))"), yes(true)),
         (format!("yes (S.endsWith {b} ({a} ++ {b}))"), yes(true)),
@@ -184,7 +183,7 @@ fn lines_of_numbers((n, x, y, (digits, e), past): &(i64, f64, f32, (String, i32)
     // (JSON's numbers have no zero before others)
     let whole = digits.trim_start_matches('0');
     let whole = if whole.is_empty() { "0" } else { whole };
-    let bytes = |order: &str, w: u32| format!("yes (toInt (Bytes.getU{w}{order} (Bytes.setU{w}{order} (stringToBytes \"abcdefghij\") 1 ({n})) 1) == toInt (toUInt{w} ({n})))");
+    let bytes = |order: &str, w: u32| format!("yes (toInt (Bytes.getU{w}{order} (Bytes.setU{w}{order} (Bytes.fromString \"abcdefghij\") 1 ({n})) 1) == toInt (toUInt{w} ({n})))");
     let mut out = vec![
         (format!("showInt ({n})"), n.to_string()),
         (format!("int (S.toInt (showInt ({n})))"), n.to_string()),

@@ -52,7 +52,7 @@ fn an_absolute_path_is_taken_as_it_is() {
     write(&dir.join("Idyll.toml"), "[package]\nname = \"Main\"\n");
     let near = dir.join("notes/near.txt");
     write(&near, "from near");
-    let src = format!("stringByteLength (includeStr {:?})\n", near.display().to_string());
+    let src = format!("Std.String.byteLength (includeStr {:?})\n", near.display().to_string());
     assert_eq!(file_value(&dir, &src), Ok("9".into()));
 }
 
@@ -232,7 +232,7 @@ fn each_module_reads_beside_its_own_file() {
 #[test]
 fn a_module_with_no_file_reads_from_the_working_directory() {
     let here = std::env::current_dir().unwrap();
-    let out = pipeline::run("stringByteLength (includeStr \"Cargo.toml\")\n", &OPTS);
+    let out = pipeline::run("Std.String.byteLength (includeStr \"Cargo.toml\")\n", &OPTS);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     let len = std::fs::read_to_string(here.join("Cargo.toml")).unwrap().len();
     assert_eq!(out.evaluation, Some(Evaluation::Value(len.to_string())));

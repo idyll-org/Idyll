@@ -60,7 +60,7 @@ value (StRef.StRef b) = let [x] = b in x
 -- --- arrays ------------------------------------------------------------------
 
 -- A fixed-length array written in place: `get` and `set` are O(1), with no
--- copying, unlike `Array`'s `arraySet`.
+-- copying, unlike `Array`'s `replace`.
 @pub
 StArray : Type -> Type
 StArray a = M.Array a

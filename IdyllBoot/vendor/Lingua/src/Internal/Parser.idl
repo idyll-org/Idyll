@@ -32,6 +32,7 @@ use Std.State (State)
 use Std.State as State
 use Lingua.Internal.Buf as B
 use Lingua.Internal.Buf (Buf)
+use Std.Collections.Array as Array
 
 -- An event, one at a time: what a test compares a parse against. A parse
 -- itself keeps its events as `Events`.
@@ -62,21 +63,21 @@ opError : Int
 opError = 3
 
 ai : Array Int -> Int -> Int
-ai xs i = arrayGetOr 0 xs i
+ai xs i = Array.getOr 0 xs i
 
 -- How many events there are.
 @pub
 eventCount : {k : Type} -> Events k -> Int
-eventCount (Events _ ops _ _ _) = arrayLen ops
+eventCount (Events _ ops _ _ _) = Array.length ops
 
 -- Event `i`, as an `Event`.
 @pub
 eventAt : {k : Type} -> Events k -> Int -> Event k
 eventAt (Events d ops ks args msgs) i
-  | op == opOpen = Open (arrayGetOr d ks i)
+  | op == opOpen = Open (Array.getOr d ks i)
   | op == opClose = Close
   | op == opAdvance = Advance
-  | otherwise = Error (arrayGetOr "" msgs (ai args i))
+  | otherwise = Error (Array.getOr "" msgs (ai args i))
   where
     op = ai ops i
 
@@ -97,12 +98,12 @@ isAdvanceAt (Events _ ops _ _ _) i = ai ops i == opAdvance
 -- The kind an `Open` at `i` opens.
 @pub
 openKindAt : {k : Type} -> Events k -> Int -> k
-openKindAt (Events d _ ks _ _) i = arrayGetOr d ks i
+openKindAt (Events d _ ks _ _) i = Array.getOr d ks i
 
 -- The message an `Error` at `i` says.
 @pub
 messageAt : {k : Type} -> Events k -> Int -> String
-messageAt (Events _ _ _ args msgs) i = arrayGetOr "" msgs (ai args i)
+messageAt (Events _ _ _ args msgs) i = Array.getOr "" msgs (ai args i)
 
 -- Every event, in order.
 @pub
@@ -141,9 +142,9 @@ parser kinds eof errorKind name =
     pKinds = kinds,
     pPos = 0,
     pFuel = fuelMax,
-    pOps = B.bufferFor (3 * arrayLen kinds),
-    pOpKinds = B.bufferFor (3 * arrayLen kinds),
-    pArgs = B.bufferFor (3 * arrayLen kinds),
+    pOps = B.bufferFor (3 * Array.length kinds),
+    pOpKinds = B.bufferFor (3 * Array.length kinds),
+    pArgs = B.bufferFor (3 * Array.length kinds),
     pMsgs = B.buffer,
     pEof = eof,
     pErr = errorKind,
@@ -179,7 +180,7 @@ nth n =
       else p.pEof)
     else let _ = State.put { p | pFuel = f - 1 }
              i = p.pPos + n
-         in arrayGetOr p.pEof p.pKinds i
+         in Array.getOr p.pEof p.pKinds i
 
 @pub
 at : {k : Type} -> {auto e : PartialEq k} -> k -> Bool ! State (Parser k)
@@ -192,7 +193,7 @@ atAny ks = let here = nth {k} 0 in V.any (\(x : k) -> x == here) ks
 -- Whether every token has been read.
 @pub
 atEnd : {k : Type} -> () -> Bool ! State (Parser k)
-atEnd u = let p = cur {k} () in p.pPos >= arrayLen p.pKinds
+atEnd u = let p = cur {k} () in p.pPos >= Array.length p.pKinds
 
 -- Open a node whose kind is not known yet; its mark.
 @pub
@@ -281,7 +282,7 @@ events p =
   let ops = B.freeze p.pOps
       kinds = B.freeze p.pOpKinds
       args = B.freeze p.pArgs
-      n = arrayLen ops
+      n = Array.length ops
       absorbed = mark ops args 0 n (V.toArray (V.replicate n False))
       laid =
         lay ops kinds args absorbed 0 0 n (V.toArray (V.replicate n 0)) (V.toArray (V.replicate n p.pErr)) (V.toArray (V.replicate n 0))
@@ -296,7 +297,7 @@ mark ops args i n absorbed
   | i >= n = absorbed
   | otherwise =
     let fp = if ai ops i == opOpen then ai args i else 0
-    in mark ops args (i + 1) n (if fp > 0 then arraySet absorbed (i + fp) True else absorbed)
+    in mark ops args (i + 1) n (if fp > 0 then Array.replace absorbed (i + fp) True else absorbed)
 
 -- Event `i` on, written from slot `o` on: an `Open` some chain took in is
 -- written with that chain, and one that starts a chain writes all of it.
@@ -316,14 +317,14 @@ lay
   -> (Array Int, Array k, Array Int)
 lay ops kinds args absorbed i o n outOps outKinds outArgs
   | i >= n = (outOps, outKinds, outArgs)
-  | arrayGetOr False absorbed i = lay ops kinds args absorbed (i + 1) o n outOps outKinds outArgs
+  | Array.getOr False absorbed i = lay ops kinds args absorbed (i + 1) o n outOps outKinds outArgs
   | otherwise =
     let op = ai ops i
     in if op == opOpen
       then let len = chainLength args i 1
                chained = layChain kinds args i (o + len - 1) outOps outKinds
            in layNext ops kinds args absorbed (i + 1) (o + len) n chained outArgs
-      else lay ops kinds args absorbed (i + 1) (o + 1) n (arraySet outOps o op) outKinds (arraySet outArgs o (ai args i))
+      else lay ops kinds args absorbed (i + 1) (o + 1) n (Array.replace outOps o op) outKinds (Array.replace outArgs o (ai args i))
 
 @terminating
 layNext
@@ -360,10 +361,10 @@ layChain
   -> Array k
   -> (Array Int, Array k)
 layChain kinds args i o outOps outKinds =
-  let ops2 = arraySet outOps o opOpen
+  let ops2 = Array.replace outOps o opOpen
       ks2 =
-        case arrayIndex kinds i of
-          Just ok -> arraySet outKinds o (arrayAt kinds i ok)
+        case Array.inBounds kinds i of
+          Just ok -> Array.replace outKinds o (Array.atProved kinds i ok)
           Nothing -> outKinds
       fp = ai args i
   in if fp > 0 then layChain kinds args (i + fp) (o - 1) ops2 ks2 else (ops2, ks2)

@@ -4,6 +4,7 @@
 use Std.Console (println)
 use Std.Thread as Thread
 use Std.Stm as Stm
+use Std.Collections.Array as Array
 
 accounts : Int
 accounts = 16
@@ -23,7 +24,9 @@ step tvs spare s n =
              b = s2 / accounts % accounts
              amt = 1 + s2 % 10
              u =
-               if a == b then () else transfer (arrayGetOr spare tvs a) (arrayGetOr spare tvs b) amt
+               if a == b
+                 then ()
+                 else transfer (Array.getOr spare tvs a) (Array.getOr spare tvs b) amt
          in step tvs spare s2 (n - 1)
 
 transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
@@ -41,7 +44,7 @@ shown (tv :: rest) = let x = showInt (Stm.readNow tv) in x ++ "," ++ shown rest
 main : () -> () ! Eff
 main () =
   let list = fresh 0
-      tvs = arrayFromList list
+      tvs = Array.fromList list
       spare = Stm.newNow 0
       done =
         Thread.parMap (\w ->

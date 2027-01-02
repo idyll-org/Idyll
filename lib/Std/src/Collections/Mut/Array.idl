@@ -25,10 +25,15 @@
 --
 -- A read must not fail and be pure, or a proof of anything could be made
 -- of one (an empty array of `Void`, read). A persistent array's index can
--- be proved in range, against `arrayLen`; a mutable array's length is not
--- in its type, nor any term a proof could mention, so each read here checks
--- it: `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
--- runtime's read, `marrayGet`, which does not check, is this module's own.
+-- be proved in range, against its `length`; a mutable array's length is
+-- not in its type, nor any term a proof could mention, so each read here
+-- checks it: `tryRead` gives a `Maybe`, `readOr` a default, and `read`
+-- aborts. The runtime's read, `marrayGet`, which does not check, is this
+-- module's own.
+--
+-- The runtime's operations (`marrayNew`, `marrayLen`, ...) are each
+-- wrapped by a name below (`new`, `length`, `readOr`, `write`, `freeze`,
+-- `thaw`), with the same type: a program uses those.
 
 @linear
 
@@ -93,7 +98,7 @@ length m = marrayLen m
 @pub
 tryRead : {a : Type} -> Array a -> (i : [] Int) -> (Maybe (a []), Array a)
 tryRead m i =
-  case marrayLen m of
+  case length m of
     (bn, m2) ->
       let [n] = bn
       in if i < 0
@@ -115,7 +120,7 @@ read m i =
       case found of
         Just b -> (b, m2)
         Nothing ->
-          let ignored = marrayFreeze m2
+          let ignored = freeze m2
           in abort ("Mut.Array.read: index " ++ showInt i ++ " out of bounds")
 
 @pub
@@ -138,7 +143,7 @@ modify m i f =
   case tryRead m i of
     (found, m2) ->
       case found of
-        Just b -> let [x] = b in marraySet m2 i (f x)
+        Just b -> let [x] = b in write m2 i (f x)
         Nothing -> m2
 
 -- What is at `i` and what is at `j`, the other way round; the array as it
@@ -155,8 +160,7 @@ swapFound
   -> Maybe (a [])
   -> Maybe (a [])
   -> Array a
-swapFound m i j (Just bx) (Just by) =
-  let [x] = bx in let [y] = by in marraySet (marraySet m i y) j x
+swapFound m i j (Just bx) (Just by) = let [x] = bx in let [y] = by in write (write m i y) j x
 swapFound m i j (Just bx) Nothing = let [x] = bx in m
 swapFound m i j Nothing (Just by) = let [y] = by in m
 swapFound m i j Nothing Nothing = m
@@ -165,7 +169,7 @@ swapFound m i j Nothing Nothing = m
 -- place, and frozen.
 @pub
 generate : {a : Type} -> (n : [] Int) -> (fill : [] a) -> (f : [] ((i : [] Int) -> a)) -> P.Array a
-generate n fill f = marrayFreeze (generateFrom (marrayNew n fill) n f 0)
+generate n fill f = freeze (generateFrom (new n fill) n f 0)
 
 @terminating
 generateFrom
@@ -176,5 +180,5 @@ generateFrom
   -> (i : [] Int)
   -> Array a
 generateFrom m n f i
-  | i < n = generateFrom (marraySet m i (f i)) n f (i + 1)
+  | i < n = generateFrom (write m i (f i)) n f (i + 1)
   | otherwise = m

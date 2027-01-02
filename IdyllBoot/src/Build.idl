@@ -98,7 +98,7 @@ macroIn src toks i =
   case V.get toks i of
     Nothing -> False
     Just t
-      | (t.kind == Kind.Lower or t.kind == QualLower) and stringSlice src t.start t.stop == "macro" ->
+      | (t.kind == Kind.Lower or t.kind == QualLower) and S.slice src t.start t.stop == "macro" ->
         True
       | t.kind == Kind.Lower or t.kind == QualLower ->
         case (V.get toks (i + 1), V.get toks (i + 2)) of
@@ -824,22 +824,22 @@ numberMetas s = S.concatAll (L.reverse (metasFrom s 0 0 M.empty Nil))
 
 metasFrom : String -> Int -> Int -> Map String Int -> List String -> List String ! Div
 metasFrom s start i seen acc
-  | i >= S.byteLength s = stringSlice s start i :: acc
-  | stringByteAt s i == 63 =
+  | i >= S.byteLength s = S.slice s start i :: acc
+  | S.byteOrStop s i == 63 =
     let j = digitsEnd s (i + 1)
     in if j > i + 1
-      then let key = stringSlice s (i + 1) j
+      then let key = S.slice s (i + 1) j
            in (case M.lookup key seen of
-             Just n -> metasFrom s j j seen (showInt n :: stringSlice s start (i + 1) :: acc)
+             Just n -> metasFrom s j j seen (showInt n :: S.slice s start (i + 1) :: acc)
              Nothing ->
                let n = M.size seen
-               in metasFrom s j j (M.insert key n seen) (showInt n :: stringSlice s start (i + 1) :: acc))
+               in metasFrom s j j (M.insert key n seen) (showInt n :: S.slice s start (i + 1) :: acc))
       else metasFrom s start (i + 1) seen acc
   | otherwise = metasFrom s start (i + 1) seen acc
 
 digitsEnd : String -> Int -> Int ! Div
 digitsEnd s i
-  | i < S.byteLength s and stringByteAt s i >= 48 and stringByteAt s i <= 57 = digitsEnd s (i + 1)
+  | i < S.byteLength s and S.byteOrStop s i >= 48 and S.byteOrStop s i <= 57 = digitsEnd s (i + 1)
   | otherwise = i
 
 -- ---------------------------------------------------------------------------

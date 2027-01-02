@@ -30,6 +30,7 @@ use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
 use Std.Tuple (fst, snd)
+use Std.Collections.Array as Array
 
 @pub
 data Green k
@@ -58,7 +59,7 @@ debugGreen (Green _ t ks ss es zs ps os oe) =
   "Green ${t:?} ${V.fromArray ks:?} ${V.fromArray ss:?} ${V.fromArray es:?} ${V.fromArray zs:?} ${V.fromArray ps:?} ${V.fromArray os:?} ${V.fromArray oe:?}"
 
 ai : Array Int -> Int -> Int
-ai xs i = arrayGetOr 0 xs i
+ai xs i = Array.getOr 0 xs i
 
 -- A tree from its tables, as `Lingua.Internal.Build` writes them: the root's kind, the
 -- text, and for each slot its kind, start, end, subtree size (0 for a token)
@@ -122,31 +123,31 @@ nodeOf (Green r t ks ss es zs ps os oe) =
           r
           t
           ks
-          (arraySet ss 0 0)
-          (arraySet es 0 (S.byteLength t))
-          (arraySet zs 0 (arrayLen ks))
+          (Array.replace ss 0 0)
+          (Array.replace es 0 (S.byteLength t))
+          (Array.replace zs 0 (Array.length ks))
           ps
           os
           oe
-  in if arrayLen os == 0 then whole else rootSettled whole
+  in if Array.length os == 0 then whole else rootSettled whole
 
 -- `c`'s slots after `g`'s, `c`'s root a child of `g`'s.
 graft : {k : Type} -> Green k -> Green k -> Green k
 graft (Green r t ks ss es zs ps os oe) (Green cr ct cks css ces czs cps cos coe) =
   let off = S.byteLength t
-      base = arrayLen ks
-      placed = arrayLen os > 0 or arrayLen cos > 0
+      base = Array.length ks
+      placed = Array.length os > 0 or Array.length cos > 0
   in Green
     r
     (t ++ ct)
-    (arrayConcat ks cks)
-    (arrayConcat ss (shifted off css))
-    (arrayConcat es (shifted off ces))
-    (arrayConcat zs czs)
-    (arrayConcat ps (V.toArray (V.map (\(p : Int) ->
+    (Array.append ks cks)
+    (Array.append ss (shifted off css))
+    (Array.append es (shifted off ces))
+    (Array.append zs czs)
+    (Array.append ps (V.toArray (V.map (\(p : Int) ->
       if p < 0 then 0 else p + base) (V.fromArray cps))))
-    (if placed then arrayConcat (origins os base) (origins cos (arrayLen cks)) else #[;])
-    (if placed then arrayConcat (origins oe base) (origins coe (arrayLen cks)) else #[;])
+    (if placed then Array.append (origins os base) (origins cos (Array.length cks)) else #[;])
+    (if placed then Array.append (origins oe base) (origins coe (Array.length cks)) else #[;])
 
 shifted : Int -> Array Int -> Array Int
 shifted by xs = xs |> V.fromArray |> V.map (\(x : Int) -> x + by) |> V.toArray
@@ -154,7 +155,7 @@ shifted by xs = xs |> V.fromArray |> V.map (\(x : Int) -> x + by) |> V.toArray
 -- An origin table for `n` slots: `xs`, or one saying each is where it is.
 origins : Array Int -> Int -> Array Int
 origins xs n
-  | arrayLen xs == 0 = V.toArray (V.replicate n (0 - 1))
+  | Array.length xs == 0 = V.toArray (V.replicate n (0 - 1))
   | otherwise = xs
 
 -- The same tree, each kind as `f` says: what a pass from one language's trees
@@ -170,10 +171,11 @@ mapKinds f (Green r t ks ss es zs ps os oe) =
 -- the last at or before it; and a node's are then two reads.
 settled : {k : Type} -> Green k -> Green k
 settled (Green r t ks ss es zs ps os oe) =
-  let n = arrayLen ks
-  in if arrayLen os == 0 or n == 0
+  let n = Array.length ks
+  in if Array.length os == 0 or n == 0
     then Green r t ks ss es zs ps os oe
-    else let first = backFill zs os (n - 1) n (arraySet (V.toArray (V.replicate (n + 1) n)) n n)
+    else let first =
+               backFill zs os (n - 1) n (Array.replace (V.toArray (V.replicate (n + 1) n)) n n)
              last = forthFill zs os 0 (0 - 1) n (V.toArray (V.replicate n (0 - 1)))
              fs =
                eachFrom zs os oe first last 0 n (V.toArray (V.replicate n (0 - 1))) (V.toArray (V.replicate n (0 - 1)))
@@ -188,7 +190,7 @@ backFill zs os j next acc
   | j < 0 = acc
   | otherwise =
     let here = if isPlacedSlot zs os j then j else next
-    in backFill zs os (j - 1) here (arraySet acc j here)
+    in backFill zs os (j - 1) here (Array.replace acc j here)
 
 @terminating
 forthFill : Array Int -> Array Int -> Int -> Int -> Int -> Array Int -> Array Int
@@ -196,7 +198,7 @@ forthFill zs os j before n acc
   | j >= n = acc
   | otherwise =
     let here = if isPlacedSlot zs os j then j else before
-    in forthFill zs os (j + 1) here n (arraySet acc j here)
+    in forthFill zs os (j + 1) here n (Array.replace acc j here)
 
 @terminating
 eachFrom
@@ -217,14 +219,14 @@ eachFrom zs os oe first last j n froms tos
         stop = j + z
         f = if z == 0 then n else ai first (j + 1)
     in if z > 0 and f < stop
-      then eachFrom zs os oe first last (j + 1) n (arraySet froms j (ai os f)) (arraySet tos j (ai oe (ai last (stop - 1))))
-      else eachFrom zs os oe first last (j + 1) n (arraySet froms j (ai os j)) (arraySet tos j (ai oe j))
+      then eachFrom zs os oe first last (j + 1) n (Array.replace froms j (ai os f)) (Array.replace tos j (ai oe (ai last (stop - 1))))
+      else eachFrom zs os oe first last (j + 1) n (Array.replace froms j (ai os j)) (Array.replace tos j (ai oe j))
 
 -- The root's origin, from the tree's tokens': found by looking from each end
 -- for a placed token, with no list of them made.
 rootSettled : {k : Type} -> Green k -> Green k
 rootSettled (Green r t ks ss es zs ps os oe) =
-  let n = arrayLen ks
+  let n = Array.length ks
       a = upPlaced zs os 1 n
   in if a >= n
     then Green r t ks ss es zs ps os oe
@@ -236,8 +238,8 @@ rootSettled (Green r t ks ss es zs ps os oe) =
       es
       zs
       ps
-      (arraySet os 0 (ai os a))
-      (arraySet oe 0 (ai oe (downPlaced zs os (n - 1))))
+      (Array.replace os 0 (ai os a))
+      (Array.replace oe 0 (ai oe (downPlaced zs os (n - 1))))
 
 @terminating
 upPlaced : Array Int -> Array Int -> Int -> Int -> Int
@@ -258,11 +260,11 @@ downPlaced zs os j
 -- How many slots the tree has.
 @pub
 slots : {k : Type} -> Green k -> Int
-slots (Green _ _ ks _ _ _ _ _ _) = arrayLen ks
+slots (Green _ _ ks _ _ _ _ _ _) = Array.length ks
 
 @pub
 kindAt : {k : Type} -> Green k -> Int -> k
-kindAt (Green r _ ks _ _ _ _ _ _) i = arrayGetOr r ks i
+kindAt (Green r _ ks _ _ _ _ _ _) i = Array.getOr r ks i
 
 -- Where slot `i` is in the tree's text.
 @pub
@@ -277,25 +279,25 @@ endAt (Green _ _ _ _ es _ _ _ _) i = ai es i
 @pub
 fromAt : {k : Type} -> Green k -> Int -> Int
 fromAt (Green _ _ _ ss _ _ _ os _) i
-  | arrayLen os == 0 = ai ss i
+  | Array.length os == 0 = ai ss i
   | otherwise = let o = ai os i in if o < 0 then ai ss i else o
 
 @pub
 toAt : {k : Type} -> Green k -> Int -> Int
 toAt (Green _ _ _ _ es _ _ os oe) i
-  | arrayLen os == 0 = ai es i
+  | Array.length os == 0 = ai es i
   | ai os i < 0 = ai es i
   | otherwise = ai oe i
 
 -- Whether slot `i` stands somewhere other than where it is.
 @pub
 isPlacedAt : {k : Type} -> Green k -> Int -> Bool
-isPlacedAt (Green _ _ _ _ _ _ _ os _) i = arrayLen os > 0 and ai os i >= 0
+isPlacedAt (Green _ _ _ _ _ _ _ os _) i = Array.length os > 0 and ai os i >= 0
 
 -- Whether the tree's slots have origins at all: it was parsed from tokens.
 @pub
 isPlaced : {k : Type} -> Green k -> Bool
-isPlaced (Green _ _ _ _ _ _ _ os _) = arrayLen os > 0
+isPlaced (Green _ _ _ _ _ _ _ os _) = Array.length os > 0
 
 @pub
 isTokenAt : {k : Type} -> Green k -> Int -> Bool
@@ -304,7 +306,7 @@ isTokenAt (Green _ _ _ _ _ zs _ _ _) i = ai zs i == 0
 -- The slot of `i`'s parent; -1 for the root.
 @pub
 parentAt : {k : Type} -> Green k -> Int -> Int
-parentAt (Green _ _ _ _ _ _ ps _ _) i = arrayGetOr (0 - 1) ps i
+parentAt (Green _ _ _ _ _ _ ps _ _) i = Array.getOr (0 - 1) ps i
 
 -- The slot after `i`'s subtree: its next sibling, if it has one.
 @pub
@@ -372,15 +374,15 @@ subtreeOf : {k : Type} -> Green k -> Int -> Int -> Green k
 subtreeOf (Green r t ks ss es zs ps os oe) i stop =
   let from = ai ss i
   in Green
-    (arrayGetOr r ks i)
+    (Array.getOr r ks i)
     (S.slice t from (ai es i))
-    (arraySlice ks i stop)
-    (shifted (0 - from) (arraySlice ss i stop))
-    (shifted (0 - from) (arraySlice es i stop))
-    (arraySlice zs i stop)
-    (arraySet (shifted (0 - i) (arraySlice ps i stop)) 0 (0 - 1))
-    (if arrayLen os == 0 then #[;] else arraySlice os i stop)
-    (if arrayLen oe == 0 then #[;] else arraySlice oe i stop)
+    (Array.slice ks i stop)
+    (shifted (0 - from) (Array.slice ss i stop))
+    (shifted (0 - from) (Array.slice es i stop))
+    (Array.slice zs i stop)
+    (Array.replace (shifted (0 - i) (Array.slice ps i stop)) 0 (0 - 1))
+    (if Array.length os == 0 then #[;] else Array.slice os i stop)
+    (if Array.length oe == 0 then #[;] else Array.slice oe i stop)
 
 -- --- the whole tree ----------------------------------------------------------
 

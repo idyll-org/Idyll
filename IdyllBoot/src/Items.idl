@@ -86,7 +86,7 @@ isInstance (Instance ds name named) = True
 isInstance _ = False
 
 isUpperName : String -> Bool
-isUpperName x = stringByteLength x > 0 and stringByteAt x 0 >= 65 and stringByteAt x 0 <= 90
+isUpperName x = S.byteLength x > 0 and S.byteOrStop x 0 >= 65 and S.byteOrStop x 0 <= 90
 
 -- `Name : a`, read as an annotated expression: the signature it is, an
 -- upper-case name's.
@@ -701,7 +701,7 @@ headParams (Var name) acc
 headParams _ acc = Nothing
 
 isLowerName : String -> Bool
-isLowerName x = stringByteLength x > 0 and stringByteAt x 0 >= 97 and stringByteAt x 0 <= 122
+isLowerName x = S.byteLength x > 0 and S.byteOrStop x 0 >= 97 and S.byteOrStop x 0 <= 122
 
 -- A trait's record, its methods and its defaults: `trait_parts`.
 traitParts

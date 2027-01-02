@@ -313,12 +313,12 @@ refused file =
     _ -> Nothing
 
 capitalised : String -> String
-capitalised w = P.byteString (P.upperByte (stringByteAt w 0)) ++ S.drop w 1
+capitalised w = P.byteString (P.upperByte (S.byteOrStop w 0)) ++ S.drop w 1
 
 wordsOf : String -> Int -> Int -> List String -> List String ! Div
 wordsOf s start i acc
   | i >= S.byteLength s = L.reverse (S.slice s start i :: acc)
-  | P.isAlnum (stringByteAt s i) = wordsOf s start (i + 1) acc
+  | P.isAlnum (S.byteOrStop s i) = wordsOf s start (i + 1) acc
   | otherwise = wordsOf s (i + 1) (i + 1) (S.slice s start i :: acc)
 
 -- Every module file and directory between it and the source root, each

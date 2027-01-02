@@ -84,10 +84,10 @@ isEmpty m = size m == 0
 -- --- arrays ------------------------------------------------------------------
 
 arrayInsert : {a : Type} -> Array a -> Int -> a -> Array a
-arrayInsert xs i x = arrayConcat (arrayPush (arraySlice xs 0 i) x) (arraySlice xs i (arrayLen xs))
+arrayInsert xs i x = A.append (A.push (A.slice xs 0 i) x) (A.slice xs i (A.length xs))
 
 arrayRemove : {a : Type} -> Array a -> Int -> Array a
-arrayRemove xs i = arrayConcat (arraySlice xs 0 i) (arraySlice xs (i + 1) (arrayLen xs))
+arrayRemove xs i = A.append (A.slice xs 0 i) (A.slice xs (i + 1) (A.length xs))
 
 -- The place of the pair whose key is `key`, if there is one.
 pairIndex : {k v : Type} -> {auto e : PartialEq k} -> k -> Array (k, v) -> Maybe Int
@@ -96,9 +96,9 @@ pairIndex key pairs = pairFrom key pairs 0
 @terminating
 pairFrom : {k v : Type} -> {auto e : PartialEq k} -> k -> Array (k, v) -> Int -> Maybe Int
 pairFrom key pairs i =
-  case arrayIndex pairs i of
+  case A.inBounds pairs i of
     Nothing -> Nothing
-    Just ok -> if fst (arrayAt pairs i ok) == key then Just i else pairFrom key pairs (i + 1)
+    Just ok -> if fst (A.atProved pairs i ok) == key then Just i else pairFrom key pairs (i + 1)
 
 -- --- slots -------------------------------------------------------------------
 
@@ -182,8 +182,8 @@ insertIn
 insertIn hk shift key val (Collision ch pairs) =
   -- (reached only by a key whose whole hash is `ch`)
   case pairIndex key pairs of
-    Just i -> (Collision ch (arraySet pairs i (key, val)), False)
-    Nothing -> (Collision ch (arrayPush pairs (key, val)), True)
+    Just i -> (Collision ch (A.replace pairs i (key, val)), False)
+    Nothing -> (Collision ch (A.push pairs (key, val)), True)
 insertIn hk shift key val (Bitmap bitmap slots) =
   let bit = bitAt hk shift
       i = slotIndex bitmap bit
@@ -192,11 +192,11 @@ insertIn hk shift key val (Bitmap bitmap slots) =
     else case A.get slots i of
       Just (Child sub) ->
         case insertIn hk (shift + bitsPerLevel) key val sub of
-          (sub2, added) -> (Bitmap bitmap (arraySet slots i (Child sub2)), added)
+          (sub2, added) -> (Bitmap bitmap (A.replace slots i (Child sub2)), added)
       Just (Entry eh ek ev) ->
         if sameKey eh ek hk key
-          then (Bitmap bitmap (arraySet slots i (Entry hk key val)), False)
-          else (Bitmap bitmap (arraySet slots i (Child (split (shift + bitsPerLevel) eh ek ev hk key val))), True)
+          then (Bitmap bitmap (A.replace slots i (Entry hk key val)), False)
+          else (Bitmap bitmap (A.replace slots i (Child (split (shift + bitsPerLevel) eh ek ev hk key val))), True)
       -- (never: the bitmap says the slot is there)
       Nothing -> (Bitmap bitmap slots, False)
 
@@ -213,14 +213,14 @@ split shift h1 k1 v1 h2 k2 v2
     in if i1 == i2
       then Bitmap
         (shl 1 i1)
-        (arrayPush noSlots (Child (split (shift + bitsPerLevel) h1 k1 v1 h2 k2 v2)))
+        (A.push noSlots (Child (split (shift + bitsPerLevel) h1 k1 v1 h2 k2 v2)))
       else if i1 < i2
         then Bitmap
           (bitOr (shl 1 i1) (shl 1 i2))
-          (arrayPush (arrayPush noSlots (Entry h1 k1 v1)) (Entry h2 k2 v2))
+          (A.push (A.push noSlots (Entry h1 k1 v1)) (Entry h2 k2 v2))
         else Bitmap
           (bitOr (shl 1 i1) (shl 1 i2))
-          (arrayPush (arrayPush noSlots (Entry h2 k2 v2)) (Entry h1 k1 v1))
+          (A.push (A.push noSlots (Entry h2 k2 v2)) (Entry h1 k1 v1))
 
 -- `m` without `key`.
 @pub
@@ -260,7 +260,7 @@ deleteIn hk shift key (Bitmap bitmap slots) =
              case deleteIn hk (shift + bitsPerLevel) key sub of
                (sub2, removed) ->
                  if removed
-                   then (Bitmap bitmap (arraySet slots i (collapse sub2)), True)
+                   then (Bitmap bitmap (A.replace slots i (collapse sub2)), True)
                    else (Bitmap bitmap slots, False)
            -- (never: the bitmap says the slot is there)
            Nothing -> (Bitmap bitmap slots, False)
@@ -271,13 +271,13 @@ deleteIn hk shift key (Bitmap bitmap slots) =
 -- function of what is in it.
 collapse : {k v : Type} -> HNode k v -> HSlot k v
 collapse (Collision ch pairs)
-  | arrayLen pairs == 1 =
+  | A.length pairs == 1 =
     case A.get pairs 0 of
       Just (ek, ev) -> Entry ch ek ev
       Nothing -> Child (Collision ch pairs)
   | otherwise = Child (Collision ch pairs)
 collapse (Bitmap bitmap slots)
-  | arrayLen slots == 1 =
+  | A.length slots == 1 =
     case A.get slots 0 of
       Just (Entry eh ek ev) -> Entry eh ek ev
       Just (Child sub) -> Child (Bitmap bitmap slots)
@@ -394,12 +394,11 @@ mapNode : {k a b : Type} -> (a -> b ! e) -> HNode k a -> HNode k b ! e
 mapNode f (Collision ch pairs) =
   Collision
     ch
-    (A.foldl (\(acc : Array (k, b)) (p : (k, a)) -> arrayPush acc (fst p, f (snd p))) #[;] pairs)
+    (A.foldl (\(acc : Array (k, b)) (p : (k, a)) -> A.push acc (fst p, f (snd p))) #[;] pairs)
 mapNode f (Bitmap bitmap slots) =
   Bitmap
     bitmap
-    (A.foldl (\(acc : Array (HSlot k b)) (s : HSlot k a) ->
-      arrayPush acc (mapSlot f s)) noSlots slots)
+    (A.foldl (\(acc : Array (HSlot k b)) (s : HSlot k a) -> A.push acc (mapSlot f s)) noSlots slots)
 
 @terminating
 mapSlot : {k a b : Type} -> (a -> b ! e) -> HSlot k a -> HSlot k b ! e

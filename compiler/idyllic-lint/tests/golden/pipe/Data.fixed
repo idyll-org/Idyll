@@ -34,7 +34,7 @@ greeting = shout (shout (shout "hi"))
 
 -- a literal key: what the call finds with it is the value
 keyed : List (String, String) -> Int
-keyed h = lookupOr "" h "Connection" |> shout |> shout |> stringByteLength
+keyed h = lookupOr "" h "Connection" |> shout |> shout |> S.byteLength
 
 -- an empty start
 fromEmpty : List Int
@@ -52,10 +52,10 @@ flagged b = fromBool b |> inc |> inc |> showInt
 
 -- an index into what the call is given besides
 taken : Int -> String -> Int
-taken i s = stringByteLength (shout (S.take s i))
+taken i s = S.byteLength (shout (S.take s i))
 
 takenMore : Int -> String -> Int
-takenMore i s = S.take s i |> shout |> shout |> stringByteLength
+takenMore i s = S.take s i |> shout |> shout |> S.byteLength
 
 -- an `Int` that is the data the calls work on
 absolute : Int -> String
