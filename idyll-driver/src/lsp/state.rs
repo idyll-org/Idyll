@@ -10,6 +10,7 @@
 //! symbols) is answered from the package analysed whole, when asked.
 
 use crate::editor::names::{self, Index, Read};
+use idyllic::compile_time;
 use idyllic::pipeline::Analysis;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -71,6 +72,9 @@ pub struct Package {
     pub parsed: HashMap<usize, Rc<Facts>>,
     /// the files a diagnostic was last published for
     pub published: HashSet<PathBuf>,
+    /// whether the macros and derives of its modules as they are now have
+    /// been run to their end (see [`State::unfinished`])
+    pub finished: bool,
 }
 
 impl Package {
@@ -88,6 +92,10 @@ pub struct State {
     pub of: HashMap<PathBuf, usize>,
     /// files whose diagnostics may have changed, by package
     pub stale: HashSet<usize>,
+    /// packages of which a macro or a derive took longer than the editor
+    /// waits ([`idyllic::compile_time`]): run to their end while nothing is
+    /// asked, and then told of again
+    pub unfinished: HashSet<usize>,
     /// files told of that no package any longer has: their diagnostics to clear
     pub cleared: HashSet<PathBuf>,
 }
@@ -129,6 +137,8 @@ impl State {
             self.packages[p] = None;
             self.of.remove(&doc.path);
             self.stale.remove(&p);
+            self.unfinished.remove(&p);
+            compile_time::keep_runs();
         }
     }
 
@@ -143,6 +153,7 @@ impl State {
                 pkg.facts = None;
                 pkg.focused.clear();
                 pkg.parted = true;
+                pkg.finished = false;
             }
             self.stale.insert(p);
         }
@@ -174,6 +185,8 @@ impl State {
         self.packages.clear();
         self.of.clear();
         self.stale.clear();
+        self.unfinished.clear();
+        compile_time::keep_runs();
         let open: Vec<(String, PathBuf)> = self.docs.values().map(|d| (d.uri.clone(), d.path.clone())).collect();
         for (_, path) in open {
             self.package_of(&path);
@@ -189,7 +202,8 @@ impl State {
             return Some((p, m));
         }
         let text = self.docs.values().find(|d| d.path == path).map(|d| d.text.clone());
-        let mut read = guarded(|| names::read_as(path, text)).ok()?.ok()?;
+        // (the packages it depends on are compiled, as a build compiles them)
+        let mut read = guarded(|| compile_time::as_built(|| names::read_as(path, text))).ok()?.ok()?;
         // its other modules as the editor has them
         for m in &mut read.modules {
             if let Some(d) = self.docs.values().find(|d| d.path == m.disk) {
@@ -211,6 +225,7 @@ impl State {
             parted: true,
             parsed: HashMap::new(),
             published: HashSet::new(),
+            finished: false,
         }));
         self.stale.insert(p);
         Some((p, m))
@@ -224,6 +239,11 @@ impl State {
             None => {
                 let read = &pkg.read;
                 let facts = Rc::new(guarded(|| Facts::of(read, read.analyse(None, true))).ok()?);
+                // (without what a macro has still to write, it is only what
+                // this is answered from)
+                if compile_time::put_off() {
+                    return Some((pkg, facts));
+                }
                 for m in parsing(pkg) {
                     pkg.parsed.insert(m, facts.clone());
                 }
@@ -255,6 +275,9 @@ impl State {
             match guarded(|| read.focus(&mut memory.borrow_mut(), m, None)) {
                 Ok(Focused::Part { analysis, modules }) => {
                     let facts = Rc::new(guarded(|| Facts::of(read, analysis)).ok()?);
+                    if compile_time::put_off() {
+                        return Some((self.packages[p].as_ref()?, facts));
+                    }
                     // (every module of the part parses: it was checked)
                     for m in modules {
                         pkg.parsed.insert(m, facts.clone());
