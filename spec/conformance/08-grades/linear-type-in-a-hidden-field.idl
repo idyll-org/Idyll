@@ -1,0 +1,11 @@
+-- spec: §8.10.2 G-LinHiddenField
+-- expect: reject type
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+data Ex : Type 1 where
+  MkEx : {a : Type} -> a -> (a -> Array Int) -> Ex
+
+e : () -> Ex
+e u = Ex.MkEx (new 2 0) (\x -> freeze x)
+
+0

@@ -1,0 +1,8 @@
+-- spec: §9.11.1
+-- expect: reject termination
+count : Int -> Int
+count n
+  | n == 0 = 0
+  | otherwise = count (n - 1)
+
+count 3

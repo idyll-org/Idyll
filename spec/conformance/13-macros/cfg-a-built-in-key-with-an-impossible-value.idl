@@ -1,0 +1,7 @@
+-- spec: §13.2.3 M-Cfg-KeyValue
+-- expect: reject parse
+@cfg(os = "linx")
+x : Int
+x = 1
+
+0

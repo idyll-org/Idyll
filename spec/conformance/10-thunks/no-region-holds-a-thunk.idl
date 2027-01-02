@@ -1,0 +1,9 @@
+-- spec: §10.1.1
+-- expect: reject type
+use Std.Thunk (Thunk, delay)
+use Std.Compact (Compact, make)
+
+held : Compact (Thunk Int)
+held = make (delay (\u -> 1))
+
+0

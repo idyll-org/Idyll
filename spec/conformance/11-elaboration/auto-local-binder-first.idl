@@ -1,0 +1,15 @@
+-- spec: §11.7.4 El-Search-Local
+-- expect: value "local" : String
+record Describe (a : Type) = { describe : a -> String }
+
+@hint
+describeInt : Describe Int
+describeInt = Describe { describe = \(n : Int) -> "hint" }
+
+say : {a : Type} -> {auto d : Describe a} -> a -> String
+say x = d.describe x
+
+viaLocal : {auto d : Describe Int} -> String
+viaLocal = say 1
+
+viaLocal @{Describe { describe = \(n : Int) -> "local" }}

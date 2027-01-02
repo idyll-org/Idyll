@@ -1,0 +1,6 @@
+-- spec: §8.8; §8.5.3 G-App
+-- expect: value 5
+const5 : (v : [0] Int) -> Int
+const5 v = 5
+
+const5 (1 / 0)

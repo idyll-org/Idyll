@@ -1,0 +1,5 @@
+-- spec: §14.9.3 bitNot popCount bitAnd
+-- expect: value (65535, 64, 8, 4) : (UInt16, Int, Int, Int)
+use Std.Num.Bits (Bits, bitAnd, bitNot, popCount)
+
+(bitNot (0 : UInt16), popCount (0 - 1), popCount (toInt8 (0 - 1)), bitAnd 12 6)

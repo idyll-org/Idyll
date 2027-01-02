@@ -1,0 +1,7 @@
+-- spec: §2.5.2, §3.6 Lay-Handle
+-- expect: value 42 : Int
+-- `handle x` with no `with` after it is the function `handle` applied.
+handle : Int -> Int
+handle x = x * 2
+
+handle 21

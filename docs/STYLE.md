@@ -394,7 +394,9 @@ Unlike the other rules here, the build enforces this one. A manifest whose
 a git repository, below its top, that isn't. The top of a checkout and a
 directory outside any repository are left alone, since whoever cloned or
 made them chose their names, and so is anything fetched as a git
-dependency.
+dependency. So is a path dependency in another repository than the package
+being built (*Chris*, 2026-12-29), as a game's scripts depend on Mira's
+`bindings/idyll`: its name was chosen there, where the build can't rename it.
 
 ### A type names an argument only when it uses the name
 
@@ -546,12 +548,64 @@ Keep the nested calls where a pipe doesn't help:
   lambda for each step; give the steps names in a `let` block instead.
 - **Both pipes in one expression.** Don't mix `|>` and `<|`.
 
+In a small function whose argument is only the chain's start, go one step
+further and leave the argument out: `sumOfEvenSquares = filter (\x -> x % 2
+== 0) >> map (\x -> x * x) >> sum` (see
+[Point-free](#point-free-for-a-small-function-that-only-pipes-its-argument)).
+
 A function written to be piped takes the value it works on last, as Std's
 `map`, `filter` and `foldl` and `Std.Process`'s `with..` builders do.
 
 A pipe costs nothing at run time: `x |> f` is compiled as the call `f x`
 (idyll-org/idyll#219). `idyll lint`'s rule `pipe` finds a chain of three or
 more nested calls and rewrites it (docs/LINT.md).
+
+### Point-free for a small function that only pipes its argument
+
+*Chris*, 2027-01-01: "in small functions like this we should prefer
+point-free style to the pipes. Pipes should be present where a name makes
+it more clear or is already required."
+
+`f >> g` is the function that calls `f` and then `g` on what `f` gave
+(`\x -> x |> f |> g`), and `g << f` is the same function written the other
+way round (Std's `Function`, in the prelude). When a small function only
+pipes its last argument through a few steps, leave the argument out and
+compose the steps with `>>`, in the order the pipe had them.
+
+Before:
+
+```idris
+vertices : {a : Type} -> Graph a -> List Int
+vertices g = g |> size |> below |> arrayToList
+```
+
+After:
+
+```idris
+vertices : {a : Type} -> Graph a -> List Int
+vertices = size >> below >> arrayToList
+```
+
+The arguments before the last stay named, as the steps use them:
+
+```idris
+sortVectorBy : {a : Type} -> (a -> a -> Ordering) -> Vector a -> Vector a
+sortVectorBy cmp = V.toList >> sortBy cmp >> V.fromList
+```
+
+Keep the pipe, and the name, where the name is needed or says something:
+
+- **The argument is used again**, in a step or after the chain.
+- **The chain doesn't start with the argument**: `range 0 n |> ..` or
+  `command "make" |> ..` starts with a value made from it.
+- **The function isn't small**: a chain that needs a line for each step,
+  or whose steps are lambdas with logic in them, reads better with the
+  value named at its head.
+- **A pattern takes the argument apart**: `f (Pair a b) = ..` has no
+  argument left to drop.
+
+Write `>>` rather than `<<`, so that the steps read in the order they run,
+as a pipe's do, and don't mix the two in one expression.
 
 ### Attributes on their own line
 
@@ -567,7 +621,8 @@ Before you write or change Idyll code in any idyll-org repository:
 2. Write to section 2's rules. The formatter won't catch a chained `let`,
    an `if` that should be guards, a repeated full path, a prefixed
    constructor, a name a type never uses, a chain of `=>` that should be a
-   list, a `[]` that says nothing or nested calls that should be a pipe.
+   list, a `[]` that says nothing, nested calls that should be a pipe or
+   a small function's pipe that should be point-free.
    `idyll lint` finds some of these ([LINT.md](LINT.md)).
 3. Run `idyll fmt` on every `.idl` file you changed, and
    `idyll fmt --check` on the repository, before every push.

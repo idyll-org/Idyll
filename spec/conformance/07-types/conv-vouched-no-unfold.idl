@@ -1,0 +1,14 @@
+-- spec: §7.5.3, §7.10.7
+-- expect: reject type
+@terminating
+halve : Int -> Int
+halve n
+  | n <= 1 = 0
+  | otherwise = 1 + halve (n / 2)
+
+data IEq : Int -> Int -> Type where
+  IRefl : IEq x x
+use IEq.*
+
+pf : IEq (halve 8) 3
+pf = IRefl

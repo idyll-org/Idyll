@@ -230,7 +230,7 @@ setValue v x (Graph values outs count) = Graph (V.set values v x) outs count
 -- The vertices, in order.
 @pub
 vertices : {a : Type} -> Graph a -> List Int
-vertices g = g |> size |> below |> arrayToList
+vertices = size >> below >> arrayToList
 
 -- What each vertex holds, in order.
 @pub

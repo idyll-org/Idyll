@@ -399,7 +399,7 @@ impl Checker {
                 .mentions(l, dom, target)
                 .or_else(|| self.mentions(l + 1, &self.apply(cod, vvar(l, "_")), target)),
             Value::Lam(_, body) => self.mentions(l + 1, &self.apply(body, vvar(l, "_")), target),
-            Value::BoxTy(_, a) | Value::BoxIntro(a) => self.mentions(l, a, target),
+            Value::BoxTy(_, a) | Value::BoxIntro(a) | Value::Once(a) => self.mentions(l, a, target),
             Value::Comp(a, e) => self.mentions(l, a, target).or_else(|| self.mentions(l, e, target)),
             Value::Row(r) => r.labels.iter().chain(&r.tails).find_map(|(_, a)| self.mentions(l, a, target)),
             Value::Rigid(k, name, _) if target.is_param(*k) => Some((*k, name.clone())),

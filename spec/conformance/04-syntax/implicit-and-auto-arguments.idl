@@ -1,0 +1,15 @@
+-- spec: §4.5.4, §4.4.8
+-- expect: value (1, "loud")
+trait Describe (a : Type) where
+  describe : a -> String
+
+instance Describe Int where
+  describe n = "int"
+
+instance loud : Describe Int where
+  describe n = "loud"
+
+g : {a : Type} -> (Int -> a) -> a
+g h = h 1
+
+(g {Int} (\x -> x), describe @{loud} 3)

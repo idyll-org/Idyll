@@ -24,6 +24,7 @@
 //! first time it is opened, and is the learner's from then on; the lessons
 //! done are kept in the user data folder (`learn`), an id a line.
 
+use super::doc;
 use super::worker::{CheckStep, Verdict};
 use crate::user_dirs;
 use serde_json::Value;
@@ -178,9 +179,9 @@ pub fn folder() -> Option<PathBuf> {
 pub fn open_in(folder: &Path, n: usize) -> std::io::Result<PathBuf> {
     let lesson = course().lessons.get(n).ok_or_else(|| std::io::Error::other("the course has no such lesson"))?;
     let path = folder.join(&lesson.file);
-    if !path.exists() {
+    if !doc::taken(&path) {
         std::fs::create_dir_all(folder)?;
-        std::fs::write(&path, text_of(&lesson.file).unwrap_or(""))?;
+        doc::make(&path, text_of(&lesson.file).unwrap_or(""))?;
     }
     Ok(path)
 }

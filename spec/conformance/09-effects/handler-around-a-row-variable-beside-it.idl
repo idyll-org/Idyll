@@ -1,0 +1,9 @@
+-- spec: §9.8.2 H4; §9.9.2 E-RowInst
+-- expect: value 8
+effect Ask (s : Type) where
+  ask : () -> s
+
+answering : (n : [] Int) -> (body : () -> Int ! {Ask Int | e}) -> Int ! e
+answering n body = handle body () with ask _ k -> k n
+
+answering 4 (\u -> ask () + ask ())

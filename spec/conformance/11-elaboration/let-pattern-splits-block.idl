@@ -1,0 +1,6 @@
+-- spec: §11.3.7 El-D-LetPat
+-- expect: value 60 : Int
+let n = 10
+    ((a, b), c) = ((n, 2), 3)
+    m = a * b * c
+in m

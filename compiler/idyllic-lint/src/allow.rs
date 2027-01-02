@@ -13,6 +13,9 @@
 //! step n = if n < 0 then 0 else n
 //! ```
 //!
+//! Over a local definition, in a `where` or a `let`, it is that
+//! definition's, in the same way.
+//!
 //! There is no comment form, `-- lint: allow`: a mistyped comment does
 //! nothing, and a mistyped attribute is reported (`unknown-lint`).
 
@@ -48,10 +51,12 @@ impl Allowed {
     }
 
     fn scan(&mut self, text: &str, kids: &[Syntax], top: bool) {
+        // (a top-level item's attribute lines are the item's; a local
+        // definition's, in a `where` or a `let`, are its line's)
         let items: Vec<&Branch> = kids
             .iter()
             .filter_map(|k| match k {
-                Syntax::Branch(b) if b.kind == Kind::Item => Some(b),
+                Syntax::Branch(b) if matches!(b.kind, Kind::Item | Kind::Line) => Some(b),
                 _ => None,
             })
             .collect();
@@ -84,12 +89,12 @@ impl Allowed {
                 }
                 self.declarations.push((item.from, to, own));
             }
-            // a module's items, inside the item
-            for kid in &item.kids {
-                match kid {
-                    Syntax::Branch(b) if b.kind != Kind::AttrLine => self.scan(text, &b.kids, false),
-                    _ => {}
-                }
+        }
+        // what is inside them: a module's items, a `where`'s definitions
+        for kid in kids {
+            match kid {
+                Syntax::Branch(b) if b.kind != Kind::AttrLine => self.scan(text, &b.kids, false),
+                _ => {}
             }
         }
     }

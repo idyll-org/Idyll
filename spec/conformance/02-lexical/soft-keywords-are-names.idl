@@ -1,0 +1,17 @@
+-- spec: §2.5.3
+-- expect: value 10 : Int
+-- A soft keyword is lexed as a name and is one everywhere it does no
+-- keyword's work.
+record : Int
+record = 1
+
+trait : Int
+trait = 2
+
+as : Int
+as = 3
+
+impossible : Int
+impossible = 4
+
+record + trait + as + impossible

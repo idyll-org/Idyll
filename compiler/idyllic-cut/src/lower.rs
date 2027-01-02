@@ -28,6 +28,7 @@
 //! own: see [`natives`].
 
 mod natives;
+mod nats;
 mod pipes;
 mod show;
 mod wrappers;
@@ -438,13 +439,15 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     let (program, live) = wrappers::unwrapped(tc, program, live);
     // the prelude's pipes given all they take are the calls they make
     let (program, live) = pipes::direct(tc, program, live);
+    // the recursive definitions on natural numbers that need not count
+    let fast = nats::recognised(tc, &live);
     let mut learned = Learned::default();
     // (a program built to be debugged has positions in it)
     let debug = placed(&program) || tc.rec_defs.iter().any(|d| live.contains(&d.unique) && placed(&d.core));
     // (each time knows more than the one before: a variable a `def` wants,
     // or less that is known where one is used. Only so many are there)
     for _ in 0..ROUNDS {
-        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned, debug);
+        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned, debug, &fast);
         if !std::mem::take(&mut learned.again) {
             // (a program where a value is certainly not held as what takes it
             // says would answer wrongly or crash, so it is never given to a
@@ -477,11 +480,12 @@ fn lower_once(
     live: &std::collections::HashSet<usize>,
     learned: &mut Learned,
     debug: bool,
+    fast: &HashMap<usize, (usize, nats::Fast)>,
 ) -> Result<Program, Vec<String>> {
     let recs: HashMap<usize, RecDef> =
         tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d.clone())).collect();
     let toplevel = tc.toplevel.clone();
-    let (ran_main, body_type) = (tc.ran_main, tc.body_type.clone());
+    let (ran_main, body_type, answer_debug) = (tc.ran_main, tc.body_type.clone(), tc.answer_debug);
     let c_exports = c_exports(tc);
     let mut l = Lower {
         typer: &mut tc.typer,
@@ -623,7 +627,11 @@ fn lower_once(
                 }
                 None => Consumer::Var(k.clone()),
             };
-            l.show_answer(&env.scope, &ty, k_answer)
+            match answer_debug {
+                // already the text its `Debug` instance writes
+                true => Some(l.answer_text(k_answer)),
+                false => l.show_answer(&env.scope, &ty, k_answer),
+            }
         }
         _ => None,
     };
@@ -667,6 +675,13 @@ fn lower_once(
     };
     l.defs.push(Def { symbol: entry.clone(), rep_vars: Vec::new(), effect_vars: Vec::new(), params: Vec::new(), conts: vec![k], row: None, body });
     let out = l.declarations(Some(entry), answer);
+    // a natural number is held as the number it is (see [`nats`])
+    let nat = |succ: bool| -> HashSet<Symbol> {
+        l.ctors.iter().filter(|(_, c)| c.nat && (c.fields == 1) == succ).filter_map(|(u, _)| l.symbol(*u)).collect()
+    };
+    let (zeros, succs) = (nat(false), nat(true));
+    let fast: HashMap<Symbol, (usize, nats::Fast)> = fast.iter().filter_map(|(u, f)| Some((l.symbol(*u)?, *f))).collect();
+    let out = nats::counted(out, &zeros, &succs, &fast, l.fresh);
     if l.errors.is_empty() {
         Ok(out)
     } else {
@@ -730,7 +745,7 @@ fn mentions(c: &Core, u: usize) -> bool {
     match c {
         Core::Opaque(v, _) => *v == u,
         Core::Pi { grade, in_type, dom, cod, .. } => [grade, in_type, dom, cod].iter().any(|c| mentions(c, u)),
-        Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) | Core::Runtime(_, b) => mentions(b, u),
+        Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) | Core::Once(b) | Core::Runtime(_, b) => mentions(b, u),
         Core::App(a, b)
         | Core::BoxTy(a, b)
         | Core::Let(_, a, b)
@@ -1803,6 +1818,7 @@ impl Lower<'_> {
             | Core::LitTy(_)
             | Core::Pi { .. }
             | Core::BoxTy(..)
+            | Core::Once(_)
             | Core::Comp(..)
             | Core::Row(..)
             | Core::GradeLit(_)
@@ -2602,6 +2618,13 @@ impl Lower<'_> {
                 return Statement::Prim("toFloat32".into(), vec![Producer::Float(f32::from_bits(*x).into())], vec![k]);
             }
             _ => {}
+        }
+        // a literal at a type of natural numbers, the number it is (see
+        // [`nats`])
+        if let Some(n) = self.typer.counted_literal(&env.scope, c).and_then(|n| i64::try_from(n).ok()) {
+            let x = self.name("n");
+            let made = Statement::Cut(Producer::Var(x.clone()), k);
+            return Statement::Prim("toBig".into(), vec![Producer::Int(n)], vec![Consumer::MuTilde(Binder { name: x, rep: Rep::Ptr }, Box::new(made))]);
         }
         let (head, args) = applied_to(c);
         // (a lambda read back from a value, its binders' types from where
@@ -4442,7 +4465,7 @@ impl Lower<'_> {
     /// through the body ends in resuming.
     fn resuming(&mut self, env: &Env, ty: &Rc<Core>, body: &Rc<Core>) -> Rc<Core> {
         let mut ty = ty;
-        while let Core::Runtime(_, t) | Core::BoxTy(_, t) = &**ty {
+        while let Core::Runtime(_, t) | Core::BoxTy(_, t) | Core::Once(t) = &**ty {
             ty = t;
         }
         let Core::Pi { dom, .. } = &**ty else { return body.clone() };
@@ -4611,6 +4634,7 @@ fn c_exports(tc: &TypeCheckResult) -> Vec<(usize, String, Rep)> {
                     Core::Pi { cod, .. } => cod.clone(),
                     Core::Comp(t, _) => t.clone(),
                     Core::BoxTy(_, t) => t.clone(),
+                    Core::Once(t) => t.clone(),
                     _ => break,
                 };
             }
@@ -4994,6 +5018,7 @@ fn used(c: &Core, at: usize, depth: usize, erased: bool, uses: &mut Uses, opaque
             go(a, depth, true);
             go(b, depth, true);
         }
+        Core::Once(a) => go(a, depth, true),
         Core::Runtime(Note::Erased, a) => go(a, depth, true),
         Core::Runtime(note, a) => {
             if let Note::Binds { ty: Some(t), .. } | Note::Has(t) = note {

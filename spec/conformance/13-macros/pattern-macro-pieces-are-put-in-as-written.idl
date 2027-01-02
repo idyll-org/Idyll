@@ -1,0 +1,9 @@
+-- spec: §13.5.4
+-- expect: value 5 : Int
+macro double where
+  ($x:term) => $x * 2
+
+n : Int
+n = double!(1 + 2)
+
+n

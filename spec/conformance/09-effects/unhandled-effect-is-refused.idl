@@ -1,0 +1,6 @@
+-- spec: §9.13.2 E-Program
+-- expect: reject effect
+effect Ask where
+  ask : () -> Int
+
+ask ()

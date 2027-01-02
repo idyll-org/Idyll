@@ -1,0 +1,5 @@
+-- spec: §2.8.1
+-- expect: reject rename
+-- `1_000` is the literal `1` and the name `_000`.
+x : Int
+x = 1_000

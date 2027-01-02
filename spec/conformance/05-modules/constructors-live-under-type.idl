@@ -1,0 +1,5 @@
+-- spec: §5.5.5
+-- expect: reject rename
+data Colour = Red | Green
+
+Red

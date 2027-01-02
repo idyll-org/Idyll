@@ -1,0 +1,20 @@
+-- spec: §5.9.2 (N-Vis-Own)
+-- expect: value 5
+module A where
+  secret : Int
+  secret = 5
+
+  @pub
+  y : Int
+  y = 0
+
+  module B where
+    use A (secret)
+
+    @pub
+    get : Int
+    get = secret
+
+use A.B (get)
+
+get

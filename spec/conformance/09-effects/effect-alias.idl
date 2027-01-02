@@ -1,0 +1,11 @@
+-- spec: §9.10
+-- expect: value 3
+effect Ask where
+  ask : () -> Int
+
+effect Ask2 = {Ask, Div}
+
+sum3 : () -> Int ! Ask2
+sum3 u = ask () + ask () + ask ()
+
+handle sum3 () with ask _ k -> k 1

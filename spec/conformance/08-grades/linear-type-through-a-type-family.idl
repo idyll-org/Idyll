@@ -1,0 +1,11 @@
+-- spec: §8.10.2 G-LinInst
+-- expect: reject type
+use Std.Collections.Mut.Array (MArray, new, write, freeze)
+
+dupF : (f : [0] () -> Type) -> (x : [] f ()) -> (f (), f ())
+dupF f x = (x, x)
+
+go : () -> Int
+go u = case dupF (\v -> MArray Int) (new 2 0) of (m1, m2) -> 0
+
+0

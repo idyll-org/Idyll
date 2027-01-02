@@ -1,0 +1,7 @@
+-- spec: §12.4.3 R-Native-Stop; §12.5.4 outcomes (stop)
+-- expect: stop
+-- | before
+use Std.Collections.Mut.Array (new, write, freeze)
+
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in printInt (arrayLen (freeze (write (new 2 0) 5 1)))

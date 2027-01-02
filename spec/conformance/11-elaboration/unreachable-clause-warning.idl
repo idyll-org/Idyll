@@ -1,0 +1,9 @@
+-- spec: §11.12.7
+-- expect: value 1 : Int
+both : Bool -> Bool -> Int
+both True True = 1
+both False _ = 0
+both _ _ = 2
+both True False = 3
+
+both True True

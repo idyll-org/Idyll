@@ -1,0 +1,12 @@
+-- spec: §12.5.1 world (abort); §12.5.4 outcomes (exit)
+-- expect: exit 1
+-- | started
+use Std.Exn (abort)
+
+check : Int -> Int ! Abort
+check n
+  | n < 0 = abort "negative"
+  | otherwise = n
+
+main : () -> () ! Eff
+main () = let u = putStrLn "started" in printInt (check (0 - 1))

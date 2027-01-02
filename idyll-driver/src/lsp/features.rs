@@ -112,6 +112,24 @@ fn in_module(at: &At, module: &str, find: impl Fn(&str, bool) -> Option<(usize, 
     Some(Home::File(file, text, span))
 }
 
+/// Where the declaration `name` of the module `home` (`Std.Maybe`, or a
+/// module of the package) is, whatever kind of name it is; a member (a
+/// constructor, an operation) is under its type, in the module above it.
+/// Without a home, or where none declares it, where the prelude's comment
+/// on what is built in names it. What the finder's `Ctrl-g` goes to, as
+/// [`home_of`] is what `g d` goes to.
+pub fn named_home(at: &At, home: Option<&str>, name: &str) -> Option<Home> {
+    const KINDS: [Kind; 8] = [Kind::Value, Kind::Method, Kind::Constructor, Kind::Operation, Kind::Field, Kind::Type, Kind::Trait, Kind::Effect];
+    let word = name.trim_start_matches('(').trim_end_matches(')');
+    let modules = home.into_iter().flat_map(|h| std::iter::once(h).chain(h.rsplit_once('.').map(|(m, _)| m)));
+    for module in modules {
+        if let Some(found) = KINDS.iter().find_map(|&kind| in_module(at, module, |text, _| declared(text, word, kind))) {
+            return Some(found);
+        }
+    }
+    said_built_in(at, &[word])
+}
+
 /// Where `u`, if it is built in (`Int`, `intLt`), is said to be: its name in
 /// the prelude's comment that says what is.
 fn built_in(at: &At, u: usize) -> Option<Home> {
@@ -628,7 +646,7 @@ fn completion_kind(k: Kind, ty: Option<&str>) -> u32 {
 pub fn completion(at: &At) -> Value {
     let text = at.text;
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-    let start = text[..at.offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(at.offset, |(i, _)| i);
+    let start = completion_start(text, at.offset);
     let lines = at.lines();
     let range = lines.range((start, at.offset));
     let finish = |items: Vec<Value>, incomplete: bool| -> Value {
@@ -686,6 +704,27 @@ pub fn completion(at: &At) -> Value {
     }
     let items = in_scope(at).into_iter().map(|c| c.item()).collect();
     finish(items, false)
+}
+
+/// Where the word a completion replaces starts, the cursor being at byte
+/// `offset`: back over what a name is made of, not over a `.` (after `Q.`,
+/// only the last segment is replaced).
+pub fn completion_start(text: &str, offset: usize) -> usize {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let offset = text.floor_char_boundary(offset.min(text.len()));
+    text[..offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(offset, |(i, _)| i)
+}
+
+#[cfg(test)]
+mod completion_start_tests {
+    #[test]
+    fn a_completions_start_is_found_from_any_byte() {
+        assert_eq!(super::completion_start("x = sho", 7), 4);
+        assert_eq!(super::completion_start("x = V.ma", 8), 6);
+        // (a byte inside a character, or past the end, is no panic)
+        assert_eq!(super::completion_start("x = é", 5), 4);
+        assert_eq!(super::completion_start("ab", 9), 0);
+    }
 }
 
 /// What may be derived, where `before` ends in a `@derive(` that is still
@@ -838,7 +877,9 @@ fn in_scope(at: &At) -> Vec<Offer> {
 ///   there (`id`, `show`);
 /// - where from: `0` the module that declares `x`'s type (Std's
 ///   `Collections.Vector` for a `Vector`), then the definition's locals, the
-///   file's own, what it imports, the prelude's.
+///   file's own, what it imports, the prelude's; and last, within the
+///   same fit, that module's functions the file has no shorter name for
+///   than the module's whole path.
 ///
 /// The type's module's functions are offered under the file's alias for
 /// that module (`V.map`), or its whole path, where they are not in scope
@@ -852,10 +893,14 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'' || c == '.';
     let word_end = text[start..].char_indices().find(|(_, c)| !word(*c)).map_or(text.len(), |(i, _)| start + i);
     let lhs_end = text[..pipe_at].trim_end().len();
-    let repaired = format!("{}{}", &text[..lhs_end], &text[word_end..]);
     let read = &at.pkg.read;
     let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
-    texts[at.module] = repaired;
+    // (a literate module is read from its file, prose and fences and all,
+    // which has its code at the same bytes: the cut is made there)
+    let own = &texts[at.module];
+    let whole = if idyllic::literate::is_literate(&read.modules[at.module].disk) && own.len() == text.len() { own.as_str() } else { text };
+    let cut = |t: &str| Some(format!("{}{}", t.get(..lhs_end)?, t.get(word_end..)?));
+    texts[at.module] = cut(whole).or_else(|| cut(text))?;
     // (read as the answer it completes was: its part alone, if the
     // package is read in parts)
     let parted = at.pkg.parted.then(|| guarded(|| read.focus(&mut at.pkg.memory.borrow_mut(), at.module, Some(&texts))).ok()).flatten();
@@ -964,7 +1009,8 @@ fn piped(at: &At, pipe_at: usize, start: usize, qualified: Option<&str>) -> Opti
                 let alias = aliases.iter().filter(|(a, p)| *p == module && *a != module).map(|(a, _)| a.as_str()).min_by_key(|a| a.len());
                 let label = format!("{}.{name}", alias.unwrap_or(module));
                 let detail = names::type_of(read, analysis, index, *u);
-                push(rank, "0", label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
+                // (under the module's whole path, after all that is in scope)
+                push(rank, if alias.is_some() { "0" } else { "9" }, label, Some(name), completion_kind(*kind, detail.as_deref()), detail);
             }
         }
     }
@@ -1338,7 +1384,45 @@ pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, us
             "tooltip": ty,
         }));
     }
+    out.extend(thunk_hints(at, &lines, shift, range));
     Value::Array(out)
+}
+
+/// Where the checker put a `delay` or a `force` in (`Std.Thunk`), before
+/// the term it is around: what is put off is out of sight otherwise.
+fn thunk_hints(at: &At, lines: &Lines, shift: Option<&Shift>, range: (usize, usize)) -> Vec<Value> {
+    let analysis = &at.facts.analysis;
+    let Some(checked) = analysis.checked.as_ref() else { return Vec::new() };
+    let base = analysis.sources.file(at.module).base;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for &(node, delayed) in &checked.thunked {
+        let Some(span) = analysis.spans.get(node) else { continue };
+        if span.start < base || span.end > base + at.text.len() {
+            continue;
+        }
+        let here = (span.start - base, span.end - base);
+        let Some(here) = (match shift {
+            Some(s) => s.span_to_new(here),
+            None => Some(here),
+        }) else {
+            continue;
+        };
+        if here.1 < range.0 || here.0 > range.1 || !seen.insert(here.0) {
+            continue;
+        }
+        let (label, tooltip) = match delayed {
+            true => ("delay", "Put off by the checker, as `delay` does: worked out the first time it is forced, then kept"),
+            false => ("force", "Forced by the checker, as `force` does: what the thunk holds"),
+        };
+        out.push(json!({
+            "position": lines.position(here.0),
+            "label": [{ "value": label }],
+            "paddingRight": true,
+            "tooltip": tooltip,
+        }));
+    }
+    out
 }
 
 /// A hint's text as the parts of a label, each type named in it a part of

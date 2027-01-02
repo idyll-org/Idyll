@@ -1,0 +1,4 @@
+-- spec: §14.9.9 arrayPop, §14.11.2
+-- expect: stop
+main : () -> () ! Eff
+main () = printInt (arrayLen (arrayPop (arrayFromList (Nil : List Int))))

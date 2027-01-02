@@ -1,0 +1,6 @@
+-- spec: §8.2.2
+-- expect: reject type
+f : (x : [2..1] Int) -> Int
+f x = x
+
+f 1

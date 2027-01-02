@@ -140,6 +140,7 @@ text most = S.fromChars (V.toList (vector most (\(u : ()) -> char ())))
 -- How a property is checked: how many cases, the number the first is made
 -- from, and how many smaller cases may be tried once one has failed.
 @pub
+@derive(Debug)
 record Config = { runs : Int, seed : Int, shrinks : Int }
 
 @pub
@@ -236,15 +237,19 @@ threaded
   -> Vector Int
   -> Bool
   -> (() -> a ! {Gen | e})
-  -> ((Int, Int, Vector Int) -> (a, Vector Int) ! e) ! e
-threaded given random act =
-  handle act () with
+  -> (Int, Int, Vector Int)
+  -> (a, Vector Int) ! e
+threaded given random act start =
+  ((handle act () with
     return x -> \(st : (Int, Int, Vector Int)) -> case st of (i, s, used) -> (x, used)
     pick n k ->
       \(st : (Int, Int, Vector Int)) ->
         case st of
           (i, s, used) ->
-            case drawn given random i s n of (v, s2) -> k v (i + 1, s2, V.pushBack used v)
+            case drawn given random i s n of (v, s2) -> k v (i + 1, s2, V.pushBack used v))
+     : (Int, Int, Vector Int)
+    -> (a, Vector Int) ! e)
+    start
 
 -- The draw at `i`, of `n`: the one given there, brought into range, or one
 -- made up from the state `s` (or 0), with the state after it.

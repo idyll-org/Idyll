@@ -28,11 +28,12 @@ use Std.Collections.Vector as V
 toVec : {a : Type} -> (() -> () ! {Yield a | e}) -> Vector a ! e
 toVec producer = collecting producer V.empty
 
-collecting : {a : Type} -> (() -> () ! {Yield a | e}) -> (Vector a -> Vector a ! e) ! e
-collecting producer =
-  handle producer () with
+collecting : {a : Type} -> (() -> () ! {Yield a | e}) -> Vector a -> Vector a ! e
+collecting producer start =
+  ((handle producer () with
     return u -> \(acc : Vector a) -> acc
-    yield x k -> \(acc : Vector a) -> k () (V.pushBack acc x)
+    yield x k -> \(acc : Vector a) -> k () (V.pushBack acc x)) : Vector a -> Vector a ! e)
+    start
 
 -- Every value yielded, in order, as a `List`.
 @pub
@@ -55,11 +56,12 @@ forEach f producer =
 fold : {a b : Type} -> (b -> a -> b ! e) -> b -> (() -> () ! {Yield a | e}) -> b ! e
 fold f z producer = folding f producer z
 
-folding : {a b : Type} -> (b -> a -> b ! e) -> (() -> () ! {Yield a | e}) -> (b -> b ! e) ! e
-folding f producer =
-  handle producer () with
+folding : {a b : Type} -> (b -> a -> b ! e) -> (() -> () ! {Yield a | e}) -> b -> b ! e
+folding f producer start =
+  ((handle producer () with
     return u -> \(acc : b) -> acc
-    yield x k -> \(acc : b) -> k () (f acc x)
+    yield x k -> \(acc : b) -> k () (f acc x)) : b -> b ! e)
+    start
 
 -- How many values it yields.
 @pub
@@ -77,27 +79,30 @@ sum producer = fold (\(n : Int) (x : Int) -> n + x) 0 producer
 take : {a : Type} -> Int -> (() -> () ! {Yield a | e}) -> Vector a ! e
 take n producer = taking producer n V.empty
 
-taking : {a : Type} -> (() -> () ! {Yield a | e}) -> (Int -> Vector a -> Vector a ! e) ! e
-taking producer =
-  handle producer () with
+taking : {a : Type} -> (() -> () ! {Yield a | e}) -> Int -> Vector a -> Vector a ! e
+taking producer n start =
+  ((handle producer () with
     return u -> \(i : Int) (acc : Vector a) -> acc
     yield x k ->
-      \(i : Int) (acc : Vector a) -> if i <= 0 then acc else k () (i - 1) (V.pushBack acc x)
+      \(i : Int) (acc : Vector a) -> if i <= 0 then acc else k () (i - 1) (V.pushBack acc x))
+     : Int
+    -> Vector a
+    -> Vector a ! e)
+    n start
 
 -- The values up to the first `keep` turns down, as a `Vector`.
 @pub
 takeWhile : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Vector a ! e
 takeWhile keep producer = keeping keep producer V.empty
 
-keeping
-   : {a : Type}
-  -> (a -> Bool ! e)
-  -> (() -> () ! {Yield a | e})
-  -> (Vector a -> Vector a ! e) ! e
-keeping keep producer =
-  handle producer () with
+keeping : {a : Type} -> (a -> Bool ! e) -> (() -> () ! {Yield a | e}) -> Vector a -> Vector a ! e
+keeping keep producer start =
+  ((handle producer () with
     return u -> \(acc : Vector a) -> acc
-    yield x k -> \(acc : Vector a) -> if keep x then k () (V.pushBack acc x) else acc
+    yield x k -> \(acc : Vector a) -> if keep x then k () (V.pushBack acc x) else acc)
+     : Vector a
+    -> Vector a ! e)
+    start
 
 -- The first value, if there is one.
 @pub

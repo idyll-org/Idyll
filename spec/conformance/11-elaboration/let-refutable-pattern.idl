@@ -1,0 +1,3 @@
+-- spec: §11.3.7 El-D-LetPat; §11.12.7
+-- expect: reject coverage
+let (Just x) = Just 3 in x

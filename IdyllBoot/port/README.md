@@ -220,6 +220,14 @@ ticked when IdyllBoot/ has it and agrees, or said what it waits on.
 - [x] The lowering's part (`lower/natives.rs`): the helpers `#delay`,
   `#force` and `#fix`, made of `newRef`, `getRef`, `setRef` and a closure's
   `apply` (`Lower.idl`'s `helperShape` and `makeThunk`, from `makeNative`).
+- [x] delay and force put in where the types say (`thunks.rs`), as Idris
+  does with `Lazy`: `Elab.idl`'s `thunked`, `delayed` and `forced`, from
+  `fallback` after `insert` (a term put off is charged without limit and
+  loses its effects); `applyTo` forces a thunk of a function; `caseOf`
+  forces a thunk it matches (`matchedThunk`), which is then no variable to
+  split in place; and `Termination.idl`'s `unnoted` looks through a
+  `Binds` note for the lambda given to `delay`. `shift` is `C.transform`
+  with `shiftVar 1`.
 - [ ] The machine's part (`idyll-eval`'s `Value::Thunk`, `Frame::Memo` and
   `Control::Force`, in `Machine.idl`).
 

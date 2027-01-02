@@ -1,0 +1,5 @@
+-- spec: §14.9.1 div, §14.11.2
+-- expect: stop
+-- | before
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in printInt (1 / (0 * 2))

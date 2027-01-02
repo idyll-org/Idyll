@@ -1,0 +1,6 @@
+-- spec: §11.4.10 El-Sub-Open
+-- expect: value (1, True) : (Int, Bool)
+id : {a : Type} -> a -> a
+id x = x
+
+let g = (\f -> f) id in (g 1, g True)

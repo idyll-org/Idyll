@@ -1,0 +1,14 @@
+-- spec: §4.4.6, §4.5.10
+-- expect: value (6, 3)
+record Point = { x : Int, y : Int }
+
+p : Point
+p = Point { y = 2, x = 1 }
+
+x : Int
+x = 5
+
+q : Point
+q = { p | x, y = 1 }
+
+(q.x + q.y, (\Point { x, y } -> x + y) p)

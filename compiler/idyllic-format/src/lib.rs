@@ -486,6 +486,20 @@ mod tests {
     }
 
     #[test]
+    fn a_local_definitions_attribute_is_a_line_of_its_own() {
+        let fib = "fib : Int -> Int\nfib = loop 0 1\n  where\n    @terminating\n    loop : Int -> Int -> Int -> Int\n    loop a b i\n      | i == 0 = a\n      | otherwise = loop b (a + b) (i - 1)\n";
+        assert_eq!(once(fib), fib);
+        assert_eq!(once(&fib.replace("    @terminating\n    loop :", "    @terminating loop :")), fib);
+        let two = "f n = g n\n  where\n    @cfg(fast)\n    @allow(\"guards\")\n    g k = k\n";
+        assert_eq!(once(two), two);
+        let block = "f n =\n  let @terminating\n      down : Int -> Int\n      down k = if k == 0 then 0 else down (k - 1)\n  in down n\n";
+        assert_eq!(once(block), block);
+        // (a written `;` keeps what is after it on its line, as it does anywhere)
+        let one = "f n = let @terminating down : Int -> Int; down k = if k == 0 then 0 else down (k - 1) in down n\n";
+        assert_eq!(once(one), "f n =\n  let @terminating\n      down : Int -> Int; down k = if k == 0 then 0 else down (k - 1)\n  in down n\n");
+    }
+
+    #[test]
     fn an_attribute_is_a_line_of_its_own() {
         assert_eq!(once("@pub\nx = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub x = 1\n"), "@pub\nx = 1\n");

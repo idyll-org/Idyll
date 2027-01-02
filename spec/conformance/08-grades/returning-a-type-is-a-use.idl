@@ -1,0 +1,6 @@
+-- spec: §8.5.6 G-Ann
+-- expect: reject grade
+f : (a : [0] Type) -> Type
+f a = a
+
+0

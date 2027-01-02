@@ -1,0 +1,9 @@
+-- spec: §7.6, §8.9 G-SubPi
+-- expect: reject type
+applyLin : ((x : [1] Int) -> Int) -> Int
+applyLin f = f 1
+
+free : Int -> Int
+free x = x + x
+
+applyLin free

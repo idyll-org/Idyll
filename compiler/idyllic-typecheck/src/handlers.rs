@@ -215,7 +215,10 @@ impl Checker {
                     self.check_left(w.node, part, effects, *outer);
                 }
                 Wanted::Held { name, ty, effects } => {
-                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) {
+                    // (a function to be called once is so for what it holds,
+                    // which is held where it is, and said to be there)
+                    let once = matches!(&*self.force(ty.clone()), Value::Once(_));
+                    if self.row_is_many(&w.ctx.types, effects) && self.is_linear(ty) && !once {
                         let ty = self.quote(w.ctx.lvl, ty.clone());
                         self.error(w.node, TypeErrorKind::LinearAcrossMany { name: name.clone(), ty });
                     }
@@ -512,12 +515,24 @@ impl Checker {
             parts.labels.iter().filter(|(k, _)| !handled.contains(k)).chain(&parts.tails).map(|(_, v)| v.clone()),
         );
 
+        // clauses that are functions of what is still to come, as
+        // `Std.State`'s are of the state, hold `k`: the handle is a function
+        // to be called once (`linear.rs`)
+        let threads = clauses.iter().any(|c| c.op.is_some() && matches!(c.body.kind, hir::TermKind::Lam(..)));
         let result = match expected {
             Some(ty) => ty,
             None => {
                 let m = self.fresh_meta(ctx, nid, "the type of this handle");
-                self.eval(&ctx.env, &m)
+                let m = self.eval(&ctx.env, &m);
+                if threads { Rc::new(Value::Once(m)) } else { m }
             }
+        };
+        // what resuming gives back: the handle's own value, to be called once
+        // when the clauses thread it; otherwise what it is, so that a clause
+        // that only resumes, `op x k -> k x`, holds nothing of its own
+        let resumes_to = match (&*self.force(result.clone()), threads) {
+            (Value::Once(inner), false) => inner.clone(),
+            _ => result.clone(),
         };
         // what resuming does: to be worked out once the clauses are known
         let resumed = {
@@ -619,7 +634,7 @@ impl Checker {
             let k_ty = {
                 let l = inner_x.lvl;
                 let dom = self.quote(l, op_result.clone());
-                let cod = Rc::new(Core::Comp(self.quote(l + 1, result.clone()), self.quote(l + 1, resumed.clone())));
+                let cod = Rc::new(Core::Comp(self.quote(l + 1, resumes_to.clone()), self.quote(l + 1, resumed.clone())));
                 // (a resumption uses what it is resumed with once: any
                 // value can be given to it)
                 let k_c = pi("y", Grade::ONE, Icit::Explicit, dom, cod);
@@ -637,6 +652,12 @@ impl Checker {
             let in_type = super::value::Poly::constant(Grade::DEFAULT_IN_TYPE).into_value();
             let k_grade = self.written_grades(&inner_x, c.id, k, k_param.grade.as_ref(), &k_grade, &in_type);
             let inner_k = inner_x.bind(Some(k), &k.text, k_ty.clone()).graded(&k_grade);
+            // (resumed at most once, what holds it is called at most once)
+            if !op_info.many {
+                if let Some(u) = k.unique {
+                    self.one_shot.insert(u);
+                }
+            }
             let (c_body, mut usage) = self.check(&inner_k, &c.body, result.clone());
             let c_body = self.placed(inner_k.lvl, c.body.id, c_body, &result);
             // how often it resumes is how often it uses `k`, which is at

@@ -1,0 +1,6 @@
+-- spec: §13.8.1 §13.8.8
+-- expect: value (True, "P { x = 1, y = 2 }") : (Bool, String)
+@derive(PartialEq, Debug)
+record P = { x : Int, y : Int }
+
+(P { x = 1, y = 2 } == P { x = 1, y = 2 }, debug (P { x = 1, y = 2 }))

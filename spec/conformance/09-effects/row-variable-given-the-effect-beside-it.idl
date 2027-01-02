@@ -1,0 +1,12 @@
+-- spec: §9.9.2 E-RowInst
+-- expect: reject type
+effect Ask (s : Type) where
+  ask : () -> s
+
+answering : (n : [] Int) -> (body : () -> Int ! {Ask Int | e}) -> Int ! e
+answering n body = handle body () with ask _ k -> k n
+
+f : () -> Int ! Ask String
+f u = answering 4 (\v -> let s = (ask () : String) in 1)
+
+0

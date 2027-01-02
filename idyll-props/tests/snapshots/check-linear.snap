@@ -39,6 +39,68 @@ Error: a linear value used more than once
    | Help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
 ---'
 
+# CalledOnce
+| use Std.Collections.Mut.Array (Array)
+| use Std.Collections.List (map)
+| f : Array Int -> List (Array Int)
+| f m = map (\(u : ()) -> m) (() :: Nil)
+
+Error: a function that may be called only once, where it may be called again
+   ,-[ Main.idl:4:12 ]
+   |
+ 4 | f m = map (\(u : ()) -> m) (() :: Nil)
+   |            ^^^^^^^|^^^^^^
+   |                   `-------- this holds m, which may be used only once, so the function may be called only once
+   |
+   | Help: call it where it is made, give it to a parameter graded [1], or give m to it as an argument rather than have it hold it
+---'
+Error: a linear value used more than once
+   ,-[ Main.idl:4:1 ]
+   |
+ 4 | f m = map (\(u : ()) -> m) (() :: Nil)
+   | ^^^^^^^^^^^^^^^^^^^|^^^^^^^^^^^^^^^^^^
+   |                    `-------------------- m is of type MArray Int, which is linear, but is used an unrestricted number of times
+   |
+   | Help: a value of MArray Int is changed in place, so it is never shared: each use must give it back for the next, as a write does
+---'
+
+# CalledOnce
+| use Std.Collections.Mut.Array (Array)
+| f : Array Int -> () -> Array Int
+| f m =
+|   let g = \(u : ()) -> m
+|   in g
+
+Error: a function that may be called only once, where it may be called again
+   ,-[ Main.idl:5:6 ]
+   |
+ 5 |   in g
+   |      |
+   |      `-- this holds what may be used only once, so it may be called only once
+   |
+   | Help: call it where it is made, or give it to a parameter graded [1]
+---'
+
+# CalledOnce
+| use Std.Collections.Mut.Array (Array, new)
+| hold : Array Int -> () -> Array Int
+| hold m u = m
+|
+| twice : (() -> Array Int) -> (Array Int, Array Int)
+| twice f = (f (), f ())
+|
+| twice (hold (new 2 0))
+
+Error: a function that may be called only once, where it may be called again
+   ,-[ Main.idl:8:8 ]
+   |
+ 8 | twice (hold (new 2 0))
+   |        ^^^^^^^|^^^^^^
+   |               `-------- this holds what may be used only once, so it may be called only once
+   |
+   | Help: call it where it is made, or give it to a parameter graded [1]
+---'
+
 # LinearAcrossMany
 | use Std.Collections.Mut.Array (Array)
 | effect Choose where

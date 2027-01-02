@@ -149,13 +149,14 @@ withClock t act =
 withTickingClock : {a : Type} -> Int -> Int -> (() -> a ! {Time | e}) -> a ! e
 withTickingClock t tick act = ticking tick act t
 
-ticking : {a : Type} -> Int -> (() -> a ! {Time | e}) -> (Int -> a ! e) ! e
-ticking tick act =
-  handle act () with
+ticking : {a : Type} -> Int -> (() -> a ! {Time | e}) -> Int -> a ! e
+ticking tick act start =
+  ((handle act () with
     return x -> \(s : Int) -> x
     now u k -> \(s : Int) -> k s (s + tick)
     monotonic u k -> \(s : Int) -> k (s * 1000000) (s + tick)
-    sleep ms k -> \(s : Int) -> k () (s + ms)
+    sleep ms k -> \(s : Int) -> k () (s + ms)) : Int -> a ! e)
+    start
 
 -- --- durations ---------------------------------------------------------------
 
@@ -235,6 +236,7 @@ formatDuration ms =
 -- A date and time taken apart: `month` and `day` count from 1, and
 -- `weekday` is ISO's, 1 Monday and 7 Sunday.
 @pub
+@derive(Debug)
 record DateTime = {
   year : Int,
   month : Int,

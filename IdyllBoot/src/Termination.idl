@@ -1125,7 +1125,7 @@ termApp w c lvl = case spineOf c Nil of (head, args) -> termSpine w head args lv
 -- given once more than what it gives)
 termSpine : Walk -> Core -> List Core -> Int -> () ! {Mut, Div}
 termSpine w (Opaque u x) (ty :: t :: Nil) lvl
-  | M.lookup u (getRef w.wT.natives) == Just "delay" = delayed w (Opaque u x) ty t (bare t) lvl
+  | M.lookup u (getRef w.wT.natives) == Just "delay" = delayed w (Opaque u x) ty t (unnoted t) lvl
   | M.lookup u (getRef w.wT.natives) == Just "force" =
     let _ = term w ty lvl in termAt w (minusOne (getRef w.wCredit)) t lvl
 termSpine w head args lvl = termCall w head args lvl
@@ -1142,6 +1142,13 @@ delayed w head ty t (Lam y body) lvl =
       _ = under w 1 Nothing body lvl
   in setRef w.wCredit credit
 delayed w head ty t fn lvl = termCall w head (ty :: t :: Nil) lvl
+
+-- A term without the notes on it, which mean nothing here (`bare` in
+-- `termination.rs`): of what it binds, and of what it shares.
+unnoted : Core -> Core
+unnoted (Core.Runtime (Binds g ty) c) = unnoted c
+unnoted (Core.Runtime (Shared i) c) = unnoted c
+unnoted c = c
 
 termCall : Walk -> Core -> List Core -> Int -> () ! {Mut, Div}
 termCall w head args lvl =

@@ -1,0 +1,5 @@
+-- spec: §9.8.2 H1
+-- expect: reject type
+effect Quiet where
+
+handle 5 with return x -> x

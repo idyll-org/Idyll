@@ -6,6 +6,7 @@
 //! what is drawn and [`super::worker`] for what is run.
 
 use idyllic::literate::{self, Cell, Kind, Literate};
+use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,9 @@ pub struct Notebook {
     pub path: PathBuf,
     pub text: String,
     pub read: Literate,
+    /// stands in for a file that is not a notebook (a source buffer's): it
+    /// is never written to that file, nor read from it
+    read_only: bool,
 }
 
 /// What the screen shows, in order: a stretch of prose, or a cell (by its
@@ -26,29 +30,80 @@ pub enum Piece {
 }
 
 /// What a new notebook holds: a heading from its file's name, and an empty
-/// code cell to start in.
+/// code cell to start in. The heading is one line, whatever the name holds
+/// (a file's name may hold any character but `/`, a line break too).
 pub fn starter(path: &Path) -> String {
-    let name = path.file_stem().map_or_else(|| "Notebook".to_string(), |s| s.to_string_lossy().into_owned());
+    let words = path.file_stem().map(|s| s.to_string_lossy().split(char::is_control).map(str::trim).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let name = words.filter(|n| !n.is_empty()).unwrap_or_else(|| "Notebook".to_string());
     format!("# {name}\n\n```idyll\n```\n")
+}
+
+/// Refuse a notebook in a package that is only reached through a folder
+/// linked out of it: its package's `notebooks/` must not be a way to read,
+/// or make, a file somewhere else.
+fn inside_its_package(path: &Path) -> std::io::Result<()> {
+    let Ok(path) = std::path::absolute(path) else { return Ok(()) };
+    let (Some(root), Some(dir)) = (crate::package::enclosing_root(&path), path.parent()) else {
+        return Ok(());
+    };
+    let (Ok(root), Ok(dir)) = (root.canonicalize(), dir.canonicalize()) else { return Ok(()) };
+    if dir.starts_with(&root) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("it is outside its package {}: a folder on the way to it is a link to {}", root.display(), dir.display())))
+    }
+}
+
+/// What the notebook's file at `path` says, read only as a file of its own,
+/// never through a link.
+fn own_text(path: &Path) -> std::io::Result<String> {
+    // (on Windows a junction is a symlink to Rust, and a file kept in OneDrive,
+    // which is a reparse point too, is not)
+    if std::fs::symlink_metadata(path)?.is_symlink() {
+        return Err(std::io::Error::other("it is a link, and a notebook is opened only as a file of its own"));
+    }
+    std::fs::read_to_string(path)
+}
+
+/// Whether anything has the name `path`: a link to nothing has it too, and
+/// is neither written through nor replaced.
+pub fn taken(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// Make the file `path`, holding `text`: a new one, never one a link there
+/// leads to, nor over a file that is there.
+pub fn make(path: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)?.write_all(text.as_bytes())
 }
 
 impl Notebook {
     pub fn new(path: &Path, text: String) -> Notebook {
         let read = literate::read(&text);
-        Notebook { path: path.to_path_buf(), text, read }
+        Notebook { path: path.to_path_buf(), text, read, read_only: false }
+    }
+
+    /// An empty notebook standing in for the file at `path`, which is not
+    /// a notebook: nothing is ever saved over it, or read from it.
+    pub fn stand_in(path: &Path) -> Notebook {
+        Notebook { read_only: true, ..Notebook::new(path, String::new()) }
     }
 
     /// The notebook in the file at `path`, which is made, with
-    /// [`starter`]'s text, when there is none.
+    /// [`starter`]'s text, when there is none. A notebook is a file of its
+    /// own: a link is refused, a link to nothing included, and so is a
+    /// notebook a link takes out of its package -- a package cloned from
+    /// someone else may hold either, to have a file written, or saved over,
+    /// somewhere else.
     pub fn open(path: &Path) -> std::io::Result<Notebook> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        inside_its_package(path)?;
+        let text = match own_text(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let text = starter(path);
-                std::fs::write(path, &text)?;
+                make(path, &text)?;
                 text
             }
-            Err(e) => return Err(e),
+            read => read?,
         };
         Ok(Notebook::new(path, text))
     }
@@ -60,9 +115,13 @@ impl Notebook {
     }
 
     /// Read the file again, if it no longer says what the notebook does:
-    /// whether it changed.
+    /// whether it changed. (A link put in its place is not read: saving the
+    /// notebook replaces it.)
     pub fn reload(&mut self) -> bool {
-        match std::fs::read_to_string(&self.path) {
+        if self.read_only {
+            return false;
+        }
+        match own_text(&self.path) {
             Ok(text) if text != self.text => {
                 self.replace(text);
                 true
@@ -71,8 +130,14 @@ impl Notebook {
         }
     }
 
+    /// Write the notebook to its file, whole: written beside it and renamed
+    /// over it, so that whatever is at its path, a link put there since it
+    /// was opened included, is replaced and never written through.
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::write(&self.path, &self.text)
+        if self.read_only {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is open here to be read, not written"));
+        }
+        crate::lock::write_replacing(&self.path, &self.text)
     }
 
     /// The title: the front matter's `title`, or the first `#` heading, or
@@ -233,6 +298,37 @@ impl Notebook {
         self.read.cells.iter().position(|c| c.fence.start == fence_at).unwrap_or(0)
     }
 
+    /// Take cell `cell` out, its output block with it, and a blank line
+    /// that set it apart: where it was, and the text taken out, which
+    /// [`Notebook::put_back`] puts back.
+    pub fn remove_cell(&mut self, cell: usize) -> (usize, String) {
+        let start = self.read.cells[cell].fence.start;
+        let mut end = self.cell_end(cell);
+        // (one blank line of the two around it goes with it)
+        if self.text[end..].starts_with('\n') && (start == 0 || self.text[..start].ends_with("\n\n")) {
+            end += 1;
+        }
+        let mut text = self.text.clone();
+        let removed: String = text.drain(start..end).collect();
+        self.replace(text);
+        (start, removed)
+    }
+
+    /// Put `removed` back at `at`, as [`Notebook::remove_cell`] took it out
+    /// (at the start of the line `at` is on, if the text has changed since):
+    /// the index of the cell put back.
+    pub fn put_back(&mut self, at: usize, removed: &str) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let at = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let mut text = self.text.clone();
+        text.insert_str(at, removed);
+        self.replace(text);
+        self.read.cells.iter().position(|c| c.fence.start >= at).unwrap_or(0)
+    }
+
     /// New prose, `with`, at `at` (the end of a line, or of the file), set
     /// apart by blank lines: where it starts.
     pub fn insert_prose_at(&mut self, at: usize, with: &str) -> usize {
@@ -328,6 +424,18 @@ impl Fnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stand_in_is_never_saved_over_its_file_nor_read_from_it() {
+        let file = std::env::temp_dir().join(format!("idyll-stand-in-{}.idl", std::process::id()));
+        std::fs::write(&file, "x = 1\n").expect("written");
+        let mut n = Notebook::stand_in(&file);
+        n.replace("# Not this\n".to_string());
+        assert!(n.save().is_err());
+        assert!(!n.reload());
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), "x = 1\n");
+        let _ = std::fs::remove_file(&file);
+    }
 
     const COLLATZ: &str = "+++\ntitle = \"Collatz\"\n+++\n# Steps\n\nHow many steps:\n\n```idyll\nsteps : Int -> Int\nsteps n = n\n```\n\n27 is slow.\n\n```idyll eval id=slow\nsteps 27\n```\n\n```output 0000\n27 : Int\n```\n\nThe end.\n";
 

@@ -1,0 +1,4 @@
+-- spec: §14.9.4 floor, §14.11.2
+-- expect: stop
+main : () -> () ! Eff
+main () = printInt (floatFloor (0.0 / 0.0))

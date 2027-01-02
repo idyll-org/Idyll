@@ -1,0 +1,7 @@
+-- spec: §5.11.1
+-- expect: reject type
+isEven n = if n == 0 then True else isOdd (n - 1)
+
+isOdd n = if n == 0 then False else isEven (n - 1)
+
+isEven 4

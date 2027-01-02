@@ -1,0 +1,17 @@
+-- spec: §5.9.2 (N-Vis-Super)
+-- expect: value 3
+module Outer where
+  module Inner where
+    @pub(super)
+    z : Int
+    z = 3
+
+  use Outer.Inner (z)
+
+  @pub
+  w : Int
+  w = z
+
+use Outer (w)
+
+w

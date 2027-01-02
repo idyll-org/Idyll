@@ -1,0 +1,7 @@
+-- spec: §13.2.3 M-Cfg-Combinator
+-- expect: reject parse
+@cfg(either(all()))
+x : Int
+x = 1
+
+x

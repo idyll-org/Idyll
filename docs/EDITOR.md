@@ -648,6 +648,9 @@ module parses again.
   tooltip), as label parts: each type named in it that is declared somewhere
   (in the package, the prelude or Std; not a builtin such as `Int`) a part of
   its own with its declaration's `location`, which an editor makes a link.
+  And before each term that the checker put a `delay` or a `force` around
+  (see `Std.Thunk`), the word `delay` or `force`, so that what is put off,
+  and where it is worked out, stays in sight.
 - **Code lenses**: "▶ Test" above the first line of the declaration after
   each `@test`, running the editor's command `idyll.testFunction` with
   `{uri, test}`, `test` the test's whole name as `idyll test --exact` takes

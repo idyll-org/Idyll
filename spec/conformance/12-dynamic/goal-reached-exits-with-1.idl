@@ -1,0 +1,9 @@
+-- spec: §12.4.7 R-Goal; §12.5.4 outcomes (exit)
+-- expect: exit 1
+-- | before
+-- divergence: D-12.3, D-11.7
+f : Int -> Int
+f x = ?todo
+
+main : () -> () ! Eff
+main () = let u = putStrLn "before" in printInt (f 1)

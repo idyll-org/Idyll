@@ -1,0 +1,9 @@
+-- spec: §5.9.2 (N-Vis-Unmarked)
+-- expect: value 1
+module A where
+  x : Int
+  x = 1
+
+use A (x)
+
+x

@@ -550,7 +550,15 @@ pub mod w {
             Term::Inf => "inf".into(),
             Term::Range(a, b) => sx(["range".into(), term(a), term(b)]),
             Term::LetBox(x, e, body) => sx(["letbox".into(), x.node.clone(), term(e), term(body)]),
-            Term::Let(ds, body) => sx(["let".into(), sx(ds.iter().map(decl)), term(body)]),
+            // (with the names `@terminating` is on only where there are
+            // any: IdyllBoot writes no such list)
+            Term::Let(ds, vouched, body) if vouched.is_empty() => sx(["let".into(), sx(ds.iter().map(decl)), term(body)]),
+            Term::Let(ds, vouched, body) => sx([
+                "let".into(),
+                sx(ds.iter().map(decl)),
+                sx(std::iter::once("terminating".to_string()).chain(vouched.iter().map(|x| x.node.clone()))),
+                term(body),
+            ]),
             Term::Case(e, alts) => with(["case".to_string(), term(e)], alts.iter().map(alt).collect()),
             Term::Eff(b, e) => sx(["eff".into(), term(b), term(e)]),
             Term::Row(ls, tail) => sx(["row".into(), sx(ls.iter().map(term)), opt(tail, |t| term(t))]),
@@ -1443,6 +1451,8 @@ pub mod k {
             Core::Lam(x, b) => format!("(lam {} {})", quoted(x), core(b)),
             Core::App(f, a) => format!("(app {} {})", core(f), core(a)),
             Core::BoxTy(g, a) => format!("(boxty {} {})", core(g), core(a)),
+            // (never written, and IdyllBoot has none: the function it is)
+            Core::Once(a) => core(a),
             Core::BoxIntro(e) => format!("(box {})", core(e)),
             Core::Unbox(e) => format!("(unbox {})", core(e)),
             Core::Let(x, r, b) => format!("(let {} {} {})", quoted(x), core(r), core(b)),

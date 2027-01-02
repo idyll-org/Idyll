@@ -1,0 +1,10 @@
+-- spec: §5.5.3 (effects in rows)
+-- expect: value 3
+data Op = Div | Add
+
+use Op.*
+
+f : Int -> Int ! Div
+f x = x
+
+f 3

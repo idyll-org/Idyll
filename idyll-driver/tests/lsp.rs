@@ -633,6 +633,7 @@ fn it_completes_after_a_pipe_a_use_and_a_type() {
         items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
         items.iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
     };
+    let at = |l: &[String], x: &str| l.iter().position(|y| y == x).unwrap_or_else(|| panic!("{x} not in {l:?}"));
     let head = "use Std.Collections.List (foldl, map)\nuse Geometry (area)\n\ndata Shape = Circle Int | Square Int\n\nxs : List Int\nxs = #[1, 2]\n\n";
     // after a pipe, what the value can be piped into: taking it first
     // (`area` takes an Int, not a list), then taking it last
@@ -645,6 +646,12 @@ fn it_completes_after_a_pipe_a_use_and_a_type() {
     // it replaces what is written of the name, and nothing else
     assert_eq!(foldl["textEdit"]["range"], range(8, 13, 15));
     assert_eq!(foldl["filterText"], "foldl");
+    // what is in scope before what the list's module gives under its whole
+    // path, which the file has no shorter name for
+    s.edit("Main", &format!("{head}demo = xs |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", 8, 13, json!({})));
+    let whole = l.iter().position(|x| x.starts_with("Std.Collections.List.")).unwrap_or_else(|| panic!("the module's others: {l:?}"));
+    assert!(at(&l, "map") < whole && at(&l, "foldl") < whole, "{l:?}");
     // and `area` after an Int
     s.edit("Main", &format!("{head}demo = 3 |> "));
     let l = labels(&s.at("textDocument/completion", "Main", 8, 12, json!({})));
@@ -1425,6 +1432,32 @@ fn the_parameters_of_equations_are_hinted() {
     assert!(got.contains(&("factorial k".to_string(), ": n".to_string())), "{got:?}");
     // an instance's method is written as equations too
     assert!(got.contains(&("  shout n".to_string(), ": Int".to_string())), "{got:?}");
+    s.stop();
+}
+
+const THUNKS: &str = "\
+use Std.Thunk (Thunk)
+
+data Stream a = Cons a (Thunk (Stream a))
+use Stream.*
+
+nats : Int -> Stream Int
+nats n = Cons n (nats (n + 1))
+
+rest : Stream a -> Stream a
+rest (Cons x t) = t
+";
+
+/// Where the checker put a `delay` or a `force` in, it says so before the
+/// term: what is put off stays in sight.
+#[test]
+fn a_delay_or_force_the_checker_put_in_is_hinted() {
+    let mut s = Server::start_files("thunk-hints", &[], &[("Thunks.idl", THUNKS)]);
+    let uri = s.uri("Thunks");
+    let got = hints_of(&mut s, &uri, THUNKS);
+    assert!(got.contains(&("nats n = Cons n (".to_string(), "delay".to_string())), "{got:?}");
+    assert!(got.contains(&("rest (Cons x t) = ".to_string(), "force".to_string())), "{got:?}");
+    assert_eq!(got.iter().filter(|(_, l)| l == "delay" || l == "force").count(), 2, "{got:?}");
     s.stop();
 }
 

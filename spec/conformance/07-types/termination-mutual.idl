@@ -1,0 +1,13 @@
+-- spec: §7.10.4
+-- expect: value True : Bool
+even : Int -> Bool
+even n
+  | n <= 0 = True
+  | otherwise = odd (n - 1)
+
+odd : Int -> Bool
+odd n
+  | n <= 0 = False
+  | otherwise = even (n - 1)
+
+even 10

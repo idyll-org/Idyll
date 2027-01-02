@@ -1,0 +1,6 @@
+-- spec: §3.4 Lay-Close-Group
+-- expect: value 1 : Int
+x : Int
+x = let y = (case () of () -> 1) in y
+
+x

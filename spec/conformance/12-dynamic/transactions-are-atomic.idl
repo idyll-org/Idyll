@@ -1,0 +1,22 @@
+-- spec: §12.9.5 R-Stm-Commit (atomicity); §12.9.2 R-Th-Step
+-- expect: output
+-- | 400
+use Std.Thread as Thread
+use Std.Stm as Stm
+
+bump : Stm.TVar Int -> Int -> () ! {Thread, Div}
+bump tv n
+  | n == 0 = ()
+  | otherwise = let u = Stm.atomically (\v -> Stm.modifyTVar tv (\x -> x + 1)) in bump tv (n - 1)
+
+main : () -> () ! Eff
+main () =
+  let total = Stm.newTVarIO 0
+      a = Thread.spawn (\u -> bump total 100)
+      b = Thread.spawn (\u -> bump total 100)
+      c = Thread.spawn (\u -> bump total 100)
+      d = bump total 100
+      x = Thread.await a
+      y = Thread.await b
+      z = Thread.await c
+  in printInt (Stm.readTVarIO total)

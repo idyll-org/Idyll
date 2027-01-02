@@ -50,12 +50,13 @@ swap new =
 -- `body`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it. (Handling runs `body` at once, up
 -- to its first operation, so that has the effects too.)
-threaded : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
-threaded body =
-  handle body () with
+threaded : {s a : Type} -> (() -> a ! {State s | e}) -> s -> (a, s) ! e
+threaded body start =
+  ((handle body () with
     return x -> \(st : s) -> (x, st)
     get u k -> \(st : s) -> k st st
-    put new k -> \(st : s) -> k () new
+    put new k -> \(st : s) -> k () new) : s -> (a, s) ! e)
+    start
 
 -- `body` on a thread started by `Std.Thread.spawnHosted`, its `get`s and
 -- `put`s done by the host `p` reaches, on the host's state: there is one

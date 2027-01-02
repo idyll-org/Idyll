@@ -1,0 +1,10 @@
+-- spec: §2.3.2 L-Comment
+-- expect: value 3 : Int
+-- A comment runs from `--` to the end of the line, wherever a token
+-- could start; `-->` begins a comment too, so the `+ 100` is never read.
+x : Int
+x = 1 -- one
+y : Int
+y = 2 -->  + 100
+
+x + y
